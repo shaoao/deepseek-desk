@@ -55,6 +55,7 @@ type accentDef struct {
 }
 
 var accentDefs = []accentDef{
+	{"gray", "云灰", "#6f7278", "#7d8087", "#777a82", "#868a92"},
 	{"blue", "深海蓝", "#4d6bfe", "#5f7bfe", "#5b7cfa", "#6d8bff"},
 	{"teal", "青碧", "#0d9488", "#0f9f93", "#2dd4bf", "#45dfca"},
 	{"green", "松绿", "#2e9e5b", "#34ad64", "#4ade80", "#62e792"},

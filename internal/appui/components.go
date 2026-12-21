@@ -61,8 +61,8 @@ func toggleChip(c *ui.Context, p palette, icon *ui.SVG, label string, on bool, o
 	bgTarget := ui.Transparent
 	fgTarget := p.muted
 	if on {
-		bgTarget = p.inverseBg
-		fgTarget = p.inverseText
+		bgTarget = p.accent
+		fgTarget = ui.Hex("#ffffff")
 	} else if hovered {
 		bgTarget = p.surfaceHov
 		fgTarget = p.text
@@ -101,17 +101,20 @@ func toggleSwitch(c *ui.Context, p palette, key string, on bool, disabled bool, 
 	pos := sw.AnimateTo("knob", target, ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut})
 	trackTarget := p.surfacePress
 	if on {
-		trackTarget = p.inverseBg
+		trackTarget = p.accent
 	} else if disabled {
 		trackTarget = p.border
 	}
 	track := sw.AnimateColor("track", trackTarget, motionHover)
 	knobTarget := p.text
-	if p.dark && on {
-		knobTarget = p.bg
+	if on {
+		knobTarget = ui.Hex("#ffffff")
 	}
 	if !p.dark {
 		knobTarget = p.surface
+		if on {
+			knobTarget = ui.Hex("#ffffff")
+		}
 	}
 	knobCol := sw.AnimateColor("knob-col", knobTarget, motionHover)
 	sw.Background(track)
@@ -130,8 +133,11 @@ func softButton(c *ui.Context, p palette, label string, inverse bool, onClick fu
 	bgTarget := p.surfaceHov
 	fgTarget := p.text
 	if inverse {
-		bgTarget = p.inverseBg
-		fgTarget = p.inverseText
+		bgTarget = p.accent
+		fgTarget = ui.Hex("#ffffff")
+		if hovered {
+			bgTarget = p.accentHover
+		}
 	} else if hovered {
 		bgTarget = p.borderStrong
 	}

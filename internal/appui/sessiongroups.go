@@ -11,6 +11,7 @@ import (
 // sessionGroup is one dated section of the sidebar list.
 type sessionGroup struct {
 	Label    string
+	Pinned   bool
 	Sessions []model.Session
 }
 
@@ -37,9 +38,14 @@ func groupSessions(list []model.Session, now time.Time) []sessionGroup {
 		{label: "30 天内", order: 2},
 	}
 	dated := map[string]*bucket{}
+	var pinned []model.Session
 
 	for _, s := range list {
 		if s.Draft || s.ID == "" {
+			continue
+		}
+		if s.Pinned {
+			pinned = append(pinned, s)
 			continue
 		}
 		updated := time.UnixMilli(s.UpdatedAt).In(loc)
@@ -80,7 +86,10 @@ func groupSessions(list []model.Session, now time.Time) []sessionGroup {
 	}
 	sort.Slice(old, func(i, j int) bool { return old[i].order > old[j].order })
 
-	out := make([]sessionGroup, 0, 4+len(old))
+	out := make([]sessionGroup, 0, 5+len(old))
+	if len(pinned) > 0 {
+		out = append(out, sessionGroup{Label: "置顶", Pinned: true, Sessions: pinned})
+	}
 	for i := range fixed {
 		if len(fixed[i].rows) > 0 {
 			out = append(out, sessionGroup{Label: fixed[i].label, Sessions: fixed[i].rows})

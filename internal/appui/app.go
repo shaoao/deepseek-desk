@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.4.0"
+const Version = "0.5.0"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -64,7 +64,8 @@ type App struct {
 	confirmDelete    string
 	confirmLogout    bool
 	focusInput       bool
-	settingsTheme    int // 0 system, 1 light, 2 dark
+	settingsTheme    int    // 0 system, 1 light, 2 dark
+	accentID         string // current theme accent id (also read by markdown paint callbacks)
 	redrawPending    atomic.Bool
 
 	// Live generation stats (ShowStats): smoothed animated numbers per message.
@@ -110,6 +111,14 @@ type App struct {
 	// touch when the stream ends or fails.
 	ttsMu          sync.Mutex
 	tts            readState
+	readScroll     ui.ScrollState
+	readSegY       map[int]float32
+	readActiveSeg  int
+	readSegMsg     string
+	readTickAt     time.Time
+	readSegCache   map[string]readSegCacheEntry
+	readThinkID    string
+	readThinkWasOp bool
 	voices         []transport.VoiceInfo
 	voicesLoaded   bool
 	voicesLoading  bool
@@ -219,22 +228,25 @@ func NewApp() (*App, error) {
 	br := transport.NewBridge()
 	svc := service.New(st, br)
 	a := &App{
-		store:        st,
-		svc:          svc,
-		bridge:       br,
-		thinkOpen:    map[string]bool{},
-		thinkAll:     map[string]bool{},
-		thinkH:       map[string]float32{},
-		statAnim:     map[string]*statAnimState{},
-		statStart:    map[string]time.Time{},
-		sidebarOpen:  true,
-		fbPending:    map[string]string{},
-		fbAt:         map[string]time.Time{},
-		previews:     map[string]ui.ImageSource{},
-		editPreviews: map[string]ui.ImageSource{},
-		panelRefs:    map[string]int{},
-		mdSrcCache:   map[string]mdSrcEntry{},
-		settingsTab:  "appearance",
+		store:         st,
+		svc:           svc,
+		bridge:        br,
+		thinkOpen:     map[string]bool{},
+		thinkAll:      map[string]bool{},
+		thinkH:        map[string]float32{},
+		readSegY:      map[int]float32{},
+		readActiveSeg: -1,
+		readSegCache:  map[string]readSegCacheEntry{},
+		statAnim:      map[string]*statAnimState{},
+		statStart:     map[string]time.Time{},
+		sidebarOpen:   true,
+		fbPending:     map[string]string{},
+		fbAt:          map[string]time.Time{},
+		previews:      map[string]ui.ImageSource{},
+		editPreviews:  map[string]ui.ImageSource{},
+		panelRefs:     map[string]int{},
+		mdSrcCache:    map[string]mdSrcEntry{},
+		settingsTab:   "appearance",
 	}
 	a.themes[0] = makeTheme(false)
 	a.themes[1] = makeTheme(true)

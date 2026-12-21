@@ -192,6 +192,8 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 					if ls != 0 {
 						md.LetterSpacing(ls)
 					}
+				} else if a.isSpeaking(m.ID) {
+					a.renderReadingAnswer(c, p, m, ls)
 				} else {
 					md := markdown.View(c, a.refSource(m.ID, raw), &a.md)
 					if ls != 0 {
@@ -310,6 +312,14 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 	if targetTokens < est {
 		targetTokens = est
 	}
+	// Once a usage breakdown exists, the total token count is the sum of its
+	// line items (input cache hit + input cache miss + output), matching the
+	// usage modal exactly.
+	if u := usageBreakdownFor(m, snap); u != nil {
+		if total := usageTokenTotal(u); total > 0 {
+			targetTokens = float64(total)
+		}
+	}
 	if targetTokens <= 0 && !live {
 		return
 	}
@@ -360,7 +370,7 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 	}
 
 	ui.Row(c).Key("stats:" + m.ID).AlignItems(ui.Center).Gap(6).Height(18).Children(func() {
-		ui.Icon(c, iconSpark).Size(11, 11).TextColor(p.accent)
+		ui.Icon(c, iconSpark).Size(11, 11).TextColor(p.muted)
 		first := true
 		sep := func() {
 			if !first {
@@ -370,17 +380,17 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 		}
 		if st.hasRate && st.speed > 0.05 {
 			sep()
-			ui.Text(c, strconv.FormatFloat(float64(st.speed), 'f', 1, 64)+" tok/s").
-				FontSize(11.5).FontWeight(580).TextColor(p.accent)
+			ui.Text(c, strconv.FormatFloat(float64(st.speed), 'f', 2, 64)+" tok/s").
+				FontSize(11.5).FontWeight(560).TextColor(p.muted)
 		}
 		if st.tokens > 0.5 || live {
 			sep()
-			ui.Text(c, formatUsageThousands(int64(math.Round(float64(st.tokens))))+" tokens").
+			ui.Text(c, formatUsageThousands(int64(math.Round(float64(st.tokens))))+".00 tokens").
 				FontSize(11.5).TextColor(p.muted)
 		}
 		if st.hasRate && st.elapsed > 0.05 {
 			sep()
-			ui.Text(c, strconv.FormatFloat(float64(st.elapsed), 'f', 1, 64)+" 秒").
+			ui.Text(c, strconv.FormatFloat(float64(st.elapsed), 'f', 2, 64)+" 秒").
 				FontSize(11.5).TextColor(p.muted)
 		}
 	})

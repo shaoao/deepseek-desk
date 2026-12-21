@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -176,16 +175,29 @@ func (a *App) renderTrace(c *ui.Context, p palette, m model.Message, live, hasAn
 			chev.Size(12, 12).TextColor(p.faint).Rotate(rot)
 		})
 
+		// Manual collapse: the wrapper always stays mounted so closing never
+		// relies on transition ghost copies (which could overlap the answer
+		// with stale markdown). Height eases from the measured natural height
+		// to zero and the body is clipped, keeping the transition smooth and
+		// completely free of overlap.
+		body := ui.Column(c).Key("think-body-" + id).FillWidth().Clip()
+		target := float32(0)
 		if open {
-			ui.Column(c).Key("think-body-" + id).FillWidth().Clip().Transition(ui.ElementTransition{
-				Duration:     280 * time.Millisecond,
-				Ease:         ui.EaseInOut,
-				ExitDuration: 240 * time.Millisecond,
-				ExitEase:     ui.EaseInOut,
-				Enter:        &ui.Motion{Collapse: true, Opacity: 0},
-				Exit:         &ui.Motion{Collapse: true, Opacity: 0},
-				Size:         true,
-			}).Children(func() {
+			target = 1
+		}
+		t := body.AnimateTo("open", target, motionThink)
+		if t <= 0.002 && !open {
+			body.Height(0)
+			return
+		}
+		naturalH := a.thinkH[id]
+		collapsing := t < 0.999
+		if collapsing && naturalH > 0 {
+			body.Height(naturalH * t)
+			body.Opacity(0.2 + 0.8*t).IgnoreInput(true)
+		}
+		body.Children(func() {
+			inner := ui.Column(c).FillWidth().Children(func() {
 				ui.Column(c).Padding(1, 0, 2, 13).BorderWidth(0, 0, 0, 2).
 					BorderColor(p.borderStrong).Children(func() {
 					ui.Column(c).Padding(1, 0, 1, 10).Gap(10).Children(func() {
@@ -256,7 +268,12 @@ func (a *App) renderTrace(c *ui.Context, p palette, m model.Message, live, hasAn
 					})
 				})
 			})
-		}
+			if collapsing && naturalH > 0 {
+				inner.Height(naturalH)
+			} else if b := inner.Bounds(); b.H > 0 && !collapsing {
+				a.thinkH[id] = b.H
+			}
+		})
 	})
 }
 

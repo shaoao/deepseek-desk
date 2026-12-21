@@ -139,7 +139,7 @@ func main() {
 	_ = st.ReplaceMessages("s-long", long)
 	_ = st.SaveSettings(model.Settings{Theme: model.ThemeDark, Thinking: false, Search: false, ShowThink: true,
 		FontSize: model.DefaultFontSize, LineHeight: model.DefaultLineHeight, LetterSpacing: model.DefaultLetterSpacing,
-		ReadSpeed: model.DefaultReadSpeed, ShowStats: true, Accent: "orange"})
+		ReadSpeed: model.DefaultReadSpeed, ShowStats: true, Accent: model.DefaultAccent})
 	fmt.Println("seeded", dir)
 }
 

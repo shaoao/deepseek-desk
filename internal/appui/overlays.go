@@ -43,18 +43,32 @@ func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot
 	layer := ui.Box(c).Key("sess-menu-layer").Absolute().Left(0).Top(0).Right(0).Bottom(0)
 	layer.OnClick(func() { a.closeSessionMenu() })
 	layer.Children(func() {
-		top := a.menuRect.Y - 4
-		if top > 520 {
-			top = 520
+		// Open downward from the "..." button, aligned to its right edge.
+		top := a.menuRect.Y + a.menuRect.H + 6
+		if a.win != nil {
+			if _, wh := a.win.Size(); wh > 0 && top+150 > float32(wh) {
+				top = float32(wh) - 156
+			}
 		}
 		if top < 8 {
 			top = 8
 		}
-		left := a.menuRect.X + a.menuRect.W + 6
+		left := a.menuRect.X + a.menuRect.W - 172
+		if left < 8 {
+			left = 8
+		}
 		menu := ui.Column(c).Key("sess-menu").Absolute().Left(left).Top(top).
 			Width(172).Background(p.surface).Border(1, p.borderStrong).Radius(12).
 			Padding(4, 4, 4, 4).Gap(1).
-			Shadow(0, 16, 40, 0, shadowColor(p, 0.45))
+			Shadow(0, 16, 40, 0, shadowColor(p, 0.45)).
+			Transition(ui.ElementTransition{
+				Duration:     180 * time.Millisecond,
+				Ease:         ui.EaseOut,
+				Enter:        &ui.Motion{Y: -8, Opacity: 0},
+				Exit:         &ui.Motion{Y: -4, Opacity: 0},
+				ExitDuration: 120 * time.Millisecond,
+				Position:     true,
+			})
 		menu.OnClick(func() {})
 		menu.Children(func() {
 			a.menuRow(c, p, "rename", iconPencil, "重命名", false, func() {
@@ -212,15 +226,16 @@ func (a *App) openSearch() {
 	}
 	a.menuSession = ""
 	a.renameID = ""
+	// Reopening keeps the previous query, results and scroll position.
 	a.searchOpen = true
-	a.searchQuery = ""
-	a.searchLast = ""
-	a.searchResults = nil
-	a.searchError = ""
-	a.searchLoading = false
 	a.searchFocus = true
-	a.searchScroll = ui.ScrollState{}
-	a.searchSeq++
+	if a.searchQuery != "" && a.searchLast == "" {
+		a.searchLast = a.searchQuery
+	}
+	if a.searchQuery != "" && len(a.searchResults) == 0 && a.searchError == "" && !a.searchLoading {
+		// A search that was canceled by closing the modal is re-run on reopen.
+		a.searchLast = ""
+	}
 	a.redraw()
 }
 
@@ -228,6 +243,7 @@ func (a *App) closeSearch() {
 	if a.searchOpen {
 		a.searchOpen = false
 		a.searchSeq++
+		a.searchLoading = false
 		a.searchFocus = false
 		a.redraw()
 	}
@@ -494,7 +510,7 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 				TrackScroll(&a.searchScroll).Children(func() {
 				ui.Column(c).FillWidth().Padding(6, 12, 12, 10).Gap(2).Children(func() {
 					for i := range a.searchResults {
-						a.searchResultRow(c, p, i, a.searchResults[i])
+						a.searchResultRow(c, p, snap, i, a.searchResults[i])
 					}
 				})
 			})
@@ -502,7 +518,7 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 	})
 }
 
-func (a *App) searchResultRow(c *ui.Context, p palette, idx int, item transport.SearchItem) {
+func (a *App) searchResultRow(c *ui.Context, p palette, snap service.Snapshot, idx int, item transport.SearchItem) {
 	row := ui.Column(c).Key(fmt.Sprintf("search-row-%d", idx)).FillWidth().
 		Padding(10, 10, 10, 10).Radius(12).Gap(3).
 		Cursor(ui.CursorPointer).Label("打开搜索结果").OnClick(func() {
@@ -524,6 +540,19 @@ func (a *App) searchResultRow(c *ui.Context, p palette, idx int, item transport.
 			circle := ui.Box(c).Size(34, 34).Radius(17).Center().Background(p.surfaceHov)
 			circle.Children(func() {
 				ui.Icon(c, icon).Size(16, 16).TextColor(p.muted)
+				if item.Type == "message" && item.MessageRole == "USER" {
+					badge := ui.Box(c).Absolute().Right(-3).Bottom(-3).Size(17, 17).
+						Radius(8.5).Background(p.surface).Center().Clip()
+					badge.Children(func() {
+						if src := a.avatarSource(snap.User.AvatarURL); src != nil {
+							ui.Image(c, src).Size(15, 15).Fit(ui.Cover).Radius(7.5)
+						} else {
+							ui.Box(c).Size(15, 15).Radius(7.5).Background(p.accent).Center().Children(func() {
+								ui.Icon(c, iconUser).Size(9, 9).TextColor(ui.Hex("#ffffff"))
+							})
+						}
+					})
+				}
 			})
 			ui.Column(c).Grow(1).Gap(3).Clip().Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {

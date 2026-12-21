@@ -3,6 +3,7 @@ package appui
 import (
 	"context"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -576,25 +577,32 @@ func (a *App) usageOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 				title = u.Title
 			}
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Icon(c, iconUsage).Size(16, 16).TextColor(p.muted)
-				ui.Text(c, title).FontSize(14.5).FontWeight(640).TextColor(p.text)
-				if u != nil && len(u.Badges) > 0 && strings.TrimSpace(u.Badges[0].Text) != "" {
-					ui.Row(c).Height(20).Padding(0, 6).Radius(5).Border(1, p.border).
-						AlignItems(ui.Center).Children(func() {
-						ui.Text(c, u.Badges[0].Text).FontSize(10.5).FontWeight(520).TextColor(p.muted)
-					})
-				}
+				ui.Text(c, title).FontSize(15.5).FontWeight(650).TextColor(p.text)
 				ui.Spacer(c)
 				if total != "" {
-					ui.Text(c, total).FontSize(19).FontWeight(660).TextColor(p.text)
+					ui.Text(c, total).FontSize(20).FontWeight(670).TextColor(p.text)
 				}
 				iconButton(c, p, iconX, 28, "关闭用量", func() { a.closeUsage() })
 			})
-			if u != nil && strings.TrimSpace(u.Description) != "" {
-				ui.Text(c, u.Description).FontSize(11.5).TextColor(p.muted).LineHeight(1.5)
+			desc := ""
+			if u != nil {
+				desc = strings.TrimSpace(u.Description)
+			}
+			totalTokens := usageTokenTotal(u)
+			if desc != "" || totalTokens > 0 {
+				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					if desc != "" {
+						ui.Text(c, desc).FontSize(11.5).TextColor(p.muted).LineHeight(1.5)
+					}
+					ui.Spacer(c)
+					if totalTokens > 0 {
+						ui.Text(c, "共 "+formatUsageThousands(totalTokens)+".00 tokens").
+							FontSize(11.5).FontWeight(500).TextColor(p.muted)
+					}
+				})
 			}
 			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-			ui.Column(c).FillWidth().Padding(0, 2, 0, 0).Gap(12).Children(func() {
+			ui.Column(c).FillWidth().Padding(0, 2, 0, 0).Gap(14).Children(func() {
 				a.usageBody(c, p, m, snap)
 			})
 		})
@@ -647,6 +655,79 @@ func formatUsageThousands(n int64) string {
 
 func formatUsageMoney(v float64) string {
 	return strconv.FormatFloat(v, 'f', 6, 64)
+}
+
+// withTwoDecimals appends ".00" to an integer number at the start of s, so
+// token counts and unit prices read as "1,212.00 tokens" / "2.00 元 / 百万 tokens".
+// Values that already carry a decimal part (costs) are left untouched.
+func withTwoDecimals(s string) string {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" {
+		return s
+	}
+	start := -1
+	end := -1
+	hasDot := false
+	for i, r := range trimmed {
+		if r >= '0' && r <= '9' {
+			if start < 0 {
+				start = i
+			}
+			end = i + 1
+		} else if start >= 0 && (r == ',' || r == '.') {
+			if r == '.' {
+				hasDot = true
+			}
+			end = i + 1
+		} else if start >= 0 {
+			break
+		}
+	}
+	if start < 0 || hasDot {
+		return s
+	}
+	return trimmed[:end] + ".00" + trimmed[end:]
+}
+
+// parseUsageTokens extracts the numeric token count from a usage quantity
+// string such as "3,968 tokens" or "72.00 tokens".
+func parseUsageTokens(s string) int64 {
+	trimmed := strings.TrimSpace(s)
+	var b strings.Builder
+	started := false
+	for _, r := range trimmed {
+		if (r >= '0' && r <= '9') || (started && (r == ',' || r == '.')) {
+			if r != ',' {
+				b.WriteRune(r)
+			}
+			started = true
+		} else if started {
+			break
+		}
+	}
+	if b.Len() == 0 {
+		return 0
+	}
+	v, err := strconv.ParseFloat(b.String(), 64)
+	if err != nil || v < 0 {
+		return 0
+	}
+	return int64(math.Round(v))
+}
+
+// usageTokenTotal sums every item quantity in a usage breakdown. This is the
+// total shown in the stats row so both views always agree.
+func usageTokenTotal(u *model.UsageBreakdown) int64 {
+	if u == nil {
+		return 0
+	}
+	var total int64
+	for _, sec := range u.Sections {
+		for _, it := range sec.Items {
+			total += parseUsageTokens(it.Quantity)
+		}
+	}
+	return total
 }
 
 func localUsageBreakdown(m model.Message, snap service.Snapshot) *model.UsageBreakdown {
@@ -744,26 +825,36 @@ func (a *App) usageBody(c *ui.Context, p palette, m model.Message, snap service.
 	for _, n := range u.Notices {
 		usageNoticeRow(c, p, n)
 	}
-	// Sections: input / output cost rows.
+	// Sections: each item is a compact 3-column metric row.
 	for si, sec := range u.Sections {
 		if si > 0 {
 			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 		}
-		ui.Column(c).Gap(6).Children(func() {
-			if strings.TrimSpace(sec.Title) != "" {
-				ui.Text(c, sec.Title).FontSize(13.5).FontWeight(600).TextColor(p.text)
+		secTitle := strings.TrimSpace(sec.Title)
+		single := len(sec.Items) == 1 && secTitle != ""
+		ui.Column(c).Gap(8).Children(func() {
+			if secTitle != "" && !single {
+				ui.Text(c, secTitle).FontSize(11.5).FontWeight(600).TextColor(p.faint)
 			}
 			for _, it := range sec.Items {
 				ui.Column(c).Gap(5).Children(func() {
-					if strings.TrimSpace(it.Title) != "" {
-						ui.Text(c, it.Title).FontSize(12.5).FontWeight(540).TextColor(p.text)
+					itTitle := strings.TrimSpace(it.Title)
+					if single {
+						if itTitle == "" {
+							itTitle = secTitle
+						}
+					}
+					if itTitle != "" {
+						ui.Text(c, itTitle).FontSize(13).FontWeight(580).TextColor(p.text)
 					}
 					if strings.TrimSpace(it.Subtitle) != "" {
 						ui.Text(c, it.Subtitle).FontSize(11.5).TextColor(p.muted)
 					}
-					usageKV(c, p, "单价", it.UnitPrice)
-					usageKV(c, p, "用量", it.Quantity)
-					usageKV(c, p, "金额", it.Cost)
+					ui.Row(c).AlignItems(ui.Start).Gap(12).Padding(0, 0, 2, 0).Children(func() {
+						usageMetric(c, p, "单价", withTwoDecimals(it.UnitPrice))
+						usageMetric(c, p, "用量", withTwoDecimals(it.Quantity))
+						usageMetric(c, p, "金额", it.Cost)
+					})
 					for _, n := range it.Notices {
 						usageNoticeRow(c, p, n)
 					}
@@ -775,12 +866,19 @@ func (a *App) usageBody(c *ui.Context, p palette, m model.Message, snap service.
 		})
 	}
 	if u.Footer != nil && strings.TrimSpace(u.Footer.Text) != "" {
-		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-		ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(6).Children(func() {
-			ui.Box(c).Size(10, 10).Radius(5).Border(1.5, p.faint)
-			ui.Text(c, u.Footer.Text).FontSize(11.5).TextColor(p.muted)
-		})
+		ui.Text(c, u.Footer.Text).FontSize(11).TextColor(p.faint).AlignSelf(ui.Center)
 	}
+}
+
+func usageMetric(c *ui.Context, p palette, label, value string) {
+	if strings.TrimSpace(value) == "" {
+		return
+	}
+	ui.Column(c).Grow(1).Basis(0).Gap(2).Clip().Children(func() {
+		ui.Text(c, label).FontSize(10.5).TextColor(p.faint)
+		ui.Text(c, value).FontSize(12).FontWeight(500).TextColor(p.text).
+			LineHeight(1.4).Selectable()
+	})
 }
 
 func usageNoticeRow(c *ui.Context, p palette, n model.UsageNotice) {
@@ -795,17 +893,6 @@ func usageNoticeRow(c *ui.Context, p palette, n model.UsageNotice) {
 		return
 	}
 	ui.Text(c, b.String()).FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
-}
-
-func usageKV(c *ui.Context, p palette, label, value string) {
-	if strings.TrimSpace(value) == "" {
-		return
-	}
-	ui.Row(c).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, label).FontSize(12.5).TextColor(p.muted)
-		ui.Spacer(c)
-		ui.Text(c, value).FontSize(12.5).TextColor(p.text).Selectable()
-	})
 }
 
 var _ = strconv.Itoa

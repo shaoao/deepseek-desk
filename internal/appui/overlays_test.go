@@ -1,6 +1,7 @@
 package appui
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -53,6 +54,40 @@ func TestLocalUsageBreakdownFallsBackToParentEstimate(t *testing.T) {
 	u := localUsageBreakdown(snap.Messages[1], snap)
 	if u == nil || len(u.Sections) != 2 || u.Sections[0].Items[0].Quantity == "0 tokens" {
 		t.Fatalf("estimated input missing: %+v", u)
+	}
+}
+
+func TestUsageNumberFormattingAndTokenTotal(t *testing.T) {
+	if got := withTwoDecimals("3,968 tokens"); got != "3,968.00 tokens" {
+		t.Fatalf("tokens = %q", got)
+	}
+	if got := withTwoDecimals("2 元 / 百万 tokens"); got != "2.00 元 / 百万 tokens" {
+		t.Fatalf("price = %q", got)
+	}
+	if got := withTwoDecimals("0.000072 元"); got != "0.000072 元" {
+		t.Fatalf("decimal cost = %q", got)
+	}
+	u := &model.UsageBreakdown{Sections: []model.UsageSection{
+		{Items: []model.UsageItem{{Quantity: "3,968 tokens"}}},
+		{Items: []model.UsageItem{{Quantity: "1,212 tokens"}}},
+		{Items: []model.UsageItem{{Quantity: "637 tokens"}}},
+	}}
+	if got := usageTokenTotal(u); got != 5817 {
+		t.Fatalf("total tokens = %d", got)
+	}
+}
+
+func TestSplitReadingSegments(t *testing.T) {
+	src := "第一段。\n\n```go\nfmt.Println(\"a\")\n\nfmt.Println(\"b\")\n```\n\n$$\na+b\n\nc\n$$\n\n第二段。"
+	segs := splitReadingSegments(src)
+	if len(segs) != 4 {
+		t.Fatalf("segments = %d: %+v", len(segs), segs)
+	}
+	if segs[0].src != "第一段。" || segs[3].src != "第二段。" {
+		t.Fatalf("prose = %q / %q", segs[0].src, segs[3].src)
+	}
+	if !strings.Contains(segs[1].src, "fmt.Println") || !strings.Contains(segs[2].src, "a+b") {
+		t.Fatalf("fence/math = %q / %q", segs[1].src, segs[2].src)
 	}
 }
 

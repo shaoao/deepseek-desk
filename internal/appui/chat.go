@@ -43,8 +43,10 @@ func (a *App) view(c *ui.Context) {
 	c.SetTheme(a.themes[di])
 	a.syncMarkdownThemes(dark, snap.Settings)
 	p := a.pals[di]
+	a.accentID = snap.Settings.Accent
 	p.accent = accentFor(snap.Settings.Accent, dark)
 	p.accentHover = accentHoverFor(snap.Settings.Accent, dark)
+	p.userBubble = p.accent.Alpha(0.16)
 	a.syncAvatar(snap.User)
 
 	// A stable stage parent lets the login pane and the native shell animate
@@ -145,8 +147,13 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 								}
 							}
 							for _, g := range groupSessions(snap.Sessions, time.Now()) {
-								ui.Text(c, g.Label).FontSize(11).FontWeight(600).LetterSpacing(0.4).
-									TextColor(p.faint).Padding(10, 8, 3, 8)
+								ui.Row(c).AlignItems(ui.Center).Gap(4).Padding(10, 8, 3, 8).Children(func() {
+									if g.Pinned {
+										ui.Icon(c, iconPin).Size(10, 10).TextColor(p.accent)
+									}
+									ui.Text(c, g.Label).FontSize(11).FontWeight(600).LetterSpacing(0.4).
+										TextColor(p.faint)
+								})
 								for i := range g.Sessions {
 									a.sessionRow(c, p, snap, g.Sessions[i])
 								}
@@ -247,15 +254,12 @@ func (a *App) newChatButton(c *ui.Context, p palette) {
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("新对话").
 		OnClick(func() { a.newChat() })
 	hovered, pressed := btn.Hovered(), btn.Pressed()
-	bgTarget := p.inverseBg
+	bgTarget := p.accent
 	if hovered {
-		bgTarget = ui.RGBA(245, 245, 247, 0.88)
-		if !p.dark {
-			bgTarget = ui.RGBA(29, 29, 31, 0.86)
-		}
+		bgTarget = p.accentHover
 	}
 	bg := btn.AnimateColor("new-bg", bgTarget, motionHover)
-	fg := btn.AnimateColor("new-fg", p.inverseText, motionHover)
+	fg := btn.AnimateColor("new-fg", ui.Hex("#ffffff"), motionHover)
 	sc := btn.AnimateTo("press", pressScale(pressed), motionPress)
 	btn.Background(bg).Scale(sc, sc)
 	btn.Children(func() {
@@ -280,7 +284,7 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 	hovered := row.Hovered()
 	bgTarget := ui.Transparent
 	if selected {
-		bgTarget = p.selected
+		bgTarget = p.accent.Alpha(0.14)
 	} else if hovered {
 		bgTarget = p.hoverRow
 	}
@@ -323,7 +327,7 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 			}
 			ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(col).MaxLines(1).Grow(1)
 			if !s.Draft && s.Pinned {
-				ui.Icon(c, iconPin).Size(11, 11).TextColor(p.faint)
+				ui.Icon(c, iconPin).Size(11, 11).TextColor(p.accent)
 			}
 		})
 		if !s.Draft && (selected || hovered || a.menuSession == s.ID) {
@@ -496,8 +500,20 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 
 func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 	ui.Column(c).Grow(1).FillHeight().Background(p.bg).Children(func() {
-		// Drag strip of the conversation pane: no title, no toolbar.
-		ui.Row(c).Height(44).FillWidth().DragWindow()
+		// Drag strip of the conversation pane with the current conversation
+		// title centered as a quiet header.
+		ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
+			Justify(ui.Center).Padding(0, 72, 0, 16).Children(func() {
+			title := "新对话"
+			for _, s := range snap.Sessions {
+				if s.ID == snap.CurrentID && !s.Draft && strings.TrimSpace(s.Title) != "" {
+					title = s.DisplayTitle()
+					break
+				}
+			}
+			ui.Text(c, title).FontSize(13).FontWeight(560).TextColor(p.text).
+				MaxLines(1).MaxWidthPercent(72)
+		})
 
 		if kind, text, action := a.bannerFor(snap); text != "" {
 			a.banner(c, p, kind, text, action)
@@ -722,7 +738,7 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 					Padding(6, 6, 6, 8).Gap(2)
 				inner.Children(func() {
 					a.attachmentsRow(c, p)
-					ta := ui.TextArea(c, &a.input).
+					ta := ui.TextArea(c.Key("composer-input"), &a.input).
 						Label("消息").
 						Placeholder("给 DeepSeek 发送消息…").
 						PlaceholderColor(p.faint).
@@ -794,8 +810,8 @@ func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot) {
 			}
 		})
 	hovered, pressed := btn.Hovered(), btn.Pressed()
-	bgTarget := p.inverseBg
-	fgTarget := p.inverseText
+	bgTarget := p.accent
+	fgTarget := ui.Hex("#ffffff")
 	if streaming {
 		bgTarget = p.surfaceHov
 		fgTarget = p.text
@@ -806,10 +822,7 @@ func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot) {
 		bgTarget = p.surfaceHov
 		fgTarget = p.faint
 	} else if hovered {
-		bgTarget = ui.RGBA(245, 245, 247, 0.88)
-		if !p.dark {
-			bgTarget = ui.RGBA(29, 29, 31, 0.86)
-		}
+		bgTarget = p.accentHover
 	}
 	bg := btn.AnimateColor("send-bg", bgTarget, motionHover)
 	fg := btn.AnimateColor("send-fg", fgTarget, motionHover)

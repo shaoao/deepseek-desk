@@ -525,8 +525,9 @@ type Settings struct {
 	LineHeight    float64   `json:"line_height,omitempty"`
 	LetterSpacing float64   `json:"letter_spacing,omitempty"`
 	ReadSpeed     float64   `json:"read_speed,omitempty"`
-	ShowStats     bool      `json:"show_stats,omitempty"` // live token speed / usage stats under answers
-	Accent        string    `json:"accent,omitempty"`     // theme accent preset id
+	ShowStats     bool      `json:"show_stats,omitempty"`    // live token speed / usage stats under answers
+	Accent        string    `json:"accent,omitempty"`        // theme accent preset id
+	AccentChosen  bool      `json:"accent_chosen,omitempty"` // true once the user picked a theme color
 }
 
 // Typography defaults and bounds for the reading-style settings.
@@ -535,11 +536,11 @@ const (
 	DefaultLineHeight    = 1.66
 	DefaultLetterSpacing = 0.0
 	DefaultReadSpeed     = 1.0
-	DefaultAccent        = "blue"
+	DefaultAccent        = "gray"
 )
 
 // AccentIDs lists the supported theme accent presets.
-var AccentIDs = []string{"blue", "teal", "green", "orange", "pink"}
+var AccentIDs = []string{"gray", "blue", "teal", "green", "orange", "pink"}
 
 // DefaultSettings are the startup preferences.
 func DefaultSettings() Settings {
@@ -599,6 +600,11 @@ func (s *Settings) Normalize() {
 		if !ok {
 			s.Accent = DefaultAccent
 		}
+	}
+	// Older builds defaulted to blue; migrate untouched settings to gray while
+	// preserving an explicit blue choice made after AccentChosen exists.
+	if !s.AccentChosen && s.Accent == "blue" {
+		s.Accent = DefaultAccent
 	}
 }
 

@@ -313,6 +313,9 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 		Draw: func(p *ui.Painter, r ui.Rect) {
 			dark := p.Theme() != nil && p.Theme().Dark
 			pal := paletteFor(dark)
+			if current != nil {
+				pal.accent = accentFor(current.accentID, dark)
+			}
 			bw := r.W
 			if bw > w+2 {
 				bw = w + 2
@@ -322,13 +325,13 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 			if r.H > h {
 				y = r.Y + (r.H-h)/2
 			}
-			p.Fill(ui.Rect{X: x, Y: y, W: w, H: h}, pal.surfaceHov, 4.5)
-			p.Stroke(ui.Rect{X: x, Y: y, W: w, H: h}, pal.border, 4.5, 1)
+			p.Fill(ui.Rect{X: x, Y: y, W: w, H: h}, pal.accent.Alpha(0.12), 4.5)
+			p.Stroke(ui.Rect{X: x, Y: y, W: w, H: h}, pal.accent.Alpha(0.32), 4.5, 1)
 			// approximate centered text width for 1–2 digits at 10.5pt;
 			// Painter.Text places the top-left corner, so center by line height
 			tw := float32(len(label)) * 6.0
 			ty := y + (h-10.5*1.25)/2
-			p.Text(x+(w-tw)/2, ty, label, 10.5, pal.muted)
+			p.Text(x+(w-tw)/2, ty, label, 10.5, pal.accent)
 		},
 	}, true
 }

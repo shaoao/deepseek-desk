@@ -3,6 +3,7 @@ package appui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"deepmac/internal/model"
 	"deepmac/internal/service"
@@ -101,9 +102,19 @@ func (a *App) messageNav(c *ui.Context, p palette, snap service.Snapshot) {
 		gap, tickH, curH = 2.5, 4, 12
 	}
 
+	// Vertically center the navigator on the right edge of the window.
+	winH := float32(800)
+	if a.win != nil {
+		if _, h := a.win.Size(); h > 0 {
+			winH = float32(h)
+		}
+	}
+	ticksH := float32(20) + curH + float32(len(items)-1)*(tickH+gap)
+	ticksTop := winH/2 - ticksH/2
+
 	// The ticks column is the hover target; a wide transparent padding makes
 	// it easy to hit at the window edge.
-	ticks := ui.Column(c).Key("msg-ticks").Absolute().Right(4).Bottom(108).
+	ticks := ui.Column(c).Key("msg-ticks").Absolute().Right(4).Top(ticksTop).
 		AlignItems(ui.End).Gap(gap).Padding(10, 10, 10, 10).Radius(12).
 		Cursor(ui.CursorPointer).Label("消息导航")
 	ticks.Children(func() {
@@ -121,16 +132,23 @@ func (a *App) messageNav(c *ui.Context, p palette, snap service.Snapshot) {
 	})
 	ticksHovered := ticks.Hovered()
 
-	// Summary card, anchored immediately left of the ticks' hit area.
+	// Summary card, anchored immediately left of the ticks' hit area and
+	// vertically centered with them.
 	target := float32(0)
 	if ticksHovered || a.navHover {
 		target = 1
 	}
-	card := ui.Box(c).Key("nav-card").Absolute().Right(24).Bottom(108).
+	cardH := float32(16) + float32(len(items))*35
+	if cardH > 360 {
+		cardH = 360
+	}
+	cardTop := winH/2 - cardH/2
+	card := ui.Box(c).Key("nav-card").Absolute().Right(24).Top(cardTop).
 		Width(308).AlignItems(ui.End).IgnoreInput(true)
 	anim := motionPanelIn
 	if target == 0 {
-		anim = motionPanelOut
+		// Leave quickly and smoothly when the pointer moves away.
+		anim = ui.Animation{Duration: 90 * time.Millisecond, Ease: ui.EaseOut}
 	}
 	t := card.AnimateTo("nav-open", target, anim)
 	if t <= 0.002 {

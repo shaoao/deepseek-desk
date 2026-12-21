@@ -4,21 +4,27 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync/atomic"
+	"time"
 
 	"deepmac/internal/model"
 	"deepmac/internal/transport"
 
 	"github.com/egoist/mygo/audio"
+	"github.com/egoist/mygo/ui"
 )
 
 // readState is one in-flight server read-aloud playback. gen lets callbacks
-// from a superseded read ignore themselves.
+// from a superseded read ignore themselves. received counts PCM bytes sent to
+// the player (24 kHz s16le mono) so the UI can map playback position to text.
 type readState struct {
-	id     string
-	gen    int
-	cancel context.CancelFunc
-	player *audio.Player
-	pipe   *io.PipeWriter
+	id          string
+	gen         int
+	cancel      context.CancelFunc
+	player      *audio.Player
+	pipe        *io.PipeWriter
+	received    *atomic.Int64
+	synthesized *atomic.Bool
 }
 
 func (a *App) isSpeaking(id string) bool {
@@ -54,7 +60,40 @@ func (a *App) toggleRead(sessionID string, m model.Message) {
 	if sessionID == "" {
 		return
 	}
+	// Focus the reading view: collapse the reasoning trace while reading (and
+	// restore it afterwards) and center the message in the transcript.
+	a.readThinkID = ""
+	a.readThinkWasOp = false
+	if v, ok := a.thinkOpen[m.ID]; !ok || v {
+		a.thinkOpen[m.ID] = false
+		a.readThinkID = m.ID
+		a.readThinkWasOp = true
+	}
+	a.readSegMsg = ""
+	a.readActiveSeg = -1
+	a.readSegY = map[int]float32{}
+	a.readScroll = ui.ScrollState{}
+	snap := a.svc.Snapshot()
+	for i := range snap.Messages {
+		if snap.Messages[i].ID == m.ID {
+			a.list.ScrollTo(i, ui.Center)
+			break
+		}
+	}
 	a.startRead(sessionID, m.ID)
+}
+
+// endReadUI restores the pre-read layout (thinking open state, scroll state).
+func (a *App) endReadUI() {
+	a.readSegMsg = ""
+	a.readActiveSeg = -1
+	a.readSegY = map[int]float32{}
+	a.readTickAt = time.Time{}
+	if a.readThinkID != "" && a.readThinkWasOp {
+		a.thinkOpen[a.readThinkID] = true
+	}
+	a.readThinkID = ""
+	a.readThinkWasOp = false
 }
 
 // startRead opens a PCM pipe fed by the transport's TTS stream and plays it
@@ -71,11 +110,13 @@ func (a *App) startRead(sessionID, msgID string) {
 	}
 	player.SetPreservesPitch(true).SetSpeed(speed)
 	ctx, cancel := context.WithCancel(context.Background())
+	received := &atomic.Int64{}
+	synthesized := &atomic.Bool{}
 
 	a.ttsMu.Lock()
 	a.tts.gen++
 	gen := a.tts.gen
-	a.tts = readState{id: msgID, gen: gen, cancel: cancel, player: player, pipe: pw}
+	a.tts = readState{id: msgID, gen: gen, cancel: cancel, player: player, pipe: pw, received: received, synthesized: synthesized}
 	a.ttsMu.Unlock()
 
 	player.OnEnd(func() {
@@ -91,9 +132,13 @@ func (a *App) startRead(sessionID, msgID string) {
 	go func() {
 		err := a.svc.Speak(ctx, sessionID, msgID, func(pcm []byte) error {
 			_, werr := pw.Write(pcm)
+			if werr == nil {
+				received.Add(int64(len(pcm)))
+			}
 			return werr
 		})
 		if err == nil {
+			synthesized.Store(true)
 			_ = pw.Close()
 			return
 		}
@@ -117,6 +162,7 @@ func (a *App) startRead(sessionID, msgID string) {
 			}
 			_ = pw.CloseWithError(err)
 			player.Close()
+			a.endReadUI()
 			a.showToast(readErrorText(err))
 		})
 	}()
@@ -139,6 +185,7 @@ func (a *App) finishRead(gen int) {
 	if st.player != nil {
 		st.player.Close()
 	}
+	a.endReadUI()
 	a.redraw()
 }
 
@@ -161,6 +208,7 @@ func (a *App) stopRead() {
 	if st.player != nil {
 		st.player.Close()
 	}
+	a.endReadUI()
 	a.redraw()
 }
 

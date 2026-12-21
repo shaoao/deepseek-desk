@@ -25,7 +25,7 @@ func TestGroupSessionsByDate(t *testing.T) {
 		{ID: "future", UpdatedAt: at(-3 * time.Hour)},
 	}
 	groups := groupSessions(list, now)
-	wantLabels := []string{"今天", "昨天", "7 天内", "30 天内", "2026年11月12日", "2025年11月17日"}
+	wantLabels := []string{"置顶", "今天", "昨天", "7 天内", "30 天内", "2026年11月12日", "2025年11月17日"}
 	if len(groups) != len(wantLabels) {
 		t.Fatalf("groups = %+v", groups)
 	}
@@ -41,19 +41,22 @@ func TestGroupSessionsByDate(t *testing.T) {
 		}
 		return out
 	}
-	if got := idsOf(groups[0]); len(got) != 3 || got[0] != "today-pin" || got[1] != "today" || got[2] != "future" {
+	if !groups[0].Pinned || len(groups[0].Sessions) != 1 || groups[0].Sessions[0].ID != "today-pin" {
+		t.Fatalf("pinned group = %+v", groups[0])
+	}
+	if got := idsOf(groups[1]); len(got) != 2 || got[0] != "today" || got[1] != "future" {
 		t.Fatalf("today order = %v", got)
 	}
-	if got := idsOf(groups[1]); len(got) != 1 || got[0] != "yday" {
+	if got := idsOf(groups[2]); len(got) != 1 || got[0] != "yday" {
 		t.Fatalf("yesterday = %v", got)
 	}
-	if got := idsOf(groups[2]); len(got) != 2 || got[0] != "d5" || got[1] != "d7" {
+	if got := idsOf(groups[3]); len(got) != 2 || got[0] != "d5" || got[1] != "d7" {
 		t.Fatalf("7 days = %v", got)
 	}
-	if got := idsOf(groups[3]); len(got) != 2 || got[0] != "d9" || got[1] != "d30" {
+	if got := idsOf(groups[4]); len(got) != 2 || got[0] != "d9" || got[1] != "d30" {
 		t.Fatalf("30 days = %v", got)
 	}
-	if got := idsOf(groups[4]); len(got) != 1 || got[0] != "d40" {
+	if got := idsOf(groups[5]); len(got) != 1 || got[0] != "d40" {
 		t.Fatalf("dated = %v", got)
 	}
 }

@@ -149,7 +149,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 			})
 			bgT := ui.Transparent
 			if active {
-				bgT = p.selected
+				bgT = p.accent.Alpha(0.14)
 			} else if row.Hovered() {
 				bgT = p.surfaceHov
 			}
@@ -158,7 +158,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 			row.Children(func() {
 				fg := p.muted
 				if active {
-					fg = p.text
+					fg = p.accent
 				}
 				ui.Icon(c, tab.icon).Size(16, 16).TextColor(fg)
 				ui.Text(c, tab.label).FontSize(13).TextColor(fg).Grow(1)
@@ -251,11 +251,17 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 			for _, d := range accentDefs {
 				d := d
 				active := s.Accent == d.ID || (s.Accent == "" && d.ID == model.DefaultAccent)
+				if s.Accent == "" && d.ID == "gray" {
+					active = true
+				}
 				col := accentFor(d.ID, p.dark)
 				sw := ui.Box(c).Key("accent:"+d.ID).Size(24, 24).Radius(12).Center().
 					Background(col).Cursor(ui.CursorPointer).Label("主题色：" + d.Label).
 					OnClick(func() {
-						a.svc.PatchSettings(func(st *model.Settings) { st.Accent = d.ID })
+						a.svc.PatchSettings(func(st *model.Settings) {
+							st.Accent = d.ID
+							st.AccentChosen = true
+						})
 						a.redraw()
 					})
 				hovered := sw.Hovered()

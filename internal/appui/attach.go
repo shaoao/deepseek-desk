@@ -256,6 +256,11 @@ func (a *App) handlePaste(c *ui.Context) func(string) bool {
 			return false
 		}
 		a.addAttachmentBytes("粘贴的图片.png", "image/png", data)
+		// Keep typing right after pasting an image: the keyed text area keeps
+		// its identity across the attachment row insertion, and refocusing
+		// guards against losing focus when the upload redraw lands.
+		a.focusInput = true
+		a.redraw()
 		return true
 	}
 }

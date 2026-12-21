@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -22,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.1.0"
+const Version = "0.2.0"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -64,18 +63,16 @@ type App struct {
 	toastAt     time.Time
 	toastToken  int
 
-	// Read-aloud ("say") state. ttsMu guards fields read by the waiter goroutine.
+	// Server read-aloud (TTS) state. ttsMu guards readState, which goroutines
+	// touch when the stream ends or fails.
 	ttsMu          sync.Mutex
-	ttsID          string
-	ttsProc        *exec.Cmd
+	tts            readState
 	voices         []transport.VoiceInfo
 	voicesLoaded   bool
 	voicesLoading  bool
 	voicesAt       time.Time
 	voiceDefaultID string
 	voiceMenuOpen  bool
-	macVoices      []string
-	macVoicesAt    time.Time
 
 	// Right-side search results panel.
 	panelOpen     bool

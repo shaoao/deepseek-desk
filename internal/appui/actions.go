@@ -3,12 +3,9 @@ package appui
 import (
 	"context"
 	"fmt"
-	"os/exec"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"deepmac/internal/model"
 	"deepmac/internal/service"
@@ -173,7 +170,8 @@ func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m m
 		a.actionButton(c, p, actionOpts{
 			key: "act-read", icon: iconVolume, tip: pickText(speaking, "停止朗读", "朗读"),
 			active: speaking, bars: speaking,
-			onClick: func() { a.toggleRead(m) },
+			disabled: m.Status == model.StatusStream,
+			onClick:  func() { a.toggleRead(snap.CurrentID, m) },
 		})
 
 		// Share
@@ -378,117 +376,13 @@ func (a *App) toastLayer(c *ui.Context, p palette) {
 	})
 }
 
-// ---- read aloud -------------------------------------------------------------
-
-func (a *App) isSpeaking(id string) bool {
-	if id == "" {
-		return false
-	}
-	a.ttsMu.Lock()
-	defer a.ttsMu.Unlock()
-	return a.ttsID == id && a.ttsProc != nil
-}
-
-// speechText turns an answer into words for the system speech synthesizer.
-func speechText(m model.Message) string {
-	text := stripCitationRefs(m.Text())
-	if strings.TrimSpace(text) == "" {
-		return ""
-	}
-	var b strings.Builder
-	for _, line := range strings.Split(text, "\n") {
-		t := strings.TrimSpace(line)
-		if strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~") {
-			continue
-		}
-		if t == "|" || strings.HasPrefix(t, "| ---") {
-			continue
-		}
-		line = strings.TrimLeft(t, "#> ")
-		line = strings.TrimPrefix(line, "- ")
-		line = strings.TrimPrefix(line, "* ")
-		if strings.HasPrefix(line, "|") {
-			line = strings.ReplaceAll(strings.Trim(line, "|"), "|", "，")
-		}
-		b.WriteString(line)
-		b.WriteString("\n")
-	}
-	out := strings.TrimSpace(b.String())
-	if utf8.RuneCountInString(out) > 12000 {
-		r := []rune(out)
-		out = string(r[:12000])
-	}
-	return out
-}
-
-// toggleRead starts or stops reading a message aloud with the selected voice.
-func (a *App) toggleRead(m model.Message) {
-	a.ttsMu.Lock()
-	same := a.ttsID == m.ID && a.ttsProc != nil
-	a.ttsMu.Unlock()
-	if same {
-		a.stopRead()
-		return
-	}
-	a.stopRead()
-	text := speechText(m)
-	if text == "" {
-		return
-	}
-	args := []string{"-r", "185"}
-	if v := a.sayVoiceName(); v != "" {
-		args = append([]string{"-v", v}, args...)
-	}
-	args = append(args, text)
-	cmd := exec.Command("/usr/bin/say", args...)
-	if err := cmd.Start(); err != nil {
-		a.showToast("朗读失败：系统语音不可用")
-		return
-	}
-	a.ttsMu.Lock()
-	a.ttsID = m.ID
-	a.ttsProc = cmd
-	a.ttsMu.Unlock()
-	a.redraw()
-	go func() {
-		_ = cmd.Wait()
-		win := a.win
-		if win == nil || win.IsDestroyed() {
-			return
-		}
-		win.Update(func() {
-			a.ttsMu.Lock()
-			if a.ttsProc == cmd {
-				a.ttsID = ""
-				a.ttsProc = nil
-			}
-			a.ttsMu.Unlock()
-		})
-	}()
-}
-
-func (a *App) stopRead() {
-	a.ttsMu.Lock()
-	proc := a.ttsProc
-	was := a.ttsID != ""
-	a.ttsProc = nil
-	a.ttsID = ""
-	a.ttsMu.Unlock()
-	if proc != nil && proc.Process != nil {
-		_ = proc.Process.Kill()
-	}
-	if was {
-		a.redraw()
-	}
-}
-
 // ---- voices -----------------------------------------------------------------
 
 var fallbackVoices = []transport.VoiceInfo{
-	{ID: "voice-shell", Name: "贝壳"},
-	{ID: "voice-wave", Name: "白浪"},
-	{ID: "voice-star", Name: "海星"},
-	{ID: "voice-tide", Name: "暗潮"},
+	{ID: "mira", Name: "贝壳", IsDefault: true},
+	{ID: "echo", Name: "白浪"},
+	{ID: "stella", Name: "海星"},
+	{ID: "tide", Name: "暗潮"},
 }
 
 // effectiveVoices returns the server list when loaded, else the built-in
@@ -526,56 +420,6 @@ func (a *App) selectedVoice() transport.VoiceInfo {
 	return list[0]
 }
 
-// loadMacVoices lists installed Chinese voices of macOS `say` once.
-func (a *App) loadMacVoices() []string {
-	if len(a.macVoices) > 0 && time.Since(a.macVoicesAt) < 10*time.Minute {
-		return a.macVoices
-	}
-	out, err := exec.Command("/usr/bin/say", "-v", "?").Output()
-	if err != nil {
-		return a.macVoices
-	}
-	var zh []string
-	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		lang := fields[1]
-		if strings.HasPrefix(lang, "zh_") || strings.HasPrefix(lang, "zh-") {
-			name := fields[0]
-			zh = append(zh, name)
-		}
-	}
-	sort.Strings(zh)
-	if len(zh) > 0 {
-		a.macVoices = zh
-		a.macVoicesAt = time.Now()
-	}
-	return a.macVoices
-}
-
-// sayVoiceName maps the selected DeepSeek voice style to an installed macOS
-// speech voice, preferring zh_CN (then zh_TW / zh_HK).
-func (a *App) sayVoiceName() string {
-	macs := a.loadMacVoices()
-	if len(macs) == 0 {
-		return ""
-	}
-	// Put zh_CN main voices first if we can detect them; sorted order is
-	// deterministic across runs.
-	list := a.effectiveVoices()
-	sel := a.selectedVoice()
-	idx := 0
-	for i, v := range list {
-		if v.ID == sel.ID {
-			idx = i
-			break
-		}
-	}
-	return macs[idx%len(macs)]
-}
-
 // loadVoices fetches the server voice list for the settings dropdown.
 func (a *App) loadVoices() {
 	if a.voicesLoading || a.voicesLoaded {
@@ -605,9 +449,11 @@ func (a *App) loadVoices() {
 	}()
 }
 
-// selectVoice persists the chosen voice and syncs it to the server.
+// selectVoice persists the chosen voice and syncs it to the server. Like the
+// web client, switching voices stops any read-aloud in progress.
 func (a *App) selectVoice(v transport.VoiceInfo) {
 	a.voiceMenuOpen = false
+	a.stopRead()
 	a.svc.PatchSettings(func(s *model.Settings) { s.Voice = v.ID })
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

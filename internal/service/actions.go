@@ -258,3 +258,12 @@ func (s *Service) SetVoice(ctx context.Context, voiceID string) error {
 	}
 	return vp.SetVoice(ctx, voiceID)
 }
+
+// Speak streams server-side read-aloud PCM for an assistant message.
+func (s *Service) Speak(ctx context.Context, sessionID, messageID string, onPCM func([]byte) error) error {
+	sp, ok := s.tr.(transport.Synthesizer)
+	if !ok {
+		return &transport.Error{Kind: transport.ErrProtocol, Op: "tts", Detail: "not supported"}
+	}
+	return sp.Speak(ctx, sessionID, messageID, onPCM)
+}

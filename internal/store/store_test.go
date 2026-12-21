@@ -1,0 +1,129 @@
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"path/filepath"
+	"testing"
+
+	"deepmac/internal/model"
+
+	_ "modernc.org/sqlite"
+)
+
+func TestOpenMigratesOldMessagesTableWithMeta(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Schema from before messages.meta was added.
+	if _, err := db.Exec(`CREATE TABLE messages (
+		session_id TEXT NOT NULL,
+		id TEXT NOT NULL,
+		parent_id TEXT NOT NULL DEFAULT '',
+		role TEXT NOT NULL,
+		status TEXT NOT NULL,
+		fragments TEXT NOT NULL,
+		created_at INTEGER NOT NULL DEFAULT 0,
+		error TEXT NOT NULL DEFAULT '',
+		PRIMARY KEY (session_id, id)
+	)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO messages(session_id, id, parent_id, role, status, fragments, created_at, error)
+		VALUES('s1','m1','','user','ok','[{"type":"REQUEST","content":"旧消息"}]',1,'')`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	st, err := Open(path)
+	if err != nil {
+		t.Fatalf("Open old db: %v", err)
+	}
+	defer st.Close()
+	msgs, err := st.LoadMessages("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) != 1 || msgs[0].Text() != "旧消息" {
+		t.Fatalf("migrated messages = %+v", msgs)
+	}
+	if msgs[0].Feedback != "" || msgs[0].BanEdit {
+		t.Fatalf("unexpected meta on old row: %+v", msgs[0])
+	}
+}
+
+func TestSaveLoadMessageMetaRoundTrip(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	usage := json.RawMessage(`{"title":"本轮消耗","cost":[{"value":"0.1","currency":"CNY"}]}`)
+	want := model.Message{
+		ID: "a1", ParentID: "u1", Role: model.RoleAssistant, Status: model.StatusOK,
+		Fragments:             []model.Fragment{{Type: model.FragResponse, Content: "回答"}},
+		CreatedAt:             2,
+		Feedback:              model.FeedbackLike,
+		BanEdit:               true,
+		BanRegenerate:         true,
+		AccumulatedTokenUsage: 1234,
+		UsageBreakdown:        usage,
+		ThinkingEnabled:       true,
+		SearchEnabled:         true,
+		SearchTriggered:       true,
+	}
+	if err := st.SaveMessage("s1", want); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.LoadMessages("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 {
+		t.Fatalf("messages = %+v", got)
+	}
+	g := got[0]
+	if g.Feedback != want.Feedback || g.BanEdit != want.BanEdit || g.BanRegenerate != want.BanRegenerate ||
+		g.AccumulatedTokenUsage != want.AccumulatedTokenUsage || string(g.UsageBreakdown) != string(usage) ||
+		g.ThinkingEnabled != want.ThinkingEnabled || g.SearchEnabled != want.SearchEnabled || g.SearchTriggered != want.SearchTriggered {
+		t.Fatalf("meta round trip = %+v", g)
+	}
+	if g.Text() != "回答" {
+		t.Fatalf("text = %q", g.Text())
+	}
+}
+
+func TestSettingsAndMetaPersist(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	set := model.DefaultSettings()
+	set.Voice = "echo"
+	set.Theme = model.ThemeDark
+	if err := st.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	got := st.LoadSettings()
+	if got.Voice != "echo" || got.Theme != model.ThemeDark {
+		t.Fatalf("settings = %+v", got)
+	}
+	if err := st.SetMeta("k", "v"); err != nil {
+		t.Fatal(err)
+	}
+	if v := st.GetMeta("k"); v != "v" {
+		t.Fatalf("meta = %q", v)
+	}
+	if err := st.ClearAll(); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.LoadSettings(); got.Voice != "" || got.Theme != model.ThemeSystem {
+		t.Fatalf("settings after clear = %+v", got)
+	}
+	if v := st.GetMeta("k"); v != "" {
+		t.Fatalf("meta after clear = %q", v)
+	}
+}

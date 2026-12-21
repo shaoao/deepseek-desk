@@ -285,3 +285,10 @@ type VoiceProvider interface {
 	TTSVoices(ctx context.Context) ([]VoiceInfo, string, error)
 	SetVoice(ctx context.Context, voiceID string) error
 }
+
+// Synthesizer streams server-side read-aloud audio for an assistant message.
+// onPCM receives s16le mono 24 kHz PCM packets in order; Speak blocks until
+// the stream finishes, fails or ctx is canceled.
+type Synthesizer interface {
+	Speak(ctx context.Context, sessionID, messageID string, onPCM func([]byte) error) error
+}

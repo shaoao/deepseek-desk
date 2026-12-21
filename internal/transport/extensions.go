@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // numericID renders an id as a JSON number when it is numeric, keeping
@@ -255,4 +256,125 @@ func (b *BridgeTransport) SetVoice(ctx context.Context, voiceID string) error {
 	expr := "window.__deepmac.postJSON(\"/api/v0/chat/tts/voice\", " + string(body) + ")"
 	_, err := b.callAPI(ctx, "set_voice", expr)
 	return err
+}
+
+// ttsError maps a DeepSeek TTS finish code to a sanitized transport error.
+func ttsError(code int) *Error {
+	kind := ErrProtocol
+	switch code {
+	case 1, 3, 9, 10:
+		kind = ErrServer
+	case 4, 5:
+		kind = ErrRateLimit
+	}
+	return &Error{Kind: kind, Op: "tts", Code: code, Detail: "server declined read-aloud"}
+}
+
+// Speak implements Synthesizer: it asks the logged-in page to open DeepSeek's
+// TTS WebSocket for the assistant message and polls PCM packets back to Go.
+func (b *BridgeTransport) Speak(ctx context.Context, sessionID, messageID string, onPCM func([]byte) error) error {
+	const op = "tts"
+	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(messageID) == "" {
+		return &Error{Kind: ErrProtocol, Op: op, Detail: "missing session or message id"}
+	}
+	if err := b.inject(ctx, op); err != nil {
+		return err
+	}
+	startExpr := "window.__deepmac.ttsStart(" + jsStringLit(sessionID) + ", " + jsStringLit(messageID) + ")"
+	raw, err := b.evalString(ctx, "tts_start", "return await "+startExpr)
+	if err != nil {
+		return err
+	}
+	var start struct {
+		OK       bool   `json:"ok"`
+		Canceled bool   `json:"canceled"`
+		Net      bool   `json:"net"`
+		Status   int    `json:"status"`
+		Code     int    `json:"code"`
+		Reason   string `json:"reason"`
+		ID       string `json:"id"`
+	}
+	if raw == "" || json.Unmarshal([]byte(raw), &start) != nil {
+		return &Error{Kind: ErrProtocol, Op: op, Detail: "malformed tts start reply"}
+	}
+	if !start.OK {
+		if start.Canceled {
+			return &Error{Kind: ErrCanceled, Op: op}
+		}
+		if start.Reason == "socket" {
+			return &Error{Kind: ErrNetwork, Op: op, Detail: "websocket unavailable"}
+		}
+		if start.Net || start.Status == 0 {
+			return &Error{Kind: ErrNetwork, Op: op}
+		}
+		return ClassifyHTTP(op, start.Status, start.Code)
+	}
+	defer func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, _ = b.evalString(stopCtx, "tts_stop", "return window.__deepmac.ttsStop("+jsStringLit(start.ID)+")")
+	}()
+
+	ticker := time.NewTicker(60 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		raw, err := b.evalString(ctx, "tts_poll", "return window.__deepmac.ttsPoll("+jsStringLit(start.ID)+")")
+		if err != nil {
+			return err
+		}
+		var poll struct {
+			Events []struct {
+				T      string `json:"t"`
+				B64    string `json:"b64"`
+				Code   int    `json:"code"`
+				Reason string `json:"reason"`
+			} `json:"events"`
+			Done bool `json:"done"`
+		}
+		if raw == "" || json.Unmarshal([]byte(raw), &poll) != nil {
+			return &Error{Kind: ErrProtocol, Op: op, Detail: "malformed tts poll reply"}
+		}
+		finished := false
+		for _, ev := range poll.Events {
+			switch ev.T {
+			case "pcm":
+				if ev.B64 == "" {
+					continue
+				}
+				pcm, derr := base64.StdEncoding.DecodeString(ev.B64)
+				if derr != nil {
+					return &Error{Kind: ErrProtocol, Op: op, Detail: "bad audio encoding"}
+				}
+				if onPCM != nil {
+					if werr := onPCM(pcm); werr != nil {
+						return werr
+					}
+				}
+			case "finish":
+				if ev.Code != 0 {
+					return ttsError(ev.Code)
+				}
+				finished = true
+			case "error":
+				if ev.Reason == "closed" {
+					return &Error{Kind: ErrNetwork, Op: op, Detail: "stream closed"}
+				}
+				return &Error{Kind: ErrNetwork, Op: op, Detail: "websocket error"}
+			}
+		}
+		if finished {
+			return nil
+		}
+		if poll.Done {
+			return &Error{Kind: ErrProtocol, Op: op, Detail: "stream ended without finish"}
+		}
+		select {
+		case <-ctx.Done():
+			if ctx.Err() == context.DeadlineExceeded {
+				return &Error{Kind: ErrTimeout, Op: op}
+			}
+			return &Error{Kind: ErrCanceled, Op: op}
+		case <-ticker.C:
+		}
+	}
 }

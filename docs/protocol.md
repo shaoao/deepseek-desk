@@ -36,8 +36,10 @@ DeepSeek 网页接口存在两套信封，桥接层 `bizOf()` 兼容二者：
 | POST | `/api/v0/chat/message_feedback` | 喜欢 / 不喜欢 | 是 | `message_id` + `feedback_type`（`LIKE` / `DISLIKE`，空为取消）；结果写入本地 `messages.meta` 持久化 |
 | POST | `/api/v0/share/create` | 生成分享链接 | 是 | 返回分享 ID，客户端拼出 `https://chat.deepseek.com/share/<id>` 并复制到剪贴板 |
 | POST | `/api/v0/file/upload_file` | 上传附件 | 是 | 先 `create_pow_challenge`（`target_path` 为该路径），再分块 `uploadBegin / uploadChunk / uploadFinish`（桥接辅助页内脚本），最后返回文件 ID，发送时放入 `ref_file_ids` |
-| GET | `/api/v0/chat/tts/voices` | 朗读音色列表 | 是 | 返回 `{id,name,is_default}` 列表，供设置面板音色选择器使用 |
-| POST | `/api/v0/chat/tts/voice` | 设置当前音色 | 是 | 持久化所选音色；客户端朗读使用系统 `say`，按服务端音色顺序映射到系统中文语音 |
+| GET | `/api/v0/chat/tts/voices` | 朗读音色列表 | 是 | 返回 `voices[{voice_id,name_i18n,description_i18n,gender,languages,demo_urls,is_default,color_palette}]`、`default_voice_id`、`current_voice_id`；当前账号为 mira（贝壳）、echo（白浪）、stella（海星）、tide（暗潮） |
+| POST | `/api/v0/chat/tts/voice` | 设置当前音色 | 是 | 请求体 `{voice_id}`；切换后服务端持久化，客户端朗读自动使用新音色 |
+| POST | `/api/v0/auth/ticket` | 获取 TTS 短时票据 | 是 | 请求体 `{scope:"tts"}`，返回 `biz_data.ticket`；票据只在页内脚本中使用，不进入 Go 或日志 |
+| WS | `/api/v0/chat/tts/` | 服务端朗读合成 | 是 | 查询参数 `chat_session_id`、`message_id`、`ticket`、`mode=manual`、`format=pcm`；服务端按消息 ID 取正文合成，二进制帧为 4 字节大端序号 + s16le 单声道 24 kHz PCM；文本帧 `ready` / `finish`（`code=0` 成功，4 额度、5 限流、6/12 无内容或过滤、7/8 语言/音色不支持、11 禁止） |
 
 未在请求中携带浏览器 UA 的直连请求会被网关返回 429；BridgeTransport 天然运行在 WebView 页内，请求 UA/指纹与页面一致。
 
@@ -79,6 +81,14 @@ DeepSeek 网页接口存在两套信封，桥接层 `bizOf()` 兼容二者：
 
 `chat/completion` 的错误同样可能以两套信封出现，桥接层按 §2 统一解析。停止生成先调用 `stop_stream`，随后本地立即将消息置为“已停止生成”，并保留已有内容。
 
+### TTS 流（页内 WebSocket）
+
+- 页面脚本 `ttsStart` 先 `POST /api/v0/auth/ticket {scope:"tts"}`，再用票据打开 `wss://chat.deepseek.com/api/v0/chat/tts/?chat_session_id=…&message_id=…&ticket=…&mode=manual&format=pcm`；连接后服务端直接按消息 ID 合成，无需再发送正文。
+- 文本帧：`{"event":"ready","audio_id":…,"format":"pcm","voice_id":…}`、`{"event":"finish","code":0,"msg":"success"}`；客户端每秒发送 `{"event":"ack","received_seq":N,"played_seq":N}`，停止时发送 `{"event":"abort","reason":"user_interrupt"}`。
+- 二进制帧：前 4 字节为 big-endian `seq`，其后为 PCM。`format=pcm` 时为 s16le 单声道 24 kHz（每片约 4800 字节 = 100 ms），Go 侧 `pcmStreamDecoder` 转 float32 后交给 mygo `audio.NewPlayer` 播放，先预缓冲 300 ms。
+- 每个流有页内 ID；Go 侧的 `ttsPoll(id)` / `ttsStop(id)` 只作用于对应流，快速切换朗读消息不会互相打断。
+- 错误码：4 今日朗读次数上限、5 操作频繁、6 无内容、7 当前语言不支持、8 该音色不支持当前语言、11 禁止、12 内容过滤；其余按朗读失败提示。
+
 ## 6. 重试与退避
 
 `bridge.callAPI` 对可重试失败执行最多 3 次重试：
@@ -113,6 +123,7 @@ DeepSeek 网页接口存在两套信封，桥接层 `bizOf()` 兼容二者：
 - 完整发送流：`fetch_page` → 创建会话 → `create_pow_challenge`（64 hex、difficulty 144000）→ 本地求解 → `completion` SSE → `ready×1, meta×1, frag×7 (RESPONSE), title×1, close×1, end×1`（36 字符），随后删除测试会话成功。
 - 修复后经真实 `Service.Send` 路径（临时测试会话，完成后删除）实测三轮：第 1 轮（草稿→创建会话）`status=ok`、正文 6 字；第 2 轮（同会话，`parent_message_id` 为数字，`model_type:"default"`）`status=ok`、正文 6 字；第 3 轮开启深度思考+联网搜索 `status=ok`、正文 176 字、思考 1625 字，片段序列 `[THINK, TOOL_SEARCH, THINK, TOOL_OPEN×5, THINK, RESPONSE]`；6 条消息全部持久化。此前界面发送失败（HTTP 422 “请求被服务端拒绝”）的根因是 `parent_message_id` 被序列化为字符串，已改为 JSON 数字并补回归测试。
 - 界面实测（`cmd/seedpreview` 合成数据，截图 `08/09`）：侧栏按 今天/昨天/7 天内/30 天内/具体日期 分组，无“加载更多对话”按钮，滚动触底懒加载并在列表底部渐隐（毛玻璃渐隐层）；对话区显示“已思考（用时 N 秒）”、思考段落、“搜索到 N 个网页”+站点徽标、“浏览 N 个页面”+可点击标题。
+- TTS 实测（真实登录态、只读探针）：`/api/v0/chat/tts/voices` 返回 4 个音色（mira/echo/stella/tide，当前 echo）；`auth/ticket` 成功；WebSocket `format=pcm` 对历史消息 `9c88d398-…/2` 返回 20 个 PCM 分片（94598 字节，约 1.97 秒，`ready` + `finish code=0`），经 `pcmStreamDecoder` 写入 WAV 经 `afinfo` 校验为 1 ch / 24000 Hz / Int16。
 - 以上验证只输出事件计数与布尔结果，不含消息正文、令牌、Cookie 或用户身份信息；真实账号截图不纳入仓库。
 
 仍需人工验收：输入法候选窗位置、前景帧率主观流畅度、浅色主题与毛玻璃观感、VoiceOver；第三方登录回调在 WKWebView 中的可用性、429 退避的长时间压测与凭证失效后的重登表现。

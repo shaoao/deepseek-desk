@@ -159,7 +159,13 @@ func (a *app) topBar(c *ui.Context, t *ui.Theme, p palette, conv *Conversation) 
 	if conv != nil {
 		title = conv.displayTitle()
 	}
-	bar := ui.Row(c).Height(52).Shrink(0).AlignItems(ui.Center).Gap(8).Padding(0, 16, 0, 10).DragWindow()
+	// 侧栏隐藏时内容区顶到窗口左边缘，需为 macOS 红绿灯留出安全区，
+	// 否则侧栏切换按钮会被红绿灯遮挡。侧栏显示时按钮在侧栏右侧，不受影响。
+	leftPad := float32(10)
+	if !a.settings.SidebarOpen {
+		leftPad = 76
+	}
+	bar := ui.Row(c).Height(52).Shrink(0).AlignItems(ui.Center).Gap(8).Padding(0, 16, 0, leftPad).DragWindow()
 	bar.Children(func() {
 		iconButton(c, p, "sidebar.left", "显示或隐藏侧栏  ⌘\\", 15, a.toggleSidebar)
 		ui.Text(c, title).FontSize(14).FontWeight(600).TextColor(p.text).

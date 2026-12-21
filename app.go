@@ -103,15 +103,17 @@ type app struct {
 	testDark      bool // 仅测试使用：无窗口时模拟系统深色
 
 	// 网页协议相关状态
-	web            *webClient
-	account        *webAccount
-	loginMode      int // 0 邮箱 1 手机号
-	loginEmail     string
-	loginMobile    string
-	loginPassword  string
-	loginError     string
-	loginBusy      bool
-	historyLoading bool
+	web               *webClient
+	account           *webAccount
+	webLogin          *webLoginSession // WebView 登录窗口会话
+	loginMode         int              // 0 邮箱 1 手机号
+	showPasswordLogin bool             // 是否展开账号密码登录表单
+	loginEmail        string
+	loginMobile       string
+	loginPassword     string
+	loginError        string
+	loginBusy         bool
+	historyLoading    bool
 }
 
 type pendingToast struct {

@@ -32,23 +32,36 @@ func (a *app) settingsLayer(c *ui.Context, t *ui.Theme, p palette) {
 			if !a.showSettings {
 				return
 			}
-			backdrop := ui.Box(c).Key("settings-backdrop").Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(p.backdrop)
+			// Modal 遮罩阻止点击穿透到下层内容；card 作为其 children，
+			// 并调用 card.Clicked() 消费落在卡片内的点击，避免冒泡到 backdrop 导致面板被关闭。
+			backdrop := ui.Box(c).Key("settings-backdrop").Absolute().Top(0).Left(0).Right(0).Bottom(0).
+				Background(p.backdrop).Modal()
 			backdrop.Transition(ui.ElementTransition{
 				Duration:     180 * time.Millisecond,
 				ExitDuration: 130 * time.Millisecond,
 				Enter:        &ui.Motion{},
 				Exit:         &ui.Motion{},
 			})
-			backdrop.OnClick(func() { a.showSettings = false })
+			closeOnBackdrop := backdrop.Clicked()
 
-			card := ui.Row(c).Key("settings-card").Width(720).Height(520).Radius(20).
-				Background(p.bg).Border(1, p.line).Shadow(0, 28, 70, 0, p.shadow).AlignItems(ui.Stretch).
-				ClipInset(0, 0, 0, 0, 20)
-			card.Transition(sheetTransition)
-			card.Children(func() {
-				a.settingsNav(c, t, p)
-				a.settingsPane(c, t, p)
+			backdrop.Children(func() {
+				center := ui.Row(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).
+					Justify(ui.Center).AlignItems(ui.Center)
+				center.Children(func() {
+					card := ui.Row(c).Key("settings-card").Width(720).Height(520).Radius(20).
+						Background(p.bg).Border(1, p.line).Shadow(0, 28, 70, 0, p.shadow).AlignItems(ui.Stretch).
+						ClipInset(0, 0, 0, 0, 20).Role(ui.RoleDialog).Label("设置")
+					card.Clicked() // 卡片内的点击仅停留在卡片，不触发 backdrop 关闭
+					card.Transition(sheetTransition)
+					card.Children(func() {
+						a.settingsNav(c, t, p)
+						a.settingsPane(c, t, p)
+					})
+				})
 			})
+			if closeOnBackdrop {
+				a.showSettings = false
+			}
 		})
 	})
 }
@@ -81,7 +94,7 @@ func (a *app) settingsNav(c *ui.Context, t *ui.Theme, p palette) {
 			}
 		}
 		ui.Spacer(c)
-		ui.Text(c, "DeepSeek Desk 1.0.0").FontSize(11).TextColor(p.muted).Padding(0, 8)
+		ui.Text(c, "DeepSeek Desk 2.1.0").FontSize(11).TextColor(p.muted).Padding(0, 8)
 	})
 }
 
@@ -192,43 +205,90 @@ func (a *app) settingsAccount(c *ui.Context, t *ui.Theme, p palette) {
 		return
 	}
 
-	// 未登录：原生登录表单
+	// 未登录：主推网页登录，账号密码作为可选方式
 	settingGroup(c, p, func() {
-		ui.Column(c).Padding(14, 14).Gap(12).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				sym(c, "person.crop.circle", 15, p.accent, sfsymbolsMedium)
-				ui.Text(c, "登录 DeepSeek 账号").FontSize(14).FontWeight(600).TextColor(p.text)
-			})
-			ui.Segmented(c, &a.loginMode, "邮箱登录", "手机号登录").Changed()
-			input := func(label, placeholder string, v *string, password bool) {
-				in := ui.TextInput(c, v).Height(34).Placeholder(placeholder).Label(label).FontSize(13)
-				if password {
-					in = in.Password()
-				}
-				in.Changed()
-			}
-			if a.loginMode == 0 {
-				input("邮箱", "name@example.com", &a.loginEmail, false)
-			} else {
-				input("手机号", "请输入手机号", &a.loginMobile, false)
-			}
-			input("密码", "请输入密码", &a.loginPassword, true)
-			if a.loginError != "" {
-				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-					sym(c, "exclamationmark.circle.fill", 12, p.danger, sfsymbolsMedium)
-					ui.Text(c, a.loginError).FontSize(12).TextColor(p.danger).Grow(1)
+		ui.Column(c).Padding(18, 18).Gap(14).Children(func() {
+			// 品牌头
+			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+				brandMark(c, p, 40, false)
+				ui.Column(c).Gap(3).Children(func() {
+					ui.Text(c, "登录 DeepSeek 账号").FontSize(16).FontWeight(600).TextColor(p.text)
+					ui.Text(c, "登录后即可同步云端历史与对话").FontSize(12.5).TextColor(p.muted)
 				})
+			})
+
+			// 网页登录主入口
+			webBtn := ui.Row(c).Height(44).AlignItems(ui.Center).Gap(10).Padding(0, 14).Radius(11).
+				Background(p.accent).Cursor(ui.CursorPointer).Label("在网页中登录")
+			webBtn.Transition(ui.ElementTransition{Colors: true, Duration: 140 * time.Millisecond})
+			if webBtn.Hovered() {
+				webBtn.Background(p.accentHover)
 			}
-			label := "登录"
-			if a.loginBusy {
-				label = "登录中…"
+			webBtn.Children(func() {
+				sym(c, "globe", 17, p.accentText, sfsymbolsMedium)
+				ui.Text(c, "在网页中登录").FontSize(13.5).FontWeight(600).TextColor(p.accentText).Grow(1)
+				sym(c, "arrow.up.right", 13, p.accentText, sfsymbolsMedium)
+			})
+			if webBtn.Clicked() {
+				a.openWebLogin()
 			}
-			btn := ui.PrimaryButton(c, label).Disabled(a.loginBusy)
-			if btn.Clicked() {
-				a.login()
-			}
-			ui.Text(c, "登录状态会长期保留在本机；密码仅用于令牌过期时自动续期，保存在钥匙串中。").
+			ui.Text(c, "打开内置浏览器前往 chat.deepseek.com，用扫码或任意网页支持的方式登录；登录状态会自动同步到应用。").
 				FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+
+			// 分隔
+			ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+				ui.Box(c).Height(1).Background(p.hairline).Grow(1)
+				ui.Text(c, "或使用账号密码").FontSize(11.5).TextColor(p.muted)
+				ui.Box(c).Height(1).Background(p.hairline).Grow(1)
+			})
+
+			// 账号密码入口（可折叠）
+			more := ui.Row(c).Height(30).AlignItems(ui.Center).Gap(6).Cursor(ui.CursorPointer).
+				Label("使用账号密码登录")
+			if more.Hovered() {
+				more.Background(p.cardHover)
+			}
+			more.Children(func() {
+				ui.Text(c, "使用账号密码登录").FontSize(12.5).FontWeight(500).TextColor(p.accent).Grow(1)
+				chevronIcon(c, p, a.showPasswordLogin, 14, "pwd-login-chevron")
+			})
+			if more.Clicked() {
+				a.showPasswordLogin = !a.showPasswordLogin
+				a.loginError = ""
+			}
+
+			if a.showPasswordLogin {
+				ui.Segmented(c, &a.loginMode, "邮箱登录", "手机号登录").Changed()
+				input := func(label, placeholder string, v *string, password bool) {
+					in := ui.TextInput(c, v).Height(34).Placeholder(placeholder).Label(label).FontSize(13)
+					if password {
+						in = in.Password()
+					}
+					in.Changed()
+				}
+				if a.loginMode == 0 {
+					input("邮箱", "name@example.com", &a.loginEmail, false)
+				} else {
+					input("手机号", "请输入手机号", &a.loginMobile, false)
+				}
+				input("密码", "请输入密码", &a.loginPassword, true)
+				if a.loginError != "" {
+					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+						sym(c, "exclamationmark.circle.fill", 12, p.danger, sfsymbolsMedium)
+						ui.Text(c, a.loginError).FontSize(12).TextColor(p.danger).Grow(1)
+					})
+				}
+				label := "登录"
+				if a.loginBusy {
+					label = "登录中…"
+				}
+				btn := ui.PrimaryButton(c, label).Disabled(a.loginBusy)
+				if btn.Clicked() {
+					a.login()
+				}
+				ui.Text(c, "密码仅用于令牌过期时自动续期，保存在钥匙串中。").
+					FontSize(11).LineHeight(1.5).TextColor(p.muted)
+			}
 		})
 	})
 }
@@ -467,7 +527,7 @@ func (a *app) settingsAbout(c *ui.Context, t *ui.Theme, p palette) {
 		brandMark(c, p, 56, false)
 		ui.Column(c).Gap(3).Children(func() {
 			ui.Text(c, "DeepSeek Desk").FontSize(20).FontWeight(600).TextColor(p.text)
-			ui.Text(c, "版本 2.0.0 · 使用 Go 与 MyGo 构建的原生 macOS 客户端").FontSize(12.5).TextColor(p.muted)
+			ui.Text(c, "版本 2.1.0 · 使用 Go 与 MyGo 构建的原生 macOS 客户端").FontSize(12.5).TextColor(p.muted)
 		})
 	})
 

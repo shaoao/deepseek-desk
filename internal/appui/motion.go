@@ -42,8 +42,24 @@ var (
 	motionStream  = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
 	motionReveal  = 160 * time.Millisecond
 
+	motionFollow   = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseOut}
+	motionPanelIn  = ui.Animation{Duration: 260 * time.Millisecond, Ease: ui.EaseOut}
+	motionPanelOut = ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}
+	motionSpin     = ui.Animation{Duration: 900 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
+	motionToast    = ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}
+
+	// Equalizer frames for the read-aloud button: bars swell and settle in a
+	// 760 ms loop.
+	eqFrames = []ui.Keyframe{
+		{At: 0, Value: 0.35},
+		{At: 190 * time.Millisecond, Value: 1, Ease: ui.EaseInOut},
+		{At: 380 * time.Millisecond, Value: 0.5, Ease: ui.EaseInOut},
+		{At: 570 * time.Millisecond, Value: 0.85, Ease: ui.EaseInOut},
+		{At: 760 * time.Millisecond, Value: 0.35, Ease: ui.EaseInOut},
+	}
+
 	// breathingFrame is the pulse used by waiting dots and the live caret:
-	// 0.35 → 1 over half of motionBreath, then back.
+	// 0% → 1 over half of motionBreath, then back.
 	breathingFrames = []ui.Keyframe{
 		{At: 0, Value: 0.35},
 		{At: motionBreath / 2, Value: 1, Ease: ui.EaseInOut},

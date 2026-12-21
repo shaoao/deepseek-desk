@@ -6,8 +6,8 @@ package transport
 // returns a JSON string; raw response bodies, cookies and headers are never
 // returned except the parsed API payload the caller needs.
 const bridgeHelperJS = `(function () {
-  if (window.__deepmac && window.__deepmac.v === 5) return "ok";
-  const dm = { v: 5, streams: {}, seq: 0 };
+  if (window.__deepmac && window.__deepmac.v === 6) return "ok";
+  const dm = { v: 6, streams: {}, seq: 0 };
 
   function jstr(x) { return JSON.stringify(x); }
 
@@ -154,23 +154,75 @@ const bridgeHelperJS = `(function () {
 
   function push(st, ev) { st.queue.push(ev); }
 
+  function numOrNull(v) {
+    if (typeof v === "number" && isFinite(v)) return v;
+    if (typeof v === "string" && v !== "" && isFinite(Number(v))) return Number(v);
+    return null;
+  }
+
   function toResult(r) {
     if (!r || typeof r !== "object") return null;
-    return {
+    const out = {
       url: String(r.url || ""),
       title: String(r.title || ""),
       site_name: String(r.site_name || ""),
       site_icon: String(r.site_icon || ""),
       snippet: String(r.snippet || "").slice(0, 300)
     };
+    const pa = numOrNull(r.published_at);
+    if (pa !== null) out.published_at = pa;
+    const ci = numOrNull(r.cite_index);
+    if (ci !== null) out.cite_index = ci;
+    if (typeof r.provider === "string" && r.provider) out.provider = r.provider.slice(0, 40);
+    if (Array.isArray(r.query_indexes) && r.query_indexes.length) {
+      out.query_indexes = r.query_indexes.slice(0, 12).map(function (x) { return Number(x); }).filter(function (x) { return isFinite(x); });
+    }
+    return out;
+  }
+
+  function normRefs(list) {
+    if (!Array.isArray(list) || !list.length) return undefined;
+    return list.slice(0, 160).map(function (r) {
+      if (!r || typeof r !== "object") return null;
+      const id = r.id === undefined || r.id === null ? "" : String(r.id);
+      const urls = Array.isArray(r.urls) ? r.urls.slice(0, 8).map(function (u) { return String(u); }).filter(function (u) { return u !== ""; }) : [];
+      return { id: id, type: String(r.type || ""), urls: urls };
+    }).filter(Boolean);
+  }
+
+  function normFiles(list) {
+    if (!Array.isArray(list) || !list.length) return undefined;
+    return list.slice(0, 50).map(function (f) {
+      if (!f || typeof f !== "object") return null;
+      const out = {
+        id: f.id === undefined || f.id === null ? "" : String(f.id),
+        status: String(f.status || ""),
+        file_name: String(f.file_name || ""),
+        file_size: Number(f.file_size) || 0,
+        is_image: !!f.is_image
+      };
+      if (f.from_share) out.from_share = true;
+      if (typeof f.model_kind === "string" && f.model_kind) out.model_kind = f.model_kind;
+      if (typeof f.token_usage === "number" && isFinite(f.token_usage)) out.token_usage = f.token_usage;
+      if (typeof f.error_code === "number" && f.error_code) out.error_code = f.error_code;
+      if (typeof f.mime_type === "string" && f.mime_type) out.mime_type = f.mime_type;
+      const ia = numOrNull(f.inserted_at); if (ia !== null) out.inserted_at = ia;
+      const ua = numOrNull(f.updated_at); if (ua !== null) out.updated_at = ua;
+      if (typeof f.signed_path === "string" && f.signed_path) out.signed_path = f.signed_path;
+      if (typeof f.width === "number") out.width = f.width;
+      if (typeof f.height === "number") out.height = f.height;
+      return out;
+    }).filter(Boolean);
   }
 
   function normFrag(f, defType) {
     const out = { type: String((f && f.type) || defType || "RESPONSE"), content: "" };
     if (f && typeof f === "object") {
+      if (f.id !== undefined && f.id !== null && f.id !== "") out.id = String(f.id);
       if (typeof f.content === "string") out.content = f.content;
       if (typeof f.status === "string" && f.status) out.status = f.status;
       if (typeof f.elapsed_secs === "number" && isFinite(f.elapsed_secs)) out.elapsed_secs = f.elapsed_secs;
+      if (typeof f.stage_id === "string" && f.stage_id) out.stage_id = f.stage_id;
       if (Array.isArray(f.queries) && f.queries.length) {
         out.queries = f.queries.slice(0, 12).map(function (q) { return { query: String((q && q.query) || "") }; }).filter(function (q) { return q.query !== ""; });
       }
@@ -178,9 +230,17 @@ const bridgeHelperJS = `(function () {
         out.results = f.results.slice(0, 24).map(toResult).filter(Boolean);
       }
       if (f.result && typeof f.result === "object") {
-        const r = toResult(f.result);
-        if (r) out.result = r;
+        // TOOL_OPEN.result is normally a search result; some payloads send a
+        // reference pointer {id,type,urls} instead - keep only real results.
+        if (typeof f.result.url === "string" || typeof f.result.title === "string") {
+          const r = toResult(f.result);
+          if (r) out.result = r;
+        }
       }
+      const refs = normRefs(f.references);
+      if (refs) out.references = refs;
+      const files = normFiles(f.files);
+      if (files) out.files = files;
     }
     return out;
   }
@@ -246,6 +306,10 @@ const bridgeHelperJS = `(function () {
     };
     st.metaSig = "";
     st.fragSig = {};
+    if (resp.usage_breakdown && typeof resp.usage_breakdown === "object") {
+      st.msg.usage_breakdown = resp.usage_breakdown;
+      push(st, { t: "usage", v: resp.usage_breakdown });
+    }
     pushMeta(st);
   }
 
@@ -296,10 +360,30 @@ const bridgeHelperJS = `(function () {
         return;
       case "result":
         if (value && typeof value === "object") {
-          const r = toResult(value);
-          if (r) frag.result = r;
+          if (typeof value.url === "string" || typeof value.title === "string") {
+            const r = toResult(value);
+            if (r) frag.result = r;
+          }
           pushFragMeta(st, idx);
         }
+        return;
+      case "references":
+        if (Array.isArray(value)) {
+          const refs = normRefs(value);
+          if (refs) frag.references = refs;
+          pushFragMeta(st, idx);
+        }
+        return;
+      case "files":
+        if (Array.isArray(value)) {
+          const files = normFiles(value);
+          if (files) frag.files = files;
+          pushFragMeta(st, idx);
+        }
+        return;
+      case "id":
+        if (value !== undefined && value !== null && value !== "") frag.id = String(value);
+        pushFragMeta(st, idx);
         return;
       default:
         // Fragment metadata the UI does not render (references, stage ids).
@@ -320,9 +404,38 @@ const bridgeHelperJS = `(function () {
     pushMeta(st);
   }
 
+  function deepSet(obj, keys, value) {
+    let cur = obj;
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (i === keys.length - 1) { cur[k] = value; return; }
+      const nk = keys[i + 1];
+      if (cur[k] === undefined || cur[k] === null || typeof cur[k] !== "object") {
+        cur[k] = /^\d+$/.test(nk) ? [] : {};
+      }
+      cur = cur[k];
+    }
+  }
+
   function applyOp(st, path, op, value) {
     path = String(path || "").replace(/^\/+/, "");
     const seg = path ? path.split("/") : [];
+
+    // Usage breakdown arrives as response/usage_breakdown (whole object or
+    // a nested patch). Keep the accumulated object and forward it.
+    if (seg[0] === "response" && seg[1] === "usage_breakdown") {
+      const msg = ensureMsg(st);
+      const keys = seg.slice(2);
+      const base = msg.usage_breakdown && typeof msg.usage_breakdown === "object" ? msg.usage_breakdown : {};
+      if (keys.length === 0) {
+        msg.usage_breakdown = value && typeof value === "object" ? value : {};
+      } else {
+        deepSet(base, keys, value);
+        msg.usage_breakdown = base;
+      }
+      push(st, { t: "usage", v: msg.usage_breakdown });
+      return;
+    }
 
     // First delta is a SET of the whole response object.
     if ((path === "" || path === "response") && op === "SET" && value && typeof value === "object" && value.response) {
@@ -493,7 +606,7 @@ const bridgeHelperJS = `(function () {
     push(st, { t: "error", status: status, code: code });
   }
 
-  dm.startCompletion = async function (body, powHeader) {
+  dm.startStream = async function (path, body, powHeader) {
     const id = String(++dm.seq);
     const ac = new AbortController();
     const st = { queue: [], done: false, ac: ac, msg: null, lastOp: "SET", lastPath: "", closed: false, aborted: false };
@@ -502,7 +615,7 @@ const bridgeHelperJS = `(function () {
       try {
         const headers = withAuth({ "Content-Type": "application/json", Accept: "text/event-stream", "x-client-locale": "zh_CN" });
         if (powHeader) headers["X-DS-PoW-Response"] = powHeader;
-        const r = await fetch("/api/v0/chat/completion", {
+        const r = await fetch(path, {
           method: "POST",
           credentials: "include",
           headers: headers,
@@ -552,6 +665,72 @@ const bridgeHelperJS = `(function () {
       }
     })();
     return id;
+  };
+
+  dm.startCompletion = async function (body, powHeader) {
+    return await dm.startStream("/api/v0/chat/completion", body, powHeader);
+  };
+
+  // Upload one file (base64 from Go) through the page as multipart/form-data
+  // with the PoW header. Returns the biz envelope (data holds the file id).
+  dm.uploadFile = async function (b64, name, mime, powHeader) {
+    try {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const fd = new FormData();
+      fd.append("file", new Blob([bytes], { type: mime || "application/octet-stream" }), name || "file");
+      const headers = withAuth({});
+      if (powHeader) headers["X-DS-PoW-Response"] = powHeader;
+      const r = await fetch("/api/v0/file/upload_file", { method: "POST", credentials: "include", headers: headers, body: fd });
+      let json = null;
+      let text = "";
+      try { text = await r.text(); json = JSON.parse(text); } catch (e) {}
+      return jstr(bizOf({ status: r.status, ok: r.ok, json: json }));
+    } catch (e) {
+      return jstr({ status: 0, net: true, code: -1 });
+    }
+  };
+
+  dm.getJSON = async function (path) {
+    return jstr(bizOf(await getJSON("GET", path, null, { "x-client-locale": "zh_CN" })));
+  };
+
+  // Chunked upload so large files never cross the JS bridge as one giant
+  // string: begin -> chunk(base64 pieces) -> finish returns the biz envelope.
+  const ups = {};
+  dm.uploadBegin = function (name, mime, powHeader) {
+    const id = String(++dm.seq);
+    ups[id] = { name: name || "file", mime: mime || "application/octet-stream", powHeader: powHeader || "", parts: [] };
+    return id;
+  };
+  dm.uploadChunk = function (id, b64) {
+    const u = ups[id];
+    if (!u) return "0";
+    u.parts.push(String(b64 || ""));
+    return "1";
+  };
+  dm.uploadFinish = async function (id) {
+    const u = ups[id];
+    if (!u) return jstr({ status: 0, net: true, code: -1 });
+    delete ups[id];
+    try {
+      let bin = "";
+      for (const part of u.parts) bin += atob(part);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const fd = new FormData();
+      fd.append("file", new Blob([bytes], { type: u.mime }), u.name);
+      const headers = withAuth({});
+      if (u.powHeader) headers["X-DS-PoW-Response"] = u.powHeader;
+      const r = await fetch("/api/v0/file/upload_file", { method: "POST", credentials: "include", headers: headers, body: fd });
+      let json = null;
+      let text = "";
+      try { text = await r.text(); json = JSON.parse(text); } catch (e) {}
+      return jstr(bizOf({ status: r.status, ok: r.ok, json: json }));
+    } catch (e) {
+      return jstr({ status: 0, net: true, code: -1 });
+    }
   };
 
   dm.pollStream = async function (id) {

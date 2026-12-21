@@ -31,6 +31,11 @@ func initMarkdownOptions(opts *markdown.Options) {
 		Fade:    motionReveal,
 	}
 	opts.CodeBlock = deepmacCodeBlock
+	// Citation chips, hover source cards and link handling. These read the
+	// message / context the view is currently building (nil-safe in tests).
+	opts.LinkIcon = refLinkIcon
+	opts.Preview = refPreview
+	opts.OnLink = refLinkClick
 }
 
 // mdLight and mdDark are the stable markdown themes for the two appearances.

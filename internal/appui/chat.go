@@ -26,6 +26,7 @@ func (a *App) view(c *ui.Context) {
 		defer a.perfRec.end(time.Now(), start)
 	}
 	sysDark := c.Theme() != nil && c.Theme().Dark
+	a.mdCtx = c
 	snap := a.svc.Snapshot()
 	dark := sysDark
 	switch snap.Settings.Theme {
@@ -71,7 +72,11 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	})
 	// Floating controls anchored to the window, above the panes.
 	a.sidebarRevealButton(c, p)
+	a.messageNav(c, p, snap)
+	a.searchPanel(c, p)
+	a.usageOverlay(c, p, snap)
 	a.settingsOverlay(c, p, snap)
+	a.toastLayer(c, p)
 }
 
 func statusInfo(snap service.Snapshot) (label string, dot func(p palette) ui.Color) {
@@ -285,6 +290,7 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 					a.newChat()
 				}
 			} else if snap.CurrentID != s.ID {
+				a.resetTransient()
 				a.svc.SelectSession(s.ID)
 				a.list = ui.ListState{}
 				a.listSession = "\x00"
@@ -351,6 +357,8 @@ func pick(cond bool, a, b ui.Color) ui.Color {
 }
 
 func (a *App) newChat() {
+	a.resetTransient()
+	a.clearAttachments()
 	a.svc.NewChat()
 	a.confirmDelete = ""
 	a.list = ui.ListState{}
@@ -420,17 +428,18 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 	}
 	a.list.FollowEnd = true
 	a.list.FollowAnimation = &ui.Smooth
-	a.list.MoveAnimation = &motionList
 	// Session switch: the view fades in with an 8 pt rise (200 ms ease-out).
+	// Only opacity and position animate: size is never transitioned on the
+	// transcript, so growing answers never chase a height target (jitter).
 	ui.Column(c).Key("view:" + snap.CurrentID).Transition(ui.ElementTransition{
 		Duration: motionSession.Duration, Ease: motionSession.Ease,
 		Enter:        &ui.Motion{Y: 8, Opacity: 0},
 		Exit:         &ui.Motion{Opacity: 0},
 		ExitDuration: 120 * time.Millisecond,
-		Position:     true, Size: true,
+		Position:     true,
 	}).Grow(1).FillWidth().AlignItems(ui.Center).Children(func() {
 		ui.List(c, &a.list, len(snap.Messages), func(i int) {
-			a.renderMessage(c, p, snap.Messages[i], snap.Streaming, i)
+			a.renderMessage(c, p, snap, snap.Messages[i], i)
 		}).Grow(1).WidthPercent(100).MaxWidth(780).Padding(6, 28, 22, 28).Gap(28)
 	})
 }
@@ -588,6 +597,7 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 				inner := ui.Column(c).FillWidth().Background(tint).Radius(21).
 					Padding(6, 6, 6, 8).Gap(2)
 				inner.Children(func() {
+					a.attachmentsRow(c, p)
 					ta := ui.TextArea(c, &a.input).
 						Label("消息").
 						Placeholder("给 DeepSeek 发送消息…").
@@ -596,6 +606,7 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 						Lines(1, 8).
 						Background(ui.Transparent).Border(0, p.border).
 						Padding(9, 9, 2, 9).
+						OnPaste(a.handlePaste(c)).
 						OnTextKey(func(k ui.TextKey) bool {
 							if k.Key == ui.KeyEnter {
 								if k.Mods == ui.Shift {
@@ -603,7 +614,7 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 								}
 								if k.Mods == 0 || k.Mods == ui.Cmd {
 									text := strings.TrimSpace(k.Text())
-									if text == "" || a.svc.Streaming() {
+									if (text == "" && len(a.attachments) == 0) || a.svc.Streaming() {
 										return true
 									}
 									if a.submit(text) {
@@ -627,6 +638,7 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 						toggleChip(c, p, iconSpark, "深度思考", snap.Settings.Thinking, func() { a.svc.ToggleThinking() })
 						toggleChip(c, p, iconGlobe, "联网搜索", snap.Settings.Search, func() { a.svc.ToggleSearch() })
 						ui.Spacer(c)
+						a.attachButton(c, p)
 						a.sendControl(c, p, snap)
 					})
 				})
@@ -640,7 +652,7 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 // sendControl is one circular button whose icon morphs between the send
 // arrow and the stop square (180 ms) as generation starts and stops.
 func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot) {
-	empty := strings.TrimSpace(a.input) == ""
+	empty := strings.TrimSpace(a.input) == "" && len(a.attachments) == 0
 	streaming := snap.Streaming
 	enabled := streaming || !empty
 
@@ -651,10 +663,8 @@ func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot) {
 				a.svc.Stop()
 				return
 			}
-			if text := strings.TrimSpace(a.input); text != "" {
-				if a.submit(text) {
-					a.input = ""
-				}
+			if a.submit(a.input) {
+				a.input = ""
 			}
 		})
 	hovered, pressed := btn.Hovered(), btn.Pressed()

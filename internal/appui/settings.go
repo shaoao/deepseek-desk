@@ -1,6 +1,8 @@
 package appui
 
 import (
+	"time"
+
 	"deepmac/internal/model"
 	"deepmac/internal/service"
 
@@ -9,13 +11,19 @@ import (
 
 func (a *App) openSettings() {
 	a.confirmLogout = false
+	a.closeUsage()
+	a.closeSearchPanel()
 	a.settingsOpen = true
+	a.voiceMenuOpen = false
+	a.settingsScroll = ui.ScrollState{}
+	a.loadVoices()
 	a.redraw()
 }
 
 func (a *App) closeSettings() {
 	a.settingsOpen = false
 	a.confirmLogout = false
+	a.voiceMenuOpen = false
 	a.redraw()
 }
 
@@ -49,7 +57,7 @@ func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 		if !p.dark {
 			shadowA = 0.18
 		}
-		panel := ui.Column(c).Width(500).Background(p.surface).
+		panel := ui.Column(c).Width(500).MaxHeightPercent(88).Background(p.surface).
 			Border(1, p.borderStrong).Radius(20).
 			Padding(20, 20, 16, 20).Gap(14).
 			Shadow(0, 22, 60, 0, ui.RGBA(0, 0, 0, shadowA*t)).
@@ -59,7 +67,14 @@ func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 		// Absorb clicks inside the panel so only the scrim dismisses.
 		panel.OnClick(func() {})
 		panel.Children(func() {
-			a.settingsBody(c, p, snap)
+			// The settings content scrolls inside the capped panel so it
+			// never overflows a short window once the voice menu opens.
+			ui.Scroll(c).Key("settings-scroll").FillWidth().Grow(1).
+				TrackScroll(&a.settingsScroll).Children(func() {
+				ui.Column(c).FillWidth().Gap(14).Children(func() {
+					a.settingsBody(c, p, snap)
+				})
+			})
 		})
 	})
 }
@@ -110,6 +125,18 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 		snap.Settings.Search, func(v bool) {
 			a.svc.PatchSettings(func(s *model.Settings) { s.Search = v })
 		})
+
+	ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+
+	// Read-aloud voice
+	settingsSection(c, p, "朗读")
+	ui.Row(c).AlignItems(ui.Start).Gap(12).Padding(0, 2).Children(func() {
+		ui.Column(c).Grow(1).Gap(3).Children(func() {
+			ui.Text(c, "朗读音色").FontSize(13.5).FontWeight(500).TextColor(p.text)
+			ui.Text(c, "选择消息下方朗读按钮使用的语音风格").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+		})
+		a.voicePicker(c, p)
+	})
 
 	ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 
@@ -189,4 +216,85 @@ func (a *App) logoutAndClear() {
 	}
 	a.svc.ReportAuth(model.AuthUnauthenticated, "已退出登录")
 	a.redraw()
+}
+
+// voicePicker is the settings dropdown for the read-aloud voice style: a
+// bordered capsule showing the current voice, expanding inline into the
+// voice list with a check mark on the selected entry.
+func (a *App) voicePicker(c *ui.Context, p palette) {
+	ui.Column(c).AlignItems(ui.End).Gap(6).Children(func() {
+		sel := a.selectedVoice()
+		name := sel.Name
+		if name == "" {
+			name = "默认"
+		}
+		btn := ui.Row(c).Key("voice-btn").Height(32).Padding(0, 12).Radius(9).
+			Border(1, p.border).Gap(7).AlignItems(ui.Center).
+			Cursor(ui.CursorPointer).Label("朗读音色：" + name).
+			OnClick(func() {
+				a.voiceMenuOpen = !a.voiceMenuOpen
+				if a.voiceMenuOpen {
+					a.loadVoices()
+				}
+				a.redraw()
+			})
+		hovered, pressed := btn.Hovered(), btn.Pressed()
+		bgT := p.bg
+		if hovered || a.voiceMenuOpen {
+			bgT = p.surfaceHov
+		}
+		bg := btn.AnimateColor("voice-bg", bgT, motionHover)
+		sc := btn.AnimateTo("voice-press", pressScale(pressed), motionPress)
+		btn.Background(bg).Scale(sc, sc)
+		btn.Children(func() {
+			ui.Text(c, name).FontSize(12.5).FontWeight(540).TextColor(p.text)
+			chev := ui.Icon(c, iconChevronD)
+			rotTarget := float32(0)
+			if a.voiceMenuOpen {
+				rotTarget = 180
+			}
+			rot := chev.AnimateTo("voice-rot", rotTarget, motionHover)
+			chev.Size(12, 12).TextColor(p.muted).Rotate(rot)
+		})
+
+		if !a.voiceMenuOpen {
+			return
+		}
+		ui.Column(c).Key("voice-menu").Width(220).Background(p.surface).
+			Border(1, p.borderStrong).Radius(12).Padding(4, 4, 4, 4).Gap(1).
+			Shadow(0, 14, 36, 0, shadowColor(p, 0.4)).
+			Transition(ui.ElementTransition{
+				Duration: 160 * time.Millisecond, Ease: ui.EaseOut,
+				Enter:        &ui.Motion{Collapse: true, Opacity: 0},
+				Exit:         &ui.Motion{Collapse: true, Opacity: 0},
+				ExitDuration: 120 * time.Millisecond,
+				Size:         true,
+			}).Children(func() {
+			for _, v := range a.effectiveVoices() {
+				v := v
+				active := v.ID == sel.ID
+				row := ui.Row(c).Key("voice-opt:"+v.ID).Height(34).FillWidth().
+					AlignItems(ui.Center).Gap(8).Padding(0, 9).Radius(8).
+					Cursor(ui.CursorPointer).Label(v.Name).
+					OnClick(func() { a.selectVoice(v) })
+				h := row.Hovered()
+				bgT := ui.Transparent
+				if h || active {
+					bgT = p.surfaceHov
+				}
+				bg := row.AnimateColor("vopt-bg", bgT, motionHover)
+				row.Background(bg)
+				row.Children(func() {
+					label := v.Name
+					if label == "" {
+						label = v.ID
+					}
+					ui.Text(c, label).FontSize(12.5).FontWeight(540).TextColor(p.text).Grow(1)
+					if active {
+						ui.Icon(c, iconCheck).Size(13, 13).TextColor(p.accent)
+					}
+				})
+			}
+		})
+	})
 }

@@ -1,0 +1,542 @@
+package appui
+
+import (
+	"encoding/base64"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"deepmac/internal/model"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/netimage"
+)
+
+const refDestPrefix = "deepmac-ref:"
+
+var reRefMarker = regexp.MustCompile(`\[reference:(\d+)\]`)
+
+// refDestFor encodes a citation link destination for message msgID and
+// zero-based reference index n. Binding the message into the destination
+// keeps hover previews and clicks correct even when several answers with
+// citations are on screen at once.
+func refDestFor(msgID string, n int) string {
+	tok := base64.RawURLEncoding.EncodeToString([]byte(msgID))
+	return refDestPrefix + tok + "|" + strconv.Itoa(n)
+}
+
+// parseRefDest decodes a synthetic citation destination into its message ID
+// and zero-based reference index.
+func parseRefDest(dest string) (msgID string, n int, ok bool) {
+	if !strings.HasPrefix(dest, refDestPrefix) {
+		return "", 0, false
+	}
+	rest := strings.TrimPrefix(dest, refDestPrefix)
+	bar := strings.LastIndexByte(rest, '|')
+	if bar < 0 {
+		return "", 0, false
+	}
+	v, err := strconv.Atoi(rest[bar+1:])
+	if err != nil || v < 0 {
+		return "", 0, false
+	}
+	if b, err := base64.RawURLEncoding.DecodeString(rest[:bar]); err == nil {
+		msgID = string(b)
+	}
+	return msgID, v, true
+}
+
+// refMarkdownSource rewrites DeepSeek's internal [reference:N] markers into
+// real Markdown links whose leading icon the renderer draws as a citation
+// chip; hovering the link shows the source card and clicking it opens the
+// search results panel.
+func refMarkdownSource(msgID, src string) string {
+	if !strings.Contains(src, "[reference:") {
+		return src
+	}
+	tok := base64.RawURLEncoding.EncodeToString([]byte(msgID))
+	return reRefMarker.ReplaceAllString(src, "[​]("+refDestPrefix+tok+"|$1)")
+}
+
+// trimPartialRef hides a half-streamed citation marker at the end of text
+// (e.g. "[refer" or "[reference:1") so raw syntax never flashes.
+func trimPartialRef(src string) string {
+	i := strings.LastIndexByte(src, '[')
+	if i < 0 {
+		return src
+	}
+	suf := src[i+1:]
+	const word = "reference:"
+	if len(suf) > len(word)+6 {
+		return src
+	}
+	if strings.HasPrefix(word, suf) {
+		return src[:i]
+	}
+	if strings.HasPrefix(suf, word) {
+		rest := suf[len(word):]
+		for _, c := range rest {
+			if c < '0' || c > '9' {
+				return src
+			}
+		}
+		return src[:i]
+	}
+	return src
+}
+
+// allSearchResults returns the unique web results of a message in fragment
+// order (TOOL_SEARCH results, then opened pages).
+func allSearchResults(m model.Message) []model.SearchResult {
+	var out []model.SearchResult
+	seen := map[string]bool{}
+	add := func(r model.SearchResult) {
+		key := r.URL
+		if key == "" {
+			key = r.Title
+		}
+		if key == "" || seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, r)
+	}
+	for _, f := range m.Fragments {
+		for _, r := range f.Results {
+			add(r)
+		}
+		if f.Result != nil && (f.Result.URL != "" || f.Result.Title != "") {
+			add(*f.Result)
+		}
+	}
+	return out
+}
+
+// resultForRef resolves one references[] entry against the message's tool
+// fragments: the fragment whose id matches carries the SearchResult (or its
+// results list); ref.urls narrows to the exact URL.
+func resultForRef(m model.Message, ref model.FragmentRef) (model.SearchResult, bool) {
+	var cands []model.SearchResult
+	if ref.ID != "" {
+		for _, f := range m.Fragments {
+			if f.ID != ref.ID {
+				continue
+			}
+			if f.Result != nil && (f.Result.URL != "" || f.Result.Title != "") {
+				cands = append(cands, *f.Result)
+			}
+			cands = append(cands, f.Results...)
+		}
+	}
+	// Fall back to any result matching the reference URLs.
+	if len(cands) == 0 && len(ref.URLs) > 0 {
+		cands = allSearchResults(m)
+	}
+	for _, u := range ref.URLs {
+		for _, r := range cands {
+			if r.URL == u {
+				return r, true
+			}
+		}
+	}
+	if len(cands) > 0 {
+		return cands[0], true
+	}
+	if len(ref.URLs) > 0 {
+		return model.SearchResult{URL: ref.URLs[0]}, true
+	}
+	return model.SearchResult{}, false
+}
+
+// resolveRef maps [reference:N] to its web result.
+func resolveRef(m model.Message, n int) (model.SearchResult, bool) {
+	// Prefer a RESPONSE fragment whose references array covers N.
+	for _, f := range m.Fragments {
+		if f.Type != model.FragResponse && f.Type != model.FragTemplate {
+			continue
+		}
+		if n >= 0 && n < len(f.References) {
+			if r, ok := resultForRef(m, f.References[n]); ok {
+				return r, true
+			}
+		}
+	}
+	// Fallback for older payloads without references: flat result order.
+	all := allSearchResults(m)
+	if n >= 0 && n < len(all) {
+		return all[n], true
+	}
+	return model.SearchResult{}, false
+}
+
+// buildRefsMap maps result URLs to their 1-based citation numbers.
+func buildRefsMap(m model.Message) map[string]int {
+	out := map[string]int{}
+	for _, f := range m.Fragments {
+		if f.Type != model.FragResponse && f.Type != model.FragTemplate {
+			continue
+		}
+		for i, ref := range f.References {
+			num := i + 1
+			if r, ok := resultForRef(m, ref); ok && r.URL != "" {
+				if _, exists := out[r.URL]; !exists {
+					out[r.URL] = num
+				}
+			}
+			for _, u := range ref.URLs {
+				if _, exists := out[u]; !exists {
+					out[u] = num
+				}
+			}
+		}
+	}
+	return out
+}
+
+// webCount returns how many cited/collected web pages a message has.
+func webCount(m model.Message) int {
+	if n := len(allSearchResults(m)); n > 0 {
+		return n
+	}
+	maxRefs := 0
+	for _, f := range m.Fragments {
+		if (f.Type == model.FragResponse || f.Type == model.FragTemplate) && len(f.References) > maxRefs {
+			maxRefs = len(f.References)
+		}
+	}
+	return maxRefs
+}
+
+// stripCitationRefs removes DeepSeek's internal [reference:N] markers from
+// plain text (used for copied/speech text and fallbacks).
+func stripCitationRefs(s string) string {
+	if !strings.Contains(s, "[reference:") {
+		return s
+	}
+	return reRefMarker.ReplaceAllString(s, "")
+}
+
+// cleanCopyText returns the visible answer as plain text without citation
+// markers.
+func cleanCopyText(m model.Message) string {
+	return stripCitationRefs(m.Text())
+}
+
+// refLinkIcon draws the inline citation chip in place of the marker text.
+func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
+	_, n, ok := parseRefDest(dest)
+	if !ok {
+		return markdown.InlineObject{}, false
+	}
+	label := strconv.Itoa(n + 1)
+	w := float32(10 + 6.2*float32(len(label)))
+	const h = float32(15)
+	return markdown.InlineObject{
+		Width: w + 2, Height: h, Depth: 1.5,
+		Draw: func(p *ui.Painter, r ui.Rect) {
+			dark := p.Theme() != nil && p.Theme().Dark
+			pal := paletteFor(dark)
+			bw := r.W
+			if bw > w+2 {
+				bw = w + 2
+			}
+			x := r.X + 1
+			y := r.Y
+			if r.H > h {
+				y = r.Y + (r.H-h)/2
+			}
+			p.Fill(ui.Rect{X: x, Y: y, W: w, H: h}, pal.surfaceHov, 4.5)
+			p.Stroke(ui.Rect{X: x, Y: y, W: w, H: h}, pal.border, 4.5, 1)
+			tw := float32(0)
+			// approximate centered text width for 1–2 digits at 10.5pt
+			tw = float32(len(label)) * 6.0
+			p.Text(x+(w-tw)/2, y+h-4.2, label, 10.5, pal.muted)
+		},
+	}, true
+}
+
+// messageByID finds a message in the current conversation snapshot.
+func messageByID(id string) (model.Message, bool) {
+	if current == nil || id == "" {
+		return model.Message{}, false
+	}
+	for _, m := range current.svc.Snapshot().Messages {
+		if m.ID == id {
+			return m, true
+		}
+	}
+	return model.Message{}, false
+}
+
+// refPreview builds the hover source card for a citation link.
+func refPreview(c *ui.Context, dest string) func(tip ui.Element) {
+	msgID, n, ok := parseRefDest(dest)
+	if !ok || current == nil {
+		return nil
+	}
+	return func(tip ui.Element) {
+		m, found := messageByID(msgID)
+		if !found {
+			m = current.mdRefMsg
+		}
+		r, found := resolveRef(m, n)
+		if !found {
+			return
+		}
+		p := palOf(c)
+		shadowA := float32(0.5)
+		if !p.dark {
+			shadowA = 0.16
+		}
+		tip.Width(360).Background(p.surface).Border(1, p.borderStrong).Radius(14).
+			Padding(12, 14, 12, 14).Gap(7).
+			Shadow(0, 16, 44, 0, ui.RGBA(0, 0, 0, shadowA))
+		tip.Children(func() {
+			srcMetaRow(c, p, r, 18)
+			if strings.TrimSpace(r.Title) != "" {
+				ui.Text(c, r.Title).FontSize(14.5).FontWeight(620).LineHeight(1.45).
+					TextColor(p.text).MaxLines(3)
+			}
+			if s := strings.TrimSpace(r.Snippet); s != "" {
+				ui.Text(c, s).FontSize(12.5).LineHeight(1.6).TextColor(p.muted).MaxLines(4)
+			}
+		})
+	}
+}
+
+// refLinkClick handles a citation link or ordinary external link click from
+// markdown.
+func refLinkClick(dest string) {
+	if current == nil {
+		return
+	}
+	if msgID, n, ok := parseRefDest(dest); ok {
+		current.openRefPanelFor(msgID, n)
+		return
+	}
+	if u := safeExternalURL(dest); u != "" && current.mdCtx != nil {
+		current.mdCtx.OpenURL(u)
+	}
+}
+
+func palOf(c *ui.Context) palette {
+	dark := c != nil && c.Theme() != nil && c.Theme().Dark
+	return paletteFor(dark)
+}
+
+func shadowColor(p palette, a float32) ui.Color {
+	if p.dark {
+		return ui.RGBA(0, 0, 0, a)
+	}
+	return ui.RGBA(0, 0, 0, a*0.35)
+}
+
+// siteIcon renders a result's favicon through the cached network image loader,
+// falling back to a monogram tile.
+func siteIcon(c *ui.Context, p palette, r model.SearchResult, size float32) ui.Element {
+	if u := safeExternalURL(strings.TrimSpace(r.SiteIcon)); u != "" {
+		return netimage.Image(c, u, netimage.Options{MaxSide: 64, Fit: ui.Cover, Placeholder: p.surfaceHov}).
+			Size(size, size).Radius(size * 0.26)
+	}
+	box := ui.Box(c).Size(size, size).Radius(size * 0.28).Background(p.surfaceHov).Center()
+	box.Children(func() {
+		ui.Text(c, siteMonogram(r)).FontSize(size * 0.52).FontWeight(650).TextColor(p.muted)
+	})
+	return box
+}
+
+func siteDisplayName(r model.SearchResult) string {
+	if s := strings.TrimSpace(r.SiteName); s != "" {
+		return s
+	}
+	if h := r.Host(); h != "" {
+		return h
+	}
+	return "网页"
+}
+
+func formatResultDate(r model.SearchResult) string {
+	ms := r.PublishedMillis()
+	if ms <= 0 {
+		return ""
+	}
+	return time.UnixMilli(ms).Format("2006/01/02")
+}
+
+// srcMetaRow draws the favicon + site name + date line used by cards and the
+// results panel.
+func srcMetaRow(c *ui.Context, p palette, r model.SearchResult, size float32) {
+	ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+		siteIcon(c, p, r, size)
+		ui.Text(c, siteDisplayName(r)).FontSize(12).FontWeight(540).TextColor(p.muted).MaxLines(1)
+		if d := formatResultDate(r); d != "" {
+			ui.Text(c, "|").FontSize(11.5).TextColor(p.faint)
+			ui.Text(c, d).FontSize(12).TextColor(p.muted).MaxLines(1)
+		}
+	})
+}
+
+// ---- search results panel ---------------------------------------------------
+
+// openSearchPanel shows items in the right-hand panel. refs maps result URLs
+// to 1-based citation numbers; focusURL highlights one result.
+func (a *App) openSearchPanel(items []model.SearchResult, refs map[string]int, focusURL string) {
+	if len(items) == 0 {
+		return
+	}
+	a.panelOpen = true
+	a.panelItems = append([]model.SearchResult(nil), items...)
+	if refs == nil {
+		refs = map[string]int{}
+	}
+	a.panelRefs = refs
+	a.panelFocusURL = focusURL
+	a.panelScroll = ui.ScrollState{}
+	a.redraw()
+}
+
+func (a *App) closeSearchPanel() {
+	if !a.panelOpen {
+		return
+	}
+	a.panelOpen = false
+	a.redraw()
+}
+
+// openRefPanelFor opens the panel focused on citation n of message msgID.
+func (a *App) openRefPanelFor(msgID string, n int) {
+	target, found := messageByID(msgID)
+	if !found {
+		return
+	}
+	r, ok := resolveRef(target, n)
+	if !ok {
+		return
+	}
+	items := allSearchResults(target)
+	if len(items) == 0 && r.URL != "" {
+		items = []model.SearchResult{r}
+	}
+	refs := buildRefsMap(target)
+	if len(refs) == 0 && r.URL != "" {
+		refs[r.URL] = n + 1
+	}
+	a.openSearchPanel(items, refs, r.URL)
+}
+
+// openMsgSearchPanel opens the panel with all web sources of message m.
+func (a *App) openMsgSearchPanel(m model.Message) {
+	items := allSearchResults(m)
+	if len(items) == 0 {
+		return
+	}
+	a.openSearchPanel(items, buildRefsMap(m), "")
+}
+
+// openFragSearchPanel opens the panel for one tool fragment's results.
+func (a *App) openFragSearchPanel(m model.Message, items []model.SearchResult) {
+	if len(items) == 0 {
+		return
+	}
+	a.openSearchPanel(items, buildRefsMap(m), "")
+}
+
+// searchPanel renders the sliding right-hand results drawer. It stays in the
+// tree while the close animation runs and ignores input once hidden.
+func (a *App) searchPanel(c *ui.Context, p palette) {
+	panel := ui.Box(c).Key("search-panel").Absolute().Right(0).Top(0).Bottom(0).Width(380)
+	target := float32(0)
+	anim := motionPanelOut
+	if a.panelOpen {
+		target = 1
+		anim = motionPanelIn
+	}
+	t := panel.AnimateTo("panel", target, anim)
+	panel.IgnoreInput(!a.panelOpen)
+	if t <= 0.002 {
+		return
+	}
+	panel.Translate((1-t)*46, 0).Opacity(t)
+	panel.Children(func() {
+		col := ui.Column(c).Fill().Background(p.surface).
+			BorderWidth(0, 0, 0, 1).BorderColor(p.borderStrong).
+			Shadow(-18, 0, 40, 0, shadowColor(p, 0.35*t))
+		col.Children(func() {
+			// Header
+			ui.Row(c).Height(46).FillWidth().AlignItems(ui.Center).Padding(0, 14, 0, 16).Children(func() {
+				ui.Text(c, "搜索结果").FontSize(14).FontWeight(620).TextColor(p.text).Grow(1)
+				iconButton(c, p, iconX, 28, "关闭搜索结果", func() { a.closeSearchPanel() })
+			})
+			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			// Results
+			ui.Scroll(c).Key("panel-scroll").Grow(1).FillWidth().TrackScroll(&a.panelScroll).Children(func() {
+				ui.Column(c).FillWidth().Padding(4, 4, 16, 4).Gap(1).Children(func() {
+					for i := range a.panelItems {
+						a.panelRow(c, p, i, a.panelItems[i])
+					}
+				})
+			})
+		})
+	})
+}
+
+func (a *App) panelRow(c *ui.Context, p palette, idx int, r model.SearchResult) {
+	focused := a.panelFocusURL != "" && r.URL == a.panelFocusURL
+	row := ui.Column(c).Key(fmt.Sprintf("pres:%d", idx)).FillWidth().Padding(11, 12, 10, 12).Radius(12).
+		Gap(6).Cursor(ui.CursorPointer).Label("打开：" + r.Title).OnClick(func() {
+		if u := safeExternalURL(r.URL); u != "" {
+			c.OpenURL(u)
+		}
+	})
+	hovered := row.Hovered()
+	bgTarget := ui.Transparent
+	if focused {
+		bgTarget = p.surfaceHov
+	}
+	if hovered {
+		bgTarget = p.surfaceHov
+	}
+	sc := row.AnimateTo("press", pressScale(row.Pressed()), motionPress)
+	row.Background(row.AnimateColor("pres-bg", bgTarget, motionHover)).Scale(sc, sc)
+	row.Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+			siteIcon(c, p, r, 18)
+			ui.Text(c, siteDisplayName(r)).FontSize(12).FontWeight(540).TextColor(p.muted).MaxLines(1).Grow(1)
+			if d := formatResultDate(r); d != "" {
+				ui.Text(c, "|").FontSize(11.5).TextColor(p.faint)
+				ui.Text(c, d).FontSize(12).TextColor(p.muted)
+			}
+			if n, ok := a.panelRefs[r.URL]; ok && n > 0 {
+				badge := ui.Box(c).Size(18, 18).Radius(5).Background(p.surfaceHov).
+					Border(1, p.border).Center().Margin(0, 0, 0, 4)
+				badge.Children(func() {
+					ui.Text(c, strconv.Itoa(n)).FontSize(10.5).FontWeight(600).TextColor(p.muted)
+				})
+			}
+		})
+		if strings.TrimSpace(r.Title) != "" {
+			ui.Text(c, r.Title).FontSize(14).FontWeight(600).LineHeight(1.45).
+				TextColor(p.text).MaxLines(2)
+		}
+		if s := strings.TrimSpace(r.Snippet); s != "" {
+			ui.Text(c, s).FontSize(12.5).LineHeight(1.58).TextColor(p.muted).MaxLines(2)
+		}
+	})
+}
+
+// siteInitials is a tiny helper kept for monogram fallbacks of empty names.
+func siteInitials(name string) string {
+	for _, r := range strings.TrimSpace(name) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return strings.ToUpper(string(r))
+		}
+	}
+	return "网"
+}
+
+var _ = url.Parse

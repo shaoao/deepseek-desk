@@ -420,6 +420,49 @@ func (f *flexString) UnmarshalJSON(b []byte) error {
 
 func (f flexString) String() string { return string(f) }
 
+// flexInt64 decodes an integer sent as a JSON number, numeric string or null.
+type flexInt64 int64
+
+func (f *flexInt64) UnmarshalJSON(b []byte) error {
+	t := strings.TrimSpace(string(b))
+	if t == "" || t == "null" {
+		*f = 0
+		return nil
+	}
+	t = strings.Trim(t, `"`)
+	if v, err := strconv.ParseInt(t, 10, 64); err == nil {
+		*f = flexInt64(v)
+		return nil
+	}
+	if v, err := strconv.ParseFloat(t, 64); err == nil {
+		*f = flexInt64(int64(v))
+		return nil
+	}
+	*f = 0
+	return nil
+}
+
+// parseFeedback extracts "LIKE"/"DISLIKE" from the server's feedback field,
+// which may be a string, {feedback_type: "..."} or null.
+func parseFeedback(raw json.RawMessage) string {
+	t := strings.TrimSpace(string(raw))
+	if t == "" || t == "null" {
+		return ""
+	}
+	if t[0] == '"' {
+		var s string
+		_ = json.Unmarshal(raw, &s)
+		return strings.ToUpper(strings.TrimSpace(s))
+	}
+	var obj struct {
+		FeedbackType string `json:"feedback_type"`
+	}
+	if json.Unmarshal(raw, &obj) == nil {
+		return strings.ToUpper(strings.TrimSpace(obj.FeedbackType))
+	}
+	return ""
+}
+
 // historyBiz is the biz_data of /api/v0/chat/history_messages.
 type historyBiz struct {
 	ChatSession struct {
@@ -430,15 +473,21 @@ type historyBiz struct {
 		CurrentMessageID flexString `json:"current_message_id"`
 	} `json:"chat_session"`
 	ChatMessages []struct {
-		MessageID  flexString       `json:"message_id"`
-		ParentID   flexString       `json:"parent_id"`
-		Role       string           `json:"role"`
-		Status     string           `json:"status"`
-		Fragments  []model.Fragment `json:"fragments"`
-		InsertedAt float64          `json:"inserted_at"`
-		Thinking   bool             `json:"thinking_enabled"`
-		Search     bool             `json:"search_enabled"`
-		Error      string           `json:"error"`
+		MessageID      flexString       `json:"message_id"`
+		ParentID       flexString       `json:"parent_id"`
+		Role           string           `json:"role"`
+		Status         string           `json:"status"`
+		Fragments      []model.Fragment `json:"fragments"`
+		InsertedAt     float64          `json:"inserted_at"`
+		Thinking       bool             `json:"thinking_enabled"`
+		Search         bool             `json:"search_enabled"`
+		Error          string           `json:"error"`
+		Feedback       json.RawMessage  `json:"feedback"`
+		BanEdit        bool             `json:"ban_edit"`
+		BanRegenerate  bool             `json:"ban_regenerate"`
+		TokenUsage     flexInt64        `json:"accumulated_token_usage"`
+		UsageBreakdown json.RawMessage  `json:"usage_breakdown"`
+		SearchTrigger  bool             `json:"search_triggered"`
 	} `json:"chat_messages"`
 	CurrentMessageID flexString `json:"current_message_id"`
 }
@@ -489,15 +538,26 @@ func (b *BridgeTransport) FetchHistory(ctx context.Context, sessionID string) (H
 		if frags == nil {
 			frags = []model.Fragment{}
 		}
-		h.Messages = append(h.Messages, model.Message{
-			ID:        m.MessageID.String(),
-			ParentID:  m.ParentID.String(),
-			Role:      role,
-			Status:    st,
-			Fragments: frags,
-			CreatedAt: toMillis(m.InsertedAt),
-			Error:     m.Error,
-		})
+		msg := model.Message{
+			ID:                    m.MessageID.String(),
+			ParentID:              m.ParentID.String(),
+			Role:                  role,
+			Status:                st,
+			Fragments:             frags,
+			CreatedAt:             toMillis(m.InsertedAt),
+			Error:                 m.Error,
+			Feedback:              parseFeedback(m.Feedback),
+			BanEdit:               m.BanEdit,
+			BanRegenerate:         m.BanRegenerate,
+			AccumulatedTokenUsage: int64(m.TokenUsage),
+			ThinkingEnabled:       m.Thinking,
+			SearchEnabled:         m.Search,
+			SearchTriggered:       m.SearchTrigger,
+		}
+		if ub := strings.TrimSpace(string(m.UsageBreakdown)); ub != "" && ub != "null" {
+			msg.UsageBreakdown = append(json.RawMessage(nil), m.UsageBreakdown...)
+		}
+		h.Messages = append(h.Messages, msg)
 	}
 	return h, nil
 }
@@ -581,11 +641,15 @@ func (b *BridgeTransport) PoWChallenge(ctx context.Context, targetPath string) (
 
 // completionBody builds the JSON object posted to /api/v0/chat/completion.
 func completionBody(req CompletionRequest) ([]byte, error) {
+	refIDs := req.RefFileIDs
+	if refIDs == nil {
+		refIDs = []string{}
+	}
 	body := map[string]any{
 		"chat_session_id":   req.SessionID,
 		"parent_message_id": nil,
 		"prompt":            req.Prompt,
-		"ref_file_ids":      []string{},
+		"ref_file_ids":      refIDs,
 		"thinking_enabled":  req.Thinking,
 		"search_enabled":    req.Search,
 		"source":            nil,
@@ -619,6 +683,11 @@ func (b *BridgeTransport) Complete(ctx context.Context, req CompletionRequest) (
 	if err != nil {
 		return nil, &Error{Kind: ErrProtocol, Op: "complete", Detail: "encode request"}
 	}
+	return b.newStream(ctx, "/api/v0/chat/completion", body, req.SessionID), nil
+}
+
+// newStream starts a page-side SSE stream against path (PoW target == path).
+func (b *BridgeTransport) newStream(ctx context.Context, path string, body []byte, sessionID string) *bridgeStream {
 	sctx, cancel := context.WithCancel(ctx)
 	s := &bridgeStream{
 		b:         b,
@@ -627,10 +696,11 @@ func (b *BridgeTransport) Complete(ctx context.Context, req CompletionRequest) (
 		events:    make(chan StreamEvent, 512),
 		done:      make(chan struct{}),
 		body:      body,
-		sessionID: req.SessionID,
+		sessionID: sessionID,
+		path:      path,
 	}
 	go s.run()
-	return s, nil
+	return s
 }
 
 // StopStream implements Transport: it asks the page to stop generating and
@@ -660,6 +730,7 @@ type bridgeStream struct {
 	done      chan struct{}
 	body      []byte
 	sessionID string
+	path      string
 
 	mu         sync.Mutex
 	jsID       string
@@ -689,7 +760,10 @@ func (s *bridgeStream) finish() {
 func (s *bridgeStream) run() {
 	defer s.finish()
 
-	const target = "/api/v0/chat/completion"
+	target := s.path
+	if target == "" {
+		target = "/api/v0/chat/completion"
+	}
 	// 1. Challenge (retried with backoff by callAPI).
 	ch, err := s.b.PoWChallenge(s.ctx, target)
 	if err != nil {
@@ -720,7 +794,7 @@ func (s *bridgeStream) run() {
 		s.emitError("start_completion", err)
 		return
 	}
-	expr := "window.__deepmac.startCompletion(" + string(s.body) + ", " + jsStringLit(header) + ")"
+	expr := "window.__deepmac.startStream(" + jsStringLit(target) + ", " + string(s.body) + ", " + jsStringLit(header) + ")"
 	raw, err := s.b.evalString(s.ctx, "start_completion", "return await "+expr)
 	if err != nil {
 		s.emitError("start_completion", err)
@@ -858,6 +932,11 @@ func (s *bridgeStream) convertEvent(je jsEvent) (StreamEvent, bool) {
 		var v string
 		_ = json.Unmarshal(je.V, &v)
 		return StreamEvent{Kind: EvHint, Content: v, Reason: je.ReplyHintReason()}, true
+	case "usage":
+		if len(je.V) == 0 {
+			return StreamEvent{}, false
+		}
+		return StreamEvent{Kind: EvUsage, Usage: append(json.RawMessage(nil), je.V...)}, true
 	case "close":
 		return StreamEvent{Kind: EvClose, Reason: je.Click}, true
 	case "error":

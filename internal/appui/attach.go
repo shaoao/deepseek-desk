@@ -1,0 +1,502 @@
+package appui
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"deepmac/internal/model"
+	"deepmac/internal/service"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/netimage"
+)
+
+// attachment is one pending composer attachment. Data stays in memory only
+// until uploaded; the page receives the bytes via the BridgeTransport.
+type attachment struct {
+	Key       string
+	Name      string
+	Mime      string
+	Data      []byte
+	Size      int64
+	IsImage   bool
+	Width     int
+	Height    int
+	Preview   ui.ImageSource
+	FileID    string
+	Uploading bool
+	Err       string
+}
+
+const (
+	maxAttachCount = 20
+	maxAttachBytes = 100 * 1024 * 1024
+)
+
+var mimeByExt = map[string]string{
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp",
+	".gif": "image/gif", ".bmp": "image/bmp", ".heic": "image/heic", ".svg": "image/svg+xml",
+	".pdf": "application/pdf", ".txt": "text/plain", ".md": "text/markdown", ".markdown": "text/markdown",
+	".csv": "text/csv", ".json": "application/json", ".xml": "application/xml",
+	".html": "text/html", ".htm": "text/html", ".css": "text/css", ".js": "text/javascript",
+	".ts": "text/plain", ".go": "text/plain", ".py": "text/plain", ".java": "text/plain",
+	".c": "text/plain", ".cpp": "text/plain", ".h": "text/plain", ".rs": "text/plain",
+	".doc":  "application/msword",
+	".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	".xls":  "application/vnd.ms-excel",
+	".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	".ppt":  "application/vnd.ms-powerpoint",
+	".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	".zip":  "application/zip", ".rar": "application/vnd.rar", ".7z": "application/x-7z-compressed",
+	".mp3": "audio/mpeg", ".wav": "audio/wav", ".mp4": "video/mp4", ".mov": "video/quicktime",
+}
+
+func mimeByName(name string) string {
+	ext := strings.ToLower(filepath.Ext(name))
+	if m, ok := mimeByExt[ext]; ok {
+		return m
+	}
+	return "application/octet-stream"
+}
+
+func isImageMime(mime string, name string) bool {
+	if strings.HasPrefix(strings.ToLower(mime), "image/") && mime != "image/svg+xml" {
+		return true
+	}
+	ext := strings.ToLower(filepath.Ext(name))
+	switch ext {
+	case ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".heic":
+		return true
+	}
+	return false
+}
+
+func humanSize(n int64) string {
+	switch {
+	case n >= 1<<20:
+		return fmt.Sprintf("%.1f MB", float64(n)/float64(1<<20))
+	case n >= 1<<10:
+		return fmt.Sprintf("%.1f KB", float64(n)/float64(1<<10))
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
+}
+
+// addAttachmentBytes queues one file and starts its upload. Must run on the
+// UI thread (view build / win.Update callback).
+func (a *App) addAttachmentBytes(name, mime string, data []byte) {
+	if len(a.attachments) >= maxAttachCount {
+		a.showToast("最多上传 20 个文件")
+		return
+	}
+	if len(data) == 0 {
+		a.showToast("文件为空，未添加")
+		return
+	}
+	if len(data) > maxAttachBytes {
+		a.showToast("文件超过 100 MB，无法上传")
+		return
+	}
+	if name == "" {
+		name = "file"
+	}
+	a.attachSeq++
+	att := &attachment{
+		Key:       fmt.Sprintf("att-%d", a.attachSeq),
+		Name:      name,
+		Mime:      mime,
+		Data:      data,
+		Size:      int64(len(data)),
+		IsImage:   isImageMime(mime, name),
+		Uploading: true,
+	}
+	if att.IsImage {
+		if src, err := ui.DecodeImage(data); err == nil {
+			att.Preview = src
+			if w, h := ui.ImageSize(src); w > 0 && h > 0 {
+				att.Width = int(w)
+				att.Height = int(h)
+			}
+		}
+	}
+	a.attachments = append(a.attachments, att)
+	a.redraw()
+	go a.uploadAttachment(att)
+}
+
+func (a *App) uploadAttachment(att *attachment) {
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	defer cancel()
+	id, err := a.svc.UploadAttachment(ctx, att.Name, att.Mime, att.Data)
+	win := a.win
+	if win == nil || win.IsDestroyed() {
+		return
+	}
+	win.Update(func() {
+		att.Uploading = false
+		if err != nil {
+			att.Err = shortErr(err)
+			return
+		}
+		att.FileID = id
+		att.Data = nil // free the bytes once the server accepted them
+	})
+}
+
+func (a *App) removeAttachment(key string) {
+	out := a.attachments[:0]
+	for _, att := range a.attachments {
+		if att.Key != key {
+			out = append(out, att)
+		}
+	}
+	a.attachments = out
+	a.redraw()
+}
+
+// readyAttachments collects uploaded attachments; ok is false while any file
+// is still uploading or failed.
+func (a *App) readyAttachments() ([]service.OutAttachment, bool) {
+	if len(a.attachments) == 0 {
+		return nil, true
+	}
+	out := make([]service.OutAttachment, 0, len(a.attachments))
+	for _, att := range a.attachments {
+		if att.Uploading || att.FileID == "" || att.Err != "" {
+			return nil, false
+		}
+		out = append(out, service.OutAttachment{
+			ID: att.FileID, Name: att.Name, Mime: att.Mime, Size: att.Size,
+			IsImage: att.IsImage, Width: att.Width, Height: att.Height,
+		})
+	}
+	return out, true
+}
+
+// pickFiles opens the native file chooser off the UI thread and queues the
+// selected files.
+func (a *App) pickFiles() {
+	if len(a.attachments) >= maxAttachCount {
+		a.showToast("最多上传 20 个文件")
+		return
+	}
+	win := a.win
+	go func() {
+		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+			Parent:      win,
+			Title:       "选择要上传的文件",
+			ButtonLabel: "上传",
+			Message:     "支持各类文档和图片，最多 20 个，每个 100 MB",
+			Multiple:    true,
+			Filters: []mygo.FileFilter{
+				{Name: "文档与图片", MIMETypes: []string{"image/*", "text/*", "application/pdf"}, Extensions: []string{
+					"png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "svg",
+					"pdf", "txt", "md", "csv", "json", "xml", "html",
+					"doc", "docx", "xls", "xlsx", "ppt", "pptx", "zip",
+				}},
+				{Name: "所有文件", Extensions: []string{"*"}},
+			},
+		})
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		for _, pth := range paths {
+			info, statErr := os.Stat(pth)
+			if statErr != nil || info.IsDir() {
+				continue
+			}
+			name := filepath.Base(pth)
+			if info.Size() > maxAttachBytes {
+				a.win.Update(func() { a.showToast("文件超过 100 MB，已跳过：" + name) })
+				continue
+			}
+			data, readErr := os.ReadFile(pth)
+			if readErr != nil {
+				continue
+			}
+			nm := name
+			mime := mimeByName(name)
+			d := data
+			a.win.Update(func() { a.addAttachmentBytes(nm, mime, d) })
+		}
+	}()
+}
+
+// handlePaste intercepts clipboard images: a pasted image becomes an
+// attachment preview instead of text. Returns true when consumed. The
+// services handle is captured while the frame is built because the paste
+// callback runs between frames.
+func (a *App) handlePaste(c *ui.Context) func(string) bool {
+	svcs := c.Services()
+	return func(text string) bool {
+		formats := svcs.ClipboardFormats()
+		hasImage := false
+		for _, f := range formats {
+			if f == transfer.PNG || strings.HasPrefix(string(f), "image/") {
+				hasImage = true
+				break
+			}
+		}
+		if !hasImage {
+			return false
+		}
+		d := svcs.ReadClipboardData(transfer.PNG)
+		if len(d.Items()) == 0 {
+			return false
+		}
+		data, err := d.Read(transfer.PNG)
+		if err != nil || len(data) == 0 {
+			return false
+		}
+		a.addAttachmentBytes("粘贴的图片.png", "image/png", data)
+		return true
+	}
+}
+
+func (a *App) clearAttachments() {
+	if len(a.attachments) > 0 {
+		a.attachments = nil
+	}
+}
+
+// attachButton is the composer's paperclip control with an explanatory
+// tooltip matching the upload limits.
+func (a *App) attachButton(c *ui.Context, p palette) {
+	btn := ui.Box(c).Key("attach-btn").Size(28, 28).Radius(8).Center().
+		Cursor(ui.CursorPointer).Label("上传文件").
+		Tooltip("上传文件，支持各类文档和图片 最多 20 个，每个 100 MB").
+		OnClick(func() { a.pickFiles() })
+	hovered, pressed := btn.Hovered(), btn.Pressed()
+	bgTarget := ui.Transparent
+	fgTarget := p.muted
+	if hovered {
+		bgTarget = p.surfaceHov
+		fgTarget = p.text
+	}
+	if len(a.attachments) >= maxAttachCount {
+		fgTarget = p.faint
+	}
+	bg := btn.AnimateColor("attach-bg", bgTarget, motionHover)
+	fg := btn.AnimateColor("attach-fg", fgTarget, motionHover)
+	sc := btn.AnimateTo("attach-press", pressScale(pressed), motionPress)
+	btn.Background(bg).Scale(sc, sc)
+	btn.Children(func() {
+		ui.Icon(c, iconPaperclip).Size(16, 16).TextColor(fg)
+	})
+}
+
+// attachmentsRow renders the thumbnail chips above the composer input.
+func (a *App) attachmentsRow(c *ui.Context, p palette) {
+	if len(a.attachments) == 0 {
+		return
+	}
+	ui.Row(c).Wrap().Gap(8).FillWidth().Padding(4, 6, 4, 2).Children(func() {
+		for _, att := range a.attachments {
+			a.attachmentChip(c, p, att)
+		}
+	})
+}
+
+func (a *App) attachmentChip(c *ui.Context, p palette, att *attachment) {
+	key := "att:" + att.Key
+	box := ui.Box(c).Key(key).Size(58, 60).Radius(12).Clip().
+		Background(p.surfaceHov).Border(1, pickColor(att.Err != "", p.danger, p.border))
+	box.Children(func() {
+		if att.Preview != nil {
+			ui.Image(c, att.Preview).Size(58, 60).Fit(ui.Cover)
+		} else {
+			ui.Column(c).Fill().Center().Gap(3).Padding(4).Children(func() {
+				ui.Icon(c, iconPage).Size(18, 18).TextColor(p.muted)
+				ui.Text(c, att.Name).FontSize(9.5).TextColor(p.muted).MaxLines(1)
+			})
+		}
+		if att.Uploading {
+			ov := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
+				Background(ui.RGBA(0, 0, 0, 0.42))
+			ov.Children(func() {
+				// Spinner uses the theme text color; on a dark scrim force white.
+				row := ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
+					for i := 0; i < 3; i++ {
+						dot := ui.Box(c).Size(4, 4).Radius(2).Background(ui.RGBA(255, 255, 255, 0.9))
+						v := dot.Keyframes("breath", breathingFrames, ui.KeyframeOptions{
+							Repeat: ui.RepeatForever, Delay: time.Duration(i) * 150 * time.Millisecond, NonMotion: true,
+						})
+						dot.Opacity(v)
+					}
+				})
+				_ = row
+			})
+		}
+		if att.Err != "" {
+			ov := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
+				Background(ui.RGBA(0, 0, 0, 0.5))
+			ov.Children(func() {
+				ui.Icon(c, iconAlert).Size(16, 16).TextColor(ui.Hex("#ff7b72"))
+			})
+		}
+		// Remove badge attached to the top-right corner.
+		rm := ui.Box(c).Size(18, 18).Radius(9).Background(p.surfacePress).Center().
+			Cursor(ui.CursorPointer).Label("移除附件 " + att.Name).
+			OnClick(func() { a.removeAttachment(att.Key) })
+		rm.Attach(ui.AnchorTopRight, ui.AnchorCenter).Top(1).Right(-1)
+		rm.Children(func() {
+			ui.Icon(c, iconX).Size(10, 10).TextColor(p.text)
+		})
+	})
+}
+
+func pickColor(cond bool, a, b ui.Color) ui.Color {
+	if cond {
+		return a
+	}
+	return b
+}
+
+// messageFiles returns the attached files carried by FILE fragments.
+func messageFiles(m model.Message) []model.FileInfo {
+	var files []model.FileInfo
+	for _, f := range m.Fragments {
+		if f.Type == "FILE" {
+			files = append(files, f.Files...)
+		}
+	}
+	return files
+}
+
+// fileImageSource returns a preview image source for an image attachment of
+// a message: local sent previews first, then the server signed path.
+func (a *App) fileImageSource(f model.FileInfo) ui.ImageSource {
+	id := f.ID.String()
+	if src, ok := a.previews[id]; ok {
+		return src
+	}
+	return nil
+}
+
+// fileURL returns an absolute http(s) URL for a signed attachment path.
+func fileURL(f model.FileInfo) string {
+	sp := strings.TrimSpace(f.SignedPath)
+	if sp == "" {
+		return ""
+	}
+	if strings.HasPrefix(sp, "/") {
+		sp = chatOrigin + sp
+	}
+	return safeExternalURL(sp)
+}
+
+// renderFiles draws the attachment previews / chips of a user message.
+func (a *App) renderFiles(c *ui.Context, p palette, m model.Message) {
+	files := messageFiles(m)
+	if len(files) == 0 {
+		return
+	}
+	ui.Row(c).Wrap().Gap(8).Children(func() {
+		for _, f := range files {
+			f := f
+			if f.IsImage {
+				if src := a.fileImageSource(f); src != nil {
+					box := ui.Box(c).Size(168, 112).Radius(10).Clip().Background(p.surfaceHov)
+					box.Children(func() {
+						ui.Image(c, src).Size(168, 112).Fit(ui.Cover)
+					})
+					continue
+				}
+				if u := fileURL(f); u != "" {
+					a.fileTile(c, p, f, u)
+					continue
+				}
+			}
+			a.fileChip(c, p, f)
+		}
+	})
+}
+
+func (a *App) fileTile(c *ui.Context, p palette, f model.FileInfo, u string) {
+	box := ui.Box(c).Key("file:"+f.ID.String()).Size(168, 112).Radius(10).Clip().
+		Background(p.surfaceHov).Cursor(ui.CursorPointer).Label("图片附件：" + f.FileName).
+		OnClick(func() { c.OpenURL(u) })
+	box.Children(func() {
+		netimage.Image(c, u, netimage.Options{MaxSide: 640, Fit: ui.Cover, Placeholder: p.surfaceHov}).
+			Size(168, 112)
+	})
+}
+
+// fileChip draws a non-image attachment as a compact card with icon, name
+// and size.
+func (a *App) fileChip(c *ui.Context, p palette, f model.FileInfo) {
+	name := strings.TrimSpace(f.FileName)
+	if name == "" {
+		name = "附件"
+	}
+	row := ui.Row(c).Key("file:"+f.ID.String()).Height(44).MaxWidth(240).Padding(6, 10).Radius(10).
+		Background(p.surfaceHov).Gap(8).AlignItems(ui.Center)
+	if u := fileURL(f); u != "" {
+		row.Cursor(ui.CursorPointer).Label("打开附件：" + name).OnClick(func() { c.OpenURL(u) })
+	}
+	row.Children(func() {
+		ui.Icon(c, iconPage).Size(16, 16).TextColor(p.muted)
+		ui.Column(c).Gap(1).Grow(1).Children(func() {
+			ui.Text(c, name).FontSize(12).FontWeight(540).TextColor(p.text).MaxLines(1)
+			if f.FileSize > 0 {
+				ui.Text(c, humanSize(f.FileSize)).FontSize(10.5).TextColor(p.faint)
+			}
+		})
+	})
+}
+
+// ---- inline editing of user messages ---------------------------------------
+
+func (a *App) startEdit(m model.Message) {
+	a.editID = m.ID
+	a.editText = m.Text()
+	a.editFocus = true
+	a.editPreviews = map[string]ui.ImageSource{}
+	for k, v := range a.previews {
+		a.editPreviews[k] = v
+	}
+	a.redraw()
+}
+
+func (a *App) cancelEdit() {
+	a.editID = ""
+	a.editText = ""
+	a.editFocus = false
+	a.redraw()
+}
+
+func (a *App) submitEdit(snap service.Snapshot, m model.Message) {
+	text := strings.TrimSpace(a.editText)
+	if text == "" {
+		return
+	}
+	if snap.Streaming {
+		a.showToast("正在生成回复，请稍候再编辑")
+		return
+	}
+	if !a.svc.EditMessage(snap.CurrentID, m.ID, text, nil) {
+		a.showToast("发送编辑失败，请稍后重试")
+		return
+	}
+	a.editID = ""
+	a.editText = ""
+	a.editFocus = false
+	a.redraw()
+}
+
+// resetTransient clears per-session overlays when switching conversations.
+func (a *App) resetTransient() {
+	a.editID = ""
+	a.editText = ""
+	a.editFocus = false
+	a.usageOpenID = ""
+	a.panelOpen = false
+	a.voiceMenuOpen = false
+	a.stopRead()
+}

@@ -218,19 +218,30 @@ func TestCompleteStreamFlow(t *testing.T) {
 				t.Errorf("pow target: %s", code)
 			}
 			return fmt.Sprintf(`{"status":200,"net":false,"code":0,"challenge":{"algorithm":"DeepSeekHashV1","challenge":"%s","salt":"fixedsalt","signature":"fixedsig","difficulty":200000,"expire_at":1700000000,"expire_after":2}}`, testChallenge), nil
-		case strings.Contains(code, "startCompletion("):
-			// body is the JSON object literal, header the second string literal
-			i := strings.Index(code, "startCompletion(") + len("startCompletion(")
+		case strings.Contains(code, "startStream("):
+			// startStream(path, body, header): path and header are string
+			// literals, body a JSON object literal.
+			i := strings.Index(code, "startStream(") + len("startStream(")
 			rest := code[i:]
-			// find the boundary between body and header: header is a quoted string after ", "
 			dec := json.NewDecoder(strings.NewReader(rest))
+			var path string
+			if err := dec.Decode(&path); err != nil {
+				t.Errorf("decode path: %v (%s)", err, rest)
+			}
+			if path != "/api/v0/chat/completion" {
+				t.Errorf("stream path = %q", path)
+			}
+			off := int(dec.InputOffset())
+			tail := strings.TrimSpace(rest[off:])
+			tail = strings.TrimPrefix(tail, ",")
+			rest = strings.TrimSpace(tail)
+			dec = json.NewDecoder(strings.NewReader(rest))
 			var body map[string]any
 			if err := dec.Decode(&body); err != nil {
 				t.Errorf("decode body: %v (%s)", err, rest)
 			}
-			// The second argument is a JSON string header.
-			off := int(dec.InputOffset())
-			tail := strings.TrimSpace(rest[off:])
+			off = int(dec.InputOffset())
+			tail = strings.TrimSpace(rest[off:])
 			if strings.HasPrefix(tail, ",") {
 				dec2 := json.NewDecoder(strings.NewReader(tail[1:]))
 				if err := dec2.Decode(&startHeader); err != nil {

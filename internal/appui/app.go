@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,20 +36,71 @@ type App struct {
 
 	// UI-thread state (only touched while building frames or in OnClick /
 	// OnTextKey handlers on the main thread).
-	input         string
-	list          ui.ListState
-	listSession   string
-	md            markdown.Options
-	settingsOpen  bool
-	sidebarOpen   bool
-	sessScroll    ui.ScrollState // sidebar session list scroll position
-	sessMoreAt    time.Time      // last lazy-load request (throttles retries)
-	thinkOpen     map[string]bool
-	copiedID      string
-	confirmDelete string
-	confirmLogout bool
-	focusInput    bool
-	settingsTheme int // 0 system, 1 light, 2 dark
+	input          string
+	list           ui.ListState
+	listSession    string
+	md             markdown.Options
+	settingsOpen   bool
+	settingsScroll ui.ScrollState
+	sidebarOpen    bool
+	sessScroll     ui.ScrollState // sidebar session list scroll position
+	sessMoreAt     time.Time      // last lazy-load request (throttles retries)
+	thinkOpen      map[string]bool
+	copiedID       string
+	confirmDelete  string
+	confirmLogout  bool
+	focusInput     bool
+	settingsTheme  int // 0 system, 1 light, 2 dark
+
+	// Message actions & overlays (UI thread).
+	usageOpenID string
+	usageMsg    model.Message
+	usageScroll ui.ScrollState
+	fbPending   map[string]string    // message ID -> feedback awaiting server
+	fbAt        map[string]time.Time // when the pending feedback was sent
+	shareBusy   string
+	shareCopied string
+	toastMsg    string
+	toastAt     time.Time
+	toastToken  int
+
+	// Read-aloud ("say") state. ttsMu guards fields read by the waiter goroutine.
+	ttsMu          sync.Mutex
+	ttsID          string
+	ttsProc        *exec.Cmd
+	voices         []transport.VoiceInfo
+	voicesLoaded   bool
+	voicesLoading  bool
+	voicesAt       time.Time
+	voiceDefaultID string
+	voiceMenuOpen  bool
+	macVoices      []string
+	macVoicesAt    time.Time
+
+	// Right-side search results panel.
+	panelOpen     bool
+	panelItems    []model.SearchResult
+	panelRefs     map[string]int
+	panelFocusURL string
+	panelScroll   ui.ScrollState
+
+	// Composer attachments and inline user-message editing.
+	attachments  []*attachment
+	attachSeq    int
+	editID       string
+	editText     string
+	editFocus    bool
+	previews     map[string]ui.ImageSource
+	editPreviews map[string]ui.ImageSource
+
+	// Right-side message navigator.
+	navHover  bool
+	navScroll ui.ScrollState
+
+	// mdRefMsg is the message whose citations the markdown callbacks resolve;
+	// mdCtx is the view context of the current frame for opening links.
+	mdRefMsg model.Message
+	mdCtx    *ui.Context
 
 	// Avatar cache (memory only, never persisted or logged).
 	avatarMu       sync.Mutex
@@ -126,11 +179,16 @@ func NewApp() (*App, error) {
 	br := transport.NewBridge()
 	svc := service.New(st, br)
 	a := &App{
-		store:       st,
-		svc:         svc,
-		bridge:      br,
-		thinkOpen:   map[string]bool{},
-		sidebarOpen: true,
+		store:        st,
+		svc:          svc,
+		bridge:       br,
+		thinkOpen:    map[string]bool{},
+		sidebarOpen:  true,
+		fbPending:    map[string]string{},
+		fbAt:         map[string]time.Time{},
+		previews:     map[string]ui.ImageSource{},
+		editPreviews: map[string]ui.ImageSource{},
+		panelRefs:    map[string]int{},
 	}
 	a.themes[0] = makeTheme(false)
 	a.themes[1] = makeTheme(true)
@@ -254,9 +312,27 @@ func (a *App) resetInputFocus() {
 	a.redraw()
 }
 
-// submit sends text if allowed and clears the composer draft on success.
+// submit sends text (plus any ready attachments) if allowed and clears the
+// composer draft and attachment queue on success.
 func (a *App) submit(text string) bool {
-	if a.svc.Send(text) {
+	text = strings.TrimSpace(text)
+	atts, ok := a.readyAttachments()
+	if !ok {
+		a.showToast("附件仍在上传或上传失败，请稍候再发送")
+		return false
+	}
+	if text == "" && len(atts) == 0 {
+		return false
+	}
+	if a.svc.SendWithAttachments(text, atts) {
+		if len(atts) > 0 {
+			for _, att := range a.attachments {
+				if att.Preview != nil && att.FileID != "" {
+					a.previews[att.FileID] = att.Preview
+				}
+			}
+			a.attachments = nil
+		}
 		a.input = ""
 		return true
 	}
@@ -285,6 +361,7 @@ func (a *App) Shutdown() {
 	web := a.loginWeb
 	a.loginWeb = nil
 	a.lmu.Unlock()
+	a.stopRead()
 	if web != nil && !web.IsDestroyed() {
 		web.Destroy()
 	}

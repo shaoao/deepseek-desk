@@ -48,6 +48,17 @@ type Snapshot struct {
 	LastSyncedAt time.Time
 }
 
+// OutAttachment describes an attachment to send with the next message.
+type OutAttachment struct {
+	ID      string
+	Name    string
+	Mime    string
+	Size    int64
+	IsImage bool
+	Width   int
+	Height  int
+}
+
 // activeStream tracks the single in-flight completion (single-flight keeps
 // request pacing calm and matches the one-account web usage pattern).
 type activeStream struct {
@@ -778,8 +789,15 @@ func (s *Service) DeleteSession(id string) {
 // Send appends the user's prompt and an assistant placeholder, then runs the
 // completion in the background. It returns false when there is a live turn.
 func (s *Service) Send(text string) bool {
+	return s.SendWithAttachments(text, nil)
+}
+
+// SendWithAttachments appends the user's prompt (plus optional uploaded
+// attachment descriptors) and an assistant placeholder, then streams the
+// completion in the background.
+func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 	text = strings.TrimSpace(text)
-	if text == "" {
+	if text == "" && len(atts) == 0 {
 		return false
 	}
 	s.mu.Lock()
@@ -814,10 +832,23 @@ func (s *Service) Send(text string) bool {
 	uID := fmt.Sprintf("local-u-%d", s.localSeq)
 	aID := fmt.Sprintf("local-a-%d", s.localSeq)
 	now := model.NowMillis()
+	userFrags := []model.Fragment{{Type: model.FragRequest, Content: text}}
+	refIDs := make([]string, 0, len(atts))
+	if len(atts) > 0 {
+		files := make([]model.FileInfo, 0, len(atts))
+		for _, a := range atts {
+			refIDs = append(refIDs, a.ID)
+			files = append(files, model.FileInfo{
+				ID: model.FlexString(a.ID), FileName: a.Name, FileSize: a.Size,
+				IsImage: a.IsImage, Width: a.Width, Height: a.Height, Status: "SUCCESS",
+			})
+		}
+		userFrags = append(userFrags, model.Fragment{Type: "FILE", Files: files})
+	}
 	list = append(list,
 		model.Message{
 			ID: uID, ParentID: parentID, Role: model.RoleUser, Status: model.StatusOK,
-			Fragments: []model.Fragment{{Type: model.FragRequest, Content: text}},
+			Fragments: userFrags,
 			CreatedAt: now,
 		},
 		model.Message{
@@ -840,7 +871,7 @@ func (s *Service) Send(text string) bool {
 	s.notice, s.noticeKind = "", ""
 	s.mu.Unlock()
 	s.changed()
-	go s.runSend(ctx, active, text, parentID, modelType, thinking, search)
+	go s.runSend(ctx, active, text, parentID, modelType, thinking, search, refIDs)
 	return true
 }
 
@@ -920,7 +951,7 @@ func sanitizeErr(err error) string {
 }
 
 // runSend creates the session when needed and consumes one completion stream.
-func (s *Service) runSend(ctx context.Context, active *activeStream, prompt, parentID, modelType string, thinking, search bool) {
+func (s *Service) runSend(ctx context.Context, active *activeStream, prompt, parentID, modelType string, thinking, search bool, refFileIDs []string) {
 	sessionID := active.sessionID
 	// 1. A draft needs a server session first.
 	if sessionID == "" {
@@ -969,12 +1000,18 @@ func (s *Service) runSend(ctx context.Context, active *activeStream, prompt, par
 		ModelType:       modelType,
 		Thinking:        thinking,
 		Search:          search,
+		RefFileIDs:      refFileIDs,
 	}
 	stream, err := s.tr.Complete(ctx, req)
 	if err != nil {
 		s.finalizeTurn(active, sessionID, err)
 		return
 	}
+	s.consumeStream(ctx, active, stream, sessionID)
+}
+
+// consumeStream consumes one live stream into the active assistant message.
+func (s *Service) consumeStream(ctx context.Context, active *activeStream, stream transport.Stream, sessionID string) {
 	s.mu.Lock()
 	active.stream = stream
 	assistID := active.assistLocalID
@@ -1013,7 +1050,7 @@ func (s *Service) runSend(ctx context.Context, active *activeStream, prompt, par
 			switch ev.Kind {
 			case transport.EvReady:
 				s.mu.Lock()
-				if ev.RequestID != "" {
+				if ev.RequestID != "" && active.userLocalID != "" {
 					s.rekeyMessageLocked(sessionID, active.userLocalID, ev.RequestID)
 					active.userLocalID = ev.RequestID
 				}
@@ -1099,6 +1136,16 @@ func (s *Service) runSend(ctx context.Context, active *activeStream, prompt, par
 				}
 				s.mu.Unlock()
 				s.changed()
+			case transport.EvUsage:
+				if len(ev.Usage) > 0 {
+					s.mu.Lock()
+					if m := s.findMessageLocked(sessionID, assistID); m != nil {
+						m.UsageBreakdown = append([]byte(nil), ev.Usage...)
+					}
+					s.mu.Unlock()
+					dirty = true
+					s.changed()
+				}
 			case transport.EvClose:
 				// Close is the logical end; EvEnd follows when the reader closes.
 			case transport.EvEnd:

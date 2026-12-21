@@ -1,0 +1,260 @@
+package service
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"deepmac/internal/model"
+	"deepmac/internal/transport"
+)
+
+// Regenerate asks the server to regenerate the assistant answer assistantID
+// in place, streaming the new answer into the same message row.
+func (s *Service) Regenerate(sessionID, assistantID string) bool {
+	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(assistantID) == "" {
+		return false
+	}
+	rg, ok := s.tr.(transport.Regenerator)
+	if !ok {
+		s.SetNotice("warn", "当前连接不支持重新生成。")
+		return false
+	}
+	s.mu.Lock()
+	if s.active != nil && s.active.running {
+		s.mu.Unlock()
+		return false
+	}
+	list := s.msgs[sessionID]
+	idx := -1
+	for i := range list {
+		if list[i].ID == assistantID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 || list[idx].Role != model.RoleAssistant || isLocalID(assistantID) {
+		s.mu.Unlock()
+		return false
+	}
+	m := &list[idx]
+	m.Fragments = []model.Fragment{}
+	m.Status = model.StatusStream
+	m.Error = ""
+	m.Feedback = ""
+	m.UsageBreakdown = nil
+	m.AccumulatedTokenUsage = 0
+	thinking, search := s.settings.Thinking, s.settings.Search
+	ctx, cancel := context.WithCancel(context.Background())
+	active := &activeStream{
+		sessionID:     sessionID,
+		assistLocalID: assistantID,
+		cancel:        cancel,
+		running:       true,
+	}
+	s.active = active
+	s.notice, s.noticeKind = "", ""
+	s.mu.Unlock()
+	s.changed()
+	go func() {
+		stream, err := rg.Regenerate(ctx, transport.RegenerateRequest{
+			SessionID:      sessionID,
+			ChildMessageID: assistantID,
+			Thinking:       thinking,
+			Search:         search,
+		})
+		if err != nil {
+			s.finalizeTurn(active, sessionID, err)
+			return
+		}
+		s.consumeStream(ctx, active, stream, sessionID)
+	}()
+	return true
+}
+
+// EditMessage replaces the text (and optional attachments) of a user message
+// and streams a fresh assistant answer after it. The user message is updated
+// optimistically so the UI reacts immediately.
+func (s *Service) EditMessage(sessionID, userMsgID, newText string, atts []OutAttachment) bool {
+	newText = strings.TrimSpace(newText)
+	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(userMsgID) == "" {
+		return false
+	}
+	if newText == "" && len(atts) == 0 {
+		return false
+	}
+	ed, ok := s.tr.(transport.Editor)
+	if !ok {
+		s.SetNotice("warn", "当前连接不支持编辑消息。")
+		return false
+	}
+	s.mu.Lock()
+	if s.active != nil && s.active.running {
+		s.mu.Unlock()
+		return false
+	}
+	list := s.msgs[sessionID]
+	idx := -1
+	for i := range list {
+		if list[i].ID == userMsgID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 || list[idx].Role != model.RoleUser || isLocalID(userMsgID) {
+		s.mu.Unlock()
+		return false
+	}
+	// Rewrite the user message fragments: REQUEST text, then FILE (if any).
+	var files []model.FileInfo
+	refIDs := make([]string, 0, len(atts))
+	for _, a := range atts {
+		refIDs = append(refIDs, a.ID)
+		files = append(files, model.FileInfo{
+			ID: model.FlexString(a.ID), FileName: a.Name, FileSize: a.Size,
+			IsImage: a.IsImage, Width: a.Width, Height: a.Height, Status: "SUCCESS",
+		})
+	}
+	user := &list[idx]
+	frags := make([]model.Fragment, 0, 2)
+	// Keep non-request fragments that are not FILE (e.g. older attachments
+	// are replaced when new ones are supplied, otherwise preserved).
+	oldFiles := []model.Fragment{}
+	for _, f := range user.Fragments {
+		if f.Type == "FILE" {
+			oldFiles = append(oldFiles, f)
+		}
+	}
+	if newText != "" {
+		frags = append(frags, model.Fragment{Type: model.FragRequest, Content: newText})
+	}
+	if len(files) > 0 {
+		frags = append(frags, model.Fragment{Type: "FILE", Files: files})
+	} else if len(oldFiles) > 0 {
+		frags = append(frags, oldFiles...)
+		for _, f := range oldFiles {
+			for _, fi := range f.Files {
+				refIDs = append(refIDs, fi.ID.String())
+			}
+		}
+	}
+	user.Fragments = frags
+
+	// Locate or create the assistant placeholder right after the user turn.
+	aIdx := idx + 1
+	if aIdx >= len(list) || list[aIdx].Role != model.RoleAssistant {
+		s.localSeq++
+		placeholder := model.Message{
+			ID: fmt.Sprintf("local-a-%d", s.localSeq), ParentID: userMsgID,
+			Role: model.RoleAssistant, Status: model.StatusStream,
+			Fragments: []model.Fragment{}, CreatedAt: model.NowMillis(),
+		}
+		list = append(list[:aIdx], append([]model.Message{placeholder}, list[aIdx:]...)...)
+		s.msgs[sessionID] = list
+	} else {
+		am := &list[aIdx]
+		am.ParentID = userMsgID
+		am.Fragments = []model.Fragment{}
+		am.Status = model.StatusStream
+		am.Error = ""
+		am.Feedback = ""
+		am.UsageBreakdown = nil
+		am.AccumulatedTokenUsage = 0
+	}
+	assistID := list[aIdx].ID
+	thinking, search := s.settings.Thinking, s.settings.Search
+	ctx, cancel := context.WithCancel(context.Background())
+	active := &activeStream{
+		sessionID:     sessionID,
+		userLocalID:   userMsgID,
+		assistLocalID: assistID,
+		cancel:        cancel,
+		running:       true,
+	}
+	s.active = active
+	s.notice, s.noticeKind = "", ""
+	s.mu.Unlock()
+	s.changed()
+	go func() {
+		stream, err := ed.EditMessage(ctx, transport.EditRequest{
+			SessionID:  sessionID,
+			MessageID:  userMsgID,
+			Prompt:     newText,
+			RefFileIDs: refIDs,
+			Thinking:   thinking,
+			Search:     search,
+		})
+		if err != nil {
+			s.finalizeTurn(active, sessionID, err)
+			return
+		}
+		s.consumeStream(ctx, active, stream, sessionID)
+	}()
+	return true
+}
+
+// SetFeedback records a like/dislike for a message in the background and
+// updates the cached transcript on success.
+func (s *Service) SetFeedback(sessionID, messageID, feedbackType string) {
+	fs, ok := s.tr.(transport.FeedbackSender)
+	if !ok {
+		s.SetNotice("warn", "当前连接不支持消息反馈。")
+		return
+	}
+	if sessionID == "" || messageID == "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := fs.SendFeedback(ctx, sessionID, messageID, feedbackType); err != nil {
+			s.SetNotice("warn", "反馈提交失败："+sanitizeErr(err))
+			return
+		}
+		s.mu.Lock()
+		if m := s.findMessageLocked(sessionID, messageID); m != nil {
+			m.Feedback = feedbackType
+		}
+		s.mu.Unlock()
+		s.persist(sessionID)
+		s.changed()
+	}()
+}
+
+// ShareMessage creates a public share for one message and returns the share
+// id (the link is https://chat.deepseek.com/share/<id>).
+func (s *Service) ShareMessage(ctx context.Context, sessionID, messageID string) (string, error) {
+	sh, ok := s.tr.(transport.Sharer)
+	if !ok {
+		return "", &transport.Error{Kind: transport.ErrProtocol, Op: "share", Detail: "not supported"}
+	}
+	return sh.Share(ctx, sessionID, []string{messageID})
+}
+
+// UploadAttachment uploads one file through the logged-in page.
+func (s *Service) UploadAttachment(ctx context.Context, name, mime string, data []byte) (string, error) {
+	up, ok := s.tr.(transport.Uploader)
+	if !ok {
+		return "", &transport.Error{Kind: transport.ErrProtocol, Op: "upload_file", Detail: "not supported"}
+	}
+	return up.UploadFile(ctx, name, mime, data)
+}
+
+// Voices lists the server's read-aloud voices and returns the current id.
+func (s *Service) Voices(ctx context.Context) ([]transport.VoiceInfo, string, error) {
+	vp, ok := s.tr.(transport.VoiceProvider)
+	if !ok {
+		return nil, "", &transport.Error{Kind: transport.ErrProtocol, Op: "tts_voices", Detail: "not supported"}
+	}
+	return vp.TTSVoices(ctx)
+}
+
+// SetVoice tells the server about the selected voice (best effort).
+func (s *Service) SetVoice(ctx context.Context, voiceID string) error {
+	vp, ok := s.tr.(transport.VoiceProvider)
+	if !ok {
+		return &transport.Error{Kind: transport.ErrProtocol, Op: "set_voice", Detail: "not supported"}
+	}
+	return vp.SetVoice(ctx, voiceID)
+}

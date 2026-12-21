@@ -1,54 +1,161 @@
 package appui
 
 import (
+	"fmt"
+	"strings"
 	"time"
 
 	"deepmac/internal/model"
+	"deepmac/internal/service"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
 
-// renderMessage draws one user or assistant turn. rowKey keeps the element
-// identity stable across streaming rekeys (local id → server id).
-func (a *App) renderMessage(c *ui.Context, p palette, m model.Message, streaming bool, rowKey int) {
+// renderMessage draws one user or assistant turn. rowKey is its index in the
+// transcript; element keys are derived from it so streaming rekeys
+// (local id → server id) never restart row enter animations.
+func (a *App) renderMessage(c *ui.Context, p palette, snap service.Snapshot, m model.Message, rowKey int) {
 	if m.Role == model.RoleUser {
-		a.renderUser(c, p, m, rowKey)
+		a.renderUser(c, p, snap, m, rowKey)
 		return
 	}
-	a.renderAssistant(c, p, m, streaming, rowKey)
+	a.renderAssistant(c, p, snap, m, rowKey)
 }
 
-func (a *App) renderUser(c *ui.Context, p palette, m model.Message, rowKey int) {
-	text := m.Text()
-	if text == "" {
+func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m model.Message, rowKey int) {
+	if a.editID == m.ID && m.ID != "" {
+		a.renderUserEditor(c, p, snap, m, rowKey)
 		return
 	}
-	ui.Row(c).Key(rowKey).Transition(ui.ElementTransition{
-		Animation: &motionSend,
-		Enter:     &ui.Motion{Y: 10, Opacity: 0},
-		Position:  true,
-		Size:      true,
-	}).FillWidth().Justify(ui.End).Children(func() {
-		ui.Column(c).MaxWidth(540).Background(p.userBubble).Radius(18).
-			Padding(10, 14).Children(func() {
-			ui.Text(c, text).FontSize(15).LineHeight(1.56).TextColor(p.text).Selectable()
+	text := m.Text()
+	files := messageFiles(m)
+	if text == "" && len(files) == 0 {
+		return
+	}
+	ui.Column(c).Key(fmt.Sprintf("u-%d", rowKey)).FillWidth().AlignItems(ui.End).Gap(2).Children(func() {
+		row := ui.Row(c).Key(fmt.Sprintf("urow-%d", rowKey)).Transition(ui.ElementTransition{
+			Animation: &motionSend,
+			Enter:     &ui.Motion{Y: 10, Opacity: 0},
+			Position:  true,
+		}).FillWidth().Justify(ui.End)
+		row.Children(func() {
+			bubble := ui.Column(c).MaxWidth(560).Background(p.userBubble).Radius(18).
+				Padding(10, 14).Gap(8)
+			bubble.Children(func() {
+				if len(files) > 0 {
+					a.renderFiles(c, p, m)
+				}
+				if text != "" {
+					ui.Text(c, text).FontSize(15).LineHeight(1.56).TextColor(p.text).Selectable()
+				}
+			})
+		})
+		// Quiet actions under the user bubble: copy and edit.
+		ui.Row(c).Gap(1).AlignItems(ui.Center).Padding(0, 4, 2, 0).Children(func() {
+			copied := a.copiedID == m.ID && m.ID != ""
+			a.actionButton(c, p, actionOpts{
+				key: fmt.Sprintf("ucopy-%d", rowKey), icon: pickIcon(copied, iconCheck, iconCopy),
+				active: copied, tip: pickText(copied, "已复制", "复制"),
+				onClick: func() { a.copyMessage(m) },
+			})
+			canEdit := m.ID != "" && !isLocalMessage(m.ID) && !m.BanEdit && !snap.Streaming
+			a.actionButton(c, p, actionOpts{
+				key:      fmt.Sprintf("uedit-%d", rowKey),
+				icon:     iconPencil,
+				tip:      "编辑消息",
+				disabled: !canEdit,
+				onClick:  func() { a.startEdit(m) },
+			})
 		})
 	})
 }
 
-func (a *App) renderAssistant(c *ui.Context, p palette, m model.Message, streaming bool, rowKey int) {
+// renderUserEditor shows the inline edit box for a user message: a bordered
+// card with the original text, cancel and send buttons. Enter sends,
+// Shift+Enter inserts a newline, Esc cancels.
+func (a *App) renderUserEditor(c *ui.Context, p palette, snap service.Snapshot, m model.Message, rowKey int) {
+	box := ui.Column(c).Key(fmt.Sprintf("ueditor-%d", rowKey)).MaxWidth(680).FillWidth().
+		Background(p.surface).Border(1, p.accent).Radius(18).
+		Padding(8, 10, 8, 10).Gap(2)
+	box.Children(func() {
+		a.attachmentsRow(c, p)
+		ta := ui.TextArea(c, &a.editText).
+			Label("编辑消息").
+			FontSize(15).LineHeight(1.56).Lines(1, 10).
+			Background(ui.Transparent).Border(0, p.border).
+			Padding(6, 6, 2, 6).
+			OnTextKey(func(k ui.TextKey) bool {
+				if k.Key == ui.KeyEnter {
+					if k.Mods == ui.Shift {
+						return false // newline
+					}
+					if k.Mods == 0 || k.Mods == ui.Cmd {
+						a.submitEditText(snap, m, strings.TrimSpace(k.Text()))
+						return true
+					}
+				}
+				if k.Key == ui.KeyEscape {
+					a.cancelEdit()
+					return true
+				}
+				return false
+			})
+		if a.editFocus {
+			ta.AutoFocus()
+			a.editFocus = false
+		}
+		ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(0, 2, 0, 2).Children(func() {
+			ui.Spacer(c)
+			a.attachButton(c, p)
+			pillGhostButton(c, p, "取消", func() { a.cancelEdit() })
+			primaryButton(c, p, "发送", func() {
+				a.submitEditText(snap, m, strings.TrimSpace(a.editText))
+			})
+		})
+	})
+}
+
+func (a *App) submitEditText(snap service.Snapshot, m model.Message, text string) {
+	if text == "" && len(a.attachments) == 0 {
+		return
+	}
+	if snap.Streaming {
+		a.showToast("正在生成回复，请稍候再编辑")
+		return
+	}
+	atts, ok := a.readyAttachments()
+	if !ok {
+		a.showToast("附件仍在上传或上传失败，请稍候再发送")
+		return
+	}
+	if !a.svc.EditMessage(snap.CurrentID, m.ID, text, atts) {
+		a.showToast("发送编辑失败，请稍后重试")
+		return
+	}
+	if len(atts) > 0 {
+		for _, att := range a.attachments {
+			if att.Preview != nil && att.FileID != "" {
+				a.previews[att.FileID] = att.Preview
+			}
+		}
+		a.attachments = nil
+	}
+	a.editID = ""
+	a.editText = ""
+	a.editFocus = false
+	a.redraw()
+}
+
+func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m model.Message, rowKey int) {
 	trace := hasTrace(m)
-	text := stripCitationRefs(m.Text())
+	raw := m.Text()
+	text := stripCitationRefs(raw)
 	live := m.Status == model.StatusStream
 
-	ui.Row(c).Key(rowKey).Transition(ui.ElementTransition{
-		Duration: 260 * time.Millisecond, Ease: ui.EaseOut,
-		Enter:    &ui.Motion{Y: 8, Opacity: 0},
-		Position: true, Size: true,
-	}).FillWidth().Justify(ui.Center).Children(func() {
+	ui.Row(c).Key(fmt.Sprintf("arow-%d", rowKey)).FillWidth().Justify(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MaxWidth(760).Gap(9).Children(func() {
-			// Quiet identity row + copy action.
+			// Quiet identity row + top-right copy action.
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 				badge := ui.Box(c).Size(20, 20).Radius(10).Background(p.surfaceHov).Center()
 				badge.Children(func() {
@@ -57,7 +164,12 @@ func (a *App) renderAssistant(c *ui.Context, p palette, m model.Message, streami
 				ui.Text(c, "DeepSeek").FontSize(12).FontWeight(600).LetterSpacing(0.1).TextColor(p.muted)
 				ui.Spacer(c)
 				if text != "" || trace {
-					a.copyButton(c, p, m)
+					copied := a.copiedID == m.ID && m.ID != ""
+					a.actionButton(c, p, actionOpts{
+						key: fmt.Sprintf("acopy-%d", rowKey), icon: pickIcon(copied, iconCheck, iconCopy),
+						active: copied, tip: pickText(copied, "已复制", "复制回答"),
+						onClick: func() { a.copyMessage(m) },
+					})
 				}
 			})
 
@@ -65,10 +177,13 @@ func (a *App) renderAssistant(c *ui.Context, p palette, m model.Message, streami
 				a.renderTrace(c, p, m, live, text != "")
 			}
 			if text != "" {
+				a.mdRefMsg = m
+				a.mdCtx = c
 				if live {
-					markdown.Stream(c, streamingSafeSource(text), &a.md)
+					src := trimPartialRef(streamingSafeSource(raw))
+					markdown.Stream(c, refMarkdownSource(m.ID, src), &a.md)
 				} else {
-					markdown.View(c, text, &a.md)
+					markdown.View(c, refMarkdownSource(m.ID, raw), &a.md)
 				}
 			} else if live {
 				ui.Row(c).Key("waiting").Transition(ui.ElementTransition{
@@ -89,11 +204,10 @@ func (a *App) renderAssistant(c *ui.Context, p palette, m model.Message, streami
 				})
 			}
 			if live && text != "" {
-				// Caret under the streaming answer: the markdown view fades words
-				// in; this breathing bar marks the live edge without reflowing
-				// the last paragraph.
-				ui.Row(c).Height(14).AlignItems(ui.Center).Children(func() {
-					breathingDot(c, p, 2.5, 14, 0, p.text)
+				// Caret under the streaming answer; no animated size so the
+				// list never reflows back and forth while tokens arrive.
+				ui.Row(c).Height(12).AlignItems(ui.Center).Children(func() {
+					breathingDot(c, p, 2.5, 12, 0, p.text)
 				})
 			}
 
@@ -118,12 +232,16 @@ func (a *App) renderAssistant(c *ui.Context, p palette, m model.Message, streami
 			case model.StatusFiltered:
 				ui.Text(c, "内容被安全策略过滤").FontSize(12).TextColor(p.muted)
 			}
+
+			if !live && (text != "" || trace || m.Status == model.StatusError) {
+				a.renderActions(c, p, snap, m)
+			}
 		})
 	})
 }
 
-// copyButton copies the raw Markdown/TeX source of the answer and morphs into
-// a check mark for a moment.
+// copyButton is kept as the compact text-copy helper for code blocks and
+// banners; answers use actionButton in renderActions above.
 func (a *App) copyButton(c *ui.Context, p palette, m model.Message) {
 	id := m.ID
 	copied := a.copiedID == id && id != ""
@@ -168,3 +286,5 @@ func (a *App) copyButton(c *ui.Context, p palette, m model.Message) {
 		})
 	}
 }
+
+var _ = fmt.Sprintf

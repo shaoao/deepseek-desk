@@ -36,6 +36,10 @@ type palette struct {
 	warn   ui.Color
 	ok     ui.Color
 
+	// accent is the restrained DeepSeek blue used only for the message
+	// navigator's current tick and the selected-voice check.
+	accent ui.Color
+
 	scrimA    float32 // modal backdrop alpha
 	glassTint ui.Color
 }
@@ -64,6 +68,7 @@ func darkPalette() palette {
 		danger:       ui.Hex("#ff7b72"),
 		warn:         ui.Hex("#e3b341"),
 		ok:           ui.Hex("#7ee787"),
+		accent:       ui.Hex("#5b7cfa"),
 		scrimA:       0.56,
 		glassTint:    ui.RGBA(22, 22, 25, 0.70),
 	}
@@ -93,6 +98,7 @@ func lightPalette() palette {
 		danger:       ui.Hex("#d70015"),
 		warn:         ui.Hex("#b25000"),
 		ok:           ui.Hex("#248a3d"),
+		accent:       ui.Hex("#4d6bfe"),
 		scrimA:       0.28,
 		glassTint:    ui.RGBA(245, 245, 247, 0.74),
 	}

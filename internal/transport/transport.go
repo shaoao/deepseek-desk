@@ -6,6 +6,7 @@ package transport
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -144,6 +145,7 @@ type CompletionRequest struct {
 	ModelType       string
 	Thinking        bool
 	Search          bool
+	RefFileIDs      []string // uploaded attachment ids sent as ref_file_ids
 }
 
 // StreamEvent kinds emitted by a completion stream.
@@ -155,6 +157,7 @@ const (
 	EvTitle    = "title"    // auto-generated session title
 	EvHint     = "hint"     // server-side hint/toast
 	EvClose    = "close"    // server finished the stream logically
+	EvUsage    = "usage"    // response/usage_breakdown update (raw JSON)
 	EvError    = "error"    // transport/API error, sanitized
 	EvEnd      = "end"      // channel finished
 )
@@ -180,6 +183,7 @@ type StreamEvent struct {
 	Title   string
 	Content string
 	Reason  string
+	Usage   json.RawMessage // EvUsage: accumulated usage_breakdown object
 	Err     *Error
 }
 
@@ -218,4 +222,66 @@ func SanitizeDetail(s string) string {
 		s = s[:120]
 	}
 	return s
+}
+
+// RegenerateRequest asks the server to regenerate an assistant answer.
+type RegenerateRequest struct {
+	SessionID      string
+	ChildMessageID string // the assistant message being regenerated
+	Thinking       bool
+	Search         bool
+	UserOptions    []string
+}
+
+// EditRequest edits a user message and regenerates the answer from it.
+type EditRequest struct {
+	SessionID  string
+	MessageID  string // the user message being edited
+	Prompt     string
+	RefFileIDs []string
+	Thinking   bool
+	Search     bool
+}
+
+// VoiceInfo is one read-aloud voice from /api/v0/chat/tts/voices.
+type VoiceInfo struct {
+	ID          string
+	Name        string // localized display name (zh when available)
+	Description string
+	Gender      string
+	IsDefault   bool
+}
+
+// Optional capability interfaces implemented by transports beyond the core
+// Transport set. The service type-asserts for them so test fakes stay small.
+
+// Regenerator can regenerate an assistant answer.
+type Regenerator interface {
+	Regenerate(ctx context.Context, req RegenerateRequest) (Stream, error)
+}
+
+// Editor can edit a user message and stream a fresh answer.
+type Editor interface {
+	EditMessage(ctx context.Context, req EditRequest) (Stream, error)
+}
+
+// FeedbackSender records a like/dislike on a message.
+type FeedbackSender interface {
+	SendFeedback(ctx context.Context, sessionID, messageID, feedbackType string) error
+}
+
+// Sharer creates a public share link for messages.
+type Sharer interface {
+	Share(ctx context.Context, sessionID string, messageIDs []string) (string, error)
+}
+
+// Uploader uploads one attachment and returns its server file id.
+type Uploader interface {
+	UploadFile(ctx context.Context, name, mime string, data []byte) (string, error)
+}
+
+// VoiceProvider lists and selects read-aloud voices.
+type VoiceProvider interface {
+	TTSVoices(ctx context.Context) ([]VoiceInfo, string, error)
+	SetVoice(ctx context.Context, voiceID string) error
 }

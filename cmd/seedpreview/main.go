@@ -59,21 +59,60 @@ func main() {
 	}
 	_ = st.ReplaceMessages("s-code", codeMsgs)
 
+	usageJSON := `{"title":"本轮消耗额度","description":"按「空闲时段」价格计算","badges":[{"text":"限时免费","style":"FREE"}],"cost":[{"label":"total","value":"0.00760236","currency":"CNY"}],"footer":{"text":"截至本轮，对话长度已用 0%"},"sections":[{"title":"输入","items":[{"title":"输入 · 缓存命中","unit_price":"0.02 元 / 百万 tokens","quantity":"3,968 tokens","cost":"0.00007936 元"},{"title":"输入 · 缓存未命中","subtitle":"首次提交的提示词按未命中缓存计费","unit_price":"2 元 / 百万 tokens","quantity":"1,212 tokens","cost":"0.002424 元"}]},{"title":"输出","items":[{"title":"输出","unit_price":"8 元 / 百万 tokens","quantity":"637 tokens","cost":"0.005098 元"}]}]}`
+	hotResults := []model.SearchResult{
+		{URL: "https://example.com/hot", Title: "微博热搜榜实时更新 - 热搜第一：多地迎来今冬最强降温", SiteName: "微博", SiteIcon: "https://example.com/favicon.ico", Snippet: "实时更新微博热搜榜，包含话题热度、讨论量与即时排名变化。example.com", PublishedAt: 1797667200},
+		{URL: "https://example.com/news", Title: "今日热点新闻汇总（2026年12月22日）", SiteName: "新闻", Snippet: "汇总当日国内外重要新闻：寒潮预警、年度科技盘点发布、多项体育赛事赛况。", PublishedAt: 1797660000},
+		{URL: "https://example.com/finance", Title: "财经要闻速览：年度经济数据与市场回顾", SiteName: "财经", Snippet: "年度经济数据公布，市场关注消费复苏与制造业投资的最新变化。", PublishedAt: 1797656400},
+		{URL: "https://example.com/sports", Title: "体育赛事赛况：本周焦点比赛时间表", SiteName: "体育", Snippet: "本周多项焦点赛事开打，以下是完整赛程与直播入口整理。", PublishedAt: 1797649200},
+		{URL: "https://example.com/tech", Title: "年度科技盘点：十款值得关注的硬件产品", SiteName: "科技", Snippet: "从芯片到终端，年度科技产品盘点与行业趋势总结。", PublishedAt: 1797642000},
+		{URL: "https://example.com/life", Title: "降温天气出行与健康防护提示", SiteName: "生活", Snippet: "多地气温骤降，出行注意保暖，老人儿童减少清晨户外活动。", PublishedAt: 1797634800},
+	}
+	hotRefs := make([]model.FragmentRef, 0, len(hotResults))
+	for _, r := range hotResults {
+		hotRefs = append(hotRefs, model.FragmentRef{ID: "ts-hot", Type: "SEARCH", URLs: []string{r.URL}})
+	}
+	// Ids above are per-reference placeholders; give each reference the shared
+	// tool id so resolveRef can match the TOOL_SEARCH fragment.
+	for i := range hotRefs {
+		hotRefs[i].ID = "ts-hot"
+	}
 	searchMsgs := []model.Message{
 		{ID: "q1", Role: model.RoleUser, Status: model.StatusOK, CreatedAt: now - 121000, Fragments: []model.Fragment{{Type: model.FragRequest, Content: "今日微博热搜有哪些？"}}},
-		{ID: "q2", ParentID: "q1", Role: model.RoleAssistant, Status: model.StatusOK, CreatedAt: now - 120000, Fragments: []model.Fragment{
-			{Type: model.FragThink, Content: "用户想知道今日的微博热搜。我需要搜索当天的微博热搜榜，并同时打开相关链接以核实来源。", ElapsedSecs: 0.6},
-			{Type: "TOOL_SEARCH", Status: "FINISHED", Content: "搜索到 9 个网页", Queries: []model.SearchQuery{{Query: "2026-12-22 微博热搜"}, {Query: "今日微博热搜榜"}}, Results: []model.SearchResult{
-				{URL: "https://example.com/hot", Title: "微博热搜榜实时更新", SiteName: "微博", SiteIcon: ""},
-				{URL: "https://example.com/news", Title: "今日热点新闻汇总", SiteName: "新闻", SiteIcon: ""},
-				{URL: "https://example.com/finance", Title: "财经要闻速览", SiteName: "财经", SiteIcon: ""},
-			}},
-			{Type: model.FragThink, Content: "搜索结果给出了一些相关条目。为了全面了解，需要同时打开所有相关的链接进行核实。", ElapsedSecs: 0.4},
-			{Type: "TOOL_OPEN", Status: "FINISHED", Result: &model.SearchResult{URL: "https://example.com/hot", Title: "微博热搜榜实时更新 - 热搜第一：示例话题", SiteName: "微博"}},
-			{Type: "TOOL_OPEN", Status: "FINISHED", Result: &model.SearchResult{URL: "https://example.com/news", Title: "今日热点新闻汇总（2026年12月22日）", SiteName: "新闻"}},
-			{Type: model.FragThink, Content: "这些搜索结果提供了今日微博热搜的多个条目。整理一份当日热搜榜摘要并注明来源。", ElapsedSecs: 0.5},
-			{Type: model.FragResponse, Content: "今日微博热搜摘要如下[reference:0]：\n\n- 示例话题一：多地迎来降温天气\n- 示例话题二：年度科技盘点发布\n- 示例话题三：体育赛事赛况\n\n以上内容整理自搜索结果，仅供参考。"},
+		{ID: "q2", ParentID: "q1", Role: model.RoleAssistant, Status: model.StatusOK, CreatedAt: now - 120000,
+			Feedback: model.FeedbackLike, AccumulatedTokenUsage: 7936, UsageBreakdown: []byte(usageJSON),
+			Fragments: []model.Fragment{
+				{Type: model.FragThink, Content: "用户想知道今日的微博热搜。我需要搜索当天的微博热搜榜，并同时打开相关链接以核实来源。", ElapsedSecs: 0.6},
+				{ID: "ts-hot", Type: "TOOL_SEARCH", Status: "FINISHED", Content: "搜索到 6 个网页", Queries: []model.SearchQuery{{Query: "2026-12-22 微博热搜"}, {Query: "今日微博热搜榜"}}, Results: hotResults},
+				{Type: model.FragThink, Content: "搜索结果给出了一些相关条目。为了全面了解，需要同时打开所有相关的链接进行核实。", ElapsedSecs: 0.4},
+				{ID: "to-hot", Type: "TOOL_OPEN", Status: "FINISHED", Result: &model.SearchResult{URL: hotResults[0].URL, Title: "微博热搜榜实时更新 - 热搜第一：示例话题", SiteName: "微博", SiteIcon: hotResults[0].SiteIcon, PublishedAt: hotResults[0].PublishedAt}},
+				{ID: "to-news", Type: "TOOL_OPEN", Status: "FINISHED", Result: &model.SearchResult{URL: hotResults[1].URL, Title: "今日热点新闻汇总（2026年12月22日）", SiteName: "新闻", Snippet: hotResults[1].Snippet, PublishedAt: hotResults[1].PublishedAt}},
+				{Type: model.FragThink, Content: "这些搜索结果提供了今日微博热搜的多个条目。整理一份当日热搜榜摘要并注明来源。", ElapsedSecs: 0.5},
+				{Type: model.FragResponse, Content: "今日微博热搜摘要如下[reference:0]：\n\n- 示例话题一：多地迎来降温天气[reference:1]\n- 示例话题二：年度科技盘点发布[reference:2]\n- 示例话题三：体育赛事赛况[reference:3]\n\n以上内容整理自搜索结果，仅供参考。", References: hotRefs},
+			},
+		},
+		{ID: "q3", ParentID: "q2", Role: model.RoleUser, Status: model.StatusOK, CreatedAt: now - 100000, Fragments: []model.Fragment{{Type: model.FragRequest, Content: "还有别的吗"}}},
+		{ID: "q4", ParentID: "q3", Role: model.RoleAssistant, Status: model.StatusOK, CreatedAt: now - 99000, Feedback: model.FeedbackDislike,
+			Fragments: []model.Fragment{
+				{ID: "ts-more", Type: "TOOL_SEARCH", Status: "FINISHED", Content: "搜索到 2 个网页", Queries: []model.SearchQuery{{Query: "今日财经要闻"}}, Results: []model.SearchResult{hotResults[2], hotResults[5]}},
+				{Type: model.FragResponse, Content: "补充两点：\n\n1. 财经方面，年度经济数据与市场回顾同样是讨论焦点[reference:0]。\n2. 出行方面，多地发布降温天气出行与健康防护提示[reference:1]。\n\n如需更细的分类榜单，可以告诉我具体方向。", References: []model.FragmentRef{{ID: "ts-more", Type: "SEARCH", URLs: []string{hotResults[2].URL}}, {ID: "ts-more", Type: "SEARCH", URLs: []string{hotResults[5].URL}}}},
+			},
+		},
+		{ID: "q5", Role: model.RoleUser, Status: model.StatusOK, CreatedAt: now - 80000, Fragments: []model.Fragment{
+			{Type: model.FragRequest, Content: "看看这张截图里的内容，顺便解释一下"},
+			{Type: "FILE", Files: []model.FileInfo{{ID: "file-preview-1", Status: "SUCCESS", FileName: "screenshot-notes.png", FileSize: 482133, IsImage: true, Width: 1280, Height: 800}}},
 		}},
+		{ID: "q6", ParentID: "q5", Role: model.RoleAssistant, Status: model.StatusOK, CreatedAt: now - 79000,
+			Fragments: []model.Fragment{{Type: model.FragResponse, Content: "这是一张截图附件示例。上传文件后会以图片缩略图展示，点击可在浏览器打开原图；文档类附件则以卡片显示文件名与大小。"}}},
+		{ID: "q7", ParentID: "q6", Role: model.RoleUser, Status: model.StatusOK, CreatedAt: now - 60000, Fragments: []model.Fragment{{Type: model.FragRequest, Content: "陈泽和陈伯现在的比赛是啥"}}},
+		{ID: "q8", ParentID: "q7", Role: model.RoleAssistant, Status: model.StatusOK, CreatedAt: now - 59000,
+			Fragments: []model.Fragment{{Type: model.FragResponse, Content: "目前没有检索到明确赛程信息，可以开启「联网搜索」后再问一次，或补充赛事名称与时间范围。"}}},
+		{ID: "q9", ParentID: "q8", Role: model.RoleUser, Status: model.StatusOK, CreatedAt: now - 40000, Fragments: []model.Fragment{{Type: model.FragRequest, Content: "陈泽和陈伯现在的比赛是啥，顺便看看赛程安排"}}},
+		{ID: "q10", ParentID: "q9", Role: model.RoleAssistant, Status: model.StatusOK, CreatedAt: now - 39000,
+			Fragments: []model.Fragment{{Type: model.FragResponse, Content: "建议直接查看赛事官方渠道的实时赛程与比分页；如果需要，我可以帮你整理一个查询模板。"}}},
+		{ID: "q11", ParentID: "q10", Role: model.RoleUser, Status: model.StatusOK, CreatedAt: now - 20000, Fragments: []model.Fragment{{Type: model.FragRequest, Content: "hello"}}},
+		{ID: "q12", ParentID: "q11", Role: model.RoleAssistant, Status: model.StatusOK, CreatedAt: now - 19000,
+			Fragments: []model.Fragment{{Type: model.FragResponse, Content: "你好！有什么我可以帮你的？"}}},
 	}
 	_ = st.ReplaceMessages("s-search", searchMsgs)
 

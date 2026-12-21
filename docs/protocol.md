@@ -31,6 +31,13 @@ DeepSeek 网页接口存在两套信封，桥接层 `bizOf()` 兼容二者：
 | POST | `/api/v0/chat/completion` | 发送消息并接收 SSE | 是 | 请求头 `X-DS-PoW-Response` 携带 base64 PoW 结果；`parent_message_id` 必须是 JSON **数字**（字符串化数字会得到 HTTP 422）；`model_type:"default"` 与省略均可；`thinking_enabled` / `search_enabled` 均可用 |
 | POST | `/api/v0/chat/stop_stream` | 停止生成 | 是 | 需要会话 ID 与响应消息 ID（若已获得） |
 | POST | `/api/v0/users/logout` | 退出登录 | 是 | 同时清本地缓存并回登录页 |
+| POST | `/api/v0/chat/regenerate` | 重新生成回答 | 是 | 请求体含会话 ID、`child_message_id`（数字）；返回 SSE 流，复用 `completion` 的流解析 |
+| POST | `/api/v0/chat/edit_message` | 编辑用户消息并重发 | 是 | 请求体含 `chat_session_id`、`message_id`、`prompt`、`ref_file_ids`；返回 SSE 流 |
+| POST | `/api/v0/chat/message_feedback` | 喜欢 / 不喜欢 | 是 | `message_id` + `feedback_type`（`LIKE` / `DISLIKE`，空为取消）；结果写入本地 `messages.meta` 持久化 |
+| POST | `/api/v0/share/create` | 生成分享链接 | 是 | 返回分享 ID，客户端拼出 `https://chat.deepseek.com/share/<id>` 并复制到剪贴板 |
+| POST | `/api/v0/file/upload_file` | 上传附件 | 是 | 先 `create_pow_challenge`（`target_path` 为该路径），再分块 `uploadBegin / uploadChunk / uploadFinish`（桥接辅助页内脚本），最后返回文件 ID，发送时放入 `ref_file_ids` |
+| GET | `/api/v0/chat/tts/voices` | 朗读音色列表 | 是 | 返回 `{id,name,is_default}` 列表，供设置面板音色选择器使用 |
+| POST | `/api/v0/chat/tts/voice` | 设置当前音色 | 是 | 持久化所选音色；客户端朗读使用系统 `say`，按服务端音色顺序映射到系统中文语音 |
 
 未在请求中携带浏览器 UA 的直连请求会被网关返回 429；BridgeTransport 天然运行在 WebView 页内，请求 UA/指纹与页面一致。
 

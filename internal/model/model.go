@@ -3,7 +3,10 @@
 package model
 
 import (
+	"bytes"
+	"encoding/json"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -39,11 +42,94 @@ const (
 // SearchResult is one web result attached to a TOOL_SEARCH or TOOL_OPEN
 // fragment (title, URL and site identity for the tool-step display).
 type SearchResult struct {
-	URL      string `json:"url,omitempty"`
-	Title    string `json:"title,omitempty"`
-	SiteName string `json:"site_name,omitempty"`
-	SiteIcon string `json:"site_icon,omitempty"`
-	Snippet  string `json:"snippet,omitempty"`
+	URL          string  `json:"url,omitempty"`
+	Title        string  `json:"title,omitempty"`
+	SiteName     string  `json:"site_name,omitempty"`
+	SiteIcon     string  `json:"site_icon,omitempty"`
+	Snippet      string  `json:"snippet,omitempty"`
+	PublishedAt  float64 `json:"published_at,omitempty"`
+	CiteIndex    *int    `json:"cite_index,omitempty"`
+	Provider     string  `json:"provider,omitempty"`
+	QueryIndexes []int   `json:"query_indexes,omitempty"`
+}
+
+// PublishedMillis returns the publication time in unix milliseconds. The
+// server sends seconds (sometimes fractional) or pre-scaled milliseconds.
+func (r SearchResult) PublishedMillis() int64 {
+	v := r.PublishedAt
+	if v <= 0 {
+		return 0
+	}
+	if v < 1e11 {
+		return int64(v*1000 + 0.5)
+	}
+	return int64(v + 0.5)
+}
+
+// Host returns the display host of the result URL (without a leading www).
+func (r SearchResult) Host() string {
+	u := strings.TrimSpace(r.URL)
+	if i := strings.Index(u, "://"); i >= 0 {
+		u = u[i+3:]
+	}
+	if i := strings.IndexAny(u, "/?#"); i >= 0 {
+		u = u[:i]
+	}
+	u = strings.TrimPrefix(strings.ToLower(u), "www.")
+	return u
+}
+
+// FlexString decodes an identifier the server may send as a JSON string or
+// number.
+type FlexString string
+
+func (f *FlexString) UnmarshalJSON(b []byte) error {
+	b = bytes.TrimSpace(b)
+	if len(b) == 0 || string(b) == "null" {
+		*f = ""
+		return nil
+	}
+	if b[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return err
+		}
+		*f = FlexString(s)
+		return nil
+	}
+	*f = FlexString(string(b))
+	return nil
+}
+
+func (f FlexString) String() string { return string(f) }
+
+// FragmentRef is one entry of a RESPONSE fragment's references array: it
+// maps the body marker [reference:N] (at array index N) to the tool fragment
+// (by id) whose results back the citation.
+type FragmentRef struct {
+	ID   FlexString `json:"id"`
+	Type string     `json:"type"`
+	URLs []string   `json:"urls,omitempty"`
+}
+
+// FileInfo is one uploaded/attached file of a FILE fragment.
+type FileInfo struct {
+	ID         FlexString  `json:"id"`
+	Status     string      `json:"status,omitempty"`
+	FileName   string      `json:"file_name,omitempty"`
+	FromShare  bool        `json:"from_share,omitempty"`
+	FileSize   int64       `json:"file_size,omitempty"`
+	ModelKind  string      `json:"model_kind,omitempty"`
+	TokenUsage int64       `json:"token_usage,omitempty"`
+	ErrorCode  int         `json:"error_code,omitempty"`
+	MimeType   string      `json:"mime_type,omitempty"`
+	InsertedAt float64     `json:"inserted_at,omitempty"`
+	UpdatedAt  float64     `json:"updated_at,omitempty"`
+	SignedPath string      `json:"signed_path,omitempty"`
+	IsImage    bool        `json:"is_image,omitempty"`
+	Width      int         `json:"width,omitempty"`
+	Height     int         `json:"height,omitempty"`
+	Audit      interface{} `json:"audit_result,omitempty"`
 }
 
 // SearchQuery is one query string issued by a TOOL_SEARCH fragment.
@@ -57,6 +143,7 @@ type SearchQuery struct {
 // rich fragment fields are kept so the renderer can show the full thinking
 // process (search counts, opened pages) rather than only plain text.
 type Fragment struct {
+	ID          FlexString     `json:"id,omitempty"`
 	Type        string         `json:"type"`
 	Content     string         `json:"content"`
 	Status      string         `json:"status,omitempty"`
@@ -64,6 +151,9 @@ type Fragment struct {
 	Queries     []SearchQuery  `json:"queries,omitempty"`
 	Results     []SearchResult `json:"results,omitempty"`
 	Result      *SearchResult  `json:"result,omitempty"`
+	References  []FragmentRef  `json:"references,omitempty"`
+	Files       []FileInfo     `json:"files,omitempty"`
+	StageID     FlexString     `json:"stage_id,omitempty"`
 }
 
 // IsTool reports whether f is a web-tool step fragment.
@@ -82,6 +172,16 @@ type Message struct {
 	Fragments []Fragment `json:"fragments"`
 	CreatedAt int64      `json:"created_at"` // unix milliseconds
 	Error     string     `json:"error,omitempty"`
+
+	// Server-reported turn metadata (persisted with the cached transcript).
+	Feedback              string          `json:"feedback,omitempty"` // LIKE | DISLIKE
+	BanEdit               bool            `json:"ban_edit,omitempty"`
+	BanRegenerate         bool            `json:"ban_regenerate,omitempty"`
+	AccumulatedTokenUsage int64           `json:"accumulated_token_usage,omitempty"`
+	UsageBreakdown        json.RawMessage `json:"usage_breakdown,omitempty"`
+	ThinkingEnabled       bool            `json:"thinking_enabled,omitempty"`
+	SearchEnabled         bool            `json:"search_enabled,omitempty"`
+	SearchTriggered       bool            `json:"search_triggered,omitempty"`
 }
 
 // Text returns the visible answer of an assistant message, or the prompt of a
@@ -116,8 +216,192 @@ func (m Message) Thinking() string {
 // Clone returns a deep copy so callers can render snapshots without locks.
 func (m Message) Clone() Message {
 	out := m
-	out.Fragments = append([]Fragment(nil), m.Fragments...)
+	if len(m.Fragments) > 0 {
+		out.Fragments = make([]Fragment, len(m.Fragments))
+		for i, f := range m.Fragments {
+			cf := f
+			if len(f.Queries) > 0 {
+				cf.Queries = append([]SearchQuery(nil), f.Queries...)
+			}
+			if len(f.Results) > 0 {
+				cf.Results = make([]SearchResult, len(f.Results))
+				for j, r := range f.Results {
+					cr := r
+					if r.CiteIndex != nil {
+						v := *r.CiteIndex
+						cr.CiteIndex = &v
+					}
+					if len(r.QueryIndexes) > 0 {
+						cr.QueryIndexes = append([]int(nil), r.QueryIndexes...)
+					}
+					cf.Results[j] = cr
+				}
+			}
+			if f.Result != nil {
+				cr := *f.Result
+				if f.Result.CiteIndex != nil {
+					v := *f.Result.CiteIndex
+					cr.CiteIndex = &v
+				}
+				cf.Result = &cr
+			}
+			if len(f.References) > 0 {
+				cf.References = make([]FragmentRef, len(f.References))
+				for j, r := range f.References {
+					cr := r
+					if len(r.URLs) > 0 {
+						cr.URLs = append([]string(nil), r.URLs...)
+					}
+					cf.References[j] = cr
+				}
+			}
+			if len(f.Files) > 0 {
+				cf.Files = append([]FileInfo(nil), f.Files...)
+			}
+			out.Fragments[i] = cf
+		}
+	}
+	if len(m.UsageBreakdown) > 0 {
+		out.UsageBreakdown = append(json.RawMessage(nil), m.UsageBreakdown...)
+	}
 	return out
+}
+
+// ParseUsageBreakdown decodes the server's usage_breakdown payload. The web
+// API sends snake_case keys (unit_price); older cached or future payloads
+// may use camelCase, so both spellings are accepted.
+type UsageBreakdown struct {
+	Title       string         `json:"title"`
+	Description string         `json:"description"`
+	Badges      []UsageBadge   `json:"badges"`
+	Cost        []UsageCost    `json:"cost"`
+	Footer      *UsageFooter   `json:"footer"`
+	Sections    []UsageSection `json:"sections"`
+}
+
+type UsageBadge struct {
+	Text  string `json:"text"`
+	Style string `json:"style"`
+}
+
+type UsageCost struct {
+	Label    string `json:"label"`
+	Value    string `json:"value"`
+	Currency string `json:"currency"`
+}
+
+type UsageFooter struct {
+	Text string `json:"text"`
+}
+
+type UsageSection struct {
+	Title string      `json:"title"`
+	Items []UsageItem `json:"items"`
+}
+
+type UsageItem struct {
+	Title     string `json:"title"`
+	Subtitle  string `json:"subtitle"`
+	UnitPrice string `json:"unit_price"`
+	Quantity  string `json:"quantity"`
+	Cost      string `json:"cost"`
+}
+
+func pickStr(m map[string]json.RawMessage, keys ...string) string {
+	for _, k := range keys {
+		if raw, ok := m[k]; ok {
+			var s string
+			if json.Unmarshal(raw, &s) == nil {
+				return s
+			}
+			// numeric values are rendered as their literal text
+			var n json.Number
+			dec := json.NewDecoder(bytes.NewReader(raw))
+			dec.UseNumber()
+			if dec.Decode(&n) == nil {
+				return n.String()
+			}
+		}
+	}
+	return ""
+}
+
+func (u *UsageBreakdown) UnmarshalJSON(b []byte) error {
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	*u = UsageBreakdown{}
+	u.Title = pickStr(raw, "title")
+	u.Description = pickStr(raw, "description")
+	if v, ok := raw["badges"]; ok {
+		_ = json.Unmarshal(v, &u.Badges)
+	}
+	if v, ok := raw["cost"]; ok {
+		_ = json.Unmarshal(v, &u.Cost)
+	}
+	if v, ok := raw["footer"]; ok && len(v) > 0 && string(v) != "null" {
+		var f UsageFooter
+		if json.Unmarshal(v, &f) == nil {
+			u.Footer = &f
+		}
+	}
+	if v, ok := raw["sections"]; ok {
+		var secs []map[string]json.RawMessage
+		if json.Unmarshal(v, &secs) == nil {
+			for _, sec := range secs {
+				us := UsageSection{Title: pickStr(sec, "title")}
+				if iv, ok := sec["items"]; ok {
+					var items []map[string]json.RawMessage
+					if json.Unmarshal(iv, &items) == nil {
+						for _, it := range items {
+							us.Items = append(us.Items, UsageItem{
+								Title:     pickStr(it, "title"),
+								Subtitle:  pickStr(it, "subtitle"),
+								UnitPrice: pickStr(it, "unit_price", "unitPrice"),
+								Quantity:  pickStr(it, "quantity"),
+								Cost:      pickStr(it, "cost"),
+							})
+						}
+					}
+				}
+				u.Sections = append(u.Sections, us)
+			}
+		}
+	}
+	return nil
+}
+
+// ParseUsageBreakdown parses raw JSON, returning nil when empty or invalid.
+func ParseUsageBreakdown(raw json.RawMessage) *UsageBreakdown {
+	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+		return nil
+	}
+	var u UsageBreakdown
+	if json.Unmarshal(raw, &u) != nil {
+		return nil
+	}
+	if strings.TrimSpace(u.Title) == "" && len(u.Sections) == 0 && len(u.Cost) == 0 {
+		return nil
+	}
+	return &u
+}
+
+// Feedback constants matching the web API's MessageFeedbackType enum.
+const (
+	FeedbackLike    = "LIKE"
+	FeedbackDislike = "DISLIKE"
+)
+
+// ParseFlexInt decodes a JSON number or numeric string, returning 0 on null.
+func ParseFlexInt(raw json.RawMessage) int {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" {
+		return 0
+	}
+	s = strings.Trim(s, `"`)
+	n, _ := strconv.Atoi(s)
+	return n
 }
 
 // Session is a chat session in the sidebar. Its ID is empty for a local draft
@@ -178,11 +462,12 @@ const (
 // Settings are non-sensitive local preferences stored in the local cache DB.
 type Settings struct {
 	Theme       ThemeMode `json:"theme"`
-	Thinking    bool      `json:"thinking"`     // DeepThink toggle default
-	Search      bool      `json:"search"`       // web search toggle default
-	ShowThink   bool      `json:"show_think"`   // expand thinking blocks while streaming
-	BridgeDebug bool      `json:"bridge_debug"` // local metadata only (no values)
-	DirectMode  bool      `json:"direct_mode"`  // experimental, off by default
+	Thinking    bool      `json:"thinking"`        // DeepThink toggle default
+	Search      bool      `json:"search"`          // web search toggle default
+	ShowThink   bool      `json:"show_think"`      // expand thinking blocks while streaming
+	BridgeDebug bool      `json:"bridge_debug"`    // local metadata only (no values)
+	DirectMode  bool      `json:"direct_mode"`     // experimental, off by default
+	Voice       string    `json:"voice,omitempty"` // preferred read-aloud voice id/name
 }
 
 // DefaultSettings are the startup preferences.

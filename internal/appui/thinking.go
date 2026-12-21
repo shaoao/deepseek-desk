@@ -14,10 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-var (
-	reFoundPages = regexp.MustCompile(`(?i)^found\s+(\d+)\s+web\s+pages?`)
-	reCitation   = regexp.MustCompile(`\[reference:\d+\]`)
-)
+var reFoundPages = regexp.MustCompile(`(?i)^found\s+(\d+)\s+web\s+pages?`)
 
 // hasTraceFragment reports whether f contributes to the visible thinking
 // process (reasoning text or a web-tool step).
@@ -51,15 +48,6 @@ func traceSeconds(frags []model.Fragment) float64 {
 		}
 	}
 	return total
-}
-
-// stripCitationRefs removes DeepSeek's internal [reference:N] markers from
-// answer text before Markdown rendering.
-func stripCitationRefs(s string) string {
-	if !strings.Contains(s, "[reference:") {
-		return s
-	}
-	return reCitation.ReplaceAllString(s, "")
 }
 
 // searchLabel produces the Chinese summary for a TOOL_SEARCH fragment:
@@ -202,10 +190,10 @@ func (a *App) renderTrace(c *ui.Context, p palette, m model.Message, live, hasAn
 									}
 									j++
 								}
-								a.renderOpenPages(c, p, j-i, pages, wip && len(pages) == 0)
+								a.renderOpenPages(c, p, m, j-i, pages, wip && len(pages) == 0)
 								i = j - 1
 							case f.IsTool():
-								a.renderSearchStep(c, p, f)
+								a.renderSearchStep(c, p, m, f)
 							}
 						}
 					})
@@ -216,11 +204,19 @@ func (a *App) renderTrace(c *ui.Context, p palette, m model.Message, live, hasAn
 }
 
 // renderSearchStep draws one search step row: magnifier, localized label and
-// up to six site monogram badges (with a +N chip for the rest).
-func (a *App) renderSearchStep(c *ui.Context, p palette, f model.Fragment) {
+// up to six site icons (with a +N chip for the rest). The whole row is
+// clickable and slides open the search results panel on the right.
+func (a *App) renderSearchStep(c *ui.Context, p palette, m model.Message, f model.Fragment) {
 	label := searchLabel(f)
 	wip := strings.EqualFold(f.Status, "WIP") && len(f.Results) == 0
-	ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+	row := ui.Row(c).Gap(7).AlignItems(ui.Center).Padding(2, 4).Radius(8)
+	if len(f.Results) > 0 {
+		items := append([]model.SearchResult(nil), f.Results...)
+		row.Cursor(ui.CursorPointer).Label(label + "，点击查看搜索结果").
+			OnClick(func() { a.openFragSearchPanel(m, items) })
+		row.Background(row.AnimateColor("srch-bg", pick(hoveredRow(row), p.surfaceHov, ui.Transparent), motionHover))
+	}
+	row.Children(func() {
 		ui.Icon(c, iconSearch).Size(14, 14).TextColor(p.muted)
 		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(p.muted).MaxLines(1)
 		if wip {
@@ -233,7 +229,10 @@ func (a *App) renderSearchStep(c *ui.Context, p palette, f model.Fragment) {
 		for _, r := range f.Results {
 			key := r.SiteName
 			if key == "" {
-				key = r.URL
+				key = r.SiteIcon
+			}
+			if key == "" {
+				key = r.Host()
 			}
 			if key == "" || seen[key] {
 				continue
@@ -245,11 +244,7 @@ func (a *App) renderSearchStep(c *ui.Context, p palette, f model.Fragment) {
 			}
 		}
 		for _, r := range sites {
-			badge := ui.Box(c).Size(16, 16).Radius(8).Background(p.surfaceHov).
-				Border(1, p.border).Center()
-			badge.Children(func() {
-				ui.Text(c, siteMonogram(r)).FontSize(8.5).FontWeight(650).TextColor(p.muted)
-			})
+			siteIcon(c, p, r, 16)
 		}
 		if rest := len(f.Results) - len(sites); rest > 0 {
 			ui.Text(c, fmt.Sprintf("+%d", rest)).FontSize(11).TextColor(p.faint)
@@ -257,10 +252,20 @@ func (a *App) renderSearchStep(c *ui.Context, p palette, f model.Fragment) {
 	})
 }
 
+// hoveredRow guards hover reads on rows built inline.
+func hoveredRow(row ui.Element) bool { return row.Hovered() }
+
 // renderOpenPages draws one "opened N pages" step and its clickable titles.
-func (a *App) renderOpenPages(c *ui.Context, p palette, n int, pages []model.SearchResult, wip bool) {
+func (a *App) renderOpenPages(c *ui.Context, p palette, m model.Message, n int, pages []model.SearchResult, wip bool) {
 	ui.Column(c).Gap(5).Children(func() {
-		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+		hdr := ui.Row(c).Gap(7).AlignItems(ui.Center).Padding(2, 4).Radius(8)
+		if len(pages) > 0 {
+			items := append([]model.SearchResult(nil), pages...)
+			hdr.Cursor(ui.CursorPointer).Label("浏览的页面，点击查看搜索结果").
+				OnClick(func() { a.openFragSearchPanel(m, items) })
+			hdr.Background(hdr.AnimateColor("op-bg", pick(hoveredRow(hdr), p.surfaceHov, ui.Transparent), motionHover))
+		}
+		hdr.Children(func() {
 			ui.Icon(c, iconPage).Size(14, 14).TextColor(p.muted)
 			ui.Text(c, openPagesLabel(n, wip)).FontSize(12.5).FontWeight(500).TextColor(p.muted)
 			if wip {

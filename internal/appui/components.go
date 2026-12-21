@@ -144,3 +144,49 @@ func softButton(c *ui.Context, p palette, label string, inverse bool, onClick fu
 	})
 	return btn
 }
+
+// primaryButton is the DeepSeek-blue send pill used by the inline edit box
+// (matches the reference: #4d6bfe fill, white 600 label, 32pt tall, 16pt
+// radius). Hover lifts the fill a touch, press scales to 0.97.
+func primaryButton(c *ui.Context, p palette, label string, onClick func()) ui.Element {
+	btn := ui.Row(c).Height(32).Padding(0, 15).Radius(16).
+		AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+		Label(label).OnClick(onClick)
+	hovered, pressed := btn.Hovered(), btn.Pressed()
+	bgTarget := p.accent
+	if hovered {
+		if p.dark {
+			bgTarget = ui.Hex("#6d8bff")
+		} else {
+			bgTarget = ui.Hex("#5f7bfe")
+		}
+	}
+	bg := btn.AnimateColor("primary-bg", bgTarget, motionHover)
+	sc := btn.AnimateTo("primary-press", pressScale(pressed), motionPress)
+	btn.Background(bg).Scale(sc, sc)
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(ui.Hex("#ffffff"))
+	})
+	return btn
+}
+
+// pillGhostButton is a hairline-outlined capsule (the edit box's "取消"):
+// 32pt tall, 16pt radius, transparent fill that warms on hover.
+func pillGhostButton(c *ui.Context, p palette, label string, onClick func()) ui.Element {
+	btn := ui.Row(c).Height(32).Padding(0, 15).Radius(16).
+		AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
+		Border(1, p.border).Label(label).OnClick(onClick)
+	hovered, pressed := btn.Hovered(), btn.Pressed()
+	bgTarget := ui.Transparent
+	if hovered {
+		bgTarget = p.surfaceHov
+	}
+	bg := btn.AnimateColor("pill-bg", bgTarget, motionHover)
+	fg := btn.AnimateColor("pill-fg", pickColor(hovered, p.text, p.muted), motionHover)
+	sc := btn.AnimateTo("pill-press", pressScale(pressed), motionPress)
+	btn.Background(bg).Scale(sc, sc)
+	btn.Children(func() {
+		ui.Text(c, label).FontSize(12.5).FontWeight(560).TextColor(fg)
+	})
+	return btn
+}

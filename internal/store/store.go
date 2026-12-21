@@ -64,6 +64,7 @@ func migrate(db *sql.DB) error {
 			fragments TEXT NOT NULL,
 			created_at INTEGER NOT NULL DEFAULT 0,
 			error TEXT NOT NULL DEFAULT '',
+			meta TEXT NOT NULL DEFAULT '',
 			PRIMARY KEY (session_id, id)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_messages_order ON messages(session_id, created_at)`,
@@ -77,7 +78,58 @@ func migrate(db *sql.DB) error {
 			return fmt.Errorf("store: migrate: %w", err)
 		}
 	}
+	// Older caches predate the meta column; add it in place (ignore the
+	// duplicate-column error when it already exists).
+	_, _ = db.Exec(`ALTER TABLE messages ADD COLUMN meta TEXT NOT NULL DEFAULT ''`)
 	return nil
+}
+
+// messageMeta is the extra per-message metadata persisted alongside the
+// fragments (server feedback, regeneration/edit permissions, usage).
+type messageMeta struct {
+	Feedback              string          `json:"feedback,omitempty"`
+	BanEdit               bool            `json:"ban_edit,omitempty"`
+	BanRegenerate         bool            `json:"ban_regenerate,omitempty"`
+	AccumulatedTokenUsage int64           `json:"accumulated_token_usage,omitempty"`
+	UsageBreakdown        json.RawMessage `json:"usage_breakdown,omitempty"`
+	ThinkingEnabled       bool            `json:"thinking_enabled,omitempty"`
+	SearchEnabled         bool            `json:"search_enabled,omitempty"`
+	SearchTriggered       bool            `json:"search_triggered,omitempty"`
+}
+
+func encodeMeta(m model.Message) string {
+	mm := messageMeta{
+		Feedback: m.Feedback, BanEdit: m.BanEdit, BanRegenerate: m.BanRegenerate,
+		AccumulatedTokenUsage: m.AccumulatedTokenUsage, UsageBreakdown: m.UsageBreakdown,
+		ThinkingEnabled: m.ThinkingEnabled, SearchEnabled: m.SearchEnabled, SearchTriggered: m.SearchTriggered,
+	}
+	if mm.Feedback == "" && !mm.BanEdit && !mm.BanRegenerate && mm.AccumulatedTokenUsage == 0 &&
+		len(mm.UsageBreakdown) == 0 && !mm.ThinkingEnabled && !mm.SearchEnabled && !mm.SearchTriggered {
+		return ""
+	}
+	b, err := json.Marshal(mm)
+	if err != nil {
+		return ""
+	}
+	return string(b)
+}
+
+func decodeMeta(raw string, m *model.Message) {
+	if raw == "" {
+		return
+	}
+	var mm messageMeta
+	if json.Unmarshal([]byte(raw), &mm) != nil {
+		return
+	}
+	m.Feedback = mm.Feedback
+	m.BanEdit = mm.BanEdit
+	m.BanRegenerate = mm.BanRegenerate
+	m.AccumulatedTokenUsage = mm.AccumulatedTokenUsage
+	m.UsageBreakdown = mm.UsageBreakdown
+	m.ThinkingEnabled = mm.ThinkingEnabled
+	m.SearchEnabled = mm.SearchEnabled
+	m.SearchTriggered = mm.SearchTriggered
 }
 
 // Close closes the database.
@@ -158,7 +210,7 @@ func (s *Store) DeleteSession(id string) error {
 
 // LoadMessages returns messages of a session in chronological order.
 func (s *Store) LoadMessages(sessionID string) ([]model.Message, error) {
-	rows, err := s.db.Query(`SELECT id, parent_id, role, status, fragments, created_at, error
+	rows, err := s.db.Query(`SELECT id, parent_id, role, status, fragments, created_at, error, meta
 		FROM messages WHERE session_id=? ORDER BY created_at, rowid`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("store: load messages: %w", err)
@@ -167,8 +219,8 @@ func (s *Store) LoadMessages(sessionID string) ([]model.Message, error) {
 	var out []model.Message
 	for rows.Next() {
 		var m model.Message
-		var role, status, frags, errText string
-		if err := rows.Scan(&m.ID, &m.ParentID, &role, &status, &frags, &m.CreatedAt, &errText); err != nil {
+		var role, status, frags, errText, meta string
+		if err := rows.Scan(&m.ID, &m.ParentID, &role, &status, &frags, &m.CreatedAt, &errText, &meta); err != nil {
 			return nil, err
 		}
 		m.Role = model.Role(role)
@@ -177,6 +229,7 @@ func (s *Store) LoadMessages(sessionID string) ([]model.Message, error) {
 		if err := json.Unmarshal([]byte(frags), &m.Fragments); err != nil {
 			m.Fragments = nil
 		}
+		decodeMeta(meta, &m)
 		out = append(out, m)
 	}
 	return out, rows.Err()
@@ -188,12 +241,12 @@ func (s *Store) SaveMessage(sessionID string, m model.Message) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`INSERT INTO messages(session_id, id, parent_id, role, status, fragments, created_at, error)
-		VALUES(?,?,?,?,?,?,?,?)
+	_, err = s.db.Exec(`INSERT INTO messages(session_id, id, parent_id, role, status, fragments, created_at, error, meta)
+		VALUES(?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(session_id, id) DO UPDATE SET
 			parent_id=excluded.parent_id, role=excluded.role, status=excluded.status,
-			fragments=excluded.fragments, error=excluded.error`,
-		sessionID, m.ID, m.ParentID, string(m.Role), string(m.Status), string(frags), m.CreatedAt, m.Error)
+			fragments=excluded.fragments, error=excluded.error, meta=excluded.meta`,
+		sessionID, m.ID, m.ParentID, string(m.Role), string(m.Status), string(frags), m.CreatedAt, m.Error, encodeMeta(m))
 	if err != nil {
 		return fmt.Errorf("store: save message: %w", err)
 	}
@@ -211,15 +264,15 @@ func (s *Store) ReplaceMessages(sessionID string, msgs []model.Message) error {
 	if _, err := tx.Exec(`DELETE FROM messages WHERE session_id=?`, sessionID); err != nil {
 		return err
 	}
-	stmt, err := tx.Prepare(`INSERT INTO messages(session_id, id, parent_id, role, status, fragments, created_at, error)
-		VALUES(?,?,?,?,?,?,?,?)`)
+	stmt, err := tx.Prepare(`INSERT INTO messages(session_id, id, parent_id, role, status, fragments, created_at, error, meta)
+		VALUES(?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
 	for _, m := range msgs {
 		frags, _ := json.Marshal(m.Fragments)
-		if _, err := stmt.Exec(sessionID, m.ID, m.ParentID, string(m.Role), string(m.Status), string(frags), m.CreatedAt, m.Error); err != nil {
+		if _, err := stmt.Exec(sessionID, m.ID, m.ParentID, string(m.Role), string(m.Status), string(frags), m.CreatedAt, m.Error, encodeMeta(m)); err != nil {
 			return fmt.Errorf("store: replace messages: %w", err)
 		}
 	}

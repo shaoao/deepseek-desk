@@ -1,0 +1,8 @@
+[web-probe] OK | 加载本地页面 | readyState=complete origin=http://127.0.0.1:54178
+[web-probe] OK | Eval 读取 localStorage | probe_token="local_ls_123"
+[web-probe] OK | Eval 写入并回读 localStorage | probe_written="from_eval"
+[web-probe] OK | Eval 读取 document.cookie | = "probe_cookie=visible_456"（不含 HttpOnly）
+[web-probe] OK | Eval 返回对象 JSON | {"ls":"local_ls_123","cookie":"probe_cookie=visible_456","title":"DeepMac WebView Probe"}
+[web-probe] OK | mygo.Cookies 读取 Cookie 存储 | probe_cookie=visible_456 · probe_http=hidden_http_789 HttpOnly
+[web-probe] OK | 清理测试键 | probe_token 已移除=true
+[shot] docs/evidence/06-webview.png (303821 bytes)

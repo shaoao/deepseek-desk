@@ -6,13 +6,39 @@ package transport
 // returns a JSON string; raw response bodies, cookies and headers are never
 // returned except the parsed API payload the caller needs.
 const bridgeHelperJS = `(function () {
-  if (window.__deepmac && window.__deepmac.v === 3) return "ok";
-  const dm = { v: 3, streams: {}, seq: 0 };
+  if (window.__deepmac && window.__deepmac.v === 4) return "ok";
+  const dm = { v: 4, streams: {}, seq: 0 };
 
   function jstr(x) { return JSON.stringify(x); }
 
+  // DeepSeek's web client keeps its short-lived bearer token in localStorage
+  // ("userToken", a small JSON wrapper). Read it in-page for each request so
+  // the token never crosses into Go or any log; cookie-only requests get 40002.
+  function authToken() {
+    try {
+      const raw = localStorage.getItem("userToken");
+      if (!raw) return "";
+      let t = raw;
+      try {
+        const j = JSON.parse(raw);
+        if (j && typeof j === "object") {
+          if (typeof j.value === "string") t = j.value;
+          else if (typeof j.token === "string") t = j.token;
+        }
+      } catch (e) {}
+      return typeof t === "string" ? t.trim() : "";
+    } catch (e) { return ""; }
+  }
+
+  function withAuth(extra) {
+    const h = Object.assign({ Accept: "application/json" }, extra || {});
+    const tok = authToken();
+    if (tok) h["Authorization"] = "Bearer " + tok;
+    return h;
+  }
+
   async function getJSON(method, path, body, headers) {
-    const opt = { method: method, credentials: "include", headers: Object.assign({ Accept: "application/json" }, headers || {}) };
+    const opt = { method: method, credentials: "include", headers: withAuth(headers) };
     if (body !== undefined && body !== null) {
       opt.headers["Content-Type"] = "application/json";
       opt.body = JSON.stringify(body);
@@ -51,11 +77,36 @@ const bridgeHelperJS = `(function () {
   dm.current = async function () {
     const res = await getJSON("GET", "/api/v0/users/current", null, { "x-client-locale": "zh_CN" });
     const b = bizOf(res);
-    const out = { status: b.status, net: b.net, code: b.code, id: "" };
+    const out = { status: b.status, net: b.net, code: b.code, id: "", name: "", picture: "" };
     if (b.data && typeof b.data === "object") {
-      out.id = String(b.data.id === undefined || b.data.id === null ? "" : b.data.id);
+      const d = b.data;
+      const prof = d.id_profile && typeof d.id_profile === "object" ? d.id_profile : {};
+      out.id = d.id === undefined || d.id === null ? "" : String(d.id);
+      out.name = String(prof.name || d.name || "").slice(0, 120);
+      out.picture = String(prof.picture || d.avatar_url || d.avatar || "");
     }
     return jstr(out);
+  };
+
+  // Fetch an avatar (or any small image) through the page's network stack.
+  // Returns base64 only for known image/* responses; never returns headers.
+  dm.image = async function (url) {
+    try {
+      const r = await fetch(url, { credentials: "include", headers: { Accept: "image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8" } });
+      if (!r.ok) return jstr({ ok: false, status: r.status });
+      const ct = (r.headers.get("content-type") || "").toLowerCase();
+      if (ct && ct.indexOf("image/") !== 0) return jstr({ ok: false, status: r.status, ct: ct });
+      const buf = await r.arrayBuffer();
+      if (buf.byteLength > 2097152) return jstr({ ok: false, status: r.status, big: true });
+      const bytes = new Uint8Array(buf);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      }
+      return jstr({ ok: true, status: r.status, b64: btoa(bin) });
+    } catch (e) {
+      return jstr({ ok: false, net: true });
+    }
   };
 
   dm.sessions = async function (query) {
@@ -348,7 +399,7 @@ const bridgeHelperJS = `(function () {
     dm.streams[id] = st;
     (async function () {
       try {
-        const headers = { "Content-Type": "application/json", Accept: "text/event-stream", "x-client-locale": "zh_CN" };
+        const headers = withAuth({ "Content-Type": "application/json", Accept: "text/event-stream", "x-client-locale": "zh_CN" });
         if (powHeader) headers["X-DS-PoW-Response"] = powHeader;
         const r = await fetch("/api/v0/chat/completion", {
           method: "POST",

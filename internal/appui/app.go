@@ -47,6 +47,13 @@ type App struct {
 	focusInput    bool
 	settingsTheme int // 0 system, 1 light, 2 dark
 
+	// Avatar cache (memory only, never persisted or logged).
+	avatarMu       sync.Mutex
+	avatarKey      string
+	avatarSrc      ui.ImageSource
+	avatarLoading  bool
+	avatarFailedAt time.Time
+
 	// perfRec is set only while the -perf frame-time harness runs.
 	perfRec *perfRecorder
 	// suppressLoginPrompt keeps the login window hidden during the perf

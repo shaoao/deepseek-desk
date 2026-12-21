@@ -129,10 +129,13 @@ type SessionPage struct {
 	HasMore  bool      `json:"has_more"`
 }
 
-// User is the minimal account identity DeepMac keeps in memory. We do not
-// persist email/phone/avatar: the account lives in the WebKit session.
+// User is the account identity DeepMac keeps in memory only (never in the
+// local cache DB): id, display name and avatar URL are used to draw the
+// sidebar profile row. The account session itself lives in WebKit.
 type User struct {
-	ID string `json:"id"`
+	ID        string `json:"id"`
+	Name      string `json:"name,omitempty"`
+	AvatarURL string `json:"avatar_url,omitempty"`
 }
 
 // ThemeMode selects the app appearance.

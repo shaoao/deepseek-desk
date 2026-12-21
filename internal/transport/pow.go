@@ -21,13 +21,46 @@ type PowChallenge struct {
 	Salt       string `json:"salt"`
 	Signature  string `json:"signature"`
 	Difficulty int64  `json:"difficulty"`
+	ExpireAt   int64  `json:"expire_at"`
 	TargetPath string `json:"-"`
 }
 
-// SolvePow finds the smallest answer i in [0, difficulty) such that the
-// 6-byte Keccak sponge digest of salt+"_"+signature+"_"+decimal(i) equals the
-// hex challenge. This mirrors DeepSeek's DeepSeekHashV1 worker, which uses a
-// rate-168 / capacity-32 sponge with domain byte 0x06 and a 48-bit digest.
+// DeepSeekHashV1 is SHA3-256 (Keccak-f[1600], rate 136, capacity 64, domain
+// 0x06, 32-byte digest) with the first Keccak round skipped: rounds 1..23.
+// The server picks answer in [0, difficulty) and publishes challenge =
+// hash(salt + "_" + expire_at + "_" + decimal(answer)); clients search for it.
+func deepSeekHashV1(data []byte) [32]byte {
+	const rate = 136
+	var s [25]uint64
+	for len(data) >= rate {
+		for i := 0; i < rate/8; i++ {
+			s[i] ^= binary.LittleEndian.Uint64(data[i*8:])
+		}
+		keccakF23(&s)
+		data = data[rate:]
+	}
+	var block [rate]byte
+	copy(block[:], data)
+	block[len(data)] ^= 0x06
+	block[rate-1] ^= 0x80
+	for i := 0; i < rate/8; i++ {
+		s[i] ^= binary.LittleEndian.Uint64(block[i*8:])
+	}
+	keccakF23(&s)
+	var out [32]byte
+	for i := 0; i < 4; i++ {
+		binary.LittleEndian.PutUint64(out[i*8:], s[i])
+	}
+	return out
+}
+
+// powPrefix is the pre-nonce input: salt + "_" + expire_at + "_".
+func powPrefix(c PowChallenge) string {
+	return c.Salt + "_" + strconv.FormatInt(c.ExpireAt, 10) + "_"
+}
+
+// SolvePow finds the answer i in [0, difficulty) whose DeepSeekHashV1 digest
+// of prefix + decimal(i) equals the 32-byte challenge.
 func SolvePow(c PowChallenge) (int64, error) {
 	if c.Algorithm != "" && c.Algorithm != "DeepSeekHashV1" {
 		return 0, fmt.Errorf("pow: unsupported algorithm")
@@ -35,23 +68,50 @@ func SolvePow(c PowChallenge) (int64, error) {
 	if c.Difficulty <= 0 {
 		return 0, errors.New("pow: invalid difficulty")
 	}
-	if len(c.Challenge) == 0 || len(c.Challenge)%2 != 0 {
-		return 0, errors.New("pow: invalid challenge")
+	if len(c.Challenge) != 64 {
+		return 0, errors.New("pow: challenge must be 64 hex chars")
 	}
 	want, err := hex.DecodeString(c.Challenge)
 	if err != nil {
 		return 0, errors.New("pow: challenge is not hex")
 	}
-	// The worker squeezes exactly 6 bytes before comparing the hex string.
-	// Challenges longer than 12 hex chars could never match; keep the
-	// comparison faithful to the frontend instead of truncating silently.
-	prefix := c.Salt + "_" + c.Signature + "_"
-	var buf []byte
+	var target [32]byte
+	copy(target[:], want)
+	t0 := binary.LittleEndian.Uint64(target[0:])
+	t1 := binary.LittleEndian.Uint64(target[8:])
+	t2 := binary.LittleEndian.Uint64(target[16:])
+	t3 := binary.LittleEndian.Uint64(target[24:])
+	prefix := powPrefix(c)
+	// Fast path: the whole prefix + up to 19 decimal digits fits one rate
+	// block, so each nonce is one absorb and one permutation with no alloc.
+	if len(prefix)+20 <= 136 {
+		var numBuf [24]byte
+		for i := int64(0); i < c.Difficulty; i++ {
+			var block [136]byte
+			copy(block[:], prefix)
+			pos := len(prefix)
+			num := strconv.AppendInt(numBuf[:0], i, 10)
+			copy(block[pos:], num)
+			pos += len(num)
+			block[pos] ^= 0x06
+			block[135] ^= 0x80
+			var s [25]uint64
+			for k := 0; k < 136/8; k++ {
+				s[k] = binary.LittleEndian.Uint64(block[k*8:])
+			}
+			keccakF23(&s)
+			if s[0] == t0 && s[1] == t1 && s[2] == t2 && s[3] == t3 {
+				return i, nil
+			}
+		}
+		return 0, errors.New("pow: no solution in difficulty range")
+	}
+	// Generic fallback for unusually long salts.
+	buf := make([]byte, 0, len(prefix)+24)
+	buf = append(buf, prefix...)
 	for i := int64(0); i < c.Difficulty; i++ {
-		buf = append(buf[:0], prefix...)
-		buf = strconv.AppendInt(buf, i, 10)
-		sum := sponge6(buf)
-		if len(want) == 6 && string(sum[:]) == string(want) {
+		b := strconv.AppendInt(buf[:len(prefix)], i, 10)
+		if deepSeekHashV1(b) == target {
 			return i, nil
 		}
 	}
@@ -84,10 +144,7 @@ func PowHeaderWithAnswer(c PowChallenge, targetPath string, answer int64) (strin
 	return base64.StdEncoding.EncodeToString(b), nil
 }
 
-const (
-	keccakRate   = 168 // 200 - 2*16 (capacity 256 bits)
-	keccakRounds = 24
-)
+const keccakRounds = 24
 
 var keccakRC = [keccakRounds]uint64{
 	0x0000000000000001, 0x0000000000008082, 0x800000000000808a, 0x8000000080008000,
@@ -107,10 +164,12 @@ var keccakRot = [25]int{
 	18, 2, 61, 56, 14,
 }
 
-func keccakF1600(a *[25]uint64) {
+// keccakF23 is the Keccak-f[1600] permutation without round 0, as
+// DeepSeekHashV1 defines it.
+func keccakF23(a *[25]uint64) {
 	var c [5]uint64
 	var b [25]uint64
-	for round := 0; round < keccakRounds; round++ {
+	for round := 1; round < keccakRounds; round++ {
 		// theta
 		for x := 0; x < 5; x++ {
 			c[x] = a[x] ^ a[x+5] ^ a[x+10] ^ a[x+15] ^ a[x+20]
@@ -136,32 +195,6 @@ func keccakF1600(a *[25]uint64) {
 		// iota
 		a[0] ^= keccakRC[round]
 	}
-}
-
-func absorbBlock(a *[25]uint64, block []byte) {
-	for i := 0; i < keccakRate/8; i++ {
-		a[i] ^= binary.LittleEndian.Uint64(block[i*8:])
-	}
-	keccakF1600(a)
-}
-
-// sponge6 hashes data with the DeepSeekHashV1 sponge and returns 6 bytes.
-func sponge6(data []byte) [6]byte {
-	var a [25]uint64
-	var block [keccakRate]byte
-	for len(data) >= keccakRate {
-		absorbBlock(&a, data[:keccakRate])
-		data = data[keccakRate:]
-	}
-	copy(block[:], data)
-	block[len(data)] ^= 0x06
-	block[keccakRate-1] ^= 0x80
-	absorbBlock(&a, block[:])
-	var lane [8]byte
-	var out [6]byte
-	binary.LittleEndian.PutUint64(lane[:], a[0])
-	copy(out[:], lane[:6]) // first 6 bytes of lane 0, little endian
-	return out
 }
 
 // PowChallengeFromBiz extracts the challenge from a create_pow_challenge

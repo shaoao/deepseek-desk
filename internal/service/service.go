@@ -41,6 +41,7 @@ type Snapshot struct {
 	HasMore      bool
 	Notice       string
 	NoticeKind   string // info | warn | error | auth
+	User         model.User
 	Settings     model.Settings
 	Attached     bool
 	TotalTurns   int
@@ -75,6 +76,7 @@ type Service struct {
 	active   *activeStream
 
 	auth         AuthInfo
+	user         model.User // memory only; never persisted
 	attached     bool
 	syncing      bool
 	loadingMore  bool
@@ -208,6 +210,7 @@ func (s *Service) Snapshot() Snapshot {
 		HasMore:      s.hasMore,
 		Notice:       s.notice,
 		NoticeKind:   s.noticeKind,
+		User:         s.user,
 		Settings:     s.settings,
 		Attached:     s.attached,
 		LastSyncedAt: s.lastSyncedAt,
@@ -344,17 +347,19 @@ func (s *Service) CheckAuth(ctx context.Context) model.AuthStatus {
 	}
 	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	_, err := s.tr.CurrentUser(cctx)
+	user, err := s.tr.CurrentUser(cctx)
 	s.mu.Lock()
 	s.auth.Checked = time.Now()
 	var status model.AuthStatus
 	switch {
 	case err == nil:
 		status = model.AuthAuthenticated
+		s.user = user
 		s.auth.Detail = ""
 		s.notice, s.noticeKind = "", ""
 	case transport.IsAuth(err):
 		status = model.AuthUnauthenticated
+		s.user = model.User{}
 		s.auth.Detail = "服务端明确返回登录已失效"
 		s.notice, s.noticeKind = "登录状态已失效，请重新登录。本地缓存仍保留。", "auth"
 	default:
@@ -390,6 +395,7 @@ func (s *Service) ReportAuth(status model.AuthStatus, detail string) {
 	s.auth.Detail = detail
 	switch status {
 	case model.AuthUnauthenticated:
+		s.user = model.User{}
 		s.notice, s.noticeKind = "登录状态已失效或尚未登录，请重新登录。本地缓存仍保留。", "auth"
 	case model.AuthOffline:
 		if prev != model.AuthAuthenticated {
@@ -418,6 +424,7 @@ func (s *Service) Logout() {
 	s.nextCursor = nil
 	s.lastHistory = map[string]time.Time{}
 	s.auth.Status = model.AuthUnauthenticated
+	s.user = model.User{}
 	s.auth.Checked = time.Now()
 	s.auth.Detail = "用户主动退出登录"
 	s.notice, s.noticeKind = "已退出登录，本机缓存已清除。", "info"
@@ -429,10 +436,14 @@ func (s *Service) Logout() {
 }
 
 // MarkAuthenticated is called by the login watcher after the user completed
-// login in the WebView. It runs the sync pass in the background.
-func (s *Service) MarkAuthenticated() {
+// login in the WebView. user is the profile read by the same probe (memory
+// only). It runs the sync pass in the background.
+func (s *Service) MarkAuthenticated(user model.User) {
 	s.mu.Lock()
 	s.auth.Status = model.AuthAuthenticated
+	if user.ID != "" {
+		s.user = user
+	}
 	s.auth.Checked = time.Now()
 	s.auth.Detail = ""
 	s.notice, s.noticeKind = "", ""

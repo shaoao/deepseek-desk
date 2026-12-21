@@ -2,9 +2,11 @@ package transport
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"math/rand/v2"
 	"net/url"
 	"strconv"
@@ -136,6 +138,8 @@ type jsReply struct {
 	Net       bool            `json:"net"`
 	Code      int             `json:"code"`
 	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Picture   string          `json:"picture"`
 	Data      json.RawMessage `json:"data"`
 	Challenge json.RawMessage `json:"challenge"`
 	Events    []jsEvent       `json:"events"`
@@ -284,7 +288,39 @@ func (b *BridgeTransport) CurrentUser(ctx context.Context) (model.User, error) {
 	if r.ID == "" {
 		return model.User{}, &Error{Kind: ErrAuth, Op: "current_user", Status: r.Status, Code: r.Code}
 	}
-	return model.User{ID: r.ID}, nil
+	return model.User{ID: r.ID, Name: r.Name, AvatarURL: r.Picture}, nil
+}
+
+// FetchAvatarBytes downloads a small image through the logged-in page as a
+// fallback when Go's direct image request fails. Only image bytes cross back;
+// no URL, token or header is ever placed in an error or log.
+func (b *BridgeTransport) FetchAvatarBytes(ctx context.Context, rawURL string) ([]byte, error) {
+	const op = "avatar"
+	if err := b.inject(ctx, op); err != nil {
+		return nil, err
+	}
+	raw, err := b.evalString(ctx, op, "return await window.__deepmac.image("+jsStringLit(rawURL)+")")
+	if err != nil {
+		return nil, err
+	}
+	var r struct {
+		OK  bool   `json:"ok"`
+		B64 string `json:"b64"`
+	}
+	if json.Unmarshal([]byte(raw), &r) != nil {
+		return nil, &Error{Kind: ErrProtocol, Op: op, Detail: "malformed image reply"}
+	}
+	if !r.OK || r.B64 == "" {
+		return nil, &Error{Kind: ErrNetwork, Op: op, Detail: "image unavailable"}
+	}
+	if len(r.B64) > 3<<20 {
+		return nil, &Error{Kind: ErrProtocol, Op: op, Detail: "image too large"}
+	}
+	data, err := base64.StdEncoding.DecodeString(r.B64)
+	if err != nil {
+		return nil, &Error{Kind: ErrProtocol, Op: op, Detail: "bad image encoding"}
+	}
+	return data, nil
 }
 
 // FetchSessions implements Transport. cursor == nil asks for the newest page;
@@ -309,11 +345,11 @@ func (b *BridgeTransport) FetchSessions(ctx context.Context, cursor *model.Curso
 	}
 	var data struct {
 		Sessions []struct {
-			ID        string `json:"id"`
-			Title     string `json:"title"`
-			UpdatedAt int64  `json:"updated_at"`
-			Pinned    bool   `json:"pinned"`
-			ModelType string `json:"model_type"`
+			ID        flexString `json:"id"`
+			Title     string     `json:"title"`
+			UpdatedAt float64    `json:"updated_at"`
+			Pinned    bool       `json:"pinned"`
+			ModelType string     `json:"model_type"`
 		} `json:"chat_sessions"`
 		HasMore bool `json:"has_more"`
 	}
@@ -322,11 +358,12 @@ func (b *BridgeTransport) FetchSessions(ctx context.Context, cursor *model.Curso
 	}
 	out := SessionPage{HasMore: data.HasMore}
 	for _, s := range data.Sessions {
-		if s.ID == "" {
+		id := s.ID.String()
+		if id == "" {
 			continue
 		}
 		out.Sessions = append(out.Sessions, model.Session{
-			ID:        s.ID,
+			ID:        id,
 			Title:     s.Title,
 			UpdatedAt: toMillis(s.UpdatedAt),
 			Pinned:    s.Pinned,
@@ -347,36 +384,62 @@ func cursorSeconds(ms int64) float64 {
 	return float64(ms) / 1000.0
 }
 
-func toMillis(v int64) int64 {
+// toMillis accepts DeepSeek's fractional-second timestamps (e.g. 1734567890.123)
+// as well as pre-scaled millisecond numbers.
+func toMillis(v float64) int64 {
 	if v <= 0 {
 		return 0
 	}
-	if v < 1e11 { // seconds
-		return v * 1000
+	if v < 1e11 { // seconds, possibly fractional
+		return int64(math.Round(v * 1000))
 	}
-	return v
+	return int64(math.Round(v))
 }
+
+// flexString decodes an ID that DeepSeek sends as either a JSON string or a
+// JSON number (chat_session ids are UUID strings; message ids are integers).
+type flexString string
+
+func (f *flexString) UnmarshalJSON(b []byte) error {
+	if len(b) == 0 || string(b) == "null" {
+		*f = ""
+		return nil
+	}
+	if b[0] == '"' {
+		var s string
+		if err := json.Unmarshal(b, &s); err != nil {
+			return err
+		}
+		*f = flexString(s)
+		return nil
+	}
+	*f = flexString(strings.TrimSpace(string(b)))
+	return nil
+}
+
+func (f flexString) String() string { return string(f) }
 
 // historyBiz is the biz_data of /api/v0/chat/history_messages.
 type historyBiz struct {
 	ChatSession struct {
-		ID        string `json:"id"`
-		Title     string `json:"title"`
-		UpdatedAt int64  `json:"updated_at"`
-		ModelType string `json:"model_type"`
+		ID               flexString `json:"id"`
+		Title            string     `json:"title"`
+		UpdatedAt        float64    `json:"updated_at"`
+		ModelType        string     `json:"model_type"`
+		CurrentMessageID flexString `json:"current_message_id"`
 	} `json:"chat_session"`
 	ChatMessages []struct {
-		MessageID  string           `json:"message_id"`
-		ParentID   string           `json:"parent_id"`
+		MessageID  flexString       `json:"message_id"`
+		ParentID   flexString       `json:"parent_id"`
 		Role       string           `json:"role"`
 		Status     string           `json:"status"`
 		Fragments  []model.Fragment `json:"fragments"`
-		InsertedAt int64            `json:"inserted_at"`
+		InsertedAt float64          `json:"inserted_at"`
 		Thinking   bool             `json:"thinking_enabled"`
 		Search     bool             `json:"search_enabled"`
 		Error      string           `json:"error"`
 	} `json:"chat_messages"`
-	CurrentMessageID string `json:"current_message_id"`
+	CurrentMessageID flexString `json:"current_message_id"`
 }
 
 // FetchHistory implements Transport.
@@ -398,12 +461,12 @@ func (b *BridgeTransport) FetchHistory(ctx context.Context, sessionID string) (H
 	}
 	h := History{
 		Session: model.Session{
-			ID:        firstNonEmpty(hb.ChatSession.ID, sessionID),
+			ID:        firstNonEmpty(hb.ChatSession.ID.String(), sessionID),
 			Title:     hb.ChatSession.Title,
 			UpdatedAt: toMillis(hb.ChatSession.UpdatedAt),
 			ModelType: hb.ChatSession.ModelType,
 		},
-		CurrentMsgID: hb.CurrentMessageID,
+		CurrentMsgID: firstNonEmpty(hb.ChatSession.CurrentMessageID.String(), hb.CurrentMessageID.String()),
 	}
 	for _, m := range hb.ChatMessages {
 		role := model.RoleAssistant
@@ -426,8 +489,8 @@ func (b *BridgeTransport) FetchHistory(ctx context.Context, sessionID string) (H
 			frags = []model.Fragment{}
 		}
 		h.Messages = append(h.Messages, model.Message{
-			ID:        m.MessageID,
-			ParentID:  m.ParentID,
+			ID:        m.MessageID.String(),
+			ParentID:  m.ParentID.String(),
 			Role:      role,
 			Status:    st,
 			Fragments: frags,
@@ -453,11 +516,11 @@ func (b *BridgeTransport) CreateSession(ctx context.Context) (model.Session, err
 	}
 	var data struct {
 		ChatSession struct {
-			ID        string `json:"id"`
-			Title     string `json:"title"`
-			UpdatedAt int64  `json:"updated_at"`
-			Pinned    bool   `json:"pinned"`
-			ModelType string `json:"model_type"`
+			ID        string  `json:"id"`
+			Title     string  `json:"title"`
+			UpdatedAt float64 `json:"updated_at"`
+			Pinned    bool    `json:"pinned"`
+			ModelType string  `json:"model_type"`
 		} `json:"chat_session"`
 	}
 	if err := json.Unmarshal(r.Data, &data); err != nil || data.ChatSession.ID == "" {

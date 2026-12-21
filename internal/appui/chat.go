@@ -41,13 +41,28 @@ func (a *App) view(c *ui.Context) {
 	c.SetTheme(a.themes[di])
 	a.md.Theme = mdTheme(dark)
 	p := a.pals[di]
+	a.syncAvatar(snap.User)
 
-	if a.shouldShowLogin(snap) {
-		a.loginPane(c, p, snap)
-		return
-	}
+	// A stable stage parent lets the login pane and the native shell animate
+	// out and in as siblings (fade + rise / slight scale) instead of snapping.
+	stage := ui.Column(c).Key("stage").Fill().Background(p.bg)
+	stage.Children(func() {
+		if a.shouldShowLogin(snap) {
+			a.loginPane(c, p, snap)
+			return
+		}
+		a.appShell(c, p, snap)
+	})
+}
 
-	root := ui.Column(c).Fill().Background(p.bg)
+// appShell is the native chat page: sidebar + conversation + floating
+// controls. It enters with a fade and subtle scale after login.
+func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
+	root := ui.Column(c).Key("app-ui").Fill().Background(p.bg).Transition(ui.ElementTransition{
+		Animation: &motionPage, Enter: &ui.Motion{Opacity: 0, Scale: 0.985},
+		Exit: &ui.Motion{Opacity: 0}, ExitDuration: motionPageOut.Duration,
+		Position: true, Size: true,
+	})
 	root.Children(func() {
 		ui.Row(c).Grow(1).FillWidth().Children(func() {
 			a.sidebar(c, p, snap)
@@ -132,21 +147,50 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 					})
 				}
 
-				// Footer: connection state + settings.
+				// Footer: profile (avatar + name + connection) and settings gear.
 				ui.Column(c).Gap(6).Children(func() {
 					ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-					ui.Row(c).AlignItems(ui.Center).Gap(7).Padding(2, 4, 0, 6).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(2, 2, 2, 6).Children(func() {
 						label, dot := statusInfo(snap)
-						ui.Box(c).Size(6, 6).Radius(3).Background(dot(p))
-						status := ui.Row(c).Grow(1).Height(26).AlignItems(ui.Center).Gap(4).
-							Cursor(ui.CursorPointer).Label("登录状态：" + label)
-						if snap.Auth.Status == model.AuthUnauthenticated {
-							status.OnClick(func() { a.OpenLogin() })
+						user := snap.User
+						name := strings.TrimSpace(user.Name)
+						authed := snap.Auth.Status == model.AuthAuthenticated
+						if name == "" {
+							if authed {
+								name = "DeepSeek 账号"
+							} else {
+								name = "未登录"
+							}
 						}
-						status.Children(func() {
-							ui.Text(c, label).FontSize(12).TextColor(p.muted)
+						profile := ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(8).Clip().
+							Label("账号：" + name + "，" + label)
+						if snap.Auth.Status == model.AuthUnauthenticated {
+							profile.Cursor(ui.CursorPointer).Label("登录").OnClick(func() { a.OpenLogin() })
+						}
+						profile.Children(func() {
+							avatar := ui.Box(c).Size(28, 28).Radius(14).Clip().
+								Background(p.surfaceHov).Center()
+							avatar.Children(func() {
+								if src := a.avatarSource(user.AvatarURL); src != nil {
+									ui.Image(c, src).Size(28, 28).Fit(ui.Cover)
+								} else {
+									ui.Icon(c, iconUser).Size(14, 14).TextColor(p.muted)
+								}
+							})
+							ui.Column(c).Grow(1).Gap(1).Clip().Children(func() {
+								nameColor := p.text
+								if !authed {
+									nameColor = p.muted
+								}
+								ui.Text(c, name).FontSize(12.5).FontWeight(560).
+									TextColor(nameColor).MaxLines(1)
+								ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+									ui.Box(c).Size(5, 5).Radius(2.5).Background(dot(p))
+									ui.Text(c, label).FontSize(11).TextColor(p.muted).MaxLines(1)
+								})
+							})
 						})
-						iconButton(c, p, iconSliders, 28, "设置", func() {
+						iconButton(c, p, iconGear, 28, "设置", func() {
 							if a.settingsOpen {
 								a.closeSettings()
 							} else {
@@ -431,7 +475,11 @@ func (a *App) banner(c *ui.Context, p palette, kind, text, action string) {
 }
 
 func (a *App) welcome(c *ui.Context, p palette, snap service.Snapshot) {
-	ui.Column(c).Grow(1).FillWidth().Center().Padding(0, 24).Children(func() {
+	ui.Column(c).Key("welcome").Grow(1).FillWidth().Center().Padding(0, 24).Transition(ui.ElementTransition{
+		Animation: &motionPage, Enter: &ui.Motion{Y: 8, Opacity: 0},
+		Exit: &ui.Motion{Opacity: 0, Y: -6}, ExitDuration: motionPageOut.Duration,
+		Position: true, Size: true,
+	}).Children(func() {
 		ui.Column(c).AlignItems(ui.Center).Gap(10).MaxWidth(700).Children(func() {
 			badge := ui.Column(c).Size(48, 48).Radius(24).Background(p.surface).
 				Border(1, p.border).Center().Margin(0, 0, 2, 0)

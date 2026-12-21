@@ -2,8 +2,10 @@ package appui
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -67,7 +69,11 @@ func (a *App) loginPane(c *ui.Context, p palette, snap service.Snapshot) {
 	ready := web != nil && !web.IsDestroyed()
 	a.lmu.Unlock()
 
-	ui.Column(c).Key("login-pane").Fill().Background(p.bg).Children(func() {
+	ui.Column(c).Key("login-pane").Fill().Background(p.bg).Transition(ui.ElementTransition{
+		Animation: &motionPage, Enter: &ui.Motion{Y: 6, Opacity: 0},
+		Exit: &ui.Motion{Opacity: 0, Scale: 0.985}, ExitDuration: motionPageOut.Duration,
+		Position: true, Size: true,
+	}).Children(func() {
 		// Native drag strip; the traffic lights are drawn by the window over
 		// its left portion (window padding 78 keeps labels clear of them).
 		ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
@@ -95,7 +101,10 @@ func (a *App) loginPane(c *ui.Context, p palette, snap service.Snapshot) {
 			return
 		}
 
-		ui.Column(c).Grow(1).FillWidth().Background(p.bg).Children(func() {
+		ui.Column(c).Key("login-web").Grow(1).FillWidth().Background(p.bg).Transition(ui.ElementTransition{
+			Animation: &motionStream, Enter: &ui.Motion{Opacity: 0},
+			Position: true, Size: true,
+		}).Children(func() {
 			ui.WebView(c, web).Fill()
 		})
 	})
@@ -271,36 +280,84 @@ func classifyURL(href string) string {
 	return "app"
 }
 
-func (a *App) probeCurrentUser(eval transport.EvalFunc) probeResult {
+func (a *App) probeCurrentUser() (probeResult, model.User) {
 	a.lastProbeAt = time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	_, err := a.bridge.CurrentUser(ctx)
+	u, err := a.bridge.CurrentUser(ctx)
 	switch {
 	case err == nil:
 		a.diag("probe", "current_user ok")
-		return probeOK
+		return probeOK, u
 	case transport.IsAuth(err):
 		a.diag("probe", "current_user unauthenticated")
-		return probeAuthErr
+		return probeAuthErr, model.User{}
 	default:
 		a.diag("probe", "current_user failed: "+err.Error())
-		return probeNet
+		return probeNet, model.User{}
 	}
 }
 
-// watchLogin runs on a goroutine. It polls only location.href (a local WebKit
-// call, no network) every 1.2s. A server probe happens once after page load
-// and after each URL state change, with a cooldown while offline.
+// loginSignature reads only local page state in one round-trip: href,
+// whether the document finished loading, and whether DeepSeek's bearer token
+// is present in localStorage (boolean only; the token value never leaves the
+// page).
+func (a *App) loginSignature(page *mygo.Page) (href, state string, ready, token, ok bool) {
+	const js = `(() => {
+  const href = String(location.href || "");
+  const ready = document.readyState === "complete";
+  let token = false;
+  try {
+    const raw = localStorage.getItem("userToken");
+    if (raw) {
+      let t = raw;
+      try {
+        const j = JSON.parse(raw);
+        if (j && typeof j === "object") {
+          if (typeof j.value === "string") t = j.value;
+          else if (typeof j.token === "string") t = j.token;
+        }
+      } catch (e) {}
+      token = typeof t === "string" && t.trim().length > 10;
+    }
+  } catch (e) {}
+  return JSON.stringify([href, ready, token]);
+})()`
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	raw, err := a.evalString(ctx, page, js)
+	if err != nil || raw == "" {
+		return "", "", false, false, false
+	}
+	var arr [3]any
+	if err := json.Unmarshal([]byte(raw), &arr); err != nil {
+		return "", "", false, false, false
+	}
+	href, _ = arr[0].(string)
+	ready, _ = arr[1].(bool)
+	token, _ = arr[2].(bool)
+	return href, classifyURL(href), ready, token, true
+}
+
+// watchLogin runs on a goroutine. It polls only local page state every
+// 800 ms: document URL, readyState and whether the page stores its bearer
+// token. The server is asked who we are (one users/current probe) only when
+// that local state changes or after a retry cool-down. It never reloads or
+// redirects the page on its own: DeepSeek's own router handles sign-in, and
+// the native UI switches as soon as one probe succeeds.
 func (a *App) watchLogin(web *mygo.WebView, gen int) {
 	page := web.Page()
 	if page == nil {
 		return
 	}
-	lastURL := ""
-	probed := false
+
+	lastHref := ""
+	lastSig := ""
+	probedSig := ""
+	reported := "" // "", "unauth", "net"
 	lastResult := probeNet
 	lastProbe := time.Time{}
+	authFails := 0
 
 	stale := func() bool {
 		if web.IsDestroyed() {
@@ -317,50 +374,72 @@ func (a *App) watchLogin(web *mygo.WebView, gen int) {
 		if stale() {
 			return
 		}
-		href := a.currentHref(page)
-		if href != lastURL {
-			lastURL = href
-			probed = false
-			a.diag("url", classifyURL(href)+" "+safePath(href))
-		}
-		state := classifyURL(href)
-		if state != "" {
-			if probed && lastResult == probeNet && time.Since(lastProbe) > 15*time.Second {
-				probed = false // retry the single probe after a quiet cool-down
+		href, state, ready, token, ok := a.loginSignature(page)
+		if ok && ready && state != "" {
+			sig := href + "|" + strconv.FormatBool(token)
+			if href != lastHref {
+				lastHref = href
+				a.diag("url", state+" "+safePath(href))
 			}
-			if probed && state == "app" && lastResult == probeAuthErr && time.Since(lastProbe) > 6*time.Second {
-				probed = false // server still says signed out on an app URL: re-route/check
+			if sig != lastSig {
+				lastSig = sig
+				authFails = 0
 			}
-			if !probed {
-				ready := true
-				if state != "app" {
-					ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-					rs, err := a.evalString(ctx, page, "document.readyState")
-					cancel()
-					ready = err == nil && rs == "complete"
+			tryProbe := false
+			canProbe := state == "app" || (state == "login" && token)
+			if canProbe {
+				if probedSig != sig {
+					tryProbe = true
+				} else {
+					// Retry only after a cool-down, never in a tight loop.
+					wait := 15 * time.Second
+					if lastResult == probeAuthErr {
+						wait = time.Duration(2<<minInt(authFails, 3)) * time.Second
+					}
+					if time.Since(lastProbe) > wait {
+						tryProbe = true
+					}
 				}
-				if ready {
-					probed = true
-					lastProbe = time.Now()
-					lastResult = a.probeCurrentUser(nil)
-					switch lastResult {
-					case probeOK:
-						a.onAuthSuccess(web, gen)
-						a.monitorDestroyed(web, gen)
-						return
-					case probeAuthErr:
+			} else if reported != "unauth" {
+				// Sign-in page without a token: definitely signed out; no
+				// network request is needed to know that.
+				reported = "unauth"
+				a.onAuthRejected(web, gen)
+			}
+
+			if tryProbe {
+				probedSig = sig
+				lastProbe = time.Now()
+				res, user := a.probeCurrentUser()
+				lastResult = res
+				switch res {
+				case probeOK:
+					a.onAuthSuccess(web, gen, user)
+					a.monitorDestroyed(web, gen)
+					return
+				case probeAuthErr:
+					authFails++
+					if reported != "unauth" {
+						reported = "unauth"
 						a.onAuthRejected(web, gen)
-						if state == "app" {
-							a.navigateToSignIn(web)
-						}
-					case probeNet:
+					}
+				case probeNet:
+					if reported != "net" {
+						reported = "net"
 						a.onAuthNetwork(gen)
 					}
 				}
 			}
 		}
-		time.Sleep(1200 * time.Millisecond)
+		time.Sleep(800 * time.Millisecond)
 	}
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 // safePath strips the query and fragment so diagnostics never log tokens.
@@ -372,7 +451,7 @@ func safePath(href string) string {
 	return u.Host + u.Path
 }
 
-func (a *App) onAuthSuccess(web *mygo.WebView, gen int) {
+func (a *App) onAuthSuccess(web *mygo.WebView, gen int, user model.User) {
 	a.lmu.Lock()
 	if a.watcherGen != gen {
 		a.lmu.Unlock()
@@ -392,12 +471,8 @@ func (a *App) onAuthSuccess(web *mygo.WebView, gen int) {
 	if first {
 		a.diag("auth", "login verified; switching to native chat")
 	}
-	if a.svc.Snapshot().Auth.Status == model.AuthAuthenticated {
-		a.redraw()
-		return
-	}
 	a.diag("auth", "mark authenticated and start sync")
-	a.svc.MarkAuthenticated()
+	a.svc.MarkAuthenticated(user)
 	a.redraw()
 }
 

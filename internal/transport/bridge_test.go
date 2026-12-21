@@ -3,7 +3,9 @@ package transport
 import (
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -200,6 +202,10 @@ func TestCompleteStreamFlow(t *testing.T) {
 		polls       int
 		stopCalled  int
 	)
+	// Fixture: a real DeepSeekHashV1 challenge whose answer is 1137 with
+	// prefix "fixedsalt_1700000000_".
+	testSeed := deepSeekHashV1([]byte("fixedsalt_1700000000_1137"))
+	testChallenge := hex.EncodeToString(testSeed[:])
 	tr := NewBridge()
 	tr.Attach(func(ctx context.Context, code string) (any, error) {
 		mu.Lock()
@@ -211,7 +217,7 @@ func TestCompleteStreamFlow(t *testing.T) {
 			if !strings.Contains(code, `"/api/v0/chat/completion"`) {
 				t.Errorf("pow target: %s", code)
 			}
-			return `{"status":200,"net":false,"code":0,"challenge":{"algorithm":"DeepSeekHashV1","challenge":"00789cc8a6db","salt":"fixedsalt","signature":"fixedsig","difficulty":200000,"expire_at":1,"expire_after":2}}`, nil
+			return fmt.Sprintf(`{"status":200,"net":false,"code":0,"challenge":{"algorithm":"DeepSeekHashV1","challenge":"%s","salt":"fixedsalt","signature":"fixedsig","difficulty":200000,"expire_at":1700000000,"expire_after":2}}`, testChallenge), nil
 		case strings.Contains(code, "startCompletion("):
 			// body is the JSON object literal, header the second string literal
 			i := strings.Index(code, "startCompletion(") + len("startCompletion(")
@@ -365,5 +371,47 @@ func TestDirectTransportDisabled(t *testing.T) {
 	}
 	if _, err := d.Complete(context.Background(), CompletionRequest{SessionID: "x"}); err == nil {
 		t.Fatal("direct complete should fail")
+	}
+}
+
+func TestNumericIDsAndFractionalTimestamps(t *testing.T) {
+	tr := NewBridge()
+	tr.Attach(func(ctx context.Context, code string) (any, error) {
+		if strings.HasPrefix(code, "return (function") {
+			return "ok", nil
+		}
+		if strings.Contains(code, "window.__deepmac.sessions(") {
+			return `{"status":200,"net":false,"code":0,"data":{"chat_sessions":[{"id":"s1","title":"T","updated_at":1700000000.125,"pinned":false,"model_type":"deepseek-chat"}],"has_more":false}}`, nil
+		}
+		return `{"status":200,"net":false,"code":0,"data":{
+			"chat_session":{"id":"s1","title":"标题","updated_at":1700000000.5,"model_type":"deepseek-chat","current_message_id":42},
+			"chat_messages":[
+				{"message_id":41,"parent_id":null,"role":"USER","status":"FINISHED","inserted_at":1700000001.25,"fragments":[{"id":1,"type":"REQUEST","content":"你好"}]},
+				{"message_id":42,"parent_id":41,"role":"ASSISTANT","status":"FINISHED","inserted_at":1700000002.75,"fragments":[{"id":2,"type":"RESPONSE","content":"你好！"}]}
+			]
+		}}`, nil
+	})
+	page, err := tr.FetchSessions(context.Background(), nil, 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Sessions) != 1 || page.Sessions[0].UpdatedAt != 1700000000125 {
+		t.Fatalf("sessions = %+v", page.Sessions)
+	}
+	h, err := tr.FetchHistory(context.Background(), "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.Messages) != 2 || h.Messages[0].ID != "41" || h.Messages[1].ParentID != "41" || h.Messages[1].ID != "42" {
+		t.Fatalf("messages = %+v", h.Messages)
+	}
+	if h.CurrentMsgID != "42" {
+		t.Fatalf("current_message_id = %q", h.CurrentMsgID)
+	}
+	if h.Messages[0].CreatedAt != 1700000001250 || h.Messages[1].CreatedAt != 1700000002750 {
+		t.Fatalf("created_at = %d, %d", h.Messages[0].CreatedAt, h.Messages[1].CreatedAt)
+	}
+	if h.Messages[0].Text() != "你好" || h.Messages[1].Text() != "你好！" {
+		t.Fatalf("text mismatch: %q / %q", h.Messages[0].Text(), h.Messages[1].Text())
 	}
 }

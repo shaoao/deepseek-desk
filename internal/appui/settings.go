@@ -71,7 +71,8 @@ func settingsSection(c *ui.Context, p palette, title string) {
 
 func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 	// Header
-	ui.Row(c).AlignItems(ui.Center).Children(func() {
+	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Icon(c, iconGear).Size(18, 18).TextColor(p.text)
 		ui.Text(c, "设置").FontSize(19).FontWeight(650).LetterSpacing(-0.2).TextColor(p.text).Grow(1)
 		iconButton(c, p, iconX, 28, "关闭设置", func() { a.closeSettings() })
 	})
@@ -169,6 +170,7 @@ func (a *App) logoutAndClear() {
 	a.list = ui.ListState{}
 	a.listSession = "\x00"
 	a.thinkOpen = map[string]bool{}
+	a.clearAvatar()
 	a.lmu.Lock()
 	a.loginRequested = true
 	a.loginSkipped = false

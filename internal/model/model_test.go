@@ -11,9 +11,11 @@ func TestParseUsageBreakdownSnakeAndCamel(t *testing.T) {
 		"description": "按量计费",
 		"badges": [{"text": "限时折扣", "style": "info"}],
 		"cost": [{"label": "合计", "value": "0.12", "currency": "CNY"}],
-		"footer": {"text": "已含缓存命中"},
+		"footer": {"text": "已含缓存命中", "progress": 0.25},
+		"notices": [{"style": "info", "segments": [{"text": "估算说明"}]}],
 		"sections": [{
 			"title": "输入",
+			"notices": [{"style": "info", "segments": [{"text": "分节说明"}]}],
 			"items": [{"title": "上下文", "subtitle": "缓存未命中", "unit_price": 2, "quantity": 1000, "cost": "0.002"}]
 		}, {
 			"title": "输出",
@@ -30,8 +32,14 @@ func TestParseUsageBreakdownSnakeAndCamel(t *testing.T) {
 	if len(u.Cost) != 1 || u.Cost[0].Value != "0.12" || u.Cost[0].Currency != "CNY" {
 		t.Fatalf("cost = %+v", u.Cost)
 	}
-	if u.Footer == nil || u.Footer.Text != "已含缓存命中" {
+	if u.Footer == nil || u.Footer.Text != "已含缓存命中" || u.Footer.Progress != 0.25 {
 		t.Fatalf("footer = %+v", u.Footer)
+	}
+	if len(u.Notices) != 1 || len(u.Notices[0].Segments) != 1 || u.Notices[0].Segments[0].Text != "估算说明" {
+		t.Fatalf("notices = %+v", u.Notices)
+	}
+	if len(u.Sections[0].Notices) != 1 || u.Sections[0].Notices[0].Segments[0].Text != "分节说明" {
+		t.Fatalf("section notices = %+v", u.Sections[0].Notices)
 	}
 	if len(u.Sections) != 2 {
 		t.Fatalf("sections = %+v", u.Sections)
@@ -111,5 +119,19 @@ func TestSettingsNormalize(t *testing.T) {
 	s.Normalize()
 	if s.FontSize != 12 || s.LineHeight != 2.2 || s.LetterSpacing != 2 {
 		t.Fatalf("clamped low/high = %+v", s)
+	}
+	if s.Accent != DefaultAccent {
+		t.Fatalf("empty accent = %q, want default", s.Accent)
+	}
+	s.Accent = "unknown"
+	s.ShowStats = true
+	s.Normalize()
+	if s.Accent != DefaultAccent || !s.ShowStats {
+		t.Fatalf("accent/showStats = %+v", s)
+	}
+	s.Accent = "orange"
+	s.Normalize()
+	if s.Accent != "orange" {
+		t.Fatalf("valid accent = %q", s.Accent)
 	}
 }

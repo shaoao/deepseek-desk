@@ -45,8 +45,8 @@ func main() {
 		panic(err)
 	}
 	msgs := []model.Message{
-		{ID: "m1", Role: model.RoleUser, Status: model.StatusOK, CreatedAt: now - 9000, Fragments: []model.Fragment{{Type: model.FragRequest, Content: "证明勾股定理，带公式，并用表格对比 TCP 与 UDP。"}}},
-		{ID: "m2", ParentID: "m1", Role: model.RoleAssistant, Status: model.StatusOK, CreatedAt: now - 8000, Fragments: []model.Fragment{
+		{ID: "m1", Role: model.RoleUser, Status: model.StatusOK, CreatedAt: now - 9000, AccumulatedTokenUsage: 72, Fragments: []model.Fragment{{Type: model.FragRequest, Content: "证明勾股定理，带公式，并用表格对比 TCP 与 UDP。"}}},
+		{ID: "m2", ParentID: "m1", Role: model.RoleAssistant, Status: model.StatusOK, CreatedAt: now - 8000, AccumulatedTokenUsage: 3555, Fragments: []model.Fragment{
 			{Type: model.FragThink, Content: "先给出构造法证明：作边长为 a+b 的正方形，内部放置四个全等直角三角形，中间形成边长为 c 的正方形。比较两种面积表达即可。"},
 			{Type: model.FragResponse, Content: "## 勾股定理的构造证明\n\n设直角三角形两条直角边为 $a, b$，斜边为 $c$。构造边长为 $a+b$ 的大正方形，在四个角各放一个全等直角三角形：\n\n$$\n(a+b)^2 = 4 \\cdot \\frac{1}{2}ab + c^2\n$$\n\n展开左边：\n\n$$\na^2 + 2ab + b^2 = 2ab + c^2 \\quad\\Longrightarrow\\quad a^2 + b^2 = c^2\n$$\n\n行内也会渲染：$e^{i\\pi}+1=0$，以及 S = \\pi r^2 这类写法用 `$S = \\pi r^2$`。\n\n```go\nfunc sum(n int) int {\n\ts := 0\n\tfor i := 1; i <= n; i++ {\n\t\ts += i\n\t}\n\treturn s\n}\n```\n\n| 特性 | TCP | UDP |\n| --- | --- | --- |\n| 连接 | 面向连接 | 无连接 |\n| 可靠性 | 可靠有序 | 不保证送达 |\n| 首部 | 20 字节起 | 8 字节 |\n\n> 注意：$a, b$ 为直角边，$c$ 为斜边。\n\n- [x] 构造大正方形\n- [x] 展开并化简\n- [ ] 推广到三维\n"}},
 		},
@@ -137,7 +137,9 @@ func main() {
 		)
 	}
 	_ = st.ReplaceMessages("s-long", long)
-	_ = st.SaveSettings(model.Settings{Theme: model.ThemeDark, Thinking: false, Search: false, ShowThink: true})
+	_ = st.SaveSettings(model.Settings{Theme: model.ThemeDark, Thinking: false, Search: false, ShowThink: true,
+		FontSize: model.DefaultFontSize, LineHeight: model.DefaultLineHeight, LetterSpacing: model.DefaultLetterSpacing,
+		ReadSpeed: model.DefaultReadSpeed, ShowStats: true, Accent: "orange"})
 	fmt.Println("seeded", dir)
 }
 

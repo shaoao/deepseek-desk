@@ -28,6 +28,7 @@ func main() {
 	settingsTab := flag.String("settings-tab", "", "settings section to show with -open-settings (dev preview)")
 	previewSession := flag.String("preview-session", "", "select this cached session at launch (dev preview)")
 	openUsage := flag.Bool("open-usage", false, "open the usage modal for the latest assistant message (dev preview)")
+	openSearch := flag.Bool("open-search", false, "open the search modal with sample results (dev preview)")
 	collapsed := flag.Bool("collapsed", false, "start with the sidebar collapsed (dev preview)")
 	skipLogin := flag.Bool("skip-login", false, "start directly on the native chat UI without the embedded login pane (dev preview)")
 	demoStream := flag.Bool("demo-stream", false, "start a synthetic local streaming answer at launch (offline preview)")
@@ -79,6 +80,9 @@ func main() {
 		if *openUsage {
 			app.OpenUsageDev()
 		}
+		if *openSearch {
+			app.OpenSearchPreviewDev()
+		}
 		if *collapsed {
 			app.SetSidebarOpenDev(false)
 		}
@@ -91,6 +95,7 @@ func main() {
 				app.StartDemoStream()
 			}()
 		}
+
 		if *perfOut != "" {
 			app.SetSuppressLoginPromptDev(true)
 			go func() {

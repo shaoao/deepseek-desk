@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="0.3.0"
+VERSION="0.4.0"
 ARCH="$(uname -m)"
 APP="dist/DeepMac.app"
 DMG="dist/DeepMac-${VERSION}-${ARCH}.dmg"

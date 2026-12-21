@@ -277,6 +277,7 @@ type UsageBreakdown struct {
 	Cost        []UsageCost    `json:"cost"`
 	Footer      *UsageFooter   `json:"footer"`
 	Sections    []UsageSection `json:"sections"`
+	Notices     []UsageNotice  `json:"notices"`
 }
 
 type UsageBadge struct {
@@ -291,20 +292,32 @@ type UsageCost struct {
 }
 
 type UsageFooter struct {
+	Text     string  `json:"text"`
+	Progress float64 `json:"progress"`
+}
+
+type UsageNoticeSegment struct {
 	Text string `json:"text"`
 }
 
+type UsageNotice struct {
+	Style    string               `json:"style"`
+	Segments []UsageNoticeSegment `json:"segments"`
+}
+
 type UsageSection struct {
-	Title string      `json:"title"`
-	Items []UsageItem `json:"items"`
+	Title   string        `json:"title"`
+	Items   []UsageItem   `json:"items"`
+	Notices []UsageNotice `json:"notices"`
 }
 
 type UsageItem struct {
-	Title     string `json:"title"`
-	Subtitle  string `json:"subtitle"`
-	UnitPrice string `json:"unit_price"`
-	Quantity  string `json:"quantity"`
-	Cost      string `json:"cost"`
+	Title     string        `json:"title"`
+	Subtitle  string        `json:"subtitle"`
+	UnitPrice string        `json:"unit_price"`
+	Quantity  string        `json:"quantity"`
+	Cost      string        `json:"cost"`
+	Notices   []UsageNotice `json:"notices"`
 }
 
 func pickStr(m map[string]json.RawMessage, keys ...string) string {
@@ -341,27 +354,44 @@ func (u *UsageBreakdown) UnmarshalJSON(b []byte) error {
 		_ = json.Unmarshal(v, &u.Cost)
 	}
 	if v, ok := raw["footer"]; ok && len(v) > 0 && string(v) != "null" {
-		var f UsageFooter
+		var f map[string]json.RawMessage
 		if json.Unmarshal(v, &f) == nil {
-			u.Footer = &f
+			uf := UsageFooter{Text: pickStr(f, "text")}
+			if pv, ok := f["progress"]; ok {
+				var p float64
+				if json.Unmarshal(pv, &p) == nil {
+					uf.Progress = p
+				}
+			}
+			u.Footer = &uf
 		}
+	}
+	if v, ok := raw["notices"]; ok {
+		u.Notices = parseUsageNotices(v)
 	}
 	if v, ok := raw["sections"]; ok {
 		var secs []map[string]json.RawMessage
 		if json.Unmarshal(v, &secs) == nil {
 			for _, sec := range secs {
 				us := UsageSection{Title: pickStr(sec, "title")}
+				if nv, ok := sec["notices"]; ok {
+					us.Notices = parseUsageNotices(nv)
+				}
 				if iv, ok := sec["items"]; ok {
 					var items []map[string]json.RawMessage
 					if json.Unmarshal(iv, &items) == nil {
 						for _, it := range items {
-							us.Items = append(us.Items, UsageItem{
+							item := UsageItem{
 								Title:     pickStr(it, "title"),
 								Subtitle:  pickStr(it, "subtitle"),
 								UnitPrice: pickStr(it, "unit_price", "unitPrice"),
 								Quantity:  pickStr(it, "quantity"),
 								Cost:      pickStr(it, "cost"),
-							})
+							}
+							if nv, ok := it["notices"]; ok {
+								item.Notices = parseUsageNotices(nv)
+							}
+							us.Items = append(us.Items, item)
 						}
 					}
 				}
@@ -370,6 +400,29 @@ func (u *UsageBreakdown) UnmarshalJSON(b []byte) error {
 		}
 	}
 	return nil
+}
+
+func parseUsageNotices(raw json.RawMessage) []UsageNotice {
+	var list []map[string]json.RawMessage
+	if json.Unmarshal(raw, &list) != nil {
+		return nil
+	}
+	out := make([]UsageNotice, 0, len(list))
+	for _, n := range list {
+		un := UsageNotice{Style: pickStr(n, "style")}
+		var segs []map[string]json.RawMessage
+		if sv, ok := n["segments"]; ok && json.Unmarshal(sv, &segs) == nil {
+			for _, s := range segs {
+				if text := pickStr(s, "text"); strings.TrimSpace(text) != "" {
+					un.Segments = append(un.Segments, UsageNoticeSegment{Text: text})
+				}
+			}
+		}
+		if len(un.Segments) > 0 {
+			out = append(out, un)
+		}
+	}
+	return out
 }
 
 // ParseUsageBreakdown parses raw JSON, returning nil when empty or invalid.
@@ -472,6 +525,8 @@ type Settings struct {
 	LineHeight    float64   `json:"line_height,omitempty"`
 	LetterSpacing float64   `json:"letter_spacing,omitempty"`
 	ReadSpeed     float64   `json:"read_speed,omitempty"`
+	ShowStats     bool      `json:"show_stats,omitempty"` // live token speed / usage stats under answers
+	Accent        string    `json:"accent,omitempty"`     // theme accent preset id
 }
 
 // Typography defaults and bounds for the reading-style settings.
@@ -480,7 +535,11 @@ const (
 	DefaultLineHeight    = 1.66
 	DefaultLetterSpacing = 0.0
 	DefaultReadSpeed     = 1.0
+	DefaultAccent        = "blue"
 )
+
+// AccentIDs lists the supported theme accent presets.
+var AccentIDs = []string{"blue", "teal", "green", "orange", "pink"}
 
 // DefaultSettings are the startup preferences.
 func DefaultSettings() Settings {
@@ -488,6 +547,7 @@ func DefaultSettings() Settings {
 		Theme: ThemeSystem, Thinking: false, Search: false, ShowThink: true,
 		FontSize: DefaultFontSize, LineHeight: DefaultLineHeight,
 		LetterSpacing: DefaultLetterSpacing, ReadSpeed: DefaultReadSpeed,
+		Accent: DefaultAccent,
 	}
 }
 
@@ -524,6 +584,20 @@ func (s *Settings) Normalize() {
 			s.ReadSpeed = DefaultReadSpeed
 		} else {
 			s.ReadSpeed = min(max(s.ReadSpeed, 0.5), 2.5)
+		}
+	}
+	if s.Accent == "" {
+		s.Accent = DefaultAccent
+	} else {
+		ok := false
+		for _, id := range AccentIDs {
+			if s.Accent == id {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			s.Accent = DefaultAccent
 		}
 	}
 }

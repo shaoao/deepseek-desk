@@ -26,7 +26,10 @@ DeepSeek 网页接口存在两套信封，桥接层 `bizOf()` 兼容二者：
 | GET | `/api/v0/chat/history_messages` | 拉取会话历史（`chat_session_id`） | 是 | `biz_code=1` 视为 Invalid；`message_id` / `parent_id` / `current_message_id` 为 JSON 数字（兼容字符串），`inserted_at` 为 float 秒；`current_message_id` 位于 `chat_session` 内 |
 | POST | `/api/v0/chat_session/create` | 新建会话 | 是 | |
 | POST | `/api/v0/chat_session/delete` | 删除会话 | 是 | |
-| POST | `/api/v0/chat_session/update_title` | 重命名（或标题更新） | 是 | |
+| POST | `/api/v0/chat_session/update_title` | 重命名（或标题更新） | 是 | 请求体 `{chat_session_id, title}`；返回 `biz_data.title` |
+| POST | `/api/v0/chat_session/batch_update_pinned` | 置顶 / 取消置顶 | 是 | 请求体 `{chat_session_ids:[id], pinned:bool}`；置顶会话排在列表最前 |
+| GET | `/api/v0/index/prepare` | 准备全文搜索索引 | 是 | 返回 `biz_data:null` 视为成功 |
+| POST | `/api/v0/index/query` | 全文搜索（SSE） | 是 | 请求体 `{query, before_seq_id}`；首页 `before_seq_id` 省略或 `null`，翻页传上一页 `status.queried_seq_id`；SSE `event:` 为 `item`（消息命中）、`chat_session_title_item`（标题命中）、`status`（`queried_seq_id:"0"` 表示无更多）、`close`（`success/invalid_query/timeout/error`）；`content` / `chat_session_title` / `title` 为 `{parts:[{text,highlight}],is_begin,is_end}`，`timestamp` 为浮点秒 |
 | POST | `/api/v0/chat/create_pow_challenge` | 获取 PoW 挑战（`target_path`） | 是 | 配合 `DeepSeekHashV1` 本地求解，见 §4 |
 | POST | `/api/v0/chat/completion` | 发送消息并接收 SSE | 是 | 请求头 `X-DS-PoW-Response` 携带 base64 PoW 结果；`parent_message_id` 必须是 JSON **数字**（字符串化数字会得到 HTTP 422）；`model_type:"default"` 与省略均可；`thinking_enabled` / `search_enabled` 均可用 |
 | POST | `/api/v0/chat/stop_stream` | 停止生成 | 是 | 需要会话 ID 与响应消息 ID（若已获得） |
@@ -42,7 +45,7 @@ DeepSeek 网页接口存在两套信封，桥接层 `bizOf()` 兼容二者：
 | POST | `/api/v0/auth/ticket` | 获取 TTS 短时票据 | 是 | 请求体 `{scope:"tts"}`，返回 `biz_data.ticket`；票据只在页内脚本中使用，不进入 Go 或日志 |
 | WS | `/api/v0/chat/tts/` | 服务端朗读合成 | 是 | 查询参数 `chat_session_id`、`message_id`、`ticket`、`mode=manual`、`format=pcm`；服务端按消息 ID 取正文合成，二进制帧为 4 字节大端序号 + s16le 单声道 24 kHz PCM；文本帧 `ready` / `finish`（`code=0` 成功，4 额度、5 限流、6/12 无内容或过滤、7/8 语言/音色不支持、11 禁止） |
 
-未在请求中携带浏览器 UA 的直连请求会被网关返回 429；BridgeTransport 天然运行在 WebView 页内，请求 UA/指纹与页面一致。
+未在请求中携带浏览器 UA 的直连请求会被网关返回 429；BridgeTransport 天然运行在 WebView 页内，请求 UA/指纹与页面一致。桥接请求同时携带 Web 端标识头 `x-client-bundle-id: com.deepseek.chat`、`x-client-platform: web`、`x-client-version: 2.10.2`、`x-client-locale: zh_CN`、`x-client-timezone-offset`（秒），以匹配服务端功能载荷（如 `usage_breakdown` 与全文搜索）。
 
 ## 4. PoW（`DeepSeekHashV1`）与页面头像
 
@@ -68,7 +71,7 @@ DeepSeek 网页接口存在两套信封，桥接层 `bizOf()` 兼容二者：
 | `p:"response/fragments/-N/content"` + `o:"APPEND"` 或裸 `{v:"..."}` | 追加当前片段内容 | `frag`（append/set） |
 | `p:"response/fragments/-N/results|queries|result|status|elapsed_secs"` | 工具片段元数据更新（可能无 `o`，为省略的 BATCH 数组） | `fragmeta`（完整单片段替换） |
 | `p:"response/accumulated_token_usage"` | 本轮累计 token 用量（首个响应对象中也可能直接带 `accumulated_token_usage`） | `tokens`（写入 `messages.meta`，供用量弹框显示） |
-| `p:"response/usage_breakdown"` | 费用明细对象（按量计费账号在生成结束时返回） | `usage`（原始 JSON 存入 `messages.meta`） |
+| `p:"response/usage_breakdown"` | 费用明细对象（按量计费账号在生成结束时返回；含 `title/description/badges/cost/footer{text,progress}/sections[{title,items[{title,subtitle,unit_price,quantity,cost,notices}],notices}]/notices`） | `usage`（原始 JSON 存入 `messages.meta`）；缺失时客户端按父问题 token（输入）与本轮累计 token（输出）及 DeepSeek 标准/空闲时段（00:30–08:30）价格本地估算 |
 | `event: title` / `toast` / `hint` | 标题、服务端提示 | `title` / `hint` |
 | `event: close` | 流逻辑结束 | `close` → `end` |
 | `error`（HTTP 非 2xx 或读流异常） | 传输/协议错误 | `error`（仅含状态码与业务码） |

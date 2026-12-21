@@ -294,3 +294,70 @@ type VoiceProvider interface {
 type Synthesizer interface {
 	Speak(ctx context.Context, sessionID, messageID string, onPCM func([]byte) error) error
 }
+
+// Pinner pins or unpins a chat session on the server.
+type Pinner interface {
+	SetPinned(ctx context.Context, sessionID string, pinned bool) error
+}
+
+// SearchPart is one highlighted/plain segment of a search result field.
+type SearchPart struct {
+	Text      string `json:"text"`
+	Highlight bool   `json:"highlight"`
+}
+
+// SearchParts is a server-rendered rich text fragment used by search results.
+type SearchParts struct {
+	Parts   []SearchPart `json:"parts"`
+	IsBegin bool         `json:"is_begin"`
+	IsEnd   bool         `json:"is_end"`
+}
+
+// Text joins the segments into plain text.
+func (p SearchParts) Text() string {
+	if len(p.Parts) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for _, x := range p.Parts {
+		b.WriteString(x.Text)
+	}
+	return b.String()
+}
+
+// SearchFile is a file referenced by a matched message.
+type SearchFile struct {
+	ID       string      `json:"id"`
+	FileName SearchParts `json:"fileName"`
+}
+
+// SearchItem is one full-text search hit (a matched message or a session
+// title). The web endpoint /api/v0/index/query streams these as SSE items.
+type SearchItem struct {
+	Type            string       `json:"type"` // message | sessionTitle
+	ID              string       `json:"id"`
+	SessionID       string       `json:"sessionId"`
+	MessageID       string       `json:"messageId"`
+	MessageRole     string       `json:"messageRole"`
+	ParentMessageID string       `json:"parentMessageId"`
+	Timestamp       float64      `json:"timestamp"` // unix seconds with fraction (or ms; normalized by callers)
+	SeqID           string       `json:"seqId"`
+	SessionTitle    SearchParts  `json:"sessionTitle"`
+	Content         SearchParts  `json:"content"`
+	IsThink         bool         `json:"isThink"`
+	Files           []SearchFile `json:"files"`
+	BranchIndex     int          `json:"branchIndex"`
+	TotalBranches   int          `json:"totalBranches"`
+}
+
+// SearchResponse is the collected result of one full-text search query.
+type SearchResponse struct {
+	Items  []SearchItem
+	Next   string // next before_seq_id when earlier results remain
+	Reason string // success | invalid_query | timeout | error | rate_limit
+}
+
+// Searcher runs DeepSeek's full-text conversation search.
+type Searcher interface {
+	Search(ctx context.Context, query, beforeSeq string) (SearchResponse, error)
+}

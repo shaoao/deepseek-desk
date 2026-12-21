@@ -1,6 +1,7 @@
 package appui
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -42,6 +43,8 @@ func (a *App) view(c *ui.Context) {
 	c.SetTheme(a.themes[di])
 	a.syncMarkdownThemes(dark, snap.Settings)
 	p := a.pals[di]
+	p.accent = accentFor(snap.Settings.Accent, dark)
+	p.accentHover = accentHoverFor(snap.Settings.Accent, dark)
 	a.syncAvatar(snap.User)
 
 	// A stable stage parent lets the login pane and the native shell animate
@@ -74,8 +77,11 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	a.sidebarRevealButton(c, p)
 	a.messageNav(c, p, snap)
 	a.searchPanel(c, p)
+	a.sessionMenuOverlay(c, p, snap)
 	a.usageOverlay(c, p, snap)
 	a.settingsOverlay(c, p, snap)
+	a.deleteConfirmOverlay(c, p)
+	a.searchOverlay(c, p, snap)
 	a.toastLayer(c, p)
 }
 
@@ -117,8 +123,9 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 		inner.Children(func() {
 			// Native traffic lights sit over the left part of this strip.
 			ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
-				Padding(0, 12, 0, 12).Children(func() {
+				Padding(0, 12, 0, 12).Gap(2).Children(func() {
 				ui.Spacer(c)
+				iconButton(c, p, iconSearch, 26, "搜索对话（⌘K）", func() { a.openSearch() })
 				iconButton(c, p, iconSidebar, 26, "收起侧边栏", func() { a.toggleSidebar() })
 			})
 
@@ -280,17 +287,25 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 	bg := row.AnimateColor("row-bg", bgTarget, motionHover)
 	row.Background(bg)
 	row.Children(func() {
+		if !s.Draft && a.renameID == s.ID {
+			a.sessionRenameInput(c, p, s)
+			return
+		}
 		// Main click area: icon + title.
 		main := ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center).Gap(7).
 			Padding(0, 5, 0, 5).Cursor(ui.CursorPointer)
 		main.OnClick(func() {
 			a.confirmDelete = ""
+			a.menuSession = ""
+			a.renameID = ""
 			if s.Draft {
 				if snap.CurrentID != "" {
 					a.newChat()
 				}
 			} else if snap.CurrentID != s.ID {
 				a.resetTransient()
+				a.pendingJumpMsg = ""
+				a.flashMsgID = ""
 				a.svc.SelectSession(s.ID)
 				a.list = ui.ListState{}
 				a.listSession = "\x00"
@@ -311,9 +326,85 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 				ui.Icon(c, iconPin).Size(11, 11).TextColor(p.faint)
 			}
 		})
-		if !s.Draft && (selected || hovered || a.confirmDelete == s.ID) {
-			a.sessionDelete(c, p, s)
+		if !s.Draft && (selected || hovered || a.menuSession == s.ID) {
+			a.sessionMoreButton(c, p, s)
 		}
+	})
+}
+
+// sessionRenameInput replaces the row title with an inline text field while
+// renaming. Enter commits, Esc cancels.
+func (a *App) sessionRenameInput(c *ui.Context, p palette, s model.Session) {
+	ui.Row(c).Key("rename-row").Grow(1).FillHeight().AlignItems(ui.Center).Padding(0, 4, 0, 5).Children(func() {
+		ti := ui.TextInputBase(c, &a.renameText).Grow(1).Height(26).
+			FontSize(13).TextColor(p.text).Padding(0, 6).
+			Background(p.surface).Border(1, p.accent).Radius(7)
+		if a.renameFocus {
+			ti.AutoFocus()
+			a.renameFocus = false
+		}
+		ti.OnTextKey(func(k ui.TextKey) bool {
+			if k.Key == ui.KeyEnter {
+				a.commitRename()
+				return true
+			}
+			if k.Key == ui.KeyEscape {
+				a.renameID = ""
+				a.renameText = ""
+				a.renameFocus = false
+				a.redraw()
+				return true
+			}
+			return false
+		})
+	})
+}
+
+func (a *App) commitRename() {
+	id := a.renameID
+	title := strings.TrimSpace(a.renameText)
+	a.renameID = ""
+	a.renameText = ""
+	a.renameFocus = false
+	if id == "" || title == "" {
+		a.redraw()
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		if err := a.svc.RenameSession(ctx, id, title); err != nil {
+			win := a.win
+			if win != nil && !win.IsDestroyed() {
+				win.Update(func() { a.showToast("重命名失败：" + shortErr(err)) })
+			}
+		}
+	}()
+	a.redraw()
+}
+
+// sessionMoreButton is the "..." affordance on a session row; it opens the
+// rename / pin / share / delete menu.
+func (a *App) sessionMoreButton(c *ui.Context, p palette, s model.Session) {
+	btn := ui.Box(c).Key("more:"+s.ID).Size(24, 24).Radius(7).Center().
+		Cursor(ui.CursorPointer).Label("对话操作")
+	btn.OnClick(func() {
+		a.menuSession = s.ID
+		a.menuRect = btn.Bounds()
+		a.renameID = ""
+		a.confirmDelete = ""
+		a.redraw()
+	})
+	hovered := btn.Hovered()
+	bgTarget := ui.Transparent
+	if hovered || a.menuSession == s.ID {
+		bgTarget = p.surfaceHov
+	}
+	bg := btn.AnimateColor("more-bg", bgTarget, motionHover)
+	fg := btn.AnimateColor("more-fg", pick(hovered || a.menuSession == s.ID, p.text, p.muted), motionHover)
+	btn.Background(bg)
+	btn.Children(func() {
+		ui.Icon(c, iconMore).Size(14, 14).TextColor(fg)
 	})
 }
 
@@ -359,6 +450,8 @@ func pick(cond bool, a, b ui.Color) ui.Color {
 func (a *App) newChat() {
 	a.resetTransient()
 	a.clearAttachments()
+	a.pendingJumpMsg = ""
+	a.flashMsgID = ""
 	a.svc.NewChat()
 	a.confirmDelete = ""
 	a.list = ui.ListState{}
@@ -426,21 +519,52 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 		a.list = ui.ListState{}
 		a.listSession = snap.CurrentID
 	}
+	if a.pendingJumpMsg != "" && a.listSession == snap.CurrentID {
+		for i := range snap.Messages {
+			if snap.Messages[i].ID == a.pendingJumpMsg {
+				a.list.ScrollTo(i, ui.Center)
+				a.pendingJumpMsg = ""
+				break
+			}
+		}
+	}
 	a.list.FollowEnd = true
 	a.list.FollowAnimation = &ui.Smooth
 	// Session switch: the view fades in with an 8 pt rise (200 ms ease-out).
 	// Only opacity and position animate: size is never transitioned on the
 	// transcript, so growing answers never chase a height target (jitter).
-	ui.Column(c).Key("view:" + snap.CurrentID).Transition(ui.ElementTransition{
-		Duration: motionSession.Duration, Ease: motionSession.Ease,
-		Enter:        &ui.Motion{Y: 8, Opacity: 0},
-		Exit:         &ui.Motion{Opacity: 0},
-		ExitDuration: 120 * time.Millisecond,
-		Position:     true,
-	}).Grow(1).FillWidth().AlignItems(ui.Center).Children(func() {
-		ui.List(c, &a.list, len(snap.Messages), func(i int) {
-			a.renderMessage(c, p, snap, snap.Messages[i], i)
-		}).Grow(1).WidthPercent(100).MaxWidth(780).Padding(6, 28, 22, 28).Gap(28)
+	wrap := ui.Box(c).Key("transcript-wrap").Grow(1).FillWidth().Clip()
+	wrap.Children(func() {
+		ui.Column(c).Key("view:" + snap.CurrentID).Transition(ui.ElementTransition{
+			Duration: motionSession.Duration, Ease: motionSession.Ease,
+			Enter:        &ui.Motion{Y: 8, Opacity: 0},
+			Exit:         &ui.Motion{Opacity: 0},
+			ExitDuration: 120 * time.Millisecond,
+			Position:     true,
+		}).Fill().AlignItems(ui.Center).Children(func() {
+			ui.List(c, &a.list, len(snap.Messages), func(i int) {
+				a.renderMessage(c, p, snap, snap.Messages[i], i)
+			}).Grow(1).WidthPercent(100).MaxWidth(780).Padding(6, 28, 22, 28).Gap(28)
+		})
+		// Top blur fade where scrolled content meets the window chrome.
+		first, _ := a.list.Visible()
+		fadeTarget := float32(0)
+		if first > 0 {
+			fadeTarget = 1
+		}
+		fade := ui.Box(c).Key("transcript-top-fade").Absolute().Left(0).Right(0).Top(0).
+			Height(56).IgnoreInput(true)
+		ft := fade.AnimateTo("fade", fadeTarget, motionFade)
+		if ft > 0.002 {
+			fade.Material(glass.Blur{Radius: 18}).Opacity(ft).LinearGradient(ui.LinearGradient{
+				Angle: 180,
+				Stops: []ui.GradientStop{
+					{Color: p.bg, At: 0},
+					{Color: p.bg, At: 0.32},
+					{Color: ui.Transparent, At: 1},
+				},
+			})
+		}
 	})
 }
 

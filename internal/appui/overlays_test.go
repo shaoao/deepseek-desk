@@ -1,0 +1,75 @@
+package appui
+
+import (
+	"testing"
+	"time"
+
+	"deepmac/internal/model"
+	"deepmac/internal/service"
+	"deepmac/internal/transport"
+)
+
+func TestLocalUsageBreakdownUsesTokensAndTimePricing(t *testing.T) {
+	offPeak := time.Date(2026, 12, 22, 3, 0, 0, 0, time.Local).UnixMilli()
+	snap := service.Snapshot{Messages: []model.Message{
+		{ID: "u1", Role: model.RoleUser, AccumulatedTokenUsage: 72},
+		{ID: "a1", ParentID: "u1", Role: model.RoleAssistant, AccumulatedTokenUsage: 3555, CreatedAt: offPeak},
+	}}
+	u := localUsageBreakdown(snap.Messages[1], snap)
+	if u == nil {
+		t.Fatal("nil local usage")
+	}
+	if len(u.Sections) != 2 {
+		t.Fatalf("sections = %+v", u.Sections)
+	}
+	in := u.Sections[0].Items[0]
+	out := u.Sections[1].Items[0]
+	if in.Quantity != "72 tokens" || in.Cost != "0.000072 元" || in.UnitPrice != "1 元 / 百万 tokens" {
+		t.Fatalf("off-peak input = %+v", in)
+	}
+	if out.Quantity != "3,555 tokens" || out.Cost != "0.014220 元" || out.UnitPrice != "4 元 / 百万 tokens" {
+		t.Fatalf("off-peak output = %+v", out)
+	}
+	if len(u.Cost) != 1 || u.Cost[0].Value != "0.014292" || u.Cost[0].Currency != "元" {
+		t.Fatalf("total = %+v", u.Cost)
+	}
+
+	standard := time.Date(2026, 12, 22, 14, 0, 0, 0, time.Local).UnixMilli()
+	snap.Messages[1].CreatedAt = standard
+	u = localUsageBreakdown(snap.Messages[1], snap)
+	if u.Description != "按「标准时段」价格计算" {
+		t.Fatalf("description = %q", u.Description)
+	}
+	if u.Sections[0].Items[0].UnitPrice != "2 元 / 百万 tokens" || u.Sections[1].Items[0].UnitPrice != "8 元 / 百万 tokens" {
+		t.Fatalf("standard prices = %+v / %+v", u.Sections[0].Items[0], u.Sections[1].Items[0])
+	}
+}
+
+func TestLocalUsageBreakdownFallsBackToParentEstimate(t *testing.T) {
+	snap := service.Snapshot{Messages: []model.Message{
+		{ID: "u1", Role: model.RoleUser, Fragments: []model.Fragment{{Type: model.FragRequest, Content: "请解释一下这个概念"}}},
+		{ID: "a1", ParentID: "u1", Role: model.RoleAssistant, AccumulatedTokenUsage: 100, CreatedAt: time.Now().UnixMilli()},
+	}}
+	u := localUsageBreakdown(snap.Messages[1], snap)
+	if u == nil || len(u.Sections) != 2 || u.Sections[0].Items[0].Quantity == "0 tokens" {
+		t.Fatalf("estimated input missing: %+v", u)
+	}
+}
+
+func TestSearchHelpersTrimAndFormat(t *testing.T) {
+	parts := transport.SearchParts{Parts: []transport.SearchPart{
+		{Text: "hello "}, {Text: "world", Highlight: true}, {Text: " trailing"},
+	}}
+	got := searchPartsForDisplay(parts, 11)
+	if got.Text() != "hello world" || len(got.Parts) != 2 || !got.Parts[1].Highlight {
+		t.Fatalf("trimmed parts = %+v", got)
+	}
+	now := time.Now()
+	if s := formatSearchTime(float64(now.Unix())); s != now.Format("15:04") {
+		t.Fatalf("today time = %q", s)
+	}
+	y := now.AddDate(0, 0, -1)
+	if s := formatSearchTime(float64(y.Unix())); s != "昨天" {
+		t.Fatalf("yesterday = %q", s)
+	}
+}

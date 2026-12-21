@@ -155,11 +155,7 @@ func primaryButton(c *ui.Context, p palette, label string, onClick func()) ui.El
 	hovered, pressed := btn.Hovered(), btn.Pressed()
 	bgTarget := p.accent
 	if hovered {
-		if p.dark {
-			bgTarget = ui.Hex("#6d8bff")
-		} else {
-			bgTarget = ui.Hex("#5f7bfe")
-		}
+		bgTarget = p.accentHover
 	}
 	bg := btn.AnimateColor("primary-bg", bgTarget, motionHover)
 	sc := btn.AnimateTo("primary-press", pressScale(pressed), motionPress)

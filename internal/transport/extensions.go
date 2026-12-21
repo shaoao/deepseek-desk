@@ -65,6 +65,55 @@ func (b *BridgeTransport) EditMessage(ctx context.Context, req EditRequest) (Str
 	return b.newStream(ctx, "/api/v0/chat/edit_message", raw, req.SessionID), nil
 }
 
+// SetPinned implements Pinner using the batch pin endpoint with one id.
+func (b *BridgeTransport) SetPinned(ctx context.Context, sessionID string, pinned bool) error {
+	expr := "window.__deepmac.pinSession(" + jsStringLit(sessionID) + ", " + strconv.FormatBool(pinned) + ")"
+	_, err := b.callAPI(ctx, "pin_session", expr)
+	return err
+}
+
+// Search implements Searcher: full-text search across cached conversations.
+func (b *BridgeTransport) Search(ctx context.Context, query, beforeSeq string) (SearchResponse, error) {
+	if err := b.inject(ctx, "search"); err != nil {
+		return SearchResponse{}, err
+	}
+	expr := "window.__deepmac.search(" + jsStringLit(query) + ", " + jsStringLit(beforeSeq) + ")"
+	raw, err := b.evalString(ctx, "search", "return await "+expr)
+	if err != nil {
+		return SearchResponse{}, err
+	}
+	var r struct {
+		Status int          `json:"status"`
+		Net    bool         `json:"net"`
+		Code   int          `json:"code"`
+		Items  []SearchItem `json:"items"`
+		Next   string       `json:"next"`
+		Reason string       `json:"reason"`
+	}
+	if raw == "" || json.Unmarshal([]byte(raw), &r) != nil {
+		return SearchResponse{}, &Error{Kind: ErrProtocol, Op: "search", Detail: "malformed bridge reply"}
+	}
+	if r.Net || r.Status == 0 {
+		return SearchResponse{}, &Error{Kind: ErrNetwork, Op: "search", Status: 0}
+	}
+	if r.Status == 429 || r.Reason == "rate_limit" {
+		return SearchResponse{}, &Error{Kind: ErrRateLimit, Op: "search", Status: r.Status, Code: r.Code}
+	}
+	if r.Status >= 500 {
+		return SearchResponse{}, &Error{Kind: ErrServer, Op: "search", Status: r.Status, Code: r.Code}
+	}
+	if r.Status < 200 || r.Status >= 300 {
+		return SearchResponse{}, &Error{Kind: ErrProtocol, Op: "search", Status: r.Status, Code: r.Code}
+	}
+	if r.Reason == "timeout" {
+		return SearchResponse{Items: r.Items, Next: r.Next, Reason: r.Reason}, &Error{Kind: ErrTimeout, Op: "search", Detail: r.Reason}
+	}
+	if r.Reason == "error" {
+		return SearchResponse{}, &Error{Kind: ErrServer, Op: "search", Detail: "search stream error"}
+	}
+	return SearchResponse{Items: r.Items, Next: r.Next, Reason: r.Reason}, nil
+}
+
 // SendFeedback implements FeedbackSender. Local feedback values are LIKE /
 // DISLIKE; the server expects the wire values GOOD / BAD.
 func (b *BridgeTransport) SendFeedback(ctx context.Context, sessionID, messageID, feedbackType string) error {

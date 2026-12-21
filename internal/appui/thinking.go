@@ -177,10 +177,11 @@ func (a *App) renderTrace(c *ui.Context, p palette, m model.Message, live, hasAn
 		})
 
 		if open {
-			ui.Column(c).Key("think-body").Transition(ui.ElementTransition{
+			ui.Column(c).Key("think-body-" + id).FillWidth().Clip().Transition(ui.ElementTransition{
 				Duration:     280 * time.Millisecond,
 				Ease:         ui.EaseInOut,
-				ExitDuration: 280 * time.Millisecond,
+				ExitDuration: 240 * time.Millisecond,
+				ExitEase:     ui.EaseInOut,
 				Enter:        &ui.Motion{Collapse: true, Opacity: 0},
 				Exit:         &ui.Motion{Collapse: true, Opacity: 0},
 				Size:         true,
@@ -208,7 +209,7 @@ func (a *App) renderTrace(c *ui.Context, p palette, m model.Message, live, hasAn
 									content, truncated = thinkTail(content, thinkWindowRunes)
 								}
 								if truncated {
-									more := ui.Row(c).Key(fmt.Sprintf("think-more-%d", i)).
+									more := ui.Row(c).Key(fmt.Sprintf("think-more-%s-%d", id, i)).
 										Cursor(ui.CursorPointer).Gap(5).AlignItems(ui.Center).
 										Label("展开全部思考").OnClick(func() {
 										a.thinkAll[m.ID] = true
@@ -226,7 +227,7 @@ func (a *App) renderTrace(c *ui.Context, p palette, m model.Message, live, hasAn
 								a.mdRefMsg = m
 								a.mdCtx = c
 								md := markdown.View(c, content, &a.mdThink)
-								md.Key(fmt.Sprintf("think-md-%d", i))
+								md.Key(fmt.Sprintf("think-md-%s-%d", id, i))
 								if ls != 0 {
 									md.LetterSpacing(ls)
 								}

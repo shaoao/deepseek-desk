@@ -64,14 +64,16 @@ func equalizer(c *ui.Context, p palette, size float32) ui.Element {
 }
 
 type actionOpts struct {
-	key      string
-	icon     *ui.SVG
-	tip      string
-	active   bool
-	disabled bool
-	busy     bool
-	bars     bool
-	onClick  func()
+	key        string
+	icon       *ui.SVG
+	activeIcon *ui.SVG // filled icon shown while active
+	tip        string
+	active     bool
+	accent     bool // active state uses the theme color fill instead of gray
+	disabled   bool
+	busy       bool
+	bars       bool
+	onClick    func()
 }
 
 // actionButton is the quiet 28pt icon button used in the per-message action
@@ -95,10 +97,16 @@ func (a *App) actionButton(c *ui.Context, p palette, o actionOpts) ui.Element {
 	if o.active {
 		bgTarget = p.surfaceHov
 		fgTarget = p.text
+		if o.accent {
+			bgTarget = p.accent.Alpha(0.16)
+			fgTarget = p.accent
+		}
 	}
 	if hovered && !o.disabled {
-		bgTarget = p.surfaceHov
-		fgTarget = p.text
+		if !(o.active && o.accent) {
+			bgTarget = p.surfaceHov
+			fgTarget = p.text
+		}
 	}
 	if o.disabled {
 		fgTarget = p.faint
@@ -116,7 +124,11 @@ func (a *App) actionButton(c *ui.Context, p palette, o actionOpts) ui.Element {
 		case o.busy:
 			spinner(c, p, 14)
 		default:
-			ui.Icon(c, o.icon).Size(15, 15).TextColor(fgTarget)
+			icon := o.icon
+			if o.active && o.activeIcon != nil {
+				icon = o.activeIcon
+			}
+			ui.Icon(c, icon).Size(15, 15).TextColor(fgTarget)
 		}
 	})
 	return btn
@@ -156,12 +168,14 @@ func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m m
 		likeBusy := hasPending && pending == model.FeedbackLike
 		dislikeBusy := hasPending && pending == model.FeedbackDislike
 		a.actionButton(c, p, actionOpts{
-			key: "act-like", icon: iconThumbUp, tip: "喜欢", active: m.Feedback == model.FeedbackLike,
+			key: "act-like", icon: iconThumbUp, activeIcon: iconThumbUpFill, tip: "喜欢",
+			active: m.Feedback == model.FeedbackLike, accent: true,
 			disabled: !canFb, busy: likeBusy,
 			onClick: func() { a.toggleFeedback(snap.CurrentID, m, model.FeedbackLike) },
 		})
 		a.actionButton(c, p, actionOpts{
-			key: "act-dislike", icon: iconThumbDown, tip: "不喜欢", active: m.Feedback == model.FeedbackDislike,
+			key: "act-dislike", icon: iconThumbDown, activeIcon: iconThumbDownFill, tip: "不喜欢",
+			active: m.Feedback == model.FeedbackDislike, accent: true,
 			disabled: !canFb, busy: dislikeBusy,
 			onClick: func() { a.toggleFeedback(snap.CurrentID, m, model.FeedbackDislike) },
 		})
@@ -555,10 +569,15 @@ func (a *App) usageOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 					break
 				}
 			}
-			u := model.ParseUsageBreakdown(m.UsageBreakdown)
+			u := usageBreakdownFor(m, snap)
+			total := usageTotal(u)
+			title := "本轮消耗额度"
+			if u != nil && strings.TrimSpace(u.Title) != "" {
+				title = u.Title
+			}
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Icon(c, iconUsage).Size(16, 16).TextColor(p.muted)
-				ui.Text(c, "本轮消耗额度").FontSize(14.5).FontWeight(640).TextColor(p.text)
+				ui.Text(c, title).FontSize(14.5).FontWeight(640).TextColor(p.text)
 				if u != nil && len(u.Badges) > 0 && strings.TrimSpace(u.Badges[0].Text) != "" {
 					ui.Row(c).Height(20).Padding(0, 6).Radius(5).Border(1, p.border).
 						AlignItems(ui.Center).Children(func() {
@@ -566,25 +585,144 @@ func (a *App) usageOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 					})
 				}
 				ui.Spacer(c)
+				if total != "" {
+					ui.Text(c, total).FontSize(19).FontWeight(660).TextColor(p.text)
+				}
 				iconButton(c, p, iconX, 28, "关闭用量", func() { a.closeUsage() })
 			})
+			if u != nil && strings.TrimSpace(u.Description) != "" {
+				ui.Text(c, u.Description).FontSize(11.5).TextColor(p.muted).LineHeight(1.5)
+			}
 			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-			ui.Column(c).FillWidth().Padding(0, 4, 0, 0).Gap(12).Children(func() {
-				a.usageBody(c, p, m)
+			ui.Column(c).FillWidth().Padding(0, 2, 0, 0).Gap(12).Children(func() {
+				a.usageBody(c, p, m, snap)
 			})
 		})
 	})
 }
 
-func (a *App) usageBody(c *ui.Context, p palette, m model.Message) {
-	u := model.ParseUsageBreakdown(m.UsageBreakdown)
-	total := usageTotal(u)
-	if u != nil && strings.TrimSpace(u.Description) != "" {
-		ui.Text(c, u.Description).FontSize(11.5).TextColor(p.muted).LineHeight(1.5)
+// usageBreakdownFor prefers the server-provided usage_breakdown and falls back
+// to a local estimate computed from the turn's input/output token counts and
+// DeepSeek's published pricing (including the off-peak discount window).
+func usageBreakdownFor(m model.Message, snap service.Snapshot) *model.UsageBreakdown {
+	if u := model.ParseUsageBreakdown(m.UsageBreakdown); u != nil {
+		return u
 	}
+	return localUsageBreakdown(m, snap)
+}
+
+func isOffPeakTime(t time.Time) bool {
+	mins := t.Hour()*60 + t.Minute()
+	return mins >= 30 && mins < 8*60+30
+}
+
+func formatUsageThousands(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	if len(s) <= 3 {
+		return s
+	}
+	neg := strings.HasPrefix(s, "-")
+	if neg {
+		s = s[1:]
+	}
+	var b strings.Builder
+	if neg {
+		b.WriteByte('-')
+	}
+	pre := len(s) % 3
+	if pre > 0 {
+		b.WriteString(s[:pre])
+		if len(s) > pre {
+			b.WriteByte(',')
+		}
+	}
+	for i := pre; i < len(s); i += 3 {
+		if i > pre {
+			b.WriteByte(',')
+		}
+		b.WriteString(s[i : i+3])
+	}
+	return b.String()
+}
+
+func formatUsageMoney(v float64) string {
+	return strconv.FormatFloat(v, 'f', 6, 64)
+}
+
+func localUsageBreakdown(m model.Message, snap service.Snapshot) *model.UsageBreakdown {
+	outTokens := m.AccumulatedTokenUsage
+	var parent model.Message
+	found := false
+	for _, x := range snap.Messages {
+		if x.ID == m.ParentID && x.Role == model.RoleUser {
+			parent, found = x, true
+			break
+		}
+	}
+	if !found {
+		for i := range snap.Messages {
+			if snap.Messages[i].ID == m.ID {
+				for j := i - 1; j >= 0; j-- {
+					if snap.Messages[j].Role == model.RoleUser {
+						parent, found = snap.Messages[j], true
+						break
+					}
+				}
+				break
+			}
+		}
+	}
+	inTokens := int64(0)
+	if found {
+		inTokens = parent.AccumulatedTokenUsage
+		if inTokens == 0 {
+			inTokens = int64(approxTokens(parent.Text()) + 0.5)
+		}
+	}
+	if inTokens == 0 && outTokens == 0 {
+		return nil
+	}
+	when := time.Now()
+	if m.CreatedAt > 0 {
+		when = time.UnixMilli(m.CreatedAt)
+	}
+	inPrice, outPrice := 2.0, 8.0
+	period := "标准时段"
+	if isOffPeakTime(when) {
+		inPrice, outPrice = 1.0, 4.0
+		period = "空闲时段"
+	}
+	u := &model.UsageBreakdown{
+		Title:       "本轮消耗额度",
+		Description: "按「" + period + "」价格计算",
+		Badges:      []model.UsageBadge{{Text: "本地估算", Style: "secondary"}},
+	}
+	total := 0.0
+	addSection := func(title string, tokens int64, price float64) {
+		if tokens <= 0 {
+			return
+		}
+		cost := float64(tokens) * price / 1e6
+		total += cost
+		u.Sections = append(u.Sections, model.UsageSection{
+			Title: title,
+			Items: []model.UsageItem{{
+				UnitPrice: fmt.Sprintf("%s 元 / 百万 tokens", strconv.FormatFloat(price, 'f', 0, 64)),
+				Quantity:  formatUsageThousands(tokens) + " tokens",
+				Cost:      formatUsageMoney(cost) + " 元",
+			}},
+		})
+	}
+	addSection("输入 缓存未命中", inTokens, inPrice)
+	addSection("输出", outTokens, outPrice)
+	u.Cost = []model.UsageCost{{Value: formatUsageMoney(total), Currency: "元"}}
+	u.Footer = &model.UsageFooter{Text: "本地按 Token 用量估算，实际以 DeepSeek 官方账单为准"}
+	return u
+}
+
+func (a *App) usageBody(c *ui.Context, p palette, m model.Message, snap service.Snapshot) {
+	u := usageBreakdownFor(m, snap)
 	if u == nil {
-		// Even without the server's cost breakdown, show accumulated tokens
-		// so the modal always carries useful data.
 		if m.Status == model.StatusStream {
 			ui.Row(c).Gap(7).AlignItems(ui.Center).Padding(4, 2).Children(func() {
 				for i := 0; i < 3; i++ {
@@ -592,76 +730,71 @@ func (a *App) usageBody(c *ui.Context, p palette, m model.Message) {
 				}
 				ui.Text(c, "正在统计本轮用量…").FontSize(12.5).TextColor(p.muted)
 			})
-		} else if m.AccumulatedTokenUsage > 0 {
-			ui.Column(c).FillWidth().Background(p.bg).Border(1, p.border).Radius(14).
-				Padding(14, 16).Gap(2).Children(func() {
-				ui.Text(c, "累计消耗").FontSize(11.5).TextColor(p.muted)
-				ui.Row(c).AlignItems(ui.End).Gap(6).Children(func() {
-					ui.Text(c, fmt.Sprintf("%d", m.AccumulatedTokenUsage)).
-						FontSize(28).FontWeight(650).TextColor(p.text)
-					ui.Text(c, "tokens").FontSize(12).TextColor(p.muted).Padding(0, 0, 5, 0)
-				})
-			})
-			ui.Text(c, "服务端未返回本消息的费用明细（usage_breakdown），已显示累计 token 用量。").
-				FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
 		} else {
 			ui.Column(c).FillWidth().Background(p.bg).Border(1, p.border).Radius(14).
 				Padding(14, 16).Gap(4).Children(func() {
 				ui.Text(c, "暂无用量数据").FontSize(13).FontWeight(540).TextColor(p.text)
-				ui.Text(c, "服务端未返回本消息的 usage_breakdown 与 token 用量。").
+				ui.Text(c, "该消息没有可用的 token 用量或费用明细。").
 					FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
 			})
 		}
 		return
 	}
-	if total != "" {
-		ui.Column(c).FillWidth().Background(p.bg).Border(1, p.border).Radius(14).
-			Padding(14, 16).Gap(2).Children(func() {
-			ui.Text(c, "合计费用").FontSize(11.5).TextColor(p.muted)
-			ui.Text(c, total).FontSize(26).FontWeight(650).TextColor(p.text)
-			if m.AccumulatedTokenUsage > 0 {
-				ui.Text(c, fmt.Sprintf("累计 %d tokens", m.AccumulatedTokenUsage)).
-					FontSize(11.5).TextColor(p.muted)
+	// Top-level notices (if the server sends them).
+	for _, n := range u.Notices {
+		usageNoticeRow(c, p, n)
+	}
+	// Sections: input / output cost rows.
+	for si, sec := range u.Sections {
+		if si > 0 {
+			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+		}
+		ui.Column(c).Gap(6).Children(func() {
+			if strings.TrimSpace(sec.Title) != "" {
+				ui.Text(c, sec.Title).FontSize(13.5).FontWeight(600).TextColor(p.text)
+			}
+			for _, it := range sec.Items {
+				ui.Column(c).Gap(5).Children(func() {
+					if strings.TrimSpace(it.Title) != "" {
+						ui.Text(c, it.Title).FontSize(12.5).FontWeight(540).TextColor(p.text)
+					}
+					if strings.TrimSpace(it.Subtitle) != "" {
+						ui.Text(c, it.Subtitle).FontSize(11.5).TextColor(p.muted)
+					}
+					usageKV(c, p, "单价", it.UnitPrice)
+					usageKV(c, p, "用量", it.Quantity)
+					usageKV(c, p, "金额", it.Cost)
+					for _, n := range it.Notices {
+						usageNoticeRow(c, p, n)
+					}
+				})
+			}
+			for _, n := range sec.Notices {
+				usageNoticeRow(c, p, n)
 			}
 		})
-	} else if m.AccumulatedTokenUsage > 0 {
-		ui.Text(c, fmt.Sprintf("累计消耗 %d tokens", m.AccumulatedTokenUsage)).
-			FontSize(12.5).TextColor(p.muted)
 	}
-
-	// Sections
-	ui.Column(c).Gap(12).Children(func() {
-		for si, sec := range u.Sections {
-			if si > 0 {
-				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-			}
-			ui.Column(c).Gap(6).Children(func() {
-				if strings.TrimSpace(sec.Title) != "" {
-					ui.Text(c, sec.Title).FontSize(13).FontWeight(620).TextColor(p.text)
-				}
-				for _, it := range sec.Items {
-					ui.Column(c).Gap(2).Children(func() {
-						if strings.TrimSpace(it.Title) != "" {
-							ui.Text(c, it.Title).FontSize(12.5).FontWeight(540).TextColor(p.text)
-						}
-						if strings.TrimSpace(it.Subtitle) != "" {
-							ui.Text(c, it.Subtitle).FontSize(11.5).TextColor(p.muted)
-						}
-						usageKV(c, p, "单价", it.UnitPrice)
-						usageKV(c, p, "用量", it.Quantity)
-						usageKV(c, p, "金额", it.Cost)
-					})
-				}
-			})
-		}
-	})
 	if u.Footer != nil && strings.TrimSpace(u.Footer.Text) != "" {
 		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 		ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Gap(6).Children(func() {
-			ui.Box(c).Size(9, 9).Radius(4.5).Border(1.5, p.muted)
+			ui.Box(c).Size(10, 10).Radius(5).Border(1.5, p.faint)
 			ui.Text(c, u.Footer.Text).FontSize(11.5).TextColor(p.muted)
 		})
 	}
+}
+
+func usageNoticeRow(c *ui.Context, p palette, n model.UsageNotice) {
+	if len(n.Segments) == 0 {
+		return
+	}
+	var b strings.Builder
+	for _, s := range n.Segments {
+		b.WriteString(s.Text)
+	}
+	if strings.TrimSpace(b.String()) == "" {
+		return
+	}
+	ui.Text(c, b.String()).FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
 }
 
 func usageKV(c *ui.Context, p palette, label, value string) {
@@ -671,7 +804,7 @@ func usageKV(c *ui.Context, p palette, label, value string) {
 	ui.Row(c).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, label).FontSize(12.5).TextColor(p.muted)
 		ui.Spacer(c)
-		ui.Text(c, value).FontSize(12.5).TextColor(p.text)
+		ui.Text(c, value).FontSize(12.5).TextColor(p.text).Selectable()
 	})
 }
 

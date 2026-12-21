@@ -222,6 +222,118 @@ func (s *Service) SetFeedback(sessionID, messageID, feedbackType string) {
 	}()
 }
 
+// RenameSession updates a session title on the server and locally.
+func (s *Service) RenameSession(ctx context.Context, sessionID, title string) error {
+	title = strings.TrimSpace(title)
+	if sessionID == "" || title == "" {
+		return &transport.Error{Kind: transport.ErrProtocol, Op: "rename_session", Detail: "empty title"}
+	}
+	if err := s.tr.RenameSession(ctx, sessionID, title); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	for i := range s.sessions {
+		if s.sessions[i].ID == sessionID {
+			s.sessions[i].Title = title
+			s.sessions[i].UpdatedAt = model.NowMillis()
+		}
+	}
+	s.mu.Unlock()
+	s.persistSession(sessionID)
+	s.changed()
+	return nil
+}
+
+// SetPinned pins or unpins a session on the server and locally.
+func (s *Service) SetPinned(ctx context.Context, sessionID string, pinned bool) error {
+	pinner, ok := s.tr.(transport.Pinner)
+	if !ok {
+		return &transport.Error{Kind: transport.ErrProtocol, Op: "pin_session", Detail: "not supported"}
+	}
+	if sessionID == "" {
+		return &transport.Error{Kind: transport.ErrProtocol, Op: "pin_session", Detail: "empty session"}
+	}
+	if err := pinner.SetPinned(ctx, sessionID, pinned); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	for i := range s.sessions {
+		if s.sessions[i].ID == sessionID {
+			s.sessions[i].Pinned = pinned
+		}
+	}
+	model.SortSessions(s.sessions)
+	s.mu.Unlock()
+	s.persistSession(sessionID)
+	s.changed()
+	return nil
+}
+
+// ShareSession creates a public share for all question/answer pairs in a
+// session and returns the share id. DeepSeek only accepts message ids in
+// user/assistant pairs.
+func (s *Service) ShareSession(ctx context.Context, sessionID string) (string, error) {
+	sh, ok := s.tr.(transport.Sharer)
+	if !ok {
+		return "", &transport.Error{Kind: transport.ErrProtocol, Op: "share", Detail: "not supported"}
+	}
+	s.mu.RLock()
+	list := append([]model.Message(nil), s.msgs[sessionID]...)
+	st := s.st
+	s.mu.RUnlock()
+	if len(list) == 0 && st != nil && sessionID != "" {
+		if cached, err := st.LoadMessages(sessionID); err == nil {
+			list = cached
+		}
+	}
+	seen := map[string]bool{}
+	var ids []string
+	add := func(id string) {
+		if id == "" || strings.HasPrefix(id, "local-") || seen[id] {
+			return
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	userByID := map[string]bool{}
+	for _, m := range list {
+		if m.Role == model.RoleUser && m.ID != "" && !strings.HasPrefix(m.ID, "local-") {
+			userByID[m.ID] = true
+		}
+	}
+	for _, m := range list {
+		if m.Role != model.RoleAssistant || m.ID == "" || strings.HasPrefix(m.ID, "local-") {
+			continue
+		}
+		if m.ParentID != "" && userByID[m.ParentID] {
+			add(m.ParentID)
+			add(m.ID)
+		} else {
+			add(m.ID)
+		}
+		if len(ids) >= 200 {
+			break
+		}
+	}
+	if len(ids) == 0 {
+		return "", &transport.Error{Kind: transport.ErrProtocol, Op: "share", Detail: "no messages to share"}
+	}
+	return sh.Share(ctx, sessionID, ids)
+}
+
+// Search runs DeepSeek's full-text conversation search.
+func (s *Service) Search(ctx context.Context, query, beforeSeq string) (transport.SearchResponse, error) {
+	searcher, ok := s.tr.(transport.Searcher)
+	if !ok {
+		return transport.SearchResponse{}, &transport.Error{Kind: transport.ErrProtocol, Op: "search", Detail: "not supported"}
+	}
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return transport.SearchResponse{Reason: "success"}, nil
+	}
+	return searcher.Search(ctx, query, beforeSeq)
+}
+
 // ShareMessage creates a public share for one message and returns the share
 // id (the link is https://chat.deepseek.com/share/<id>). DeepSeek requires
 // messages to be shared in user/assistant pairs, so an assistant answer is

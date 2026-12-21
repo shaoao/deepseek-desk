@@ -6,8 +6,8 @@ package transport
 // returns a JSON string; raw response bodies, cookies and headers are never
 // returned except the parsed API payload the caller needs.
 const bridgeHelperJS = `(function () {
-  if (window.__deepmac && window.__deepmac.v === 7) return "ok";
-  const dm = { v: 7, streams: {}, seq: 0 };
+  if (window.__deepmac && window.__deepmac.v === 9) return "ok";
+  const dm = { v: 9, streams: {}, seq: 0 };
 
   function jstr(x) { return JSON.stringify(x); }
 
@@ -31,7 +31,16 @@ const bridgeHelperJS = `(function () {
   }
 
   function withAuth(extra) {
-    const h = Object.assign({ Accept: "application/json" }, extra || {});
+    // Mirror the web client's identifying headers. The server uses them to
+    // pick feature payloads (e.g. usage_breakdown and full-text search).
+    const h = Object.assign({
+      Accept: "application/json",
+      "x-client-bundle-id": "com.deepseek.chat",
+      "x-client-platform": "web",
+      "x-client-version": "2.10.2",
+      "x-client-locale": "zh_CN",
+      "x-client-timezone-offset": String(-new Date().getTimezoneOffset() * 60)
+    }, extra || {});
     const tok = authToken();
     if (tok) h["Authorization"] = "Bearer " + tok;
     return h;
@@ -127,6 +136,10 @@ const bridgeHelperJS = `(function () {
 
   dm.renameSession = async function (id, title) {
     return jstr(bizOf(await getJSON("POST", "/api/v0/chat_session/update_title", { chat_session_id: id, title: title })));
+  };
+
+  dm.pinSession = async function (id, pinned) {
+    return jstr(bizOf(await getJSON("POST", "/api/v0/chat_session/batch_update_pinned", { chat_session_ids: [id], pinned: !!pinned })));
   };
 
   dm.logout = async function () {
@@ -709,6 +722,148 @@ const bridgeHelperJS = `(function () {
 
   dm.getJSON = async function (path) {
     return jstr(bizOf(await getJSON("GET", path, null, { "x-client-locale": "zh_CN" })));
+  };
+
+  // Full-text conversation search. The web client prepares an index then
+  // POSTs /api/v0/index/query and reads an SSE stream of item /
+  // chat_session_title_item / status / close events. We collect the hits here
+  // and return them as one compact JSON payload.
+  function searchParts(p) {
+    const parts = [];
+    if (p && Array.isArray(p.parts)) {
+      for (const x of p.parts) {
+        if (!x || typeof x !== "object") continue;
+        parts.push({ text: String(x.text || "").slice(0, 600), highlight: !!x.highlight });
+      }
+    }
+    return { parts: parts, is_begin: !!(p && p.is_begin), is_end: !!(p && p.is_end) };
+  }
+
+  dm.search = async function (query, beforeSeq) {
+    const q = String(query || "").trim();
+    if (!q) return jstr({ status: 200, code: 0, items: [], next: "", reason: "success" });
+    try {
+      try {
+        await fetch("/api/v0/index/prepare", { credentials: "include", headers: withAuth({ "x-client-locale": "zh_CN" }) });
+      } catch (e) {}
+      const headers = withAuth({
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+        "x-client-locale": "zh_CN"
+      });
+      const r = await fetch("/api/v0/index/query", {
+        method: "POST",
+        credentials: "include",
+        headers: headers,
+        body: JSON.stringify(beforeSeq ? { query: q, before_seq_id: String(beforeSeq) } : { query: q })
+      });
+      if (!r.ok) {
+        let code = -1;
+        try {
+          const j = await r.json();
+          if (j && j.data && typeof j.data.biz_code === "number") code = j.data.biz_code;
+          else if (j && typeof j.code === "number") code = j.code;
+        } catch (e) {}
+        return jstr({ status: r.status, code: code, items: [], next: "", reason: r.status === 429 ? "rate_limit" : "error" });
+      }
+      const ct = (r.headers.get("content-type") || "").toLowerCase();
+      if (ct.indexOf("text/event-stream") < 0) {
+        let text = "";
+        try { text = await r.text(); } catch (e) {}
+        let code = -1;
+        try {
+          const j = JSON.parse(text);
+          if (j && j.data && typeof j.data.biz_code === "number") code = j.data.biz_code;
+        } catch (e) {}
+        return jstr({ status: r.status, code: code, items: [], next: "", reason: "error" });
+      }
+      const items = [];
+      let next = "";
+      let reason = "";
+      const reader = r.body.getReader();
+      const dec = new TextDecoder("utf-8");
+      let buf = "";
+      let evName = "";
+      let dataLines = [];
+      const handleBlock = function (block) {
+        evName = "";
+        dataLines = [];
+        for (const raw of block.split("\n")) {
+          const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+          if (!line || line.startsWith(":")) continue;
+          if (line.startsWith("event:")) evName = line.slice(6).trim();
+          else if (line.startsWith("data:")) {
+            let v = line.slice(5);
+            if (v.startsWith(" ")) v = v.slice(1);
+            dataLines.push(v);
+          }
+        }
+        if (!dataLines.length) return;
+        let n = null;
+        try { n = JSON.parse(dataLines.join("\n")); } catch (e) { return; }
+        if (!n || typeof n !== "object") return;
+        if (evName === "item") {
+          if (items.length >= 80) return;
+          if (n.chat_session_id !== undefined) {
+            items.push({
+              type: "message",
+              id: String(n.chat_session_id || "") + "-" + String(n.message_id === undefined || n.message_id === null ? "" : n.message_id),
+              sessionId: String(n.chat_session_id || ""),
+              messageId: String(n.message_id === undefined || n.message_id === null ? "" : n.message_id),
+              messageRole: String(n.message_role || ""),
+              parentMessageId: String(n.parent_message_id === undefined || n.parent_message_id === null ? "" : n.parent_message_id),
+              timestamp: Number(n.timestamp) || 0,
+              seqId: String(n.seq_id === undefined || n.seq_id === null ? "" : n.seq_id),
+              sessionTitle: searchParts(n.chat_session_title),
+              content: searchParts(n.content),
+              isThink: !!n.is_think,
+              files: Array.isArray(n.files) ? n.files.slice(0, 12).map(function (f) {
+                return { id: String((f && f.id) || ""), fileName: searchParts(f && f.file_name) };
+              }) : [],
+              branchIndex: Number(n.branch_index) || 0,
+              totalBranches: Number(n.total_branches) || 0
+            });
+          }
+        } else if (evName === "chat_session_title_item") {
+          if (items.length >= 80) return;
+          items.push({
+            type: "sessionTitle",
+            id: "session-title-" + String(n.id || ""),
+            sessionId: String(n.id || ""),
+            messageId: "",
+            timestamp: Number(n.timestamp) || 0,
+            seqId: String(n.seq_id === undefined || n.seq_id === null ? "" : n.seq_id),
+            sessionTitle: searchParts(n.title),
+            content: { parts: [], is_begin: true, is_end: true },
+            files: []
+          });
+        } else if (evName === "status") {
+          next = String(n.queried_seq_id === undefined || n.queried_seq_id === null ? "" : n.queried_seq_id);
+        } else if (evName === "close") {
+          reason = String(n.close_reason || "");
+        }
+      };
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        buf += dec.decode(chunk.value, { stream: true });
+        buf = buf.replace(/\r\n/g, "\n");
+        let idx;
+        while ((idx = buf.indexOf("\n\n")) >= 0) {
+          handleBlock(buf.slice(0, idx));
+          buf = buf.slice(idx + 2);
+        }
+      }
+      buf += dec.decode();
+      buf = buf.replace(/\r\n/g, "\n");
+      if (buf.trim()) handleBlock(buf);
+      if (reason === "timeout" || reason === "error") {
+        return jstr({ status: 200, code: -1, items: items, next: next, reason: reason });
+      }
+      return jstr({ status: 200, code: 0, items: items, next: next === "0" ? "" : next, reason: reason || "success" });
+    } catch (e) {
+      return jstr({ status: 0, net: true, code: -1, items: [], next: "", reason: "error" });
+    }
   };
 
   // Chunked upload so large files never cross the JS bridge as one giant

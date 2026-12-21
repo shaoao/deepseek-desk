@@ -36,12 +36,60 @@ type palette struct {
 	warn   ui.Color
 	ok     ui.Color
 
-	// accent is the restrained DeepSeek blue used only for the message
-	// navigator's current tick and the selected-voice check.
-	accent ui.Color
+	// accent is the user-selectable theme color used for primary actions,
+	// active feedback, citations, highlights and navigation ticks.
+	accent      ui.Color
+	accentHover ui.Color
 
 	scrimA    float32 // modal backdrop alpha
 	glassTint ui.Color
+}
+
+type accentDef struct {
+	ID         string
+	Label      string
+	Light      string
+	LightHover string
+	Dark       string
+	DarkHover  string
+}
+
+var accentDefs = []accentDef{
+	{"blue", "深海蓝", "#4d6bfe", "#5f7bfe", "#5b7cfa", "#6d8bff"},
+	{"teal", "青碧", "#0d9488", "#0f9f93", "#2dd4bf", "#45dfca"},
+	{"green", "松绿", "#2e9e5b", "#34ad64", "#4ade80", "#62e792"},
+	{"orange", "暖橙", "#e07a2f", "#ea873c", "#fb923c", "#ffa554"},
+	{"pink", "绯粉", "#d6558a", "#e26497", "#f472b6", "#ff8ac4"},
+}
+
+func accentFor(id string, dark bool) ui.Color {
+	for _, d := range accentDefs {
+		if d.ID == id {
+			if dark {
+				return ui.Hex(d.Dark)
+			}
+			return ui.Hex(d.Light)
+		}
+	}
+	if dark {
+		return ui.Hex(accentDefs[0].Dark)
+	}
+	return ui.Hex(accentDefs[0].Light)
+}
+
+func accentHoverFor(id string, dark bool) ui.Color {
+	for _, d := range accentDefs {
+		if d.ID == id {
+			if dark {
+				return ui.Hex(d.DarkHover)
+			}
+			return ui.Hex(d.LightHover)
+		}
+	}
+	if dark {
+		return ui.Hex(accentDefs[0].DarkHover)
+	}
+	return ui.Hex(accentDefs[0].LightHover)
 }
 
 func darkPalette() palette {
@@ -69,6 +117,7 @@ func darkPalette() palette {
 		warn:         ui.Hex("#e3b341"),
 		ok:           ui.Hex("#7ee787"),
 		accent:       ui.Hex("#5b7cfa"),
+		accentHover:  ui.Hex("#6d8bff"),
 		scrimA:       0.56,
 		glassTint:    ui.RGBA(22, 22, 25, 0.70),
 	}
@@ -99,6 +148,7 @@ func lightPalette() palette {
 		warn:         ui.Hex("#b25000"),
 		ok:           ui.Hex("#248a3d"),
 		accent:       ui.Hex("#4d6bfe"),
+		accentHover:  ui.Hex("#5f7bfe"),
 		scrimA:       0.28,
 		glassTint:    ui.RGBA(245, 245, 247, 0.74),
 	}

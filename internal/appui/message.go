@@ -2,8 +2,12 @@ package appui
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"deepmac/internal/model"
 	"deepmac/internal/service"
@@ -242,10 +246,143 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 				ui.Text(c, "内容被安全策略过滤").FontSize(12).TextColor(p.muted)
 			}
 
+			if snap.Settings.ShowStats && (live || hasText || trace) {
+				a.renderStats(c, p, snap, m, live)
+			}
 			if !live && (hasText || trace || m.Status == model.StatusError) {
 				a.renderActions(c, p, snap, m)
 			}
 		})
+	})
+}
+
+type statAnimState struct {
+	tokens  float32
+	speed   float32
+	elapsed float32
+	hasRate bool
+	last    time.Time
+}
+
+// approxTokens estimates the token count of streamed text when the server has
+// not yet reported the final accumulated_token_usage. CJK characters count as
+// ~0.7 token and ASCII runs as ~4 characters per token.
+func approxTokens(s string) float64 {
+	var total float64
+	ascii := 0
+	flush := func() {
+		if ascii > 0 {
+			total += math.Ceil(float64(ascii) / 4)
+			ascii = 0
+		}
+	}
+	for _, r := range s {
+		if r < utf8.RuneSelf {
+			if unicode.IsSpace(r) {
+				flush()
+			} else {
+				ascii++
+			}
+		} else {
+			flush()
+			total += 0.7
+		}
+	}
+	flush()
+	return total
+}
+
+// renderStats draws the optional live generation statistics row: output speed,
+// token count and elapsed time. Numbers ease toward their targets so counting
+// feels animated rather than jumping.
+func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m model.Message, live bool) {
+	now := time.Now()
+	if live && a.statStart[m.ID].IsZero() {
+		a.statStart[m.ID] = now
+	}
+	st := a.statAnim[m.ID]
+	if st == nil {
+		st = &statAnimState{}
+		a.statAnim[m.ID] = st
+	}
+	est := approxTokens(m.Text() + m.Thinking())
+	targetTokens := float64(m.AccumulatedTokenUsage)
+	if targetTokens < est {
+		targetTokens = est
+	}
+	if targetTokens <= 0 && !live {
+		return
+	}
+	targetElapsed := float64(0)
+	targetSpeed := float64(0)
+	if live {
+		if start := a.statStart[m.ID]; !start.IsZero() {
+			targetElapsed = now.Sub(start).Seconds()
+			if targetElapsed < 0.1 {
+				targetElapsed = 0.1
+			}
+			targetSpeed = targetTokens / targetElapsed
+		}
+		st.hasRate = true
+	}
+	dt := 0.016
+	if !st.last.IsZero() {
+		dt = now.Sub(st.last).Seconds()
+		if dt > 0.25 {
+			dt = 0.25
+		}
+	}
+	st.last = now
+	k := float32(1 - math.Exp(-dt/0.16))
+	approach := func(cur float32, target float64) float32 {
+		t := float32(target)
+		d := t - cur
+		if math.Abs(float64(d)) < 0.35 {
+			return t
+		}
+		return cur + d*k
+	}
+	prevTokens, prevSpeed, prevElapsed := st.tokens, st.speed, st.elapsed
+	st.tokens = approach(st.tokens, targetTokens)
+	if live {
+		st.speed = approach(st.speed, targetSpeed)
+		st.elapsed = approach(st.elapsed, targetElapsed)
+	}
+	animating := st.tokens != prevTokens || st.speed != prevSpeed || st.elapsed != prevElapsed
+	if live && time.Since(a.statsTickAt) > 50*time.Millisecond {
+		a.statsTickAt = now
+		time.AfterFunc(60*time.Millisecond, a.redraw)
+	} else if animating && !live {
+		time.AfterFunc(40*time.Millisecond, a.redraw)
+	}
+	if !live && !st.hasRate && m.AccumulatedTokenUsage <= 0 {
+		return
+	}
+
+	ui.Row(c).Key("stats:" + m.ID).AlignItems(ui.Center).Gap(6).Height(18).Children(func() {
+		ui.Icon(c, iconSpark).Size(11, 11).TextColor(p.accent)
+		first := true
+		sep := func() {
+			if !first {
+				ui.Text(c, "·").FontSize(11.5).TextColor(p.faint)
+			}
+			first = false
+		}
+		if st.hasRate && st.speed > 0.05 {
+			sep()
+			ui.Text(c, strconv.FormatFloat(float64(st.speed), 'f', 1, 64)+" tok/s").
+				FontSize(11.5).FontWeight(580).TextColor(p.accent)
+		}
+		if st.tokens > 0.5 || live {
+			sep()
+			ui.Text(c, formatUsageThousands(int64(math.Round(float64(st.tokens))))+" tokens").
+				FontSize(11.5).TextColor(p.muted)
+		}
+		if st.hasRate && st.elapsed > 0.05 {
+			sep()
+			ui.Text(c, strconv.FormatFloat(float64(st.elapsed), 'f', 1, 64)+" 秒").
+				FontSize(11.5).TextColor(p.muted)
+		}
 	})
 }
 

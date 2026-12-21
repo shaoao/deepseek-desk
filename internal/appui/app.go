@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.3.0"
+const Version = "0.4.0"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -59,12 +59,40 @@ type App struct {
 	sessMoreAt       time.Time      // last lazy-load request (throttles retries)
 	thinkOpen        map[string]bool
 	thinkAll         map[string]bool
+	thinkH           map[string]float32 // measured natural height of each thinking body
 	copiedID         string
 	confirmDelete    string
 	confirmLogout    bool
 	focusInput       bool
 	settingsTheme    int // 0 system, 1 light, 2 dark
 	redrawPending    atomic.Bool
+
+	// Live generation stats (ShowStats): smoothed animated numbers per message.
+	statAnim    map[string]*statAnimState
+	statStart   map[string]time.Time
+	statsTickAt time.Time
+
+	// Session row "..." menu, inline rename and delete confirmation.
+	menuSession  string
+	menuRect     ui.Rect
+	renameID     string
+	renameText   string
+	renameFocus  bool
+	deleteTarget string
+	deleteTitle  string
+
+	// Full-text conversation search modal.
+	searchOpen     bool
+	searchQuery    string
+	searchLast     string
+	searchLoading  bool
+	searchError    string
+	searchResults  []transport.SearchItem
+	searchSeq      int
+	searchFocus    bool
+	searchScroll   ui.ScrollState
+	pendingJumpMsg string
+	flashMsgID     string
 
 	// Message actions & overlays (UI thread).
 	usageOpenID string
@@ -196,6 +224,9 @@ func NewApp() (*App, error) {
 		bridge:       br,
 		thinkOpen:    map[string]bool{},
 		thinkAll:     map[string]bool{},
+		thinkH:       map[string]float32{},
+		statAnim:     map[string]*statAnimState{},
+		statStart:    map[string]time.Time{},
 		sidebarOpen:  true,
 		fbPending:    map[string]string{},
 		fbAt:         map[string]time.Time{},
@@ -302,6 +333,9 @@ func (a *App) setupMenu() {
 			{Label: "新建对话", Accelerator: "CmdOrCtrl+N", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.svc.NewChat()
 				a.resetInputFocus()
+			}},
+			{Label: "搜索对话…", Accelerator: "CmdOrCtrl+K", Click: func(*mygo.MenuItem, *mygo.Window) {
+				a.openSearch()
 			}},
 			{Label: "刷新", Accelerator: "CmdOrCtrl+R", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.svc.SyncNow()

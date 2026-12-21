@@ -1,7 +1,9 @@
 package appui
 
 import (
+	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"deepmac/internal/model"
@@ -197,6 +199,10 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 			s.Search, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) { st.Search = v })
 			})
+		a.toggleRow(c, p, "显示生成统计", "在回答下方显示输出速度、Token 用量与用时，数字变化带平滑动画",
+			s.ShowStats, func(v bool) {
+				a.svc.PatchSettings(func(st *model.Settings) { st.ShowStats = v })
+			})
 	case "reading":
 		a.settingsReading(c, p, s)
 	case "voice":
@@ -211,7 +217,7 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 			toggleSwitch(c, p, "direct", false, true, nil)
 		})
 	case "account":
-		a.settingsAccount(c, p)
+		a.settingsAccount(c, p, snap)
 	default:
 		a.settingsAppearance(c, p, s)
 	}
@@ -235,7 +241,34 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 			a.svc.PatchSettings(func(st *model.Settings) { st.Theme = mode })
 		}
 	})
-	_ = s
+	// Theme accent color: five swatches with an animated ring on the active one.
+	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
+		ui.Column(c).Grow(1).Gap(3).Children(func() {
+			ui.Text(c, "主题色").FontSize(13.5).FontWeight(500).TextColor(p.text)
+			ui.Text(c, "用于发送按钮、喜欢状态、引用与搜索高亮").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+		})
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			for _, d := range accentDefs {
+				d := d
+				active := s.Accent == d.ID || (s.Accent == "" && d.ID == model.DefaultAccent)
+				col := accentFor(d.ID, p.dark)
+				sw := ui.Box(c).Key("accent:"+d.ID).Size(24, 24).Radius(12).Center().
+					Background(col).Cursor(ui.CursorPointer).Label("主题色：" + d.Label).
+					OnClick(func() {
+						a.svc.PatchSettings(func(st *model.Settings) { st.Accent = d.ID })
+						a.redraw()
+					})
+				hovered := sw.Hovered()
+				sc := sw.AnimateTo("sc", pickF(hovered, 1.1, 1), motionHover)
+				sw.Scale(sc, sc)
+				sw.Children(func() {
+					if active {
+						ui.Icon(c, iconCheck).Size(13, 13).TextColor(ui.Hex("#ffffff"))
+					}
+				})
+			}
+		})
+	})
 }
 
 func (a *App) settingsReading(c *ui.Context, p palette, s model.Settings) {
@@ -370,8 +403,65 @@ func (a *App) settingsVoice(c *ui.Context, p palette, s model.Settings) {
 	_ = s
 }
 
-func (a *App) settingsAccount(c *ui.Context, p palette) {
-	ui.Column(c).Gap(10).Padding(0, 2).Children(func() {
+func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
+	user := snap.User
+	name := strings.TrimSpace(user.Name)
+	if name == "" {
+		name = "DeepSeek 账号"
+	}
+	statusLabel, statusDot := statusInfo(snap)
+	ui.Column(c).Gap(12).Padding(0, 2).Children(func() {
+		// Account identity card: avatar, name, id, connection state.
+		ui.Column(c).FillWidth().Background(p.bg).Border(1, p.border).Radius(14).
+			Padding(14, 16).Gap(10).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+				avatar := ui.Box(c).Size(44, 44).Radius(22).Clip().
+					Background(p.surfaceHov).Center()
+				avatar.Children(func() {
+					if src := a.avatarSource(user.AvatarURL); src != nil {
+						ui.Image(c, src).Size(44, 44).Fit(ui.Cover)
+					} else {
+						ui.Icon(c, iconUser).Size(20, 20).TextColor(p.muted)
+					}
+				})
+				ui.Column(c).Grow(1).Gap(3).Clip().Children(func() {
+					ui.Text(c, name).FontSize(15).FontWeight(600).TextColor(p.text).MaxLines(1)
+					ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+						ui.Box(c).Size(6, 6).Radius(3).Background(statusDot(p))
+						ui.Text(c, statusLabel).FontSize(11.5).TextColor(p.muted).MaxLines(1)
+					})
+				})
+			})
+			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			idText := strings.TrimSpace(user.ID)
+			if idText == "" {
+				idText = "登录后显示"
+			}
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Text(c, "账号 ID").FontSize(12).TextColor(p.muted).Width(64)
+				ui.Text(c, idText).FontSize(12.5).FontWeight(500).TextColor(p.text).
+					Selectable().Grow(1)
+				if strings.TrimSpace(user.ID) != "" {
+					iconButton(c, p, iconCopy, 26, "复制账号 ID", func() {
+						c.WriteClipboard(user.ID)
+						a.showToast("账号 ID 已复制")
+					})
+				}
+			})
+		})
+
+		// Local cache summary.
+		cachedSessions := len(snap.Sessions)
+		if cachedSessions > 0 {
+			cachedSessions-- // the draft row is not a cached conversation
+		}
+		ui.Column(c).FillWidth().Background(p.bg).Border(1, p.border).Radius(14).
+			Padding(12, 16).Gap(6).Children(func() {
+			ui.Text(c, "本地缓存").FontSize(12.5).FontWeight(560).TextColor(p.text)
+			ui.Text(c, fmt.Sprintf("已缓存 %d 个对话 · 当前对话 %d 条消息 · 设置与阅读排版", cachedSessions, len(snap.Messages))).
+				FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
+		})
+
 		label := "退出登录并清除本地缓存"
 		if a.confirmLogout {
 			label = "再次点击确认退出登录并清除缓存"

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"time"
 
 	"deepmac/internal/model"
 	"deepmac/internal/service"
@@ -47,6 +46,7 @@ func (a *App) openSettings() {
 	a.settingsScroll = ui.ScrollState{}
 	a.settingsRight = ui.ScrollState{}
 	a.loadVoices()
+	a.loadUsageLedger()
 	a.redraw()
 }
 
@@ -126,6 +126,14 @@ func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 			ui.Box(c).Width(1).FillHeight().Background(p.hairline)
 			a.settingsMain(c, p, snap)
 		})
+		if a.voiceMenuOpen {
+			ui.Box(c).Key("voice-menu-scrim").Absolute().Left(0).Top(0).Right(0).Bottom(0).
+				Cursor(ui.CursorPointer).OnClick(func() {
+				a.voiceMenuOpen = false
+				a.redraw()
+			})
+		}
+		a.voiceMenuOverlay(c, p)
 	})
 }
 
@@ -145,6 +153,9 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 				a.settingsTab = tab.id
 				a.settingsRight = ui.ScrollState{}
 				a.voiceMenuOpen = false
+				if tab.id == "account" {
+					a.loadUsageLedger()
+				}
 				a.redraw()
 			})
 			bgT := ui.Transparent
@@ -251,9 +262,6 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 			for _, d := range accentDefs {
 				d := d
 				active := s.Accent == d.ID || (s.Accent == "" && d.ID == model.DefaultAccent)
-				if s.Accent == "" && d.ID == "gray" {
-					active = true
-				}
 				col := accentFor(d.ID, p.dark)
 				sw := ui.Box(c).Key("accent:"+d.ID).Size(24, 24).Radius(12).Center().
 					Background(col).Cursor(ui.CursorPointer).Label("主题色：" + d.Label).
@@ -456,6 +464,9 @@ func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
 			})
 		})
 
+		// Local daily usage ledger (today + expandable history).
+		a.renderUsageLedger(c, p)
+
 		// Local cache summary.
 		cachedSessions := len(snap.Sessions)
 		if cachedSessions > 0 {
@@ -591,45 +602,77 @@ func (a *App) voicePicker(c *ui.Context, p palette) {
 			rot := chev.AnimateTo("voice-rot", rotTarget, motionHover)
 			chev.Size(12, 12).TextColor(p.muted).Rotate(rot)
 		})
-
-		if !a.voiceMenuOpen {
-			return
+		if b := btn.Bounds(); b.W > 0 {
+			a.voiceMenuRect = b
 		}
-		ui.Column(c).Key("voice-menu").Width(220).Background(p.surface).
-			Border(1, p.borderStrong).Radius(12).Padding(4, 4, 4, 4).Gap(1).
-			Shadow(0, 14, 36, 0, shadowColor(p, 0.4)).
-			Transition(ui.ElementTransition{
-				Duration: 160 * time.Millisecond, Ease: ui.EaseOut,
-				Enter:        &ui.Motion{Collapse: true, Opacity: 0},
-				Exit:         &ui.Motion{Collapse: true, Opacity: 0},
-				ExitDuration: 120 * time.Millisecond,
-				Size:         true,
-			}).Children(func() {
-			for _, v := range a.effectiveVoices() {
-				v := v
-				active := v.ID == sel.ID
-				row := ui.Row(c).Key("voice-opt:"+v.ID).Height(34).FillWidth().
-					AlignItems(ui.Center).Gap(8).Padding(0, 9).Radius(8).
-					Cursor(ui.CursorPointer).Label(v.Name).
-					OnClick(func() { a.selectVoice(v) })
-				h := row.Hovered()
-				bgT := ui.Transparent
-				if h || active {
-					bgT = p.surfaceHov
-				}
-				bg := row.AnimateColor("vopt-bg", bgT, motionHover)
-				row.Background(bg)
-				row.Children(func() {
-					label := v.Name
-					if label == "" {
-						label = v.ID
-					}
-					ui.Text(c, label).FontSize(12.5).FontWeight(540).TextColor(p.text).Grow(1)
-					if active {
-						ui.Icon(c, iconCheck).Size(13, 13).TextColor(p.accent)
-					}
-				})
+	})
+}
+
+// voiceMenuOverlay renders the voice list as an absolute floating popover so
+// opening it never pushes the speed row below it. It animates in/out and flips
+// above the trigger when there is not enough space below.
+func (a *App) voiceMenuOverlay(c *ui.Context, p palette) {
+	menu := ui.Column(c).Key("voice-menu").Width(220).
+		Background(p.surface).Border(1, p.borderStrong).Radius(12).
+		Padding(4, 4, 4, 4).Gap(1).
+		Shadow(0, 14, 36, 0, shadowColor(p, 0.4)).Clip()
+	target := float32(0)
+	if a.voiceMenuOpen {
+		target = 1
+	}
+	v := menu.AnimateTo("voice-menu-anim", target, motionModalIn)
+	if v <= 0.002 {
+		return
+	}
+	voices := a.effectiveVoices()
+	menuH := float32(16 + len(voices)*35)
+	r := a.voiceMenuRect
+	winW, winH := float32(1000), float32(700)
+	if a.win != nil {
+		if w, h := a.win.Size(); w > 0 && h > 0 {
+			winW, winH = float32(w), float32(h)
+		}
+	}
+	left := r.X + r.W - 220
+	if left < 8 {
+		left = 8
+	}
+	if left+220 > winW-8 {
+		left = winW - 228
+	}
+	top := r.Y + r.H + 6
+	if top+menuH > winH-8 && r.Y > menuH+8 {
+		top = r.Y - menuH - 6
+	}
+	menu.Absolute().Left(left).Top(top).
+		Opacity(clamp01(v)).Scale(0.96+0.04*v, 0.96+0.04*v).
+		IgnoreInput(!a.voiceMenuOpen || v < 0.5)
+	menu.Children(func() {
+		sel := a.selectedVoice()
+		for _, v := range voices {
+			v := v
+			active := v.ID == sel.ID
+			row := ui.Row(c).Key("voice-opt:"+v.ID).Height(34).FillWidth().
+				AlignItems(ui.Center).Gap(8).Padding(0, 9).Radius(8).
+				Cursor(ui.CursorPointer).Label(v.Name).
+				OnClick(func() { a.selectVoice(v) })
+			h := row.Hovered()
+			bgT := ui.Transparent
+			if h || active {
+				bgT = p.surfaceHov
 			}
-		})
+			bg := row.AnimateColor("vopt-bg", bgT, motionHover)
+			row.Background(bg)
+			row.Children(func() {
+				label := v.Name
+				if label == "" {
+					label = v.ID
+				}
+				ui.Text(c, label).FontSize(12.5).FontWeight(540).TextColor(p.text).Grow(1)
+				if active {
+					ui.Icon(c, iconCheck).Size(13, 13).TextColor(p.accent)
+				}
+			})
+		}
 	})
 }

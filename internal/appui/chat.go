@@ -453,7 +453,6 @@ func pick(cond bool, a, b ui.Color) ui.Color {
 
 func (a *App) newChat() {
 	a.resetTransient()
-	a.clearAttachments()
 	a.pendingJumpMsg = ""
 	a.flashMsgID = ""
 	a.svc.NewChat()
@@ -499,6 +498,8 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 }
 
 func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
+	a.syncDraftSession(snap.CurrentID)
+	a.pruneMemory(snap)
 	ui.Column(c).Grow(1).FillHeight().Background(p.bg).Children(func() {
 		// Drag strip of the conversation pane with the current conversation
 		// title centered as a quiet header.
@@ -738,7 +739,7 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 					Padding(6, 6, 6, 8).Gap(2)
 				inner.Children(func() {
 					a.attachmentsRow(c, p)
-					ta := ui.TextArea(c.Key("composer-input"), &a.input).
+					ta := ui.TextArea(c.Key("composer-input:"+snap.CurrentID), &a.input).
 						Label("消息").
 						Placeholder("给 DeepSeek 发送消息…").
 						PlaceholderColor(p.faint).

@@ -99,7 +99,7 @@ func (a *App) actionButton(c *ui.Context, p palette, o actionOpts) ui.Element {
 		bgTarget = p.surfaceHov
 		fgTarget = p.text
 		if o.accent {
-			bgTarget = p.accent.Alpha(0.16)
+			bgTarget = ui.Transparent
 			fgTarget = p.accent
 		}
 	}

@@ -14,7 +14,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"github.com/egoist/mygo/ui/netimage"
 )
 
 const refDestPrefix = "deepmac-ref:"
@@ -306,32 +305,29 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 		return markdown.InlineObject{}, false
 	}
 	label := strconv.Itoa(n + 1)
-	w := float32(10 + 6.2*float32(len(label)))
-	const h = float32(15)
+	// Measure the digit at paint time so the chip stays optically centered.
+	const h = float32(16)
 	return markdown.InlineObject{
-		Width: w + 2, Height: h, Depth: 1.5,
+		Width: 22, Height: h + 1, Depth: 4,
 		Draw: func(p *ui.Painter, r ui.Rect) {
 			dark := p.Theme() != nil && p.Theme().Dark
 			pal := paletteFor(dark)
 			if current != nil {
 				pal.accent = accentFor(current.accentID, dark)
 			}
-			bw := r.W
-			if bw > w+2 {
-				bw = w + 2
+			tw, th := p.MeasureText(0, ui.Span{Text: label, Size: 10.5, Weight: 600})
+			w := tw + 10
+			if w < 18 {
+				w = 18
 			}
 			x := r.X + 1
-			y := r.Y
-			if r.H > h {
-				y = r.Y + (r.H-h)/2
-			}
-			p.Fill(ui.Rect{X: x, Y: y, W: w, H: h}, pal.accent.Alpha(0.12), 4.5)
-			p.Stroke(ui.Rect{X: x, Y: y, W: w, H: h}, pal.accent.Alpha(0.32), 4.5, 1)
-			// approximate centered text width for 1–2 digits at 10.5pt;
-			// Painter.Text places the top-left corner, so center by line height
-			tw := float32(len(label)) * 6.0
-			ty := y + (h-10.5*1.25)/2
-			p.Text(x+(w-tw)/2, ty, label, 10.5, pal.accent)
+			// Extend below the baseline so the chip covers the link's hover
+			// underline, keeping the citation pill clean with no underline.
+			y := r.Y + 1
+			boxH := h + 3
+			p.Fill(ui.Rect{X: x, Y: y, W: w, H: boxH}, pal.accent.Alpha(0.12), 5)
+			p.Stroke(ui.Rect{X: x, Y: y, W: w, H: boxH}, pal.accent.Alpha(0.32), 5, 1)
+			p.Text(x+(w-tw)/2, y+(boxH-th)/2, label, 10.5, pal.accent)
 		},
 	}, true
 }
@@ -371,7 +367,15 @@ func refPreview(c *ui.Context, dest string) func(tip ui.Element) {
 		}
 		tip.Width(360).Background(p.surface).Border(1, p.borderStrong).Radius(14).
 			Padding(12, 14, 12, 14).Gap(7).
-			Shadow(0, 16, 44, 0, ui.RGBA(0, 0, 0, shadowA))
+			Shadow(0, 16, 44, 0, ui.RGBA(0, 0, 0, shadowA)).
+			Transition(ui.ElementTransition{
+				Duration:     170 * time.Millisecond,
+				Ease:         ui.EaseOut,
+				Enter:        &ui.Motion{Y: 6, Opacity: 0},
+				Exit:         &ui.Motion{Y: 4, Opacity: 0},
+				ExitDuration: 110 * time.Millisecond,
+				Position:     true,
+			})
 		tip.Children(func() {
 			srcMetaRow(c, p, r, 18)
 			if strings.TrimSpace(r.Title) != "" {
@@ -392,6 +396,16 @@ func refLinkClick(dest string) {
 		return
 	}
 	if msgID, n, ok := parseRefDest(dest); ok {
+		// Citations open the source page directly; hover still shows the
+		// preview card with title and snippet.
+		if m, found := messageByID(msgID); found {
+			if r, ok := resolveRef(m, n); ok {
+				if u := safeExternalURL(r.URL); u != "" && current.mdCtx != nil {
+					current.mdCtx.OpenURL(u)
+					return
+				}
+			}
+		}
 		current.openRefPanelFor(msgID, n)
 		return
 	}
@@ -414,18 +428,6 @@ func shadowColor(p palette, a float32) ui.Color {
 
 // siteIcon renders a result's favicon through the cached network image loader,
 // falling back to a monogram tile.
-func siteIcon(c *ui.Context, p palette, r model.SearchResult, size float32) ui.Element {
-	if u := safeExternalURL(strings.TrimSpace(r.SiteIcon)); u != "" {
-		return netimage.Image(c, u, netimage.Options{MaxSide: 64, Fit: ui.Cover, Placeholder: p.surfaceHov}).
-			Size(size, size).Radius(size * 0.26)
-	}
-	box := ui.Box(c).Size(size, size).Radius(size * 0.28).Background(p.surfaceHov).Center()
-	box.Children(func() {
-		ui.Text(c, siteMonogram(r)).FontSize(size * 0.52).FontWeight(650).TextColor(p.muted)
-	})
-	return box
-}
-
 func siteDisplayName(r model.SearchResult) string {
 	if s := strings.TrimSpace(r.SiteName); s != "" {
 		return s
@@ -543,7 +545,7 @@ func (a *App) searchPanel(c *ui.Context, p palette) {
 		scrim.Background(ui.RGBA(0, 0, 0, p.scrimA*0.16*st))
 	}
 
-	panel := ui.Box(c).Key("search-panel").Absolute().Right(0).Top(0).Bottom(0).Width(380)
+	panel := ui.Box(c).Key("search-panel").Absolute().Right(8).Top(8).Bottom(8).Width(384)
 	t := panel.AnimateTo("panel", target, anim)
 	panel.IgnoreInput(!a.panelOpen)
 	if t <= 0.002 {
@@ -553,8 +555,8 @@ func (a *App) searchPanel(c *ui.Context, p palette) {
 	panel.OnClick(func() {})
 	panel.Children(func() {
 		col := ui.Column(c).Fill().Background(p.surface).
-			BorderWidth(0, 0, 0, 1).BorderColor(p.borderStrong).
-			Shadow(-18, 0, 40, 0, shadowColor(p, 0.35*t))
+			Border(1, p.borderStrong).Radius(14).Clip().
+			Shadow(-14, 8, 36, 0, shadowColor(p, 0.35*t))
 		col.Children(func() {
 			// Header
 			ui.Row(c).Height(46).FillWidth().AlignItems(ui.Center).Padding(0, 14, 0, 16).Children(func() {
@@ -576,7 +578,17 @@ func (a *App) searchPanel(c *ui.Context, p palette) {
 
 func (a *App) panelRow(c *ui.Context, p palette, idx int, r model.SearchResult) {
 	focused := a.panelFocusURL != "" && r.URL == a.panelFocusURL
-	row := ui.Column(c).Key(fmt.Sprintf("pres:%d", idx)).FillWidth().Padding(11, 12, 10, 12).Radius(12).
+	delay := time.Duration(idx) * 20 * time.Millisecond
+	if idx > 10 {
+		delay = 10 * 20 * time.Millisecond
+	}
+	row := ui.Column(c).Key(fmt.Sprintf("pres:%d:%s", idx, r.URL)).
+		Transition(ui.ElementTransition{
+			Animation: &ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut, Delay: delay},
+			Enter:     &ui.Motion{Y: 8, Opacity: 0},
+			Position:  true,
+		}).
+		FillWidth().Padding(11, 12, 10, 12).Radius(12).
 		Gap(6).Cursor(ui.CursorPointer).Label("打开：" + r.Title).OnClick(func() {
 		if u := safeExternalURL(r.URL); u != "" {
 			c.OpenURL(u)

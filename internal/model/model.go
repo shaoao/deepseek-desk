@@ -536,11 +536,11 @@ const (
 	DefaultLineHeight    = 1.66
 	DefaultLetterSpacing = 0.0
 	DefaultReadSpeed     = 1.0
-	DefaultAccent        = "gray"
+	DefaultAccent        = "blue"
 )
 
 // AccentIDs lists the supported theme accent presets.
-var AccentIDs = []string{"gray", "blue", "teal", "green", "orange", "pink"}
+var AccentIDs = []string{"blue", "teal", "green", "orange", "pink"}
 
 // DefaultSettings are the startup preferences.
 func DefaultSettings() Settings {
@@ -587,7 +587,7 @@ func (s *Settings) Normalize() {
 			s.ReadSpeed = min(max(s.ReadSpeed, 0.5), 2.5)
 		}
 	}
-	if s.Accent == "" {
+	if s.Accent == "" || s.Accent == "gray" {
 		s.Accent = DefaultAccent
 	} else {
 		ok := false
@@ -600,11 +600,6 @@ func (s *Settings) Normalize() {
 		if !ok {
 			s.Accent = DefaultAccent
 		}
-	}
-	// Older builds defaulted to blue; migrate untouched settings to gray while
-	// preserving an explicit blue choice made after AccentChosen exists.
-	if !s.AccentChosen && s.Accent == "blue" {
-		s.Accent = DefaultAccent
 	}
 }
 

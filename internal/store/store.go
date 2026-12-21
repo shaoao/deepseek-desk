@@ -72,6 +72,17 @@ func migrate(db *sql.DB) error {
 			key TEXT PRIMARY KEY,
 			value TEXT NOT NULL
 		)`,
+		`CREATE TABLE IF NOT EXISTS usage_ledger (
+			message_id TEXT PRIMARY KEY,
+			session_id TEXT NOT NULL DEFAULT '',
+			title TEXT NOT NULL DEFAULT '',
+			day TEXT NOT NULL,
+			created_at INTEGER NOT NULL DEFAULT 0,
+			tokens INTEGER NOT NULL DEFAULT 0,
+			cost_cny REAL NOT NULL DEFAULT 0,
+			details TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_usage_day ON usage_ledger(day, created_at)`,
 	}
 	for _, s := range stmts {
 		if _, err := db.Exec(s); err != nil {
@@ -335,12 +346,80 @@ func (s *Store) ClearAll() error {
 		return err
 	}
 	defer tx.Rollback()
-	for _, q := range []string{`DELETE FROM messages`, `DELETE FROM sessions`, `DELETE FROM settings`} {
+	for _, q := range []string{`DELETE FROM messages`, `DELETE FROM sessions`, `DELETE FROM settings`, `DELETE FROM usage_ledger`} {
 		if _, err := tx.Exec(q); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+// UpsertUsageRecord inserts or updates one completed turn in the local daily
+// usage ledger. Records are keyed by assistant message ID so regeneration
+// updates the same entry instead of double-counting.
+func (s *Store) UpsertUsageRecord(r model.UsageRecord) error {
+	if r.MessageID == "" || r.Day == "" {
+		return nil
+	}
+	raw := ""
+	if len(r.Details) > 0 {
+		if b, err := json.Marshal(r.Details); err == nil {
+			raw = string(b)
+		}
+	}
+	_, err := s.db.Exec(`INSERT INTO usage_ledger(message_id, session_id, title, day, created_at, tokens, cost_cny, details)
+		VALUES(?,?,?,?,?,?,?,?)
+		ON CONFLICT(message_id) DO UPDATE SET
+			session_id=excluded.session_id,
+			title=excluded.title,
+			day=excluded.day,
+			created_at=excluded.created_at,
+			tokens=excluded.tokens,
+			cost_cny=excluded.cost_cny,
+			details=excluded.details`,
+		r.MessageID, r.SessionID, r.Title, r.Day, r.CreatedAt, r.Tokens, r.CostCNY, raw)
+	return err
+}
+
+// LoadUsageDays returns the local usage ledger grouped by day, newest first.
+// limitDays <= 0 loads all recorded days.
+func (s *Store) LoadUsageDays(limitDays int) ([]model.UsageDay, error) {
+	rows, err := s.db.Query(`SELECT message_id, session_id, title, day, created_at, tokens, cost_cny, details
+		FROM usage_ledger ORDER BY day DESC, created_at DESC LIMIT 5000`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.UsageDay
+	byDay := map[string]int{}
+	for rows.Next() {
+		var r model.UsageRecord
+		var details string
+		if err := rows.Scan(&r.MessageID, &r.SessionID, &r.Title, &r.Day, &r.CreatedAt, &r.Tokens, &r.CostCNY, &details); err != nil {
+			return nil, err
+		}
+		if details != "" {
+			_ = json.Unmarshal([]byte(details), &r.Details)
+		}
+		idx, ok := byDay[r.Day]
+		if !ok {
+			idx = len(out)
+			byDay[r.Day] = idx
+			out = append(out, model.UsageDay{Day: r.Day})
+		}
+		d := &out[idx]
+		d.Tokens += r.Tokens
+		d.CostCNY += r.CostCNY
+		d.Turns++
+		d.Records = append(d.Records, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if limitDays > 0 && len(out) > limitDays {
+		out = out[:limitDays]
+	}
+	return out, nil
 }
 
 func boolInt(b bool) int {

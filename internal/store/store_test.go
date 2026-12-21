@@ -127,3 +127,56 @@ func TestSettingsAndMetaPersist(t *testing.T) {
 		t.Fatalf("meta after clear = %q", v)
 	}
 }
+
+func TestUsageLedgerUpsertAndLoad(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	rec := model.UsageRecord{
+		MessageID: "m1", SessionID: "s1", Title: "测试对话", Day: "2026-12-22",
+		CreatedAt: 1000, Tokens: 1200, CostCNY: 0.0024,
+		Details: []model.UsageDetail{{Title: "输出", Quantity: "1,200 tokens", Cost: "0.0024 元"}},
+	}
+	if err := st.UpsertUsageRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	// Regenerating the same assistant message updates rather than duplicates.
+	rec.Tokens = 1500
+	rec.CostCNY = 0.0030
+	if err := st.UpsertUsageRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertUsageRecord(model.UsageRecord{
+		MessageID: "m2", SessionID: "s1", Title: "另一轮", Day: "2026-12-22",
+		CreatedAt: 2000, Tokens: 800, CostCNY: 0.001,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertUsageRecord(model.UsageRecord{
+		MessageID: "m3", SessionID: "s2", Title: "昨天", Day: "2026-12-21",
+		CreatedAt: 500, Tokens: 500, CostCNY: 0.0005,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	days, err := st.LoadUsageDays(10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(days) != 2 {
+		t.Fatalf("days = %+v", days)
+	}
+	if days[0].Day != "2026-12-22" || days[0].Tokens != 2300 || days[0].Turns != 2 {
+		t.Fatalf("today = %+v", days[0])
+	}
+	if len(days[0].Records) != 2 || days[0].Records[0].MessageID != "m2" {
+		t.Fatalf("records = %+v", days[0].Records)
+	}
+	if days[1].Day != "2026-12-21" || days[1].Tokens != 500 {
+		t.Fatalf("yesterday = %+v", days[1])
+	}
+	if len(days[0].Records[1].Details) != 1 {
+		t.Fatalf("details = %+v", days[0].Records[1].Details)
+	}
+}

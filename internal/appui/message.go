@@ -192,7 +192,7 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 					if ls != 0 {
 						md.LetterSpacing(ls)
 					}
-				} else if a.isSpeaking(m.ID) {
+				} else if a.isSpeaking(m.ID) || (a.readDemoMsg == m.ID && !a.readDemoAt.IsZero()) {
 					a.renderReadingAnswer(c, p, m, ls)
 				} else {
 					md := markdown.View(c, a.refSource(m.ID, raw), &a.md)

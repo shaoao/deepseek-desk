@@ -1287,9 +1287,16 @@ func (s *Service) finalizeTurn(active *activeStream, sessionID string, turnErr e
 	if s.active == active {
 		s.active.running = false
 	}
+	var usageRec *model.UsageRecord
+	if m != nil && sessionID != "" {
+		usageRec = s.usageRecordLocked(sessionID, m)
+	}
 	stream := active.stream
 	cancel := active.cancel
 	s.mu.Unlock()
+	if usageRec != nil && s.st != nil {
+		_ = s.st.UpsertUsageRecord(*usageRec)
+	}
 	if stream != nil {
 		stream.Close()
 	}
@@ -1301,6 +1308,91 @@ func (s *Service) finalizeTurn(active *activeStream, sessionID string, turnErr e
 		s.persistSession(sessionID)
 	}
 	s.changed()
+}
+
+// usageRecordLocked builds a local daily-ledger record for a finished turn.
+// Server usage_breakdown data is authoritative; otherwise a conservative
+// local estimate is recorded. Must be called with s.mu held.
+func (s *Service) usageRecordLocked(sessionID string, m *model.Message) *model.UsageRecord {
+	if m == nil || m.Role != model.RoleAssistant {
+		return nil
+	}
+	tokens := m.AccumulatedTokenUsage
+	cost := 0.0
+	var details []model.UsageDetail
+	if u := model.ParseUsageBreakdown(m.UsageBreakdown); u != nil {
+		t, c, d := model.UsageSummary(u)
+		if t > 0 {
+			tokens = t
+		}
+		if c > 0 {
+			cost = c
+		}
+		if len(d) > 0 {
+			details = d
+		}
+	}
+	created := m.CreatedAt
+	if created <= 0 {
+		created = model.NowMillis()
+	}
+	when := time.UnixMilli(created)
+	if cost <= 0 && tokens > 0 {
+		c, d := model.LocalUsageEstimate(tokens, when)
+		cost = c
+		if len(details) == 0 {
+			details = d
+		}
+	}
+	if tokens <= 0 && cost <= 0 {
+		return nil
+	}
+	title := ""
+	for i := range s.sessions {
+		if s.sessions[i].ID == sessionID {
+			title = strings.TrimSpace(s.sessions[i].DisplayTitle())
+			break
+		}
+	}
+	if title == "" || title == "新对话" {
+		// Use the parent prompt as a readable label.
+		list := s.msgs[sessionID]
+		for i := range list {
+			if list[i].ID == m.ParentID || (list[i].Role == model.RoleUser && i == indexOfMessage(list, m.ID)-1) {
+				p := strings.TrimSpace(list[i].Text())
+				r := []rune(p)
+				if len(r) > 36 {
+					p = string(r[:36]) + "…"
+				}
+				if p != "" {
+					title = p
+				}
+				break
+			}
+		}
+	}
+	if title == "" {
+		title = "对话"
+	}
+	return &model.UsageRecord{
+		MessageID: m.ID,
+		SessionID: sessionID,
+		Title:     title,
+		Day:       when.Format("2006-01-02"),
+		CreatedAt: created,
+		Tokens:    tokens,
+		CostCNY:   cost,
+		Details:   details,
+	}
+}
+
+func indexOfMessage(list []model.Message, id string) int {
+	for i := range list {
+		if list[i].ID == id {
+			return i
+		}
+	}
+	return -1
 }
 
 // Stop cancels the active turn, if any. The stream is asked to stop and the

@@ -346,13 +346,23 @@ func (a *App) attachmentChip(c *ui.Context, p palette, att *attachment) {
 				ui.Icon(c, iconAlert).Size(16, 16).TextColor(ui.Hex("#ff7b72"))
 			})
 		}
-		// Remove badge attached to the top-right corner.
-		rm := ui.Box(c).Size(18, 18).Radius(9).Background(p.surfacePress).Center().
+		// Remove badge stays inside the clipped chip so it is always visible
+		// and never cut off at the corner; hovering turns it red and lifts it.
+		rm := ui.Box(c).Size(20, 20).Radius(10).Center().
+			Absolute().Right(2).Top(2).
 			Cursor(ui.CursorPointer).Label("移除附件 " + att.Name).
 			OnClick(func() { a.removeAttachment(att.Key) })
-		rm.Attach(ui.AnchorTopRight, ui.AnchorCenter).Top(1).Right(-1)
+		rh := rm.Hovered()
+		rbgT := ui.RGBA(0, 0, 0, 0.68)
+		if rh {
+			rbgT = p.danger
+		}
+		rbg := rm.AnimateColor("rm-bg", rbgT, motionHover)
+		rsc := rm.AnimateTo("rm-sc", pickF(rh, 1.12, 1), motionHover)
+		rm.Background(rbg).Scale(rsc, rsc).
+			Border(1, ui.RGBA(255, 255, 255, 0.18))
 		rm.Children(func() {
-			ui.Icon(c, iconX).Size(10, 10).TextColor(p.text)
+			ui.Icon(c, iconX).Size(11, 11).TextColor(ui.Hex("#ffffff"))
 		})
 	})
 }

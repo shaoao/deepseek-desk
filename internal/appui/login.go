@@ -492,8 +492,13 @@ func (a *App) onAuthNetwork(gen int) {
 	a.redraw()
 }
 
-// monitorDestroyed only checks web view liveness locally; no network traffic.
+// monitorDestroyed checks web view liveness locally and recycles the hidden
+// DeepSeek SPA after it has been idle for a while. The page's JavaScript heap
+// grows during long sessions and WebKit's JSC collector can eventually trap;
+// a quiet reload while no request or read-aloud is active releases that heap
+// while cookies/localStorage keep the user signed in.
 func (a *App) monitorDestroyed(web *mygo.WebView, gen int) {
+	page := web.Page()
 	for {
 		time.Sleep(900 * time.Millisecond)
 		if web.IsDestroyed() {
@@ -502,11 +507,60 @@ func (a *App) monitorDestroyed(web *mygo.WebView, gen int) {
 		}
 		a.lmu.Lock()
 		cur := a.watcherGen
+		requested := a.loginRequested
+		authed := a.loginAuthed
 		a.lmu.Unlock()
 		if cur != gen {
 			return
 		}
+		if !requested && authed && page != nil && a.shouldRecycleBridge() {
+			a.recycleBridgePage(page)
+		}
 	}
+}
+
+func (a *App) shouldRecycleBridge() bool {
+	if a.svc.Streaming() || a.searchLoading {
+		return false
+	}
+	if len(a.attachments) > 0 {
+		for _, att := range a.attachments {
+			if att != nil && att.Uploading {
+				return false
+			}
+		}
+	}
+	if a.ttsBusy() {
+		return false
+	}
+	born := a.loginAt
+	if !a.bridgeLastRecycle.IsZero() && a.bridgeLastRecycle.After(born) {
+		born = a.bridgeLastRecycle
+	}
+	if born.IsZero() || time.Since(born) < 4*time.Minute {
+		return false
+	}
+	lastCall := a.bridge.Metrics.LastCallMs.Load()
+	if lastCall > 0 {
+		if time.Since(time.UnixMilli(lastCall)) < 35*time.Second {
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) recycleBridgePage(page *mygo.Page) {
+	a.bridgeLastRecycle = time.Now()
+	a.diag("bridge", "idle recycle hidden page")
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	_, _ = page.EvalContext(ctx, "try { location.replace('https://chat.deepseek.com/'); } catch (e) {}; 'ok'")
+}
+
+func (a *App) ttsBusy() bool {
+	a.ttsMu.Lock()
+	defer a.ttsMu.Unlock()
+	return a.tts.cancel != nil
 }
 
 // onLoginWindowGone handles losing the embedded web view.

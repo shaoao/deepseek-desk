@@ -427,7 +427,7 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 		}
 		panel := ui.Column(c).Key("search-card").Width(680).MaxWidthPercent(92).
 			Height(h).MaxHeightPercent(84).Background(p.surface).
-			Border(1, p.borderStrong).Radius(18).Clip().
+			Border(1, p.borderStrong).Radius(14).Clip().
 			Shadow(0, 24, 64, 0, shadowColor(p, 0.45*t)).
 			Opacity(clamp01((t - 0.12) / 0.88))
 		sc := 0.97 + 0.03*t
@@ -519,7 +519,16 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 }
 
 func (a *App) searchResultRow(c *ui.Context, p palette, snap service.Snapshot, idx int, item transport.SearchItem) {
-	row := ui.Column(c).Key(fmt.Sprintf("search-row-%d", idx)).FillWidth().
+	delay := time.Duration(idx) * 22 * time.Millisecond
+	if idx > 8 {
+		delay = 8 * 22 * time.Millisecond
+	}
+	row := ui.Column(c).Key(fmt.Sprintf("search-row-%d-%s", idx, item.ID)).FillWidth().
+		Transition(ui.ElementTransition{
+			Animation: &ui.Animation{Duration: 240 * time.Millisecond, Ease: ui.EaseOut, Delay: delay},
+			Enter:     &ui.Motion{Y: 8, Opacity: 0},
+			Position:  true,
+		}).
 		Padding(10, 10, 10, 10).Radius(12).Gap(3).
 		Cursor(ui.CursorPointer).Label("打开搜索结果").OnClick(func() {
 		a.openSearchResult(item)

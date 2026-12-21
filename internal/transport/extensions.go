@@ -421,7 +421,7 @@ func (b *BridgeTransport) Speak(ctx context.Context, sessionID, messageID string
 		_, _ = b.evalString(stopCtx, "tts_stop", "return window.__deepmac.ttsStop("+jsStringLit(start.ID)+")")
 	}()
 
-	ticker := time.NewTicker(60 * time.Millisecond)
+	ticker := time.NewTicker(80 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		raw, err := b.evalString(ctx, "tts_poll", "return window.__deepmac.ttsPoll("+jsStringLit(start.ID)+")")

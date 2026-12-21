@@ -437,3 +437,51 @@ func TestToolFragmentsSurviveStreamAndCache(t *testing.T) {
 		t.Fatalf("persisted = %+v err=%v", persisted, err)
 	}
 }
+
+func TestFinalizeTurnRecordsLocalUsageLedger(t *testing.T) {
+	ft := &fakeTransport{
+		user:       model.User{ID: "u1"},
+		createSess: model.Session{ID: "s-ledger", Title: "用量账本", UpdatedAt: 1700000005000},
+	}
+	svc, st := newTestService(t, ft)
+	if got := svc.CheckAuth(context.Background()); got != model.AuthAuthenticated {
+		t.Fatalf("auth = %v", got)
+	}
+	if !svc.Send("统计这轮消耗") {
+		t.Fatal("send refused")
+	}
+	waitFor(t, "completion started", func() bool {
+		ft.mu.Lock()
+		defer ft.mu.Unlock()
+		return ft.lastStream != nil
+	})
+	ft.mu.Lock()
+	fs := ft.lastStream
+	ft.mu.Unlock()
+	usage := `{"title":"本轮消耗额度","cost":[{"label":"total","value":"0.00760236","currency":"CNY"}],"sections":[{"title":"输入","items":[{"title":"输入 · 缓存命中","quantity":"3,968 tokens","cost":"0.00007936 元"},{"title":"输入 · 缓存未命中","quantity":"1,212 tokens","cost":"0.002424 元"}]},{"title":"输出","items":[{"title":"输出","quantity":"637 tokens","cost":"0.005098 元"}]}]}`
+	fs.ch <- transport.StreamEvent{Kind: transport.EvReady, ResponseID: "m-a", RequestID: "m-u"}
+	fs.ch <- transport.StreamEvent{Kind: transport.EvMeta, MessageID: "m-a", ParentID: "m-u"}
+	fs.ch <- transport.StreamEvent{Kind: transport.EvFrag, Index: 0, FragTyp: "RESPONSE", Op: "set", Text: "好的"}
+	fs.ch <- transport.StreamEvent{Kind: transport.EvUsage, Usage: []byte(usage)}
+	fs.ch <- transport.StreamEvent{Kind: transport.EvTokens, Tokens: 7936}
+	fs.ch <- transport.StreamEvent{Kind: transport.EvEnd}
+	waitFor(t, "turn finalized", func() bool { return !svc.Streaming() })
+	waitFor(t, "usage ledger written", func() bool {
+		days, err := st.LoadUsageDays(5)
+		return err == nil && len(days) == 1
+	})
+	days, err := st.LoadUsageDays(5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(days) != 1 || days[0].Tokens != 5817 || days[0].Turns != 1 {
+		t.Fatalf("days = %+v", days)
+	}
+	if days[0].CostCNY < 0.007602 || days[0].CostCNY > 0.007603 {
+		t.Fatalf("cost = %v", days[0].CostCNY)
+	}
+	rec := days[0].Records[0]
+	if rec.SessionID != "s-ledger" || rec.Title != "用量账本" || len(rec.Details) != 3 {
+		t.Fatalf("record = %+v", rec)
+	}
+}

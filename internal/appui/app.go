@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.5.0"
+const Version = "0.6.0"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -114,17 +114,41 @@ type App struct {
 	readScroll     ui.ScrollState
 	readSegY       map[int]float32
 	readActiveSeg  int
+	readActiveTok  int
+	readActiveFrac float32
 	readSegMsg     string
 	readTickAt     time.Time
 	readSegCache   map[string]readSegCacheEntry
 	readThinkID    string
 	readThinkWasOp bool
+	readDemoMsg    string
+	readDemoAt     time.Time
 	voices         []transport.VoiceInfo
 	voicesLoaded   bool
 	voicesLoading  bool
 	voicesAt       time.Time
 	voiceDefaultID string
 	voiceMenuOpen  bool
+	voiceMenuRect  ui.Rect
+
+	// Per-session composer drafts (text + pending attachments).
+	drafts       map[string]*draftState
+	draftSession string
+	draftLoaded  bool
+
+	// Local usage ledger shown in Settings → Account.
+	usageDays     []model.UsageDay
+	usageOpenDays map[string]bool
+	usageLoadedAt time.Time
+
+	// Favicon cache for web-search results.
+	siteIconMu sync.Mutex
+	siteIcons  map[string]*siteIconEntry
+
+	// Idle hidden-WebView recycling prevents long-running WebKit JSC heap
+	// growth from crashing the app.
+	bridgeLastRecycle time.Time
+	lastPruneAt       time.Time
 
 	// Right-side search results panel.
 	panelOpen     bool
@@ -247,6 +271,9 @@ func NewApp() (*App, error) {
 		panelRefs:     map[string]int{},
 		mdSrcCache:    map[string]mdSrcEntry{},
 		settingsTab:   "appearance",
+		drafts:        map[string]*draftState{},
+		usageOpenDays: map[string]bool{},
+		siteIcons:     map[string]*siteIconEntry{},
 	}
 	a.themes[0] = makeTheme(false)
 	a.themes[1] = makeTheme(true)
@@ -407,6 +434,7 @@ func (a *App) submit(text string) bool {
 			a.attachments = nil
 		}
 		a.input = ""
+		a.saveDraft(a.draftSession)
 		return true
 	}
 	return false
@@ -489,6 +517,46 @@ func (a *App) SetPerfModeDev(v bool) {
 func (a *App) OpenSettingsDev() {
 	a.openSettings()
 	a.redraw()
+}
+
+// OpenSearchPanelDev opens the right-hand web-search results panel for the
+// latest assistant message that has search results (dev preview flag).
+func (a *App) OpenSearchPanelDev() {
+	snap := a.svc.Snapshot()
+	for i := len(snap.Messages) - 1; i >= 0; i-- {
+		m := snap.Messages[i]
+		if m.Role == model.RoleAssistant && len(allSearchResults(m)) > 0 {
+			a.openMsgSearchPanel(m)
+			return
+		}
+	}
+}
+
+// OpenVoiceMenuDev opens Settings → Voice with the floating voice popover
+// expanded (dev preview flag).
+func (a *App) OpenVoiceMenuDev() {
+	a.openSettings()
+	a.settingsTab = "voice"
+	a.voiceMenuOpen = true
+	a.loadVoices()
+	a.redraw()
+}
+
+// StartReadDemoDev simulates read-aloud progress for offline previews of the
+// word-by-word highlight (dev preview flag).
+func (a *App) StartReadDemoDev() {
+	snap := a.svc.Snapshot()
+	for i := len(snap.Messages) - 1; i >= 0; i-- {
+		m := snap.Messages[i]
+		if m.Role == model.RoleAssistant && strings.TrimSpace(m.Text()) != "" {
+			a.readDemoMsg = m.ID
+			a.readDemoAt = time.Now()
+			a.readSegMsg = ""
+			a.readActiveSeg = -1
+			a.redraw()
+			return
+		}
+	}
 }
 
 // SettingsTabDev selects a settings section (dev preview flag).

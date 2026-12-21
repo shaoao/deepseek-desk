@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"deepmac/internal/model"
 	"deepmac/internal/store"
@@ -62,12 +63,12 @@ func main() {
 
 	usageJSON := `{"title":"本轮消耗额度","description":"按「空闲时段」价格计算","badges":[{"text":"限时免费","style":"FREE"}],"cost":[{"label":"total","value":"0.00760236","currency":"CNY"}],"footer":{"text":"截至本轮，对话长度已用 0%"},"sections":[{"title":"输入","items":[{"title":"输入 · 缓存命中","unit_price":"0.02 元 / 百万 tokens","quantity":"3,968 tokens","cost":"0.00007936 元"},{"title":"输入 · 缓存未命中","subtitle":"首次提交的提示词按未命中缓存计费","unit_price":"2 元 / 百万 tokens","quantity":"1,212 tokens","cost":"0.002424 元"}]},{"title":"输出","items":[{"title":"输出","unit_price":"8 元 / 百万 tokens","quantity":"637 tokens","cost":"0.005098 元"}]}]}`
 	hotResults := []model.SearchResult{
-		{URL: "https://example.com/hot", Title: "微博热搜榜实时更新 - 热搜第一：多地迎来今冬最强降温", SiteName: "微博", SiteIcon: "https://example.com/favicon.ico", Snippet: "实时更新微博热搜榜，包含话题热度、讨论量与即时排名变化。example.com", PublishedAt: 1797667200},
-		{URL: "https://example.com/news", Title: "今日热点新闻汇总（2026年12月22日）", SiteName: "新闻", Snippet: "汇总当日国内外重要新闻：寒潮预警、年度科技盘点发布、多项体育赛事赛况。", PublishedAt: 1797660000},
-		{URL: "https://example.com/finance", Title: "财经要闻速览：年度经济数据与市场回顾", SiteName: "财经", Snippet: "年度经济数据公布，市场关注消费复苏与制造业投资的最新变化。", PublishedAt: 1797656400},
-		{URL: "https://example.com/sports", Title: "体育赛事赛况：本周焦点比赛时间表", SiteName: "体育", Snippet: "本周多项焦点赛事开打，以下是完整赛程与直播入口整理。", PublishedAt: 1797649200},
-		{URL: "https://example.com/tech", Title: "年度科技盘点：十款值得关注的硬件产品", SiteName: "科技", Snippet: "从芯片到终端，年度科技产品盘点与行业趋势总结。", PublishedAt: 1797642000},
-		{URL: "https://example.com/life", Title: "降温天气出行与健康防护提示", SiteName: "生活", Snippet: "多地气温骤降，出行注意保暖，老人儿童减少清晨户外活动。", PublishedAt: 1797634800},
+		{URL: "https://example.com/hot", Title: "微博热搜榜实时更新 - 热搜第一：多地迎来今冬最强降温", SiteName: "微博", SiteIcon: "https://cdn.deepseek.com/site-icons/hupu.com", Snippet: "实时更新微博热搜榜，包含话题热度、讨论量与即时排名变化。example.com", PublishedAt: 1797667200},
+		{URL: "https://example.com/news", Title: "今日热点新闻汇总（2026年12月22日）", SiteName: "新闻", SiteIcon: "https://cdn.deepseek.com/site-icons/baidu.com", Snippet: "汇总当日国内外重要新闻：寒潮预警、年度科技盘点发布、多项体育赛事赛况。", PublishedAt: 1797660000},
+		{URL: "https://example.com/finance", Title: "财经要闻速览：年度经济数据与市场回顾", SiteName: "财经", SiteIcon: "https://cdn.deepseek.com/site-icons/weibo.com", Snippet: "年度经济数据公布，市场关注消费复苏与制造业投资的最新变化。", PublishedAt: 1797656400},
+		{URL: "https://example.com/sports", Title: "体育赛事赛况：本周焦点比赛时间表", SiteName: "体育", SiteIcon: "https://cdn.deepseek.com/site-icons/github.com", Snippet: "本周多项焦点赛事开打，以下是完整赛程与直播入口整理。", PublishedAt: 1797649200},
+		{URL: "https://example.com/tech", Title: "年度科技盘点：十款值得关注的硬件产品", SiteName: "科技", SiteIcon: "https://cdn.deepseek.com/site-icons/bilibili.com", Snippet: "从芯片到终端，年度科技产品盘点与行业趋势总结。", PublishedAt: 1797642000},
+		{URL: "https://example.com/life", Title: "降温天气出行与健康防护提示", SiteName: "生活", SiteIcon: "https://cdn.deepseek.com/site-icons/zhihu.com", Snippet: "多地气温骤降，出行注意保暖，老人儿童减少清晨户外活动。", PublishedAt: 1797634800},
 	}
 	hotRefs := make([]model.FragmentRef, 0, len(hotResults))
 	for _, r := range hotResults {
@@ -139,7 +140,36 @@ func main() {
 	_ = st.ReplaceMessages("s-long", long)
 	_ = st.SaveSettings(model.Settings{Theme: model.ThemeDark, Thinking: false, Search: false, ShowThink: true,
 		FontSize: model.DefaultFontSize, LineHeight: model.DefaultLineHeight, LetterSpacing: model.DefaultLetterSpacing,
-		ReadSpeed: model.DefaultReadSpeed, ShowStats: true, Accent: model.DefaultAccent})
+		ReadSpeed: model.DefaultReadSpeed, ShowStats: true, Accent: model.DefaultAccent}) // default blue
+
+	// Sample local usage ledger for Settings → Account previews.
+	todayStr := time.Now().Format("2006-01-02")
+	ydayStr := time.Now().AddDate(0, 0, -1).Format("2006-01-02")
+	_ = st.UpsertUsageRecord(model.UsageRecord{
+		MessageID: "seed-usage-1", SessionID: "s-search", Title: "今日微博热搜", Day: todayStr, CreatedAt: now - 120000,
+		Tokens: 5817, CostCNY: 0.00760236,
+		Details: []model.UsageDetail{
+			{Title: "输入 · 缓存命中", Quantity: "3,968 tokens", Cost: "0.00007936 元"},
+			{Title: "输入 · 缓存未命中", Quantity: "1,212 tokens", Cost: "0.002424 元"},
+			{Title: "输出", Quantity: "637 tokens", Cost: "0.005098 元"},
+		},
+	})
+	_ = st.UpsertUsageRecord(model.UsageRecord{
+		MessageID: "seed-usage-2", SessionID: "s-math", Title: "勾股定理证明与公式排版", Day: todayStr, CreatedAt: now - 3600000,
+		Tokens: 3555, CostCNY: 0.00412800,
+		Details: []model.UsageDetail{{Title: "输出", Quantity: "3,555 tokens", Cost: "0.004128 元"}},
+	})
+	_ = st.UpsertUsageRecord(model.UsageRecord{
+		MessageID: "seed-usage-3", SessionID: "s-code", Title: "用 Go 写一个并发安全的 LRU 缓存", Day: ydayStr, CreatedAt: now - day - 3600000,
+		Tokens: 8210, CostCNY: 0.01234800,
+		Details: []model.UsageDetail{
+			{Title: "输入 · 缓存未命中", Quantity: "4,100 tokens", Cost: "0.008200 元"},
+			{Title: "输出", Quantity: "4,110 tokens", Cost: "0.004148 元"},
+		},
+	})
+	// Persisted per-conversation draft with an uploaded attachment, used to
+	// preview draft restoration and the attachment remove badge.
+	_ = st.SetMeta("draft:s-empty", `{"input":"这个草稿在切换对话后仍然保留","attachments":[{"key":"att-1","name":"季度报告.pdf","mime":"application/pdf","size":182400,"file_id":"file-draft-demo"}]}`)
 	fmt.Println("seeded", dir)
 }
 

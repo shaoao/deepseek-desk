@@ -71,7 +71,10 @@ func (a *App) toggleRead(sessionID string, m model.Message) {
 	}
 	a.readSegMsg = ""
 	a.readActiveSeg = -1
+	a.readActiveTok = -1
+	a.readActiveFrac = 0
 	a.readSegY = map[int]float32{}
+	a.readSegCache = map[string]readSegCacheEntry{}
 	a.readScroll = ui.ScrollState{}
 	snap := a.svc.Snapshot()
 	for i := range snap.Messages {
@@ -87,7 +90,10 @@ func (a *App) toggleRead(sessionID string, m model.Message) {
 func (a *App) endReadUI() {
 	a.readSegMsg = ""
 	a.readActiveSeg = -1
+	a.readActiveTok = -1
+	a.readActiveFrac = 0
 	a.readSegY = map[int]float32{}
+	a.readSegCache = map[string]readSegCacheEntry{}
 	a.readTickAt = time.Time{}
 	if a.readThinkID != "" && a.readThinkWasOp {
 		a.thinkOpen[a.readThinkID] = true

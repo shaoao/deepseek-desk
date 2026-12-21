@@ -135,3 +135,32 @@ func TestSettingsNormalize(t *testing.T) {
 		t.Fatalf("valid accent = %q", s.Accent)
 	}
 }
+
+func TestUsageSummaryAndFormatting(t *testing.T) {
+	u := &UsageBreakdown{
+		Cost: []UsageCost{{Value: "0.00760236", Currency: "CNY"}},
+		Sections: []UsageSection{
+			{Title: "输入", Items: []UsageItem{
+				{Title: "缓存命中", Quantity: "3,968 tokens", Cost: "0.00007936 元"},
+				{Title: "缓存未命中", Quantity: "1,212 tokens", Cost: "0.002424 元"},
+			}},
+			{Title: "输出", Items: []UsageItem{{Quantity: "637 tokens", Cost: "0.005098 元"}}},
+		},
+	}
+	tokens, cost, details := UsageSummary(u)
+	if tokens != 5817 {
+		t.Fatalf("tokens = %d", tokens)
+	}
+	if cost < 0.007602 || cost > 0.007603 {
+		t.Fatalf("cost = %v", cost)
+	}
+	if len(details) != 3 || details[0].Title != "缓存命中" {
+		t.Fatalf("details = %+v", details)
+	}
+	if got := FormatTokens(5817); got != "5,817" {
+		t.Fatalf("FormatTokens = %q", got)
+	}
+	if got := ParseUsageQuantity("1,212 tokens"); got != 1212 {
+		t.Fatalf("ParseUsageQuantity = %d", got)
+	}
+}

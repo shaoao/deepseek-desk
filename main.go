@@ -29,6 +29,9 @@ func main() {
 	previewSession := flag.String("preview-session", "", "select this cached session at launch (dev preview)")
 	openUsage := flag.Bool("open-usage", false, "open the usage modal for the latest assistant message (dev preview)")
 	openSearch := flag.Bool("open-search", false, "open the search modal with sample results (dev preview)")
+	openPanel := flag.Bool("open-panel", false, "open the web-search results panel (dev preview)")
+	openVoiceMenu := flag.Bool("open-voice-menu", false, "open Settings → Voice with the voice menu expanded (dev preview)")
+	readDemo := flag.Bool("read-demo", false, "simulate read-aloud progress for word-highlight preview (dev preview)")
 	collapsed := flag.Bool("collapsed", false, "start with the sidebar collapsed (dev preview)")
 	skipLogin := flag.Bool("skip-login", false, "start directly on the native chat UI without the embedded login pane (dev preview)")
 	demoStream := flag.Bool("demo-stream", false, "start a synthetic local streaming answer at launch (offline preview)")
@@ -83,11 +86,20 @@ func main() {
 		if *openSearch {
 			app.OpenSearchPreviewDev()
 		}
+		if *openPanel {
+			app.OpenSearchPanelDev()
+		}
 		if *collapsed {
 			app.SetSidebarOpenDev(false)
 		}
 		if *openSettings {
 			app.OpenSettingsDev()
+		}
+		if *openVoiceMenu {
+			app.OpenVoiceMenuDev()
+		}
+		if *readDemo {
+			app.StartReadDemoDev()
 		}
 		if *demoStream {
 			go func() {

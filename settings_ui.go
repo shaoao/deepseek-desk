@@ -467,7 +467,7 @@ func (a *app) settingsAbout(c *ui.Context, t *ui.Theme, p palette) {
 		brandMark(c, p, 56, false)
 		ui.Column(c).Gap(3).Children(func() {
 			ui.Text(c, "DeepSeek Desk").FontSize(20).FontWeight(600).TextColor(p.text)
-			ui.Text(c, "版本 1.0.0 · 使用 Go 与 MyGo 构建的原生 macOS 客户端").FontSize(12.5).TextColor(p.muted)
+			ui.Text(c, "版本 2.0.0 · 使用 Go 与 MyGo 构建的原生 macOS 客户端").FontSize(12.5).TextColor(p.muted)
 		})
 	})
 

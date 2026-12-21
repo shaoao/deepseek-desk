@@ -223,13 +223,27 @@ func (s *Service) SetFeedback(sessionID, messageID, feedbackType string) {
 }
 
 // ShareMessage creates a public share for one message and returns the share
-// id (the link is https://chat.deepseek.com/share/<id>).
+// id (the link is https://chat.deepseek.com/share/<id>). DeepSeek requires
+// messages to be shared in user/assistant pairs, so an assistant answer is
+// sent together with its parent question.
 func (s *Service) ShareMessage(ctx context.Context, sessionID, messageID string) (string, error) {
 	sh, ok := s.tr.(transport.Sharer)
 	if !ok {
 		return "", &transport.Error{Kind: transport.ErrProtocol, Op: "share", Detail: "not supported"}
 	}
-	return sh.Share(ctx, sessionID, []string{messageID})
+	ids := []string{messageID}
+	s.mu.RLock()
+	for _, m := range s.msgs[sessionID] {
+		if m.ID != messageID {
+			continue
+		}
+		if m.Role == model.RoleAssistant && m.ParentID != "" {
+			ids = []string{m.ParentID, m.ID}
+		}
+		break
+	}
+	s.mu.RUnlock()
+	return sh.Share(ctx, sessionID, ids)
 }
 
 // UploadAttachment uploads one file through the logged-in page.

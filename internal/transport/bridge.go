@@ -443,24 +443,33 @@ func (f *flexInt64) UnmarshalJSON(b []byte) error {
 }
 
 // parseFeedback extracts "LIKE"/"DISLIKE" from the server's feedback field,
-// which may be a string, {feedback_type: "..."} or null.
+// which may be a string, {feedback_type: "..."} or null. The wire values are
+// GOOD / BAD and are normalized to the local LIKE / DISLIKE constants.
 func parseFeedback(raw json.RawMessage) string {
 	t := strings.TrimSpace(string(raw))
 	if t == "" || t == "null" {
 		return ""
 	}
+	v := ""
 	if t[0] == '"' {
 		var s string
 		_ = json.Unmarshal(raw, &s)
-		return strings.ToUpper(strings.TrimSpace(s))
+		v = strings.ToUpper(strings.TrimSpace(s))
+	} else {
+		var obj struct {
+			FeedbackType string `json:"feedback_type"`
+		}
+		if json.Unmarshal(raw, &obj) == nil {
+			v = strings.ToUpper(strings.TrimSpace(obj.FeedbackType))
+		}
 	}
-	var obj struct {
-		FeedbackType string `json:"feedback_type"`
+	switch v {
+	case "GOOD":
+		return model.FeedbackLike
+	case "BAD":
+		return model.FeedbackDislike
 	}
-	if json.Unmarshal(raw, &obj) == nil {
-		return strings.ToUpper(strings.TrimSpace(obj.FeedbackType))
-	}
-	return ""
+	return v
 }
 
 // historyBiz is the biz_data of /api/v0/chat/history_messages.
@@ -937,6 +946,12 @@ func (s *bridgeStream) convertEvent(je jsEvent) (StreamEvent, bool) {
 			return StreamEvent{}, false
 		}
 		return StreamEvent{Kind: EvUsage, Usage: append(json.RawMessage(nil), je.V...)}, true
+	case "tokens":
+		var n flexInt64
+		if len(je.V) == 0 || json.Unmarshal(je.V, &n) != nil {
+			return StreamEvent{}, false
+		}
+		return StreamEvent{Kind: EvTokens, Tokens: int64(n)}, true
 	case "close":
 		return StreamEvent{Kind: EvClose, Reason: je.Click}, true
 	case "error":

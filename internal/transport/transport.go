@@ -158,6 +158,7 @@ const (
 	EvHint     = "hint"     // server-side hint/toast
 	EvClose    = "close"    // server finished the stream logically
 	EvUsage    = "usage"    // response/usage_breakdown update (raw JSON)
+	EvTokens   = "tokens"   // response/accumulated_token_usage update
 	EvError    = "error"    // transport/API error, sanitized
 	EvEnd      = "end"      // channel finished
 )
@@ -184,6 +185,7 @@ type StreamEvent struct {
 	Content string
 	Reason  string
 	Usage   json.RawMessage // EvUsage: accumulated usage_breakdown object
+	Tokens  int64           // EvTokens: accumulated_token_usage
 	Err     *Error
 }
 

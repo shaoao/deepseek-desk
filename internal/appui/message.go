@@ -47,7 +47,9 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 					a.renderFiles(c, p, m)
 				}
 				if text != "" {
-					ui.Text(c, text).FontSize(15).LineHeight(1.56).TextColor(p.text).Selectable()
+					st := snap.Settings
+					ui.Text(c, text).FontSize(float32(st.FontSize)).LineHeight(float32(st.LineHeight)).
+						LetterSpacing(float32(st.LetterSpacing)).TextColor(p.text).Selectable()
 				}
 			})
 		})
@@ -82,7 +84,7 @@ func (a *App) renderUserEditor(c *ui.Context, p palette, snap service.Snapshot, 
 		a.attachmentsRow(c, p)
 		ta := ui.TextArea(c, &a.editText).
 			Label("编辑消息").
-			FontSize(15).LineHeight(1.56).Lines(1, 10).
+			FontSize(float32(snap.Settings.FontSize)).LineHeight(float32(snap.Settings.LineHeight)).Lines(1, 10).
 			Background(ui.Transparent).Border(0, p.border).
 			Padding(6, 6, 2, 6).
 			OnTextKey(func(k ui.TextKey) bool {
@@ -150,8 +152,9 @@ func (a *App) submitEditText(snap service.Snapshot, m model.Message, text string
 func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m model.Message, rowKey int) {
 	trace := hasTrace(m)
 	raw := m.Text()
-	text := stripCitationRefs(raw)
+	hasText := hasVisibleText(raw)
 	live := m.Status == model.StatusStream
+	ls := float32(snap.Settings.LetterSpacing)
 
 	ui.Row(c).Key(fmt.Sprintf("arow-%d", rowKey)).FillWidth().Justify(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MaxWidth(760).Gap(9).Children(func() {
@@ -163,7 +166,7 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 				})
 				ui.Text(c, "DeepSeek").FontSize(12).FontWeight(600).LetterSpacing(0.1).TextColor(p.muted)
 				ui.Spacer(c)
-				if text != "" || trace {
+				if hasText || trace {
 					copied := a.copiedID == m.ID && m.ID != ""
 					a.actionButton(c, p, actionOpts{
 						key: fmt.Sprintf("acopy-%d", rowKey), icon: pickIcon(copied, iconCheck, iconCopy),
@@ -174,16 +177,22 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 			})
 
 			if trace {
-				a.renderTrace(c, p, m, live, text != "")
+				a.renderTrace(c, p, m, live, hasText)
 			}
-			if text != "" {
+			if hasText {
 				a.mdRefMsg = m
 				a.mdCtx = c
 				if live {
 					src := trimPartialRef(streamingSafeSource(raw))
-					markdown.Stream(c, refMarkdownSource(m.ID, src), &a.md)
+					md := markdown.Stream(c, a.refSource(m.ID, src), &a.md)
+					if ls != 0 {
+						md.LetterSpacing(ls)
+					}
 				} else {
-					markdown.View(c, refMarkdownSource(m.ID, raw), &a.md)
+					md := markdown.View(c, a.refSource(m.ID, raw), &a.md)
+					if ls != 0 {
+						md.LetterSpacing(ls)
+					}
 				}
 			} else if live {
 				ui.Row(c).Key("waiting").Transition(ui.ElementTransition{
@@ -203,7 +212,7 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 					ui.Text(c, label).FontSize(12.5).LetterSpacing(0.1).TextColor(p.muted)
 				})
 			}
-			if live && text != "" {
+			if live && hasText {
 				// Caret under the streaming answer; no animated size so the
 				// list never reflows back and forth while tokens arrive.
 				ui.Row(c).Height(12).AlignItems(ui.Center).Children(func() {
@@ -233,7 +242,7 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 				ui.Text(c, "内容被安全策略过滤").FontSize(12).TextColor(p.muted)
 			}
 
-			if !live && (text != "" || trace || m.Status == model.StatusError) {
+			if !live && (hasText || trace || m.Status == model.StatusError) {
 				a.renderActions(c, p, snap, m)
 			}
 		})

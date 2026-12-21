@@ -25,6 +25,7 @@ func main() {
 		{ID: "s-math", Title: "勾股定理证明与公式排版", UpdatedAt: now - 1000, Pinned: true},
 		{ID: "s-code", Title: "用 Go 写一个并发安全的 LRU 缓存", UpdatedAt: now - 60000},
 		{ID: "s-search", Title: "今日微博热搜", UpdatedAt: now, Pinned: true},
+		{ID: "s-cite", Title: "引用与思考代码预览", UpdatedAt: now - 500},
 		{ID: "s-long", Title: "长对话与公式压测", UpdatedAt: now - 3600000},
 		{ID: "s-empty", Title: "空的缓存会话", UpdatedAt: now - 7200000},
 		{ID: "s-yday", Title: "昨天的数学问题", UpdatedAt: now - day - 3600000},
@@ -115,6 +116,15 @@ func main() {
 			Fragments: []model.Fragment{{Type: model.FragResponse, Content: "你好！有什么我可以帮你的？"}}},
 	}
 	_ = st.ReplaceMessages("s-search", searchMsgs)
+	citeMsgs := []model.Message{
+		{ID: "ct1", Role: model.RoleUser, Status: model.StatusOK, CreatedAt: now - 4000, Fragments: []model.Fragment{{Type: model.FragRequest, Content: "总结一下，并展示思考里的代码框与引用数字"}}},
+		{ID: "ct2", ParentID: "ct1", Role: model.RoleAssistant, Status: model.StatusOK, CreatedAt: now - 3500, Fragments: []model.Fragment{
+			{Type: model.FragThink, Content: "先检查一下示例代码，再整理结论：\n\n```go\nfunc add(a, b int) int {\n\treturn a + b\n}\n```\n\n确认引用编号与正文基线对齐。", ElapsedSecs: 1.2},
+			{ID: "ts-cite", Type: "TOOL_SEARCH", Status: "FINISHED", Content: "搜索到 2 个网页", Results: []model.SearchResult{hotResults[0], hotResults[1]}},
+			{Type: model.FragResponse, Content: "根据资料，增长[reference:0]，下降[reference:1]。\n\n```html\n<!doctype html>\n<html>\n<body style=\"font-family: system-ui; padding: 24px\">\n<h1>DeepMac HTML 预览</h1>\n<p>点击运行按钮后会在默认浏览器中打开这个页面。</p>\n</body>\n</html>\n```", References: []model.FragmentRef{{ID: "ts-cite", Type: "SEARCH", URLs: []string{hotResults[0].URL}}, {ID: "ts-cite", Type: "SEARCH", URLs: []string{hotResults[1].URL}}}},
+		}},
+	}
+	_ = st.ReplaceMessages("s-cite", citeMsgs)
 
 	// Long conversation with many formulas and code blocks for performance
 	// measurements.

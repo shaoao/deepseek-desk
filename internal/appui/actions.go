@@ -12,6 +12,7 @@ import (
 	"deepmac/internal/transport"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -327,8 +328,13 @@ func shortErr(err error) string {
 	case transport.ErrServer:
 		return "服务暂时不可用"
 	case transport.ErrProtocol:
-		if te, ok := err.(*transport.Error); ok && te.Code > 0 {
-			return fmt.Sprintf("请求被拒绝（%d）", te.Code)
+		if te, ok := err.(*transport.Error); ok {
+			if strings.HasPrefix(te.Detail, "file rejected") {
+				return "文件未能解析或未通过审核"
+			}
+			if te.Code > 0 {
+				return fmt.Sprintf("请求被拒绝（%d）", te.Code)
+			}
 		}
 		return "请求被拒绝"
 	default:
@@ -509,9 +515,9 @@ func usageTotal(u *model.UsageBreakdown) string {
 	return strings.Join(parts, "  ")
 }
 
-// usageOverlay is the floating "本轮消耗额度" card anchored above the composer.
+// usageOverlay is the centered "本轮消耗额度" modal over a blurred backdrop.
 func (a *App) usageOverlay(c *ui.Context, p palette, snap service.Snapshot) {
-	layer := ui.Box(c).Key("usage-layer").Absolute().Left(0).Top(0).Right(0).Bottom(0).Modal()
+	layer := ui.Box(c).Key("usage-layer").Absolute().Left(0).Top(0).Right(0).Bottom(0)
 	target := float32(0)
 	anim := motionModalOut
 	if a.usageOpenID != "" {
@@ -523,28 +529,49 @@ func (a *App) usageOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 	if t <= 0.002 {
 		return
 	}
-	layer.OnClick(func() { a.closeUsage() })
+	layer.Modal().Center().
+		Material(glass.Blur{Radius: 26}).
+		Background(ui.RGBA(0, 0, 0, p.scrimA*t)).
+		OnClick(func() { a.closeUsage() })
 	layer.Children(func() {
-		card := ui.Column(c).Key("usage-card").Absolute().Right(28).Bottom(96).Width(410).
-			Background(p.surface).Border(1, p.borderStrong).Radius(18).
-			Padding(18, 18, 16, 18).Gap(10).
-			Shadow(0, 20, 56, 0, shadowColor(p, 0.5*t)).
-			Opacity(clamp01(t*1.15)).Translate(0, (1-t)*16)
-		sc := 0.97 + 0.03*t
+		shadowA := float32(0.5)
+		if !p.dark {
+			shadowA = 0.18
+		}
+		card := ui.Column(c).Key("usage-card").Width(460).MaxWidthPercent(90).
+			Background(p.surface).Border(1, p.borderStrong).Radius(20).
+			Padding(22, 22, 18, 22).Gap(12).
+			Shadow(0, 24, 64, 0, ui.RGBA(0, 0, 0, shadowA*t)).
+			Opacity(clamp01((t - 0.12) / 0.88))
+		sc := 0.96 + 0.04*t
 		card.Scale(sc, sc)
 		card.OnClick(func() {})
 		card.Children(func() {
 			// Refresh the cached message from the live snapshot when open.
 			m := a.usageMsg
-			if snap.CurrentID != "" || a.usageOpenID != "" {
-				for _, x := range snap.Messages {
-					if x.ID == a.usageOpenID {
-						m = x
-						break
-					}
+			for _, x := range snap.Messages {
+				if x.ID == a.usageOpenID {
+					m = x
+					break
 				}
 			}
-			a.usageBody(c, p, m)
+			u := model.ParseUsageBreakdown(m.UsageBreakdown)
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Icon(c, iconUsage).Size(16, 16).TextColor(p.muted)
+				ui.Text(c, "本轮消耗额度").FontSize(14.5).FontWeight(640).TextColor(p.text)
+				if u != nil && len(u.Badges) > 0 && strings.TrimSpace(u.Badges[0].Text) != "" {
+					ui.Row(c).Height(20).Padding(0, 6).Radius(5).Border(1, p.border).
+						AlignItems(ui.Center).Children(func() {
+						ui.Text(c, u.Badges[0].Text).FontSize(10.5).FontWeight(520).TextColor(p.muted)
+					})
+				}
+				ui.Spacer(c)
+				iconButton(c, p, iconX, 28, "关闭用量", func() { a.closeUsage() })
+			})
+			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			ui.Column(c).FillWidth().Padding(0, 4, 0, 0).Gap(12).Children(func() {
+				a.usageBody(c, p, m)
+			})
 		})
 	})
 }
@@ -552,29 +579,12 @@ func (a *App) usageOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 func (a *App) usageBody(c *ui.Context, p palette, m model.Message) {
 	u := model.ParseUsageBreakdown(m.UsageBreakdown)
 	total := usageTotal(u)
-	// Header
-	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Icon(c, iconUsage).Size(16, 16).TextColor(p.muted)
-		ui.Text(c, "本轮消耗额度").FontSize(14.5).FontWeight(640).TextColor(p.text)
-		if u != nil && len(u.Badges) > 0 && strings.TrimSpace(u.Badges[0].Text) != "" {
-			b := ui.Row(c).Height(20).Padding(0, 6).Radius(5).Border(1, p.border).
-				AlignItems(ui.Center).Children(func() {
-				ui.Text(c, u.Badges[0].Text).FontSize(10.5).FontWeight(520).TextColor(p.muted)
-			})
-			_ = b
-		}
-		ui.Spacer(c)
-		if total != "" {
-			ui.Text(c, total).FontSize(17).FontWeight(650).TextColor(p.text)
-		}
-	})
 	if u != nil && strings.TrimSpace(u.Description) != "" {
 		ui.Text(c, u.Description).FontSize(11.5).TextColor(p.muted).LineHeight(1.5)
 	}
-	ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-
 	if u == nil {
-		// Graceful empty states.
+		// Even without the server's cost breakdown, show accumulated tokens
+		// so the modal always carries useful data.
 		if m.Status == model.StatusStream {
 			ui.Row(c).Gap(7).AlignItems(ui.Center).Padding(4, 2).Children(func() {
 				for i := 0; i < 3; i++ {
@@ -583,15 +593,40 @@ func (a *App) usageBody(c *ui.Context, p palette, m model.Message) {
 				ui.Text(c, "正在统计本轮用量…").FontSize(12.5).TextColor(p.muted)
 			})
 		} else if m.AccumulatedTokenUsage > 0 {
-			ui.Text(c, fmt.Sprintf("本轮累计消耗 %d tokens", m.AccumulatedTokenUsage)).
-				FontSize(13).FontWeight(540).TextColor(p.text)
-			ui.Text(c, "费用明细由服务端在生成结束后提供；当前返回未包含 usage_breakdown。").
+			ui.Column(c).FillWidth().Background(p.bg).Border(1, p.border).Radius(14).
+				Padding(14, 16).Gap(2).Children(func() {
+				ui.Text(c, "累计消耗").FontSize(11.5).TextColor(p.muted)
+				ui.Row(c).AlignItems(ui.End).Gap(6).Children(func() {
+					ui.Text(c, fmt.Sprintf("%d", m.AccumulatedTokenUsage)).
+						FontSize(28).FontWeight(650).TextColor(p.text)
+					ui.Text(c, "tokens").FontSize(12).TextColor(p.muted).Padding(0, 0, 5, 0)
+				})
+			})
+			ui.Text(c, "服务端未返回本消息的费用明细（usage_breakdown），已显示累计 token 用量。").
 				FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
 		} else {
-			ui.Text(c, "本轮暂无用量明细（服务端未返回 usage_breakdown）。").
-				FontSize(12.5).LineHeight(1.55).TextColor(p.muted)
+			ui.Column(c).FillWidth().Background(p.bg).Border(1, p.border).Radius(14).
+				Padding(14, 16).Gap(4).Children(func() {
+				ui.Text(c, "暂无用量数据").FontSize(13).FontWeight(540).TextColor(p.text)
+				ui.Text(c, "服务端未返回本消息的 usage_breakdown 与 token 用量。").
+					FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
+			})
 		}
 		return
+	}
+	if total != "" {
+		ui.Column(c).FillWidth().Background(p.bg).Border(1, p.border).Radius(14).
+			Padding(14, 16).Gap(2).Children(func() {
+			ui.Text(c, "合计费用").FontSize(11.5).TextColor(p.muted)
+			ui.Text(c, total).FontSize(26).FontWeight(650).TextColor(p.text)
+			if m.AccumulatedTokenUsage > 0 {
+				ui.Text(c, fmt.Sprintf("累计 %d tokens", m.AccumulatedTokenUsage)).
+					FontSize(11.5).TextColor(p.muted)
+			}
+		})
+	} else if m.AccumulatedTokenUsage > 0 {
+		ui.Text(c, fmt.Sprintf("累计消耗 %d tokens", m.AccumulatedTokenUsage)).
+			FontSize(12.5).TextColor(p.muted)
 	}
 
 	// Sections

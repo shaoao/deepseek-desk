@@ -40,7 +40,7 @@ func (a *App) view(c *ui.Context) {
 		di = 1
 	}
 	c.SetTheme(a.themes[di])
-	a.md.Theme = mdTheme(dark)
+	a.syncMarkdownThemes(dark, snap.Settings)
 	p := a.pals[di]
 	a.syncAvatar(snap.User)
 
@@ -131,7 +131,7 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 				listWrap.Children(func() {
 					scroll := ui.Scroll(c).Key("sess-scroll").Fill().TrackScroll(&a.sessScroll)
 					scroll.Children(func() {
-						ui.Column(c).Gap(1).Padding(0, 0, 30, 0).Children(func() {
+						ui.Column(c).Gap(1).Padding(0, 12, 30, 0).Children(func() {
 							for i := range snap.Sessions {
 								if snap.Sessions[i].Draft {
 									a.sessionRow(c, p, snap, snap.Sessions[i])
@@ -602,7 +602,9 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 						Label("消息").
 						Placeholder("给 DeepSeek 发送消息…").
 						PlaceholderColor(p.faint).
-						FontSize(15).LineHeight(1.56).
+						FontSize(float32(snap.Settings.FontSize)).
+						LineHeight(float32(snap.Settings.LineHeight)).
+						LetterSpacing(float32(snap.Settings.LetterSpacing)).
 						Lines(1, 8).
 						Background(ui.Transparent).Border(0, p.border).
 						Padding(9, 9, 2, 9).

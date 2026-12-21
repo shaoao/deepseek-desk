@@ -1,13 +1,19 @@
 package appui
 
 import (
+	"fmt"
 	"hash/fnv"
+	"math"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"deepmac/internal/mathrender"
+	"deepmac/internal/model"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -51,10 +57,34 @@ func mdTheme(dark bool) *markdown.Theme {
 	return mdLight
 }
 
-// buildMDTheme derives the markdown typography from the product's tokens:
-// 15pt body with generous leading, tight display headings, hairlines instead
-// of heavy rules, and monochrome inline code / tables.
+// syncMarkdownThemes rebuilds the answer and thinking markdown themes only
+// when appearance or reading typography changes, so view caches stay warm.
+func (a *App) syncMarkdownThemes(dark bool, s model.Settings) {
+	key := fmt.Sprintf("%v|%.2f|%.2f", dark, s.FontSize, s.LineHeight)
+	if key == a.mdTypeKey {
+		return
+	}
+	a.mdTypeKey = key
+	answer := buildMDThemeWith(dark, float32(s.FontSize), float32(s.LineHeight))
+	thinkSize := float32(math.Max(12, s.FontSize-1.5))
+	think := buildThinkMDTheme(dark, thinkSize, float32(s.LineHeight))
+	if dark {
+		a.mdDark, a.mdThinkDark = answer, think
+	} else {
+		a.mdLight, a.mdThinkLight = answer, think
+	}
+	a.md.Theme = answer
+	a.mdThink.Theme = think
+}
+
+// buildMDTheme derives the default markdown typography from the product's
+// tokens: 15pt body with generous leading, tight display headings, hairlines
+// instead of heavy rules, and monochrome inline code / tables.
 func buildMDTheme(dark bool) *markdown.Theme {
+	return buildMDThemeWith(dark, float32(model.DefaultFontSize), float32(model.DefaultLineHeight))
+}
+
+func buildMDThemeWith(dark bool, fontSize, lineHeight float32) *markdown.Theme {
 	p := paletteFor(dark)
 	base := ui.LightTheme()
 	if dark {
@@ -62,8 +92,8 @@ func buildMDTheme(dark bool) *markdown.Theme {
 	}
 	src := markdown.DefaultTheme(base)
 	th := *src
-	th.FontSize = 15
-	th.LineHeight = 1.66
+	th.FontSize = fontSize
+	th.LineHeight = lineHeight
 	th.CodeLineHeight = 1.55
 	th.CodeSize = 0.86
 	th.Text = p.text
@@ -106,6 +136,36 @@ func buildMDTheme(dark bool) *markdown.Theme {
 	return &th
 }
 
+// buildThinkMDTheme is a quieter variant for reasoning traces: muted body,
+// slightly smaller headings, tighter spacing, but the same code block cards
+// (including copy and HTML run actions).
+func buildThinkMDTheme(dark bool, fontSize, lineHeight float32) *markdown.Theme {
+	th := buildMDThemeWith(dark, fontSize, lineHeight)
+	p := paletteFor(dark)
+	th.Text = p.muted
+	th.Muted = p.faint
+	th.Strong = p.text
+	th.Link = p.muted
+	th.Code = p.text
+	th.QuoteText = p.muted
+	th.CodeBlockRadius = 12
+	th.CodeBlockPadding = 0.75
+	th.CodeLineHeight = 1.5
+	th.CodeSize = 0.84
+	th.BlockSpacing = 0.72
+	th.ItemSpacing = 0.26
+	th.ListIndent = 1.45
+	th.Headings = [6]markdown.HeadingStyle{
+		{Size: 1.2, Weight: 600, Color: p.muted, Top: 1.05, Bottom: 0.4},
+		{Size: 1.12, Weight: 600, Color: p.muted, Top: 1.0, Bottom: 0.35},
+		{Size: 1.04, Weight: 580, Color: p.muted, Top: 0.95, Bottom: 0.3},
+		{Size: 1.0, Weight: 560, Color: p.muted, Top: 0.9, Bottom: 0.28},
+		{Size: 0.96, Weight: 560, Color: p.muted, Top: 0.85, Bottom: 0.25},
+		{Size: 0.92, Weight: 540, Color: p.faint, Top: 0.8, Bottom: 0.22},
+	}
+	return th
+}
+
 // codeCopyAt remembers when a code block was last copied, keyed by its
 // content, so the button can show "已复制" for a moment without storing any
 // code in the app's state layer.
@@ -138,6 +198,23 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView) {
 			ui.Text(c, strings.ToLower(lang)).FontSize(11.5).FontWeight(600).
 				LetterSpacing(0.2).TextColor(p.faint)
 			ui.Spacer(c)
+			langLower := strings.ToLower(strings.TrimSpace(b.Language))
+			if langLower == "html" || langLower == "htm" {
+				run := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).
+					Disabled(b.Open).Label("运行 HTML")
+				runBg := run.AnimateColor("code-run-bg", copyHoverColor(run.Hovered(), p), motionHover)
+				run.Background(runBg)
+				run.Children(func() {
+					ui.Icon(c, iconPlay).Size(12, 12).TextColor(p.muted)
+					ui.Text(c, "运行").FontSize(11.5).FontWeight(500).TextColor(p.muted)
+				})
+				if run.Clicked() && !b.Open {
+					if openHTMLPreview(code) && current != nil {
+						current.showToast("已在新窗口打开 HTML 预览")
+					}
+				}
+			}
 			btn := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).
 				Disabled(b.Open)
@@ -173,6 +250,32 @@ func codeKey(code string) string {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(code))
 	return strconv.FormatUint(h.Sum64(), 36)
+}
+
+// writeHTMLPreview stores an HTML code block in a temp file and returns its
+// path. Keeping previews outside the app avoids embedding a second WebView
+// and stays lightweight.
+func writeHTMLPreview(code string) (string, error) {
+	dir := filepath.Join(os.TempDir(), "DeepMacPreview")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "preview-"+codeKey(code)+".html")
+	if err := os.WriteFile(path, []byte(code), 0o600); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// openHTMLPreview writes an HTML code block and opens it in the default
+// browser.
+func openHTMLPreview(code string) bool {
+	path, err := writeHTMLPreview(code)
+	if err != nil {
+		return false
+	}
+	go func() { _ = exec.Command("/usr/bin/open", path).Start() }()
+	return true
 }
 
 // streamingSafeSource keeps an answer that is still arriving visually stable:

@@ -51,6 +51,14 @@ func parseRefDest(dest string) (msgID string, n int, ok bool) {
 	return msgID, v, true
 }
 
+// mdSrcEntry caches the citation-rewritten markdown source for one message so
+// streaming only transforms the newly appended suffix instead of rescanning
+// the whole answer every frame.
+type mdSrcEntry struct {
+	in  string
+	out string
+}
+
 // refMarkdownSource rewrites DeepSeek's internal [reference:N] markers into
 // real Markdown links whose leading icon the renderer draws as a citation
 // chip; hovering the link shows the source card and clicking it opens the
@@ -63,13 +71,77 @@ func refMarkdownSource(msgID, src string) string {
 	return reRefMarker.ReplaceAllString(src, "[​]("+refDestPrefix+tok+"|$1)")
 }
 
+// refSource is the incremental, per-message version of refMarkdownSource.
+func (a *App) refSource(msgID, src string) string {
+	if a.mdSrcCache == nil {
+		a.mdSrcCache = map[string]mdSrcEntry{}
+	}
+	if e, ok := a.mdSrcCache[msgID]; ok {
+		if e.in == src {
+			return e.out
+		}
+		if len(src) > len(e.in) && strings.HasPrefix(src, e.in) {
+			suffix := src[len(e.in):]
+			out := e.out
+			if strings.Contains(suffix, "[reference:") {
+				tok := base64.RawURLEncoding.EncodeToString([]byte(msgID))
+				out += reRefMarker.ReplaceAllString(suffix, "[​]("+refDestPrefix+tok+"|$1)")
+			} else {
+				out += suffix
+			}
+			a.mdSrcCache[msgID] = mdSrcEntry{in: src, out: out}
+			return out
+		}
+	}
+	out := refMarkdownSource(msgID, src)
+	if len(a.mdSrcCache) > 80 {
+		a.mdSrcCache = map[string]mdSrcEntry{}
+	}
+	a.mdSrcCache[msgID] = mdSrcEntry{in: src, out: out}
+	return out
+}
+
+// hasVisibleText reports whether src has any content other than whitespace
+// and [reference:N] markers, without allocating a stripped copy.
+func hasVisibleText(src string) bool {
+	const marker = "[reference:"
+	for i := 0; i < len(src); {
+		c := src[i]
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
+			i++
+			continue
+		}
+		if c == '[' && strings.HasPrefix(src[i:], marker) {
+			j := i + len(marker)
+			startDigits := j
+			for j < len(src) && src[j] >= '0' && src[j] <= '9' {
+				j++
+			}
+			if j > startDigits && j < len(src) && src[j] == ']' {
+				i = j + 1
+				continue
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // trimPartialRef hides a half-streamed citation marker at the end of text
 // (e.g. "[refer" or "[reference:1") so raw syntax never flashes.
 func trimPartialRef(src string) string {
-	i := strings.LastIndexByte(src, '[')
+	// A partial marker is at most "[reference:" + 6 digits, so only the tail
+	// needs scanning; avoids an O(n) backward scan on long answers.
+	const tail = 24
+	start := len(src) - tail
+	if start < 0 {
+		start = 0
+	}
+	i := strings.LastIndexByte(src[start:], '[')
 	if i < 0 {
 		return src
 	}
+	i += start
 	suf := src[i+1:]
 	const word = "reference:"
 	if len(suf) > len(word)+6 {
@@ -252,10 +324,11 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 			}
 			p.Fill(ui.Rect{X: x, Y: y, W: w, H: h}, pal.surfaceHov, 4.5)
 			p.Stroke(ui.Rect{X: x, Y: y, W: w, H: h}, pal.border, 4.5, 1)
-			tw := float32(0)
-			// approximate centered text width for 1–2 digits at 10.5pt
-			tw = float32(len(label)) * 6.0
-			p.Text(x+(w-tw)/2, y+h-4.2, label, 10.5, pal.muted)
+			// approximate centered text width for 1–2 digits at 10.5pt;
+			// Painter.Text places the top-left corner, so center by line height
+			tw := float32(len(label)) * 6.0
+			ty := y + (h-10.5*1.25)/2
+			p.Text(x+(w-tw)/2, ty, label, 10.5, pal.muted)
 		},
 	}, true
 }
@@ -449,19 +522,32 @@ func (a *App) openFragSearchPanel(m model.Message, items []model.SearchResult) {
 // searchPanel renders the sliding right-hand results drawer. It stays in the
 // tree while the close animation runs and ignores input once hidden.
 func (a *App) searchPanel(c *ui.Context, p palette) {
-	panel := ui.Box(c).Key("search-panel").Absolute().Right(0).Top(0).Bottom(0).Width(380)
 	target := float32(0)
 	anim := motionPanelOut
 	if a.panelOpen {
 		target = 1
 		anim = motionPanelIn
 	}
+	// Clicking any blank area outside the drawer dismisses it with the same
+	// slide-out animation as the close button.
+	scrim := ui.Box(c).Key("search-scrim").Absolute().Left(0).Top(0).Right(0).Bottom(0)
+	st := scrim.AnimateTo("scrim", target, anim)
+	scrim.IgnoreInput(!a.panelOpen)
+	if a.panelOpen {
+		scrim.OnClick(func() { a.closeSearchPanel() })
+	}
+	if st > 0.002 {
+		scrim.Background(ui.RGBA(0, 0, 0, p.scrimA*0.16*st))
+	}
+
+	panel := ui.Box(c).Key("search-panel").Absolute().Right(0).Top(0).Bottom(0).Width(380)
 	t := panel.AnimateTo("panel", target, anim)
 	panel.IgnoreInput(!a.panelOpen)
 	if t <= 0.002 {
 		return
 	}
 	panel.Translate((1-t)*46, 0).Opacity(t)
+	panel.OnClick(func() {})
 	panel.Children(func() {
 		col := ui.Column(c).Fill().Background(p.surface).
 			BorderWidth(0, 0, 0, 1).BorderColor(p.borderStrong).
@@ -475,7 +561,7 @@ func (a *App) searchPanel(c *ui.Context, p palette) {
 			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 			// Results
 			ui.Scroll(c).Key("panel-scroll").Grow(1).FillWidth().TrackScroll(&a.panelScroll).Children(func() {
-				ui.Column(c).FillWidth().Padding(4, 4, 16, 4).Gap(1).Children(func() {
+				ui.Column(c).FillWidth().Padding(4, 12, 16, 4).Gap(1).Children(func() {
 					for i := range a.panelItems {
 						a.panelRow(c, p, i, a.panelItems[i])
 					}

@@ -200,8 +200,8 @@ func TestShareUploadVoicesAndSpeakDelegate(t *testing.T) {
 		t.Fatalf("share = %q, %v", id, err)
 	}
 	ft.mu.Lock()
-	if len(ft.shareIDs) != 1 || ft.shareIDs[0] != "a0" {
-		t.Fatalf("share ids = %v", ft.shareIDs)
+	if len(ft.shareIDs) != 2 || ft.shareIDs[0] != "u0" || ft.shareIDs[1] != "a0" {
+		t.Fatalf("share ids = %v, want paired user+assistant", ft.shareIDs)
 	}
 	ft.mu.Unlock()
 

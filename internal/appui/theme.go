@@ -148,6 +148,8 @@ func makeTheme(dark bool) *ui.Theme {
 	if !dark {
 		t.Scrollbar = ui.RGBA(80, 80, 90, 0.34)
 	}
+	t.ScrollbarWidth = 5
+	t.ScrollbarStyle = ui.ScrollbarStyle{ThumbWidth: 5, TrackWidth: 11, MinLength: 28}
 	t.Radius = 10
 	t.Spacing = 4
 	t.FontSize = 14

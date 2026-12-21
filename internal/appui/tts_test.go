@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"math"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -107,5 +108,74 @@ func TestFallbackVoicesMatchServerIDs(t *testing.T) {
 		if want[v.ID] != v.Name {
 			t.Fatalf("voice %s = %q, want %q", v.ID, v.Name, want[v.ID])
 		}
+	}
+}
+
+func TestHasVisibleTextSkipsWhitespaceAndRefs(t *testing.T) {
+	if hasVisibleText("  \n[reference:0][reference:12]\t") {
+		t.Fatal("markers only should not count as visible text")
+	}
+	if !hasVisibleText("前文[reference:0]") {
+		t.Fatal("text before marker should be visible")
+	}
+	if !hasVisibleText("[reference:x]") {
+		t.Fatal("malformed marker is ordinary text")
+	}
+}
+
+func TestTrimPartialRefTailOnly(t *testing.T) {
+	long := strings.Repeat("内容", 20000)
+	if got := trimPartialRef(long + "[reference:"); got != long {
+		t.Fatalf("partial marker not trimmed")
+	}
+	if got := trimPartialRef(long + "[reference:12]"); got != long+"[reference:12]" {
+		t.Fatalf("complete marker changed: %q", got[len(got)-16:])
+	}
+}
+
+func TestRefSourceIncrementalCache(t *testing.T) {
+	a := &App{}
+	first := a.refSource("m1", "增长[reference:0]")
+	if !strings.Contains(first, "增长") || strings.Contains(first, "[reference:") {
+		t.Fatalf("first = %q", first)
+	}
+	second := a.refSource("m1", "增长[reference:0]，下降[reference:1]")
+	if !strings.Contains(second, "下降") || strings.Contains(second, "[reference:") {
+		t.Fatalf("second = %q", second)
+	}
+	if !strings.HasPrefix(second, first) {
+		t.Fatalf("incremental output does not extend previous: %q", second)
+	}
+}
+
+func TestThinkTailBoundedWindow(t *testing.T) {
+	s := strings.Repeat("思", 5000) + "\n\n最新结论"
+	tail, truncated := thinkTail(s, 100)
+	if !truncated {
+		t.Fatal("expected truncation")
+	}
+	if len(tail) > 100*3+16 {
+		t.Fatalf("tail too long: %d bytes", len(tail))
+	}
+	if !strings.Contains(tail, "最新结论") {
+		t.Fatalf("tail lost latest content: %q", tail)
+	}
+	if small, tr := thinkTail("短思考", 100); tr || small != "短思考" {
+		t.Fatalf("short content changed: %q %v", small, tr)
+	}
+}
+
+func TestWriteHTMLPreview(t *testing.T) {
+	path, err := writeHTMLPreview("<!doctype html><h1>预览</h1>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(path)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), "预览") || !strings.HasSuffix(path, ".html") {
+		t.Fatalf("preview = %q (%s)", b, path)
 	}
 }

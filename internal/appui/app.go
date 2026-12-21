@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"deepmac/internal/model"
@@ -21,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.2.0"
+const Version = "0.3.0"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -35,21 +36,35 @@ type App struct {
 
 	// UI-thread state (only touched while building frames or in OnClick /
 	// OnTextKey handlers on the main thread).
-	input          string
-	list           ui.ListState
-	listSession    string
-	md             markdown.Options
-	settingsOpen   bool
-	settingsScroll ui.ScrollState
-	sidebarOpen    bool
-	sessScroll     ui.ScrollState // sidebar session list scroll position
-	sessMoreAt     time.Time      // last lazy-load request (throttles retries)
-	thinkOpen      map[string]bool
-	copiedID       string
-	confirmDelete  string
-	confirmLogout  bool
-	focusInput     bool
-	settingsTheme  int // 0 system, 1 light, 2 dark
+	input            string
+	list             ui.ListState
+	listSession      string
+	md               markdown.Options
+	mdThink          markdown.Options
+	mdTypeKey        string
+	mdLight          *markdown.Theme
+	mdDark           *markdown.Theme
+	mdThinkLight     *markdown.Theme
+	mdThinkDark      *markdown.Theme
+	mdSrcCache       map[string]mdSrcEntry
+	settingsOpen     bool
+	settingsScroll   ui.ScrollState
+	settingsRight    ui.ScrollState
+	settingsTab      string // active settings section id
+	settingsLineIdx  int    // line-height preset index
+	settingsSpaceIdx int    // letter-spacing preset index
+	settingsSpeedIdx int    // read-aloud speed preset index
+	sidebarOpen      bool
+	sessScroll       ui.ScrollState // sidebar session list scroll position
+	sessMoreAt       time.Time      // last lazy-load request (throttles retries)
+	thinkOpen        map[string]bool
+	thinkAll         map[string]bool
+	copiedID         string
+	confirmDelete    string
+	confirmLogout    bool
+	focusInput       bool
+	settingsTheme    int // 0 system, 1 light, 2 dark
+	redrawPending    atomic.Bool
 
 	// Message actions & overlays (UI thread).
 	usageOpenID string
@@ -180,18 +195,25 @@ func NewApp() (*App, error) {
 		svc:          svc,
 		bridge:       br,
 		thinkOpen:    map[string]bool{},
+		thinkAll:     map[string]bool{},
 		sidebarOpen:  true,
 		fbPending:    map[string]string{},
 		fbAt:         map[string]time.Time{},
 		previews:     map[string]ui.ImageSource{},
 		editPreviews: map[string]ui.ImageSource{},
 		panelRefs:    map[string]int{},
+		mdSrcCache:   map[string]mdSrcEntry{},
+		settingsTab:  "appearance",
 	}
 	a.themes[0] = makeTheme(false)
 	a.themes[1] = makeTheme(true)
 	a.pals[0] = lightPalette()
 	a.pals[1] = darkPalette()
 	initMarkdownOptions(&a.md)
+	initMarkdownOptions(&a.mdThink)
+	// Rebuild typography-derived markdown themes on first frame.
+	a.mdTypeKey = "\x00"
+	a.syncSettingsIndices(svc.Settings())
 	switch svc.Settings().Theme {
 	case "light":
 		a.settingsTheme = 1
@@ -221,9 +243,17 @@ func (a *App) Start() {
 	a.win = win
 	current = a
 	a.svc.SetOnChange(func() {
-		if w := a.win; w != nil && !w.IsDestroyed() {
-			w.Update(func() {})
+		// Coalesce token bursts into at most one view rebuild per ~6 ms so
+		// fast streams never queue redundant frames on the main thread.
+		if a.redrawPending.Swap(true) {
+			return
 		}
+		time.AfterFunc(6*time.Millisecond, func() {
+			a.redrawPending.Store(false)
+			if w := a.win; w != nil && !w.IsDestroyed() {
+				w.Update(func() {})
+			}
+		})
 	})
 	a.setupMenu()
 	win.Focus()
@@ -413,6 +443,30 @@ func (a *App) SetPerfModeDev(v bool) {
 func (a *App) OpenSettingsDev() {
 	a.openSettings()
 	a.redraw()
+}
+
+// SettingsTabDev selects a settings section (dev preview flag).
+func (a *App) SettingsTabDev(tab string) {
+	a.settingsTab = tab
+	a.redraw()
+}
+
+// SelectSessionDev selects a cached session before Start (dev preview flag).
+func (a *App) SelectSessionDev(id string) {
+	a.svc.SelectSession(id)
+}
+
+// OpenUsageDev opens the usage modal for the latest assistant message that has
+// usage data (dev preview flag).
+func (a *App) OpenUsageDev() {
+	snap := a.svc.Snapshot()
+	for i := len(snap.Messages) - 1; i >= 0; i-- {
+		m := snap.Messages[i]
+		if m.Role == model.RoleAssistant && (len(m.UsageBreakdown) > 0 || m.AccumulatedTokenUsage > 0) {
+			a.toggleUsage(m)
+			return
+		}
+	}
 }
 
 // StartDemoStream plays the synthetic offline answer (demo/perf only).

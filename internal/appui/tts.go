@@ -33,6 +33,8 @@ func (a *App) isSpeaking(id string) bool {
 // toggleRead starts or stops reading an assistant message with DeepSeek's
 // server-side TTS voices.
 func (a *App) toggleRead(sessionID string, m model.Message) {
+	// Speed is read when playback starts; changing it in settings stops any
+	// current read so the next click uses the new rate.
 	a.ttsMu.Lock()
 	same := a.tts.id == m.ID && a.tts.cancel != nil
 	a.ttsMu.Unlock()
@@ -63,6 +65,11 @@ func (a *App) startRead(sessionID, msgID string) {
 	const prebufferBytes = 24000 * 2 * 300 / 1000 // s16le mono, 300 ms
 	dec := &pcmStreamDecoder{r: pr, prebuf: prebufferBytes}
 	player := audio.NewPlayer(dec)
+	speed := a.svc.Settings().ReadSpeed
+	if speed <= 0 {
+		speed = 1
+	}
+	player.SetPreservesPitch(true).SetSpeed(speed)
 	ctx, cancel := context.WithCancel(context.Background())
 
 	a.ttsMu.Lock()

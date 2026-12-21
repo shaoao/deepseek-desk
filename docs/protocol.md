@@ -33,9 +33,10 @@ DeepSeek 网页接口存在两套信封，桥接层 `bizOf()` 兼容二者：
 | POST | `/api/v0/users/logout` | 退出登录 | 是 | 同时清本地缓存并回登录页 |
 | POST | `/api/v0/chat/regenerate` | 重新生成回答 | 是 | 请求体含会话 ID、`child_message_id`（数字）；返回 SSE 流，复用 `completion` 的流解析 |
 | POST | `/api/v0/chat/edit_message` | 编辑用户消息并重发 | 是 | 请求体含 `chat_session_id`、`message_id`、`prompt`、`ref_file_ids`；返回 SSE 流 |
-| POST | `/api/v0/chat/message_feedback` | 喜欢 / 不喜欢 | 是 | `message_id` + `feedback_type`（`LIKE` / `DISLIKE`，空为取消）；结果写入本地 `messages.meta` 持久化 |
-| POST | `/api/v0/share/create` | 生成分享链接 | 是 | 返回分享 ID，客户端拼出 `https://chat.deepseek.com/share/<id>` 并复制到剪贴板 |
-| POST | `/api/v0/file/upload_file` | 上传附件 | 是 | 先 `create_pow_challenge`（`target_path` 为该路径），再分块 `uploadBegin / uploadChunk / uploadFinish`（桥接辅助页内脚本），最后返回文件 ID，发送时放入 `ref_file_ids` |
+| POST | `/api/v0/chat/message_feedback` | 喜欢 / 不喜欢 | 是 | `message_id` + `feedback_type`，服务端线值为 `GOOD` / `BAD`（本地仍存 `LIKE` / `DISLIKE`，历史解析时归一）；结果写入本地 `messages.meta` 持久化 |
+| POST | `/api/v0/share/create` | 生成分享链接 | 是 | 请求体 `{chat_session_id, message_ids}`；**消息必须成对出现**（否则业务码 6 `MESSAGES_MUST_APPEAR_IN_PAIRS`），分享回答时自动带上其父问题 `[userID, assistantID]`；返回分享 ID，客户端拼出 `https://chat.deepseek.com/share/<id>` 并复制到剪贴板 |
+| POST | `/api/v0/file/upload_file` | 上传附件 | 是 | 先 `create_pow_challenge`（`target_path` 为该路径），再分块 `uploadBegin / uploadChunk / uploadFinish`（桥接辅助页内脚本），返回 `file-…` 字符串 ID；上传后状态为 `PENDING`，必须继续轮询 `GET /api/v0/file/fetch_files?file_ids=<id>` 直到 `SUCCESS` 才能放入 `ref_file_ids`，否则发送/编辑会返回业务码 9 |
+| GET | `/api/v0/file/fetch_files?file_ids=<id>` | 查询附件解析状态 | 是 | 返回 `files:[{id,status,file_name,file_size,is_image,model_kind,token_usage,signed_path,width,height}]`；`PENDING/PARSING` 继续轮询，`SUCCESS` 可用，`FAILED/CONTENT_FILTER/CONTENT_EMPTY` 为解析失败 |
 | GET | `/api/v0/chat/tts/voices` | 朗读音色列表 | 是 | 返回 `voices[{voice_id,name_i18n,description_i18n,gender,languages,demo_urls,is_default,color_palette}]`、`default_voice_id`、`current_voice_id`；当前账号为 mira（贝壳）、echo（白浪）、stella（海星）、tide（暗潮） |
 | POST | `/api/v0/chat/tts/voice` | 设置当前音色 | 是 | 请求体 `{voice_id}`；切换后服务端持久化，客户端朗读自动使用新音色 |
 | POST | `/api/v0/auth/ticket` | 获取 TTS 短时票据 | 是 | 请求体 `{scope:"tts"}`，返回 `biz_data.ticket`；票据只在页内脚本中使用，不进入 Go 或日志 |
@@ -66,6 +67,8 @@ DeepSeek 网页接口存在两套信封，桥接层 `bizOf()` 兼容二者：
 | `p:"response"`, `o:"BATCH"`, `v:[{p:"fragments",v:[...]}]` | 新增/替换片段快照（新思考段、搜索、打开页面等） | `meta`（完整片段快照，含富字段） |
 | `p:"response/fragments/-N/content"` + `o:"APPEND"` 或裸 `{v:"..."}` | 追加当前片段内容 | `frag`（append/set） |
 | `p:"response/fragments/-N/results|queries|result|status|elapsed_secs"` | 工具片段元数据更新（可能无 `o`，为省略的 BATCH 数组） | `fragmeta`（完整单片段替换） |
+| `p:"response/accumulated_token_usage"` | 本轮累计 token 用量（首个响应对象中也可能直接带 `accumulated_token_usage`） | `tokens`（写入 `messages.meta`，供用量弹框显示） |
+| `p:"response/usage_breakdown"` | 费用明细对象（按量计费账号在生成结束时返回） | `usage`（原始 JSON 存入 `messages.meta`） |
 | `event: title` / `toast` / `hint` | 标题、服务端提示 | `title` / `hint` |
 | `event: close` | 流逻辑结束 | `close` → `end` |
 | `error`（HTTP 非 2xx 或读流异常） | 传输/协议错误 | `error`（仅含状态码与业务码） |
@@ -85,7 +88,7 @@ DeepSeek 网页接口存在两套信封，桥接层 `bizOf()` 兼容二者：
 
 - 页面脚本 `ttsStart` 先 `POST /api/v0/auth/ticket {scope:"tts"}`，再用票据打开 `wss://chat.deepseek.com/api/v0/chat/tts/?chat_session_id=…&message_id=…&ticket=…&mode=manual&format=pcm`；连接后服务端直接按消息 ID 合成，无需再发送正文。
 - 文本帧：`{"event":"ready","audio_id":…,"format":"pcm","voice_id":…}`、`{"event":"finish","code":0,"msg":"success"}`；客户端每秒发送 `{"event":"ack","received_seq":N,"played_seq":N}`，停止时发送 `{"event":"abort","reason":"user_interrupt"}`。
-- 二进制帧：前 4 字节为 big-endian `seq`，其后为 PCM。`format=pcm` 时为 s16le 单声道 24 kHz（每片约 4800 字节 = 100 ms），Go 侧 `pcmStreamDecoder` 转 float32 后交给 mygo `audio.NewPlayer` 播放，先预缓冲 300 ms。
+- 二进制帧：前 4 字节为 big-endian `seq`，其后为 PCM。`format=pcm` 时为 s16le 单声道 24 kHz（每片约 4800 字节 = 100 ms），Go 侧 `pcmStreamDecoder` 转 float32 后交给 mygo `audio.NewPlayer` 播放，先预缓冲 300 ms；播放速度来自设置 `read_speed`（0.75x–2x），通过 `SetPreservesPitch(true).SetSpeed(speed)` 保持音调。
 - 每个流有页内 ID；Go 侧的 `ttsPoll(id)` / `ttsStop(id)` 只作用于对应流，快速切换朗读消息不会互相打断。
 - 错误码：4 今日朗读次数上限、5 操作频繁、6 无内容、7 当前语言不支持、8 该音色不支持当前语言、11 禁止、12 内容过滤；其余按朗读失败提示。
 
@@ -124,6 +127,7 @@ DeepSeek 网页接口存在两套信封，桥接层 `bizOf()` 兼容二者：
 - 修复后经真实 `Service.Send` 路径（临时测试会话，完成后删除）实测三轮：第 1 轮（草稿→创建会话）`status=ok`、正文 6 字；第 2 轮（同会话，`parent_message_id` 为数字，`model_type:"default"`）`status=ok`、正文 6 字；第 3 轮开启深度思考+联网搜索 `status=ok`、正文 176 字、思考 1625 字，片段序列 `[THINK, TOOL_SEARCH, THINK, TOOL_OPEN×5, THINK, RESPONSE]`；6 条消息全部持久化。此前界面发送失败（HTTP 422 “请求被服务端拒绝”）的根因是 `parent_message_id` 被序列化为字符串，已改为 JSON 数字并补回归测试。
 - 界面实测（`cmd/seedpreview` 合成数据，截图 `08/09`）：侧栏按 今天/昨天/7 天内/30 天内/具体日期 分组，无“加载更多对话”按钮，滚动触底懒加载并在列表底部渐隐（毛玻璃渐隐层）；对话区显示“已思考（用时 N 秒）”、思考段落、“搜索到 N 个网页”+站点徽标、“浏览 N 个页面”+可点击标题。
 - TTS 实测（真实登录态、只读探针）：`/api/v0/chat/tts/voices` 返回 4 个音色（mira/echo/stella/tide，当前 echo）；`auth/ticket` 成功；WebSocket `format=pcm` 对历史消息 `9c88d398-…/2` 返回 20 个 PCM 分片（94598 字节，约 1.97 秒，`ready` + `finish code=0`），经 `pcmStreamDecoder` 写入 WAV 经 `afinfo` 校验为 1 ch / 24000 Hz / Int16。
+- 附件/反馈/分享/编辑实测（真实登录态，一次性测试会话已删除、分享已删除）：上传 PNG 后 `fetch_files` 经 `PARSING` → `SUCCESS`；带 `ref_file_ids` 的 `chat/completion` 成功并收到 `accumulated_token_usage=252`（SSE `tokens` 事件）；`message_feedback` 以 `GOOD` 成功；`share/create` 以 `[userID, assistantID]` 成对成功并 `share/delete` 清理；带同一 `file-…` 附件的 `edit_message` 成功。
 - 以上验证只输出事件计数与布尔结果，不含消息正文、令牌、Cookie 或用户身份信息；真实账号截图不纳入仓库。
 
 仍需人工验收：输入法候选窗位置、前景帧率主观流畅度、浅色主题与毛玻璃观感、VoiceOver；第三方登录回调在 WKWebView 中的可用性、429 退避的长时间压测与凭证失效后的重登表现。

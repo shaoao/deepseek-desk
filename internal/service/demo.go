@@ -14,6 +14,23 @@ import (
 // it exists for offline animation previews and for the UI frame-time harness
 // (-perf), and goes through the same message/state path as a real completion.
 func (s *Service) DemoStream(answer string) bool {
+	return s.demoStream("", answer, false)
+}
+
+// DemoStreamThink is DemoStream with a leading reasoning fragment, used by the
+// frame-time harness to cover long thinking blocks next to a streaming answer.
+func (s *Service) DemoStreamThink(think, answer string) bool {
+	return s.demoStream(think, answer, false)
+}
+
+// DemoStreamLongThink pre-fills a long reasoning trace in the streaming
+// message and then streams the answer, simulating the slowest visible state
+// (a huge thinking block already on screen while new tokens arrive).
+func (s *Service) DemoStreamLongThink(think, answer string) bool {
+	return s.demoStream(think, answer, true)
+}
+
+func (s *Service) demoStream(think, answer string, prefillThink bool) bool {
 	s.mu.Lock()
 	if s.active != nil && s.active.running {
 		s.mu.Unlock()
@@ -33,6 +50,9 @@ func (s *Service) DemoStream(answer string) bool {
 			ID: aID, ParentID: uID, Role: model.RoleAssistant, Status: model.StatusStream, CreatedAt: now + 1,
 		},
 	)
+	if prefillThink && think != "" {
+		list[len(list)-1].Fragments = []model.Fragment{{Type: model.FragThink, Content: think, ElapsedSecs: 2.4}}
+	}
 	s.msgs[sessionID] = list
 	ctx, cancel := context.WithCancel(context.Background())
 	active := &activeStream{
@@ -48,29 +68,45 @@ func (s *Service) DemoStream(answer string) bool {
 	s.changed()
 
 	go func() {
-		runes := []rune(answer)
 		ticker := time.NewTicker(22 * time.Millisecond)
 		defer ticker.Stop()
-		for i := 0; i < len(runes); {
+		step := func(runes []rune, idx int, typ string, per int, i *int) bool {
+			if *i >= len(runes) {
+				return true
+			}
+			n := per
+			if *i+n > len(runes) {
+				n = len(runes) - *i
+			}
+			chunk := string(runes[*i : *i+n])
+			*i += n
+			s.mu.Lock()
+			if m := s.findMessageLocked(sessionID, active.assistLocalID); m != nil {
+				applyFragment(m, transport.StreamEvent{
+					Index: idx, FragTyp: typ, Op: "append", Text: chunk,
+				})
+			}
+			s.mu.Unlock()
+			s.changed()
+			return *i >= len(runes)
+		}
+		thinkRunes := []rune(think)
+		answerRunes := []rune(answer)
+		ti, ai := 0, 0
+		if prefillThink {
+			ti = len(thinkRunes)
+		}
+		for ti < len(thinkRunes) || ai < len(answerRunes) {
 			select {
 			case <-ctx.Done():
 				s.finalizeTurn(active, sessionID, nil)
 				return
 			case <-ticker.C:
-				n := 2
-				if i+n > len(runes) {
-					n = len(runes) - i
+				if ti < len(thinkRunes) {
+					step(thinkRunes, 0, model.FragThink, 4, &ti)
+				} else {
+					step(answerRunes, 1, model.FragResponse, 2, &ai)
 				}
-				chunk := string(runes[i : i+n])
-				i += n
-				s.mu.Lock()
-				if m := s.findMessageLocked(sessionID, active.assistLocalID); m != nil {
-					applyFragment(m, transport.StreamEvent{
-						Index: 0, FragTyp: model.FragResponse, Op: "append", Text: chunk,
-					})
-				}
-				s.mu.Unlock()
-				s.changed()
 			}
 		}
 		if sessionID != "" {

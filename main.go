@@ -25,6 +25,9 @@ func main() {
 	shotLogin := flag.String("shot-login", "", "capture the login/bridge WebView to this PNG after -shot-delay")
 	// Development helpers for visual previews and frame-time evidence.
 	openSettings := flag.Bool("open-settings", false, "open the settings panel at launch (dev preview)")
+	settingsTab := flag.String("settings-tab", "", "settings section to show with -open-settings (dev preview)")
+	previewSession := flag.String("preview-session", "", "select this cached session at launch (dev preview)")
+	openUsage := flag.Bool("open-usage", false, "open the usage modal for the latest assistant message (dev preview)")
 	collapsed := flag.Bool("collapsed", false, "start with the sidebar collapsed (dev preview)")
 	skipLogin := flag.Bool("skip-login", false, "start directly on the native chat UI without the embedded login pane (dev preview)")
 	demoStream := flag.Bool("demo-stream", false, "start a synthetic local streaming answer at launch (offline preview)")
@@ -63,9 +66,18 @@ func main() {
 		app.SetSkipLoginDev(true)
 	}
 	mygo.App.WhenReady(func() {
+		if *previewSession != "" {
+			app.SelectSessionDev(*previewSession)
+		}
 		app.Start()
 		if *forceTheme != "" {
 			app.OverrideThemeDev(*forceTheme)
+		}
+		if *settingsTab != "" {
+			app.SettingsTabDev(*settingsTab)
+		}
+		if *openUsage {
+			app.OpenUsageDev()
 		}
 		if *collapsed {
 			app.SetSidebarOpenDev(false)

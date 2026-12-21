@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -64,12 +65,20 @@ func (b *BridgeTransport) EditMessage(ctx context.Context, req EditRequest) (Str
 	return b.newStream(ctx, "/api/v0/chat/edit_message", raw, req.SessionID), nil
 }
 
-// SendFeedback implements FeedbackSender.
+// SendFeedback implements FeedbackSender. Local feedback values are LIKE /
+// DISLIKE; the server expects the wire values GOOD / BAD.
 func (b *BridgeTransport) SendFeedback(ctx context.Context, sessionID, messageID, feedbackType string) error {
+	wire := strings.ToUpper(strings.TrimSpace(feedbackType))
+	switch wire {
+	case "LIKE", "GOOD":
+		wire = "GOOD"
+	case "DISLIKE", "BAD":
+		wire = "BAD"
+	}
 	body, err := json.Marshal(map[string]any{
 		"chat_session_id": sessionID,
 		"message_id":      numericID(messageID),
-		"feedback_type":   feedbackType,
+		"feedback_type":   wire,
 	})
 	if err != nil {
 		return &Error{Kind: ErrProtocol, Op: "feedback", Detail: "encode request"}
@@ -168,9 +177,57 @@ func (b *BridgeTransport) UploadFile(ctx context.Context, name, mime string, dat
 		return "", err
 	}
 	if fid := findFileID(r.Data, 0); fid != "" {
+		// Newly uploaded files start PENDING and are only accepted by
+		// completion/edit once the server has parsed them.
+		if err := b.waitFileReady(ctx, fid); err != nil {
+			return "", err
+		}
 		return fid, nil
 	}
 	return "", &Error{Kind: ErrProtocol, Op: op, Detail: "missing file id"}
+}
+
+// waitFileReady polls /api/v0/file/fetch_files until fid reaches SUCCESS or
+// fails parsing. Other states (PENDING, PARSING, WAKING…) keep polling.
+func (b *BridgeTransport) waitFileReady(ctx context.Context, fid string) error {
+	const op = "upload_file"
+	path := "/api/v0/file/fetch_files?file_ids=" + url.QueryEscape(fid)
+	expr := "window.__deepmac.getJSON(" + jsStringLit(path) + ")"
+	ticker := time.NewTicker(350 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		r, err := b.callAPI(ctx, "fetch_files", expr)
+		if err != nil {
+			return err
+		}
+		var data struct {
+			Files []struct {
+				ID     flexString `json:"id"`
+				Status string     `json:"status"`
+			} `json:"files"`
+		}
+		if json.Unmarshal(r.Data, &data) == nil {
+			for _, f := range data.Files {
+				if f.ID.String() != fid {
+					continue
+				}
+				switch strings.ToUpper(f.Status) {
+				case "SUCCESS":
+					return nil
+				case "FAILED", "CONTENT_FILTER", "CONTENT_EMPTY":
+					return &Error{Kind: ErrProtocol, Op: op, Detail: "file rejected: " + strings.ToLower(f.Status)}
+				}
+			}
+		}
+		select {
+		case <-ctx.Done():
+			if ctx.Err() == context.DeadlineExceeded {
+				return &Error{Kind: ErrTimeout, Op: op}
+			}
+			return &Error{Kind: ErrCanceled, Op: op}
+		case <-ticker.C:
+		}
+	}
 }
 
 // findFileID walks a small JSON payload looking for the uploaded file id.

@@ -34,6 +34,7 @@ var (
 	iconArrowUR   = iconSVG(`<path d="M6 14 14 6"/><path d="M7.6 6H14v6.4"/>`)
 	iconThumbUp   = iconSVG(`<path d="M7.2 9.2 10 3.6a1.7 1.7 0 0 1 3.1 1.2l-.6 3.2h3a1.5 1.5 0 0 1 1.5 1.8l-1 5.4a1.7 1.7 0 0 1-1.7 1.4H7.2"/><path d="M7.2 9.2v8.2H4.4a1 1 0 0 1-1-1V10.2a1 1 0 0 1 1-1h2.8Z"/>`)
 	iconThumbDown = iconSVG(`<g transform="rotate(180 10 10)"><path d="M7.2 9.2 10 3.6a1.7 1.7 0 0 1 3.1 1.2l-.6 3.2h3a1.5 1.5 0 0 1 1.5 1.8l-1 5.4a1.7 1.7 0 0 1-1.7 1.4H7.2"/><path d="M7.2 9.2v8.2H4.4a1 1 0 0 1-1-1V10.2a1 1 0 0 1 1-1h2.8Z"/></g>`)
+	iconPlay      = iconSVG(`<path d="M7 4.8 15 10l-8 5.2V4.8Z"/>`)
 	iconVolume    = iconSVG(`<path d="M4 8h2.8L11 4.8v10.4L6.8 12H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z"/><path d="M13.8 7.4a3.8 3.8 0 0 1 0 5.2"/><path d="M15.8 5.2a6.8 6.8 0 0 1 0 9.6"/>`)
 	iconShare     = iconSVG(`<path d="M11.2 4.6 16.4 9l-5.2 4.4V10.6c-3.6 0-6 1.2-7.6 4.2.5-4.6 2.8-7.6 7.6-7.9V4.6Z"/>`)
 	iconUsage     = iconSVG(`<ellipse cx="10" cy="5.4" rx="5.6" ry="2.2"/><path d="M4.4 5.4v4.4c0 1.2 2.5 2.2 5.6 2.2s5.6-1 5.6-2.2V5.4"/><path d="M4.4 9.8v4.4c0 1.2 2.5 2.2 5.6 2.2s5.6-1 5.6-2.2V9.8"/>`)

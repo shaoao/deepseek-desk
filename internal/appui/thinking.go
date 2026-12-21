@@ -8,10 +8,12 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"deepmac/internal/model"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 )
 
 var reFoundPages = regexp.MustCompile(`(?i)^found\s+(\d+)\s+web\s+pages?`)
@@ -109,6 +111,27 @@ func safeExternalURL(raw string) string {
 // reasoning paragraphs interleaved with web-tool steps (searched pages with
 // site badges, opened pages with clickable titles). Chevron rotation and body
 // collapse both animate over 280 ms.
+// thinkTail returns the last maxRunes of s snapped forward to a paragraph
+// break when possible. It walks from the end, so its cost is bounded by the
+// window size regardless of how much reasoning has accumulated.
+func thinkTail(s string, maxRunes int) (string, bool) {
+	count := 0
+	i := len(s)
+	for i > 0 && count < maxRunes {
+		_, size := utf8.DecodeLastRuneInString(s[:i])
+		i -= size
+		count++
+	}
+	if i == 0 {
+		return s, false
+	}
+	cut := i
+	if nl := strings.IndexByte(s[cut:], '\n'); nl >= 0 && nl < 400 {
+		cut += nl + 1
+	}
+	return s[cut:], true
+}
+
 func (a *App) renderTrace(c *ui.Context, p palette, m model.Message, live, hasAnswer bool) {
 	frags := m.Fragments
 	id := m.ID
@@ -131,6 +154,7 @@ func (a *App) renderTrace(c *ui.Context, p palette, m model.Message, live, hasAn
 		label = fmt.Sprintf("已思考（用时 %d 秒）", sec)
 	}
 
+	ls := float32(a.svc.Settings().LetterSpacing)
 	ui.Column(c).Gap(7).Children(func() {
 		hdr := ui.Row(c).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
 			Label("思考过程：" + label).OnClick(func() {
@@ -168,12 +192,44 @@ func (a *App) renderTrace(c *ui.Context, p palette, m model.Message, live, hasAn
 							f := frags[i]
 							switch {
 							case f.Type == model.FragThink:
-								text := strings.TrimSpace(f.Content)
-								if text == "" {
+								if strings.TrimSpace(f.Content) == "" {
 									continue
 								}
-								ui.Text(c, text).FontSize(13.5).LineHeight(1.62).
-									TextColor(p.muted).Selectable()
+								content := f.Content
+								// Very long reasoning traces are capped to the
+								// latest window while they stream (and until the
+								// user asks for all of it). This keeps per-frame
+								// layout work bounded no matter how much the
+								// model thinks, while all text stays one click
+								// away and code blocks still render normally.
+								const thinkWindowRunes = 3000
+								truncated := false
+								if !a.thinkAll[m.ID] {
+									content, truncated = thinkTail(content, thinkWindowRunes)
+								}
+								if truncated {
+									more := ui.Row(c).Key(fmt.Sprintf("think-more-%d", i)).
+										Cursor(ui.CursorPointer).Gap(5).AlignItems(ui.Center).
+										Label("展开全部思考").OnClick(func() {
+										a.thinkAll[m.ID] = true
+										a.redraw()
+									})
+									more.Children(func() {
+										ui.Text(c, "… 前面还有更早的思考").
+											FontSize(12).TextColor(p.faint)
+										ui.Text(c, "展开全部").FontSize(12).TextColor(p.accent)
+									})
+								}
+								// Markdown view renders reasoning incrementally
+								// (cached paragraphs) and gives code blocks in
+								// thinking the same card + copy/run actions.
+								a.mdRefMsg = m
+								a.mdCtx = c
+								md := markdown.View(c, content, &a.mdThink)
+								md.Key(fmt.Sprintf("think-md-%d", i))
+								if ls != 0 {
+									md.LetterSpacing(ls)
+								}
 							case f.Type == "TOOL_OPEN":
 								// Consecutive opened pages form one step.
 								j := i

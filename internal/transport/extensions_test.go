@@ -189,3 +189,69 @@ func TestSpeakRejectsMissingIDs(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestSendFeedbackMapsLocalValuesToWire(t *testing.T) {
+	cases := []struct {
+		local string
+		wire  string
+	}{
+		{"LIKE", `"feedback_type":"GOOD"`},
+		{"DISLIKE", `"feedback_type":"BAD"`},
+		{"GOOD", `"feedback_type":"GOOD"`},
+	}
+	for _, tc := range cases {
+		tr := NewBridge()
+		var body string
+		tr.Attach(func(ctx context.Context, code string) (any, error) {
+			if strings.HasPrefix(code, "return (function") {
+				return "ok", nil
+			}
+			body = code
+			return `{"status":200,"code":0}`, nil
+		})
+		if err := tr.SendFeedback(context.Background(), "s1", "a0", tc.local); err != nil {
+			t.Fatalf("%s: %v", tc.local, err)
+		}
+		if !strings.Contains(body, "/api/v0/chat/message_feedback") || !strings.Contains(body, tc.wire) {
+			t.Fatalf("%s request = %s", tc.local, body)
+		}
+	}
+}
+
+func TestWaitFileReadyPollsUntilSuccess(t *testing.T) {
+	tr := NewBridge()
+	polls := 0
+	tr.Attach(func(ctx context.Context, code string) (any, error) {
+		if strings.HasPrefix(code, "return (function") {
+			return "ok", nil
+		}
+		if !strings.Contains(code, "fetch_files") {
+			return "", fmt.Errorf("unexpected code: %s", code)
+		}
+		polls++
+		if polls == 1 {
+			return `{"status":200,"code":0,"data":{"files":[{"id":"file-1","status":"PENDING"}]}}`, nil
+		}
+		return `{"status":200,"code":0,"data":{"files":[{"id":"file-1","status":"SUCCESS"}]}}`, nil
+	})
+	if err := tr.waitFileReady(context.Background(), "file-1"); err != nil {
+		t.Fatal(err)
+	}
+	if polls < 2 {
+		t.Fatalf("polls = %d, want >= 2", polls)
+	}
+}
+
+func TestWaitFileReadyReportsRejectedFile(t *testing.T) {
+	tr := NewBridge()
+	tr.Attach(func(ctx context.Context, code string) (any, error) {
+		if strings.HasPrefix(code, "return (function") {
+			return "ok", nil
+		}
+		return `{"status":200,"code":0,"data":{"files":[{"id":"file-1","status":"CONTENT_FILTER"}]}}`, nil
+	})
+	err := tr.waitFileReady(context.Background(), "file-1")
+	if err == nil || KindOf(err) != ErrProtocol {
+		t.Fatalf("err = %v, want protocol rejection", err)
+	}
+}

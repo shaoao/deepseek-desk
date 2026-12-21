@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -180,7 +181,7 @@ func (a *App) RunPerf(outPath string, secs float64) {
 	time.Sleep(700 * time.Millisecond)
 	// Phase 0: streaming in the long conversation.
 	rec.setPhase(0)
-	a.svc.DemoStream(demoAnswer + "\n\n" + demoAnswer)
+	a.svc.DemoStreamLongThink(strings.Repeat(demoThink+"\n\n", 60), demoAnswer+"\n\n"+demoAnswer)
 	time.Sleep(time.Duration(secs*0.55*1000) * time.Millisecond)
 
 	// Phase 1: switching sessions every ~1.2 s.

@@ -1,21 +1,49 @@
 package appui
 
 import (
+	"math"
 	"time"
 
 	"deepmac/internal/model"
 	"deepmac/internal/service"
 
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
+
+var (
+	linePresets  = []float64{1.45, 1.66, 1.85}
+	spacePresets = []float64{0, 0.3, 0.6}
+	speedPresets = []float64{0.75, 1, 1.25, 1.5, 2}
+)
+
+func nearestIdx(v float64, list []float64) int {
+	best := 0
+	bestD := math.Abs(v - list[0])
+	for i := 1; i < len(list); i++ {
+		if d := math.Abs(v - list[i]); d < bestD {
+			best, bestD = i, d
+		}
+	}
+	return best
+}
+
+// syncSettingsIndices aligns segmented controls with persisted settings.
+func (a *App) syncSettingsIndices(s model.Settings) {
+	a.settingsLineIdx = nearestIdx(s.LineHeight, linePresets)
+	a.settingsSpaceIdx = nearestIdx(s.LetterSpacing, spacePresets)
+	a.settingsSpeedIdx = nearestIdx(s.ReadSpeed, speedPresets)
+}
 
 func (a *App) openSettings() {
 	a.confirmLogout = false
 	a.closeUsage()
 	a.closeSearchPanel()
+	a.syncSettingsIndices(a.svc.Settings())
 	a.settingsOpen = true
 	a.voiceMenuOpen = false
 	a.settingsScroll = ui.ScrollState{}
+	a.settingsRight = ui.ScrollState{}
 	a.loadVoices()
 	a.redraw()
 }
@@ -27,9 +55,33 @@ func (a *App) closeSettings() {
 	a.redraw()
 }
 
-// settingsOverlay is a persistent layer animated by one implicit value: the
-// panel scales from 0.96 to 1 and fades in over 220 ms ease-out, and leaves
-// over 140 ms (faster out than in). Clicking the scrim closes it.
+type settingsTabDef struct {
+	id    string
+	label string
+	icon  *ui.SVG
+}
+
+var settingsTabs = []settingsTabDef{
+	{"appearance", "外观", iconGear},
+	{"chat", "对话", iconSpark},
+	{"reading", "阅读样式", iconSliders},
+	{"voice", "朗读", iconVolume},
+	{"connection", "连接", iconGlobe},
+	{"account", "账号与缓存", iconUser},
+}
+
+func (a *App) settingsTabLabel() string {
+	for _, t := range settingsTabs {
+		if t.id == a.settingsTab {
+			return t.label
+		}
+	}
+	return "设置"
+}
+
+// settingsOverlay is a centered two-pane settings dialog over a blurred
+// backdrop, matching the reference layout: section list on the left and the
+// active section's controls on the right.
 func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 	overlay := ui.Box(c).Key("settings-overlay").
 		Absolute().Left(0).Top(0).Right(0).Bottom(0)
@@ -46,6 +98,7 @@ func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 		return
 	}
 	overlay.Modal().Center().
+		Material(glass.Blur{Radius: 28}).
 		Background(ui.RGBA(0, 0, 0, p.scrimA*t)).
 		OnClick(func() {
 			if a.settingsOpen {
@@ -57,45 +110,119 @@ func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 		if !p.dark {
 			shadowA = 0.18
 		}
-		panel := ui.Column(c).Width(500).MaxHeightPercent(88).Background(p.surface).
-			Border(1, p.borderStrong).Radius(20).
-			Padding(20, 20, 16, 20).Gap(14).
-			Shadow(0, 22, 60, 0, ui.RGBA(0, 0, 0, shadowA*t)).
-			Opacity(clamp01((t - 0.12) / 0.88))
+		panel := ui.Row(c).Key("settings-panel").
+			Width(780).MaxWidthPercent(94).Height(580).MaxHeightPercent(88).
+			Background(p.surface).Border(1, p.borderStrong).Radius(20).
+			Shadow(0, 24, 64, 0, ui.RGBA(0, 0, 0, shadowA*t)).
+			Opacity(clamp01((t - 0.12) / 0.88)).Clip()
 		sc := 0.96 + 0.04*t
 		panel.Scale(sc, sc)
 		// Absorb clicks inside the panel so only the scrim dismisses.
 		panel.OnClick(func() {})
 		panel.Children(func() {
-			// The settings content scrolls inside the capped panel so it
-			// never overflows a short window once the voice menu opens.
-			ui.Scroll(c).Key("settings-scroll").FillWidth().Grow(1).
-				TrackScroll(&a.settingsScroll).Children(func() {
-				ui.Column(c).FillWidth().Gap(14).Children(func() {
-					a.settingsBody(c, p, snap)
-				})
+			a.settingsSidebar(c, p)
+			ui.Box(c).Width(1).FillHeight().Background(p.hairline)
+			a.settingsMain(c, p, snap)
+		})
+	})
+}
+
+func (a *App) settingsSidebar(c *ui.Context, p palette) {
+	ui.Column(c).Key("settings-side").Width(188).FillHeight().Background(p.sidebarSolid).
+		Padding(14, 8, 12, 8).Gap(2).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(4, 10, 12, 10).Children(func() {
+			ui.Icon(c, iconGear).Size(15, 15).TextColor(p.muted)
+			ui.Text(c, "设置").FontSize(14.5).FontWeight(600).TextColor(p.text)
+		})
+		for _, tab := range settingsTabs {
+			tab := tab
+			active := a.settingsTab == tab.id
+			row := ui.Row(c).Key("settings-tab:"+tab.id).Height(36).FillWidth().
+				AlignItems(ui.Center).Gap(10).Padding(0, 10).Radius(9).
+				Cursor(ui.CursorPointer).Label(tab.label).OnClick(func() {
+				a.settingsTab = tab.id
+				a.settingsRight = ui.ScrollState{}
+				a.voiceMenuOpen = false
+				a.redraw()
+			})
+			bgT := ui.Transparent
+			if active {
+				bgT = p.selected
+			} else if row.Hovered() {
+				bgT = p.surfaceHov
+			}
+			bg := row.AnimateColor("tab-bg", bgT, motionHover)
+			row.Background(bg)
+			row.Children(func() {
+				fg := p.muted
+				if active {
+					fg = p.text
+				}
+				ui.Icon(c, tab.icon).Size(16, 16).TextColor(fg)
+				ui.Text(c, tab.label).FontSize(13).TextColor(fg).Grow(1)
+			})
+		}
+	})
+}
+
+func (a *App) settingsMain(c *ui.Context, p palette, snap service.Snapshot) {
+	ui.Column(c).Key("settings-main").Grow(1).FillHeight().Children(func() {
+		ui.Row(c).FillWidth().Padding(20, 20, 12, 20).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, a.settingsTabLabel()).FontSize(17).FontWeight(640).TextColor(p.text).Grow(1)
+			iconButton(c, p, iconX, 28, "关闭设置", func() { a.closeSettings() })
+		})
+		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+		ui.Scroll(c).Key("settings-main-scroll").FillWidth().Grow(1).
+			TrackScroll(&a.settingsRight).Children(func() {
+			ui.Column(c).FillWidth().Padding(18, 12, 20, 20).Gap(14).Children(func() {
+				a.settingsBody(c, p, snap)
 			})
 		})
 	})
 }
 
-func settingsSection(c *ui.Context, p palette, title string) {
-	ui.Text(c, title).FontSize(11).FontWeight(600).LetterSpacing(0.4).
-		TextColor(p.faint).Padding(2, 2, 0, 2)
+func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
+	s := snap.Settings
+	switch a.settingsTab {
+	case "chat":
+		a.toggleRow(c, p, "流式时展开思考过程", "深度思考的回复在生成中自动展开思考内容",
+			s.ShowThink, func(v bool) {
+				a.svc.PatchSettings(func(st *model.Settings) { st.ShowThink = v })
+			})
+		a.toggleRow(c, p, "默认开启深度思考", "新消息默认打开输入框下方的“深度思考”",
+			s.Thinking, func(v bool) {
+				a.svc.PatchSettings(func(st *model.Settings) { st.Thinking = v })
+			})
+		a.toggleRow(c, p, "默认开启联网搜索", "新消息默认打开“联网搜索”",
+			s.Search, func(v bool) {
+				a.svc.PatchSettings(func(st *model.Settings) { st.Search = v })
+			})
+	case "reading":
+		a.settingsReading(c, p, s)
+	case "voice":
+		a.settingsVoice(c, p, s)
+	case "connection":
+		ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
+			ui.Column(c).Grow(1).Gap(3).Children(func() {
+				ui.Text(c, "实验性直连（未启用）").FontSize(13.5).TextColor(p.text)
+				ui.Text(c, "直连会跳过页内上下文、显著提高风控概率，本版本不提供；所有请求始终通过已登录页面的 BridgeTransport 发出。").
+					FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+			})
+			toggleSwitch(c, p, "direct", false, true, nil)
+		})
+	case "account":
+		a.settingsAccount(c, p)
+	default:
+		a.settingsAppearance(c, p, s)
+	}
 }
 
-func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
-	// Header
-	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Icon(c, iconGear).Size(18, 18).TextColor(p.text)
-		ui.Text(c, "设置").FontSize(19).FontWeight(650).LetterSpacing(-0.2).TextColor(p.text).Grow(1)
-		iconButton(c, p, iconX, 28, "关闭设置", func() { a.closeSettings() })
-	})
-
-	// Appearance
-	settingsSection(c, p, "外观")
+func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
-		ui.Text(c, "主题").FontSize(13.5).TextColor(p.text).Grow(1)
+		ui.Column(c).Grow(1).Gap(3).Children(func() {
+			ui.Text(c, "主题").FontSize(13.5).FontWeight(500).TextColor(p.text)
+			ui.Text(c, "跟随系统会随 macOS 外观自动切换浅色与深色").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+		})
 		seg := ui.Segmented(c, &a.settingsTheme, "跟随系统", "浅色", "深色")
 		if seg.Changed() {
 			mode := model.ThemeSystem
@@ -105,56 +232,145 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 			case 2:
 				mode = model.ThemeDark
 			}
-			a.svc.PatchSettings(func(s *model.Settings) { s.Theme = mode })
+			a.svc.PatchSettings(func(st *model.Settings) { st.Theme = mode })
+		}
+	})
+	_ = s
+}
+
+func (a *App) settingsReading(c *ui.Context, p palette, s model.Settings) {
+	ui.Text(c, "调整消息正文、思考过程与输入框的阅读排版，改动即时生效。").
+		FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+
+	// Font size stepper.
+	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
+		ui.Column(c).Grow(1).Gap(3).Children(func() {
+			ui.Text(c, "字体大小").FontSize(13.5).FontWeight(500).TextColor(p.text)
+			ui.Text(c, "正文基础字号（12–22）").FontSize(11.5).TextColor(p.muted)
+		})
+		cur := float64(int(math.Round(s.FontSize)))
+		a.settingsStepper(c, p, "font-size", int(cur), 12, 22, func(v int) {
+			a.svc.PatchSettings(func(st *model.Settings) { st.FontSize = float64(v) })
+		})
+	})
+	// Line height.
+	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
+		ui.Column(c).Grow(1).Gap(3).Children(func() {
+			ui.Text(c, "行间距").FontSize(13.5).FontWeight(500).TextColor(p.text)
+			ui.Text(c, "段落与行之间的留白").FontSize(11.5).TextColor(p.muted)
+		})
+		seg := ui.Segmented(c, &a.settingsLineIdx, "紧凑", "标准", "宽松")
+		if seg.Changed() {
+			v := linePresets[a.settingsLineIdx]
+			a.svc.PatchSettings(func(st *model.Settings) { st.LineHeight = v })
+		}
+	})
+	// Letter spacing.
+	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
+		ui.Column(c).Grow(1).Gap(3).Children(func() {
+			ui.Text(c, "字间距").FontSize(13.5).FontWeight(500).TextColor(p.text)
+			ui.Text(c, "调整文字之间的疏密").FontSize(11.5).TextColor(p.muted)
+		})
+		seg := ui.Segmented(c, &a.settingsSpaceIdx, "标准", "微宽", "宽松")
+		if seg.Changed() {
+			v := spacePresets[a.settingsSpaceIdx]
+			a.svc.PatchSettings(func(st *model.Settings) { st.LetterSpacing = v })
 		}
 	})
 
 	ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-
-	// Conversation
-	settingsSection(c, p, "对话")
-	a.toggleRow(c, p, "流式时展开思考过程", "深度思考的回复在生成中自动展开思考内容",
-		snap.Settings.ShowThink, func(v bool) {
-			a.svc.PatchSettings(func(s *model.Settings) { s.ShowThink = v })
+	ui.Column(c).FillWidth().Background(p.bg).Border(1, p.border).Radius(12).
+		Padding(12, 14).Gap(6).Children(func() {
+		ui.Text(c, "预览：夜色沉下来，屏幕上的文字依然清晰而舒展。").
+			FontSize(float32(s.FontSize)).LineHeight(float32(s.LineHeight)).
+			LetterSpacing(float32(s.LetterSpacing)).TextColor(p.text)
+		ui.Text(c, "The quick brown fox jumps over the lazy dog.").
+			FontSize(float32(s.FontSize - 1)).LineHeight(float32(s.LineHeight)).
+			LetterSpacing(float32(s.LetterSpacing)).TextColor(p.muted)
+	})
+	ui.Row(c).AlignItems(ui.Center).Children(func() {
+		btn := ui.Row(c).Height(30).Padding(0, 12).Radius(8).Border(1, p.border).
+			Cursor(ui.CursorPointer).Label("恢复默认排版").OnClick(func() {
+			a.svc.PatchSettings(func(st *model.Settings) {
+				st.FontSize = model.DefaultFontSize
+				st.LineHeight = model.DefaultLineHeight
+				st.LetterSpacing = model.DefaultLetterSpacing
+			})
+			a.syncSettingsIndices(a.svc.Settings())
+			a.redraw()
 		})
-	a.toggleRow(c, p, "默认开启深度思考", "新消息默认打开输入框下方的“深度思考”",
-		snap.Settings.Thinking, func(v bool) {
-			a.svc.PatchSettings(func(s *model.Settings) { s.Thinking = v })
+		bg := btn.AnimateColor("reset-type-bg", pick(btn.Hovered(), p.surfaceHov, p.bg), motionHover)
+		btn.Background(bg)
+		btn.Children(func() {
+			ui.Text(c, "恢复默认排版").FontSize(12).TextColor(p.muted)
 		})
-	a.toggleRow(c, p, "默认开启联网搜索", "新消息默认打开“联网搜索”",
-		snap.Settings.Search, func(v bool) {
-			a.svc.PatchSettings(func(s *model.Settings) { s.Search = v })
+	})
+}
+
+func (a *App) settingsStepper(c *ui.Context, p palette, key string, value, minV, maxV int, onChange func(int)) {
+	ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
+		a.stepButton(c, p, key+"-dec", "−", value > minV, func() {
+			if value > minV {
+				onChange(value - 1)
+			}
 		})
+		ui.Box(c).Width(36).Height(30).Center().Children(func() {
+			ui.Text(c, strconvItoa(value)).FontSize(13).FontWeight(560).TextColor(p.text)
+		})
+		a.stepButton(c, p, key+"-inc", "+", value < maxV, func() {
+			if value < maxV {
+				onChange(value + 1)
+			}
+		})
+	})
+}
 
-	ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+func (a *App) stepButton(c *ui.Context, p palette, key, label string, enabled bool, onClick func()) {
+	btn := ui.Box(c).Key(key).Size(30, 30).Center().Radius(8).Border(1, p.border).
+		Cursor(ui.CursorPointer).Label(label)
+	if enabled {
+		btn.OnClick(onClick)
+	}
+	bgT := p.bg
+	if btn.Hovered() && enabled {
+		bgT = p.surfaceHov
+	}
+	bg := btn.AnimateColor("step-bg", bgT, motionHover)
+	btn.Background(bg)
+	btn.Children(func() {
+		fg := p.text
+		if !enabled {
+			fg = p.faint
+		}
+		ui.Text(c, label).FontSize(15).TextColor(fg)
+	})
+}
 
-	// Read-aloud voice
-	settingsSection(c, p, "朗读")
+func (a *App) settingsVoice(c *ui.Context, p palette, s model.Settings) {
 	ui.Row(c).AlignItems(ui.Start).Gap(12).Padding(0, 2).Children(func() {
 		ui.Column(c).Grow(1).Gap(3).Children(func() {
 			ui.Text(c, "朗读音色").FontSize(13.5).FontWeight(500).TextColor(p.text)
-			ui.Text(c, "选择消息下方朗读按钮使用的语音风格").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+			ui.Text(c, "选择消息下方朗读按钮使用的 DeepSeek 服务端语音风格").
+				FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 		})
 		a.voicePicker(c, p)
 	})
-
-	ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-
-	// Transport (honest: direct mode is off in this build).
-	settingsSection(c, p, "连接")
 	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
 		ui.Column(c).Grow(1).Gap(3).Children(func() {
-			ui.Text(c, "实验性直连（未启用）").FontSize(13.5).TextColor(p.text)
-			ui.Text(c, "直连会跳过页内上下文、显著提高风控概率，本版本不提供；所有请求始终通过已登录页面的 BridgeTransport 发出。").
-				FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+			ui.Text(c, "朗读倍速").FontSize(13.5).FontWeight(500).TextColor(p.text)
+			ui.Text(c, "朗读时保持音调不变的播放速度").FontSize(11.5).TextColor(p.muted)
 		})
-		toggleSwitch(c, p, "direct", false, true, nil)
+		seg := ui.Segmented(c, &a.settingsSpeedIdx, "0.75x", "1x", "1.25x", "1.5x", "2x")
+		if seg.Changed() {
+			v := speedPresets[a.settingsSpeedIdx]
+			a.stopRead()
+			a.svc.PatchSettings(func(st *model.Settings) { st.ReadSpeed = v })
+		}
 	})
+	_ = s
+}
 
-	ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-
-	// Account & cache
-	settingsSection(c, p, "账号与缓存")
+func (a *App) settingsAccount(c *ui.Context, p palette) {
 	ui.Column(c).Gap(10).Padding(0, 2).Children(func() {
 		label := "退出登录并清除本地缓存"
 		if a.confirmLogout {
@@ -182,6 +398,28 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 	})
 }
 
+func strconvItoa(v int) string {
+	if v == 0 {
+		return "0"
+	}
+	neg := v < 0
+	if neg {
+		v = -v
+	}
+	var b [12]byte
+	i := len(b)
+	for v > 0 {
+		i--
+		b[i] = byte('0' + v%10)
+		v /= 10
+	}
+	if neg {
+		i--
+		b[i] = '-'
+	}
+	return string(b[i:])
+}
+
 func (a *App) toggleRow(c *ui.Context, p palette, title, desc string, value bool, onChange func(bool)) {
 	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
 		ui.Column(c).Grow(1).Gap(3).Children(func() {
@@ -197,6 +435,7 @@ func (a *App) logoutAndClear() {
 	a.list = ui.ListState{}
 	a.listSession = "\x00"
 	a.thinkOpen = map[string]bool{}
+	a.mdSrcCache = map[string]mdSrcEntry{}
 	a.clearAvatar()
 	a.lmu.Lock()
 	a.loginRequested = true

@@ -461,26 +461,70 @@ const (
 
 // Settings are non-sensitive local preferences stored in the local cache DB.
 type Settings struct {
-	Theme       ThemeMode `json:"theme"`
-	Thinking    bool      `json:"thinking"`        // DeepThink toggle default
-	Search      bool      `json:"search"`          // web search toggle default
-	ShowThink   bool      `json:"show_think"`      // expand thinking blocks while streaming
-	BridgeDebug bool      `json:"bridge_debug"`    // local metadata only (no values)
-	DirectMode  bool      `json:"direct_mode"`     // experimental, off by default
-	Voice       string    `json:"voice,omitempty"` // preferred read-aloud voice id/name
+	Theme         ThemeMode `json:"theme"`
+	Thinking      bool      `json:"thinking"`        // DeepThink toggle default
+	Search        bool      `json:"search"`          // web search toggle default
+	ShowThink     bool      `json:"show_think"`      // expand thinking blocks while streaming
+	BridgeDebug   bool      `json:"bridge_debug"`    // local metadata only (no values)
+	DirectMode    bool      `json:"direct_mode"`     // experimental, off by default
+	Voice         string    `json:"voice,omitempty"` // preferred read-aloud voice id/name
+	FontSize      float64   `json:"font_size,omitempty"`
+	LineHeight    float64   `json:"line_height,omitempty"`
+	LetterSpacing float64   `json:"letter_spacing,omitempty"`
+	ReadSpeed     float64   `json:"read_speed,omitempty"`
 }
+
+// Typography defaults and bounds for the reading-style settings.
+const (
+	DefaultFontSize      = 15.0
+	DefaultLineHeight    = 1.66
+	DefaultLetterSpacing = 0.0
+	DefaultReadSpeed     = 1.0
+)
 
 // DefaultSettings are the startup preferences.
 func DefaultSettings() Settings {
-	return Settings{Theme: ThemeSystem, Thinking: false, Search: false, ShowThink: true}
+	return Settings{
+		Theme: ThemeSystem, Thinking: false, Search: false, ShowThink: true,
+		FontSize: DefaultFontSize, LineHeight: DefaultLineHeight,
+		LetterSpacing: DefaultLetterSpacing, ReadSpeed: DefaultReadSpeed,
+	}
 }
 
-// Normalize fills defaults for unknown values.
+// Normalize fills defaults and clamps reading-style values.
 func (s *Settings) Normalize() {
 	switch s.Theme {
 	case ThemeSystem, ThemeLight, ThemeDark:
 	default:
 		s.Theme = ThemeSystem
+	}
+	if s.FontSize < 12 || s.FontSize > 22 {
+		if s.FontSize == 0 {
+			s.FontSize = DefaultFontSize
+		} else {
+			s.FontSize = min(max(s.FontSize, 12), 22)
+		}
+	}
+	if s.LineHeight < 1.2 || s.LineHeight > 2.2 {
+		if s.LineHeight == 0 {
+			s.LineHeight = DefaultLineHeight
+		} else {
+			s.LineHeight = min(max(s.LineHeight, 1.2), 2.2)
+		}
+	}
+	if s.LetterSpacing < 0 || s.LetterSpacing > 2 {
+		if s.LetterSpacing < 0 {
+			s.LetterSpacing = 0
+		} else {
+			s.LetterSpacing = 2
+		}
+	}
+	if s.ReadSpeed <= 0 || s.ReadSpeed > 2.5 {
+		if s.ReadSpeed == 0 {
+			s.ReadSpeed = DefaultReadSpeed
+		} else {
+			s.ReadSpeed = min(max(s.ReadSpeed, 0.5), 2.5)
+		}
 	}
 }
 

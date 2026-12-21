@@ -93,9 +93,23 @@ func TestSettingsNormalize(t *testing.T) {
 	if s.Theme != ThemeSystem {
 		t.Fatalf("theme = %q", s.Theme)
 	}
+	if s.FontSize != DefaultFontSize || s.LineHeight != DefaultLineHeight || s.ReadSpeed != DefaultReadSpeed {
+		t.Fatalf("typography defaults = %+v", s)
+	}
 	s.Theme = ThemeDark
+	s.FontSize = 99
+	s.LineHeight = 0.5
+	s.LetterSpacing = -1
+	s.ReadSpeed = 9
 	s.Normalize()
-	if s.Theme != ThemeDark {
-		t.Fatalf("theme = %q", s.Theme)
+	if s.Theme != ThemeDark || s.FontSize != 22 || s.LineHeight != 1.2 || s.LetterSpacing != 0 || s.ReadSpeed != 2.5 {
+		t.Fatalf("clamped = %+v", s)
+	}
+	s.FontSize = 10
+	s.LineHeight = 3
+	s.LetterSpacing = 4
+	s.Normalize()
+	if s.FontSize != 12 || s.LineHeight != 2.2 || s.LetterSpacing != 2 {
+		t.Fatalf("clamped low/high = %+v", s)
 	}
 }

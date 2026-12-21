@@ -142,10 +142,11 @@ func (a *App) uploadAttachment(att *attachment) {
 		att.Uploading = false
 		if err != nil {
 			att.Err = shortErr(err)
-			return
+		} else {
+			att.FileID = id
+			att.Data = nil // free the bytes once the server accepted them
 		}
-		att.FileID = id
-		att.Data = nil // free the bytes once the server accepted them
+		a.redraw()
 	})
 }
 

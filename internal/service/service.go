@@ -1146,6 +1146,14 @@ func (s *Service) consumeStream(ctx context.Context, active *activeStream, strea
 					dirty = true
 					s.changed()
 				}
+			case transport.EvTokens:
+				s.mu.Lock()
+				if m := s.findMessageLocked(sessionID, assistID); m != nil {
+					m.AccumulatedTokenUsage = ev.Tokens
+				}
+				s.mu.Unlock()
+				dirty = true
+				s.changed()
 			case transport.EvClose:
 				// Close is the logical end; EvEnd follows when the reader closes.
 			case transport.EvEnd:

@@ -306,6 +306,10 @@ const bridgeHelperJS = `(function () {
     };
     st.metaSig = "";
     st.fragSig = {};
+    if (typeof resp.accumulated_token_usage === "number" && isFinite(resp.accumulated_token_usage)) {
+      st.msg.accumulated_token_usage = resp.accumulated_token_usage;
+      push(st, { t: "tokens", v: resp.accumulated_token_usage });
+    }
     if (resp.usage_breakdown && typeof resp.usage_breakdown === "object") {
       st.msg.usage_breakdown = resp.usage_breakdown;
       push(st, { t: "usage", v: resp.usage_breakdown });
@@ -420,6 +424,17 @@ const bridgeHelperJS = `(function () {
   function applyOp(st, path, op, value) {
     path = String(path || "").replace(/^\/+/, "");
     const seg = path ? path.split("/") : [];
+
+    // Accumulated token count arrives as response/accumulated_token_usage.
+    if (seg[0] === "response" && seg[1] === "accumulated_token_usage") {
+      const n = Number(value);
+      if (isFinite(n)) {
+        const msg = ensureMsg(st);
+        msg.accumulated_token_usage = n;
+        push(st, { t: "tokens", v: n });
+      }
+      return;
+    }
 
     // Usage breakdown arrives as response/usage_breakdown (whole object or
     // a nested patch). Keep the accumulated object and forward it.

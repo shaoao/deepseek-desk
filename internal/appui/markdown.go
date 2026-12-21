@@ -1,0 +1,296 @@
+package appui
+
+import (
+	"hash/fnv"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"deepmac/internal/mathrender"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/markdown/parser"
+)
+
+// initMarkdownOptions sets up the single markdown.Options used for the whole
+// window and installs Untie math callbacks plus the custom code block. The
+// options carry a cache and must not be copied, so the App owns one instance.
+func initMarkdownOptions(opts *markdown.Options) {
+	// Untie's BindMarkdown ORs in only the math bits, which makes Extensions
+	// non-zero and suppresses markdown's "zero means Default" fallback, so the
+	// full GitHub-flavoured set (tables, task lists, alerts, footnotes…) must
+	// be requested explicitly.
+	opts.Extensions = parser.Default | parser.ExtDollarMath
+	mathrender.Bind(opts)
+	opts.Theme = mdLight
+	opts.Reveal = &markdown.Reveal{
+		Unit:    markdown.ByWord,
+		CatchUp: 250 * time.Millisecond,
+		Fade:    motionReveal,
+	}
+	opts.CodeBlock = deepmacCodeBlock
+}
+
+// mdLight and mdDark are the stable markdown themes for the two appearances.
+var (
+	mdLight = buildMDTheme(false)
+	mdDark  = buildMDTheme(true)
+)
+
+func mdTheme(dark bool) *markdown.Theme {
+	if dark {
+		return mdDark
+	}
+	return mdLight
+}
+
+// buildMDTheme derives the markdown typography from the product's tokens:
+// 15pt body with generous leading, tight display headings, hairlines instead
+// of heavy rules, and monochrome inline code / tables.
+func buildMDTheme(dark bool) *markdown.Theme {
+	p := paletteFor(dark)
+	base := ui.LightTheme()
+	if dark {
+		base = ui.DarkTheme()
+	}
+	src := markdown.DefaultTheme(base)
+	th := *src
+	th.FontSize = 15
+	th.LineHeight = 1.66
+	th.CodeLineHeight = 1.55
+	th.CodeSize = 0.86
+	th.Text = p.text
+	th.Muted = p.muted
+	th.Link = p.text
+	th.LinkWeight = 500
+	th.Strong = p.text
+	th.StrongWeight = 640
+	th.Code = p.text
+	th.CodeBackground = p.surfaceHov
+	th.BlockSpacing = 0.95
+	th.ItemSpacing = 0.34
+	th.ListIndent = 1.55
+	th.QuoteBar = p.borderStrong
+	th.QuoteBarWidth = 2
+	th.QuoteText = p.muted
+	th.Rule = p.hairline
+	th.CodeBlockBackground = p.codeBg
+	th.CodeBlockBorder = p.border
+	th.CodeBlockRadius = 14
+	th.CodeBlockPadding = 0.9
+	th.TableBorder = p.hairline
+	th.TableHeader = p.surfaceHov
+	th.TableStripe = ui.Transparent
+	th.TableCellPadding = [2]float32{0.72, 0.46}
+	th.TableMaxColumn = 22
+	th.Mark = ui.RGBA(255, 255, 255, 0.14)
+	if !dark {
+		th.Mark = ui.RGBA(0, 0, 0, 0.09)
+	}
+	th.Checkbox = p.inverseBg
+	th.Headings = [6]markdown.HeadingStyle{
+		{Size: 1.42, Weight: 700, Color: p.text, Top: 1.4, Bottom: 0.55},
+		{Size: 1.24, Weight: 680, Color: p.text, Top: 1.3, Bottom: 0.5},
+		{Size: 1.1, Weight: 660, Color: p.text, Top: 1.2, Bottom: 0.45},
+		{Size: 1.0, Weight: 640, Color: p.text, Top: 1.1, Bottom: 0.4},
+		{Size: 0.94, Weight: 620, Color: p.text, Top: 1.0, Bottom: 0.35},
+		{Size: 0.9, Weight: 600, Color: p.muted, Top: 0.9, Bottom: 0.3},
+	}
+	return &th
+}
+
+// codeCopyAt remembers when a code block was last copied, keyed by its
+// content, so the button can show "已复制" for a moment without storing any
+// code in the app's state layer.
+var codeCopyAt sync.Map
+
+// deepmacCodeBlock is the custom code block: quiet language label, Chinese
+// copy action that morphs to a check mark, hairline border and a 14pt
+// rounded card. Highlighting still comes from markdown's own tokenizer.
+func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView) {
+	dark := c.Theme() != nil && c.Theme().Dark
+	p := paletteFor(dark)
+	code := b.Code()
+	key := codeKey(code)
+	last, _ := codeCopyAt.Load(key)
+	copied := false
+	if t, ok := last.(time.Time); ok && c.Now().Sub(t) < 1600*time.Millisecond {
+		copied = true
+	}
+
+	box := ui.Column(c).Background(p.codeBg).Border(1, p.border).Radius(14).
+		AlignSelf(ui.Stretch).Clip()
+	box.Role(ui.RoleGroup)
+	box.Children(func() {
+		head := ui.Row(c).AlignItems(ui.Center).Padding(7, 8, 7, 14)
+		head.Children(func() {
+			lang := b.Language
+			if lang == "" {
+				lang = "text"
+			}
+			ui.Text(c, strings.ToLower(lang)).FontSize(11.5).FontWeight(600).
+				LetterSpacing(0.2).TextColor(p.faint)
+			ui.Spacer(c)
+			btn := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).
+				Disabled(b.Open)
+			bg := btn.AnimateColor("code-copy-bg", copyHoverColor(btn.Hovered(), p), motionHover)
+			btn.Background(bg)
+			btn.Label("复制代码")
+			btn.Children(func() {
+				icon, label := iconCopy, "复制"
+				if copied {
+					icon, label = iconCheck, "已复制"
+				}
+				ui.Icon(c, icon).Size(13, 13).TextColor(p.muted)
+				ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.muted)
+			})
+			if btn.Clicked() && !b.Open {
+				c.WriteClipboard(code)
+				codeCopyAt.Store(key, c.Now())
+				c.After(1650 * time.Millisecond)
+			}
+		})
+		b.Body(c)
+	})
+}
+
+func copyHoverColor(hovered bool, p palette) ui.Color {
+	if hovered {
+		return p.surfaceHov
+	}
+	return ui.Transparent
+}
+
+func codeKey(code string) string {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(code))
+	return strconv.FormatUint(h.Sum64(), 36)
+}
+
+// streamingSafeSource keeps an answer that is still arriving visually stable:
+// an unclosed fenced code block or TeX formula (display or inline) is replaced
+// from its opening delimiter to the end with a short placeholder, so
+// half-written syntax never flashes as raw source. Once the delimiter closes,
+// the real block renders and the placeholder disappears.
+//
+// It is only used while streaming; completed messages render the raw source.
+func streamingSafeSource(src string) string {
+	if src == "" {
+		return src
+	}
+	inFence := false
+	var fenceChar byte
+	fenceLen := 0
+	fenceStart := -1
+
+	displayOpen := false
+	inlineOpen := false
+	mathStart := -1
+
+	pos := 0
+	for pos < len(src) {
+		lineEnd := strings.IndexByte(src[pos:], '\n')
+		end := len(src)
+		if lineEnd >= 0 {
+			end = pos + lineEnd
+		}
+		line := src[pos:end]
+		trimmed := strings.TrimLeft(line, " \t")
+
+		if !inFence && (strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~")) {
+			ch := trimmed[0]
+			n := 0
+			for n < len(trimmed) && trimmed[n] == ch {
+				n++
+			}
+			inFence = true
+			fenceChar = ch
+			fenceLen = n
+			fenceStart = pos
+			pos = end + 1
+			continue
+		}
+		if inFence {
+			if len(trimmed) >= fenceLen && strings.HasPrefix(trimmed, strings.Repeat(string(fenceChar), fenceLen)) && strings.TrimSpace(trimmed[fenceLen:]) == "" {
+				inFence = false
+				fenceStart = -1
+			}
+			pos = end + 1
+			continue
+		}
+
+		// Scan this line for math delimiters, skipping escaped dollars and
+		// inline code spans.
+		codeSpan := false
+		for i := 0; i < len(line); i++ {
+			ch := line[i]
+			if ch == '\\' && i+1 < len(line) {
+				i++
+				continue
+			}
+			if ch == '`' {
+				codeSpan = !codeSpan
+				continue
+			}
+			if codeSpan || ch != '$' {
+				continue
+			}
+			double := i+1 < len(line) && line[i+1] == '$'
+			abs := pos + i
+			switch {
+			case double:
+				if displayOpen {
+					displayOpen = false
+					mathStart = -1
+				} else if !inlineOpen {
+					displayOpen = true
+					mathStart = abs
+				} else {
+					inlineOpen = false
+					mathStart = -1
+				}
+				i++
+			case displayOpen:
+				// single $ inside display math is literal
+			case inlineOpen:
+				inlineOpen = false
+				mathStart = -1
+			default:
+				inlineOpen = true
+				mathStart = abs
+			}
+		}
+		pos = end + 1
+	}
+
+	if inFence && fenceStart >= 0 {
+		prefix := strings.TrimRight(src[:fenceStart], "\n")
+		if prefix == "" {
+			return "*代码块生成中…*"
+		}
+		return prefix + "\n\n*代码块生成中…*"
+	}
+	if (displayOpen || inlineOpen) && mathStart >= 0 {
+		prefix := strings.TrimRight(src[:mathStart], " \t")
+		if displayOpen {
+			// Display math owns its own block; keep the placeholder a
+			// separate paragraph so it never glues onto neighbouring text.
+			prefix = strings.TrimRight(prefix, "\n")
+			if prefix == "" {
+				return "*公式生成中…*"
+			}
+			return prefix + "\n\n*公式生成中…*"
+		}
+		// Inline math: keep the placeholder inline at the exact spot, so the
+		// sentence before it stays part of the same paragraph. Plain text is
+		// used because emphasis right before CJK text is not reliably parsed.
+		if prefix == "" {
+			return "（公式生成中…）"
+		}
+		return prefix + " （公式生成中…）"
+	}
+	return src
+}

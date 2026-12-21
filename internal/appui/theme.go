@@ -1,0 +1,160 @@
+// Package appui is DeepMac's native mygo interface: sidebar, chat transcript,
+// composer, settings and the separate WebKit login/bridge window.
+package appui
+
+import "github.com/egoist/mygo/ui"
+
+// palette is the pure black/gray token set DeepMac uses. No gradients, no
+// glow, no colored borders: hierarchy comes from luminance steps, hairlines
+// and one inverse-solid emphasis per region.
+type palette struct {
+	dark bool
+
+	bg           ui.Color // window / conversation background
+	sidebar      ui.Color // translucent sidebar tint (painted over material)
+	sidebarSolid ui.Color // sidebar color when transparency is reduced
+	surface      ui.Color // raised cards, composer base
+	surfaceHov   ui.Color
+	surfacePress ui.Color
+	border       ui.Color // hairline
+	borderStrong ui.Color
+	hairline     ui.Color // dividers inside cards
+
+	text  ui.Color
+	muted ui.Color
+	faint ui.Color
+
+	inverseBg   ui.Color // primary action / active chip
+	inverseText ui.Color
+
+	selected   ui.Color // selected session row
+	hoverRow   ui.Color
+	userBubble ui.Color
+	codeBg     ui.Color
+
+	danger ui.Color
+	warn   ui.Color
+	ok     ui.Color
+
+	scrimA    float32 // modal backdrop alpha
+	glassTint ui.Color
+}
+
+func darkPalette() palette {
+	return palette{
+		dark:         true,
+		bg:           ui.Hex("#09090b"),
+		sidebar:      ui.RGBA(22, 22, 25, 0.72),
+		sidebarSolid: ui.Hex("#121214"),
+		surface:      ui.Hex("#17171a"),
+		surfaceHov:   ui.Hex("#212125"),
+		surfacePress: ui.Hex("#2a2a2f"),
+		border:       ui.RGBA(255, 255, 255, 0.075),
+		borderStrong: ui.RGBA(255, 255, 255, 0.14),
+		hairline:     ui.RGBA(255, 255, 255, 0.06),
+		text:         ui.Hex("#f5f5f7"),
+		muted:        ui.Hex("#94949c"),
+		faint:        ui.Hex("#66666e"),
+		inverseBg:    ui.Hex("#f5f5f7"),
+		inverseText:  ui.Hex("#09090b"),
+		selected:     ui.RGBA(255, 255, 255, 0.085),
+		hoverRow:     ui.RGBA(255, 255, 255, 0.04),
+		userBubble:   ui.Hex("#1e1e22"),
+		codeBg:       ui.Hex("#121215"),
+		danger:       ui.Hex("#ff7b72"),
+		warn:         ui.Hex("#e3b341"),
+		ok:           ui.Hex("#7ee787"),
+		scrimA:       0.56,
+		glassTint:    ui.RGBA(22, 22, 25, 0.70),
+	}
+}
+
+func lightPalette() palette {
+	return palette{
+		dark:         false,
+		bg:           ui.Hex("#ffffff"),
+		sidebar:      ui.RGBA(243, 243, 246, 0.82),
+		sidebarSolid: ui.Hex("#f3f3f6"),
+		surface:      ui.Hex("#ffffff"),
+		surfaceHov:   ui.Hex("#f2f2f4"),
+		surfacePress: ui.Hex("#e9e9ec"),
+		border:       ui.RGBA(0, 0, 0, 0.085),
+		borderStrong: ui.RGBA(0, 0, 0, 0.15),
+		hairline:     ui.RGBA(0, 0, 0, 0.06),
+		text:         ui.Hex("#1d1d1f"),
+		muted:        ui.Hex("#707078"),
+		faint:        ui.Hex("#a0a0a8"),
+		inverseBg:    ui.Hex("#1d1d1f"),
+		inverseText:  ui.Hex("#ffffff"),
+		selected:     ui.RGBA(0, 0, 0, 0.06),
+		hoverRow:     ui.RGBA(0, 0, 0, 0.035),
+		userBubble:   ui.Hex("#f2f2f4"),
+		codeBg:       ui.Hex("#f6f6f8"),
+		danger:       ui.Hex("#d70015"),
+		warn:         ui.Hex("#b25000"),
+		ok:           ui.Hex("#248a3d"),
+		scrimA:       0.28,
+		glassTint:    ui.RGBA(245, 245, 247, 0.74),
+	}
+}
+
+func paletteFor(dark bool) palette {
+	if dark {
+		return darkPalette()
+	}
+	return lightPalette()
+}
+
+// makeTheme builds the mygo ui.Theme used for the whole window. Accent is an
+// inverse solid so focused controls, switches and primary buttons read as
+// white-on-black (dark mode) or black-on-white (light mode).
+func makeTheme(dark bool) *ui.Theme {
+	p := paletteFor(dark)
+	var t *ui.Theme
+	if dark {
+		t = ui.DarkTheme()
+	} else {
+		t = ui.LightTheme()
+	}
+	t.Background = p.bg
+	t.Surface = p.surface
+	t.SurfaceHover = p.surfaceHov
+	t.SurfacePressed = p.surfacePress
+	t.Border = p.border
+	t.Text = p.text
+	t.TextMuted = p.muted
+	t.Accent = p.inverseBg
+	t.AccentHover = p.inverseBg
+	t.AccentPressed = p.inverseBg
+	t.AccentText = p.inverseText
+	t.InactiveAccent = p.inverseBg
+	t.Selection = ui.RGBA(120, 160, 255, 0.28)
+	if !dark {
+		t.Selection = ui.RGBA(20, 20, 25, 0.16)
+	}
+	t.Focus = p.borderStrong
+	t.FocusRingWidth = 2
+	t.FocusRingOffset = 2
+	t.Danger = p.danger
+	t.Warning = p.warn
+	t.Success = p.ok
+	t.Scrollbar = ui.RGBA(160, 160, 170, 0.36)
+	if !dark {
+		t.Scrollbar = ui.RGBA(80, 80, 90, 0.34)
+	}
+	t.Radius = 10
+	t.Spacing = 4
+	t.FontSize = 14
+	return t
+}
+
+// clamp01 bounds v to [0,1].
+func clamp01(v float32) float32 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}

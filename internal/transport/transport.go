@@ -1,0 +1,219 @@
+// Package transport talks to DeepSeek's web backend. It is UI-independent and
+// imports only the standard library plus the model package. The default
+// implementation (BridgeTransport) issues every request inside the logged-in
+// WebKit page, so cookies never enter Go.
+package transport
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"deepmac/internal/model"
+)
+
+// ErrorKind classifies transport failures without carrying raw server text.
+type ErrorKind string
+
+const (
+	ErrNetwork   ErrorKind = "network"
+	ErrTimeout   ErrorKind = "timeout"
+	ErrRateLimit ErrorKind = "rate_limit"
+	ErrServer    ErrorKind = "server"
+	ErrAuth      ErrorKind = "auth"
+	ErrProtocol  ErrorKind = "protocol"
+	ErrPoW       ErrorKind = "pow"
+	ErrCanceled  ErrorKind = "canceled"
+	ErrUnknown   ErrorKind = "unknown"
+)
+
+// Error is a sanitized transport error: no bodies, headers, cookies or URLs
+// with query strings. Op is a short operation label (e.g. "fetch_sessions").
+type Error struct {
+	Kind   ErrorKind
+	Op     string
+	Status int
+	Code   int // DeepSeek biz_code when present
+	Detail string
+}
+
+func (e *Error) Error() string {
+	if e == nil {
+		return "<nil>"
+	}
+	s := string(e.Kind)
+	if e.Op != "" {
+		s = e.Op + ": " + s
+	}
+	if e.Status != 0 {
+		s += fmt.Sprintf(" (http %d)", e.Status)
+	}
+	if e.Code != 0 && e.Code != -1 {
+		s += fmt.Sprintf(" biz %d", e.Code)
+	}
+	if e.Detail != "" {
+		s += ": " + e.Detail
+	}
+	return s
+}
+
+// KindOf returns the error kind, or ErrUnknown for non-transport errors.
+func KindOf(err error) ErrorKind {
+	var te *Error
+	if errors.As(err, &te) {
+		return te.Kind
+	}
+	if errors.Is(err, context.Canceled) {
+		return ErrCanceled
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return ErrTimeout
+	}
+	return ErrUnknown
+}
+
+// IsAuth reports whether err means the server explicitly rejected the login.
+func IsAuth(err error) bool { return KindOf(err) == ErrAuth }
+
+// AuthCodeSet lists DeepSeek business codes that unambiguously mean the
+// session is not valid. These are the codes the web client treats as
+// "unauthenticated"; any other non-zero code is a normal API error, never a
+// reason to throw away the login.
+var AuthCodeSet = map[int]bool{
+	40001: true, // invalid/missing token
+	40002: true,
+	40003: true, // invalid token (web client's unauthenticated code)
+	40004: true,
+}
+
+// ClassifyHTTP maps an HTTP status and optional biz_code to a sanitized error.
+// Anything that is not an explicit auth rejection is retryable/uncertain, so
+// callers never clear the login state on network errors, 429 or 5xx.
+func ClassifyHTTP(op string, status, bizCode int) *Error {
+	e := &Error{Op: op, Status: status, Code: bizCode}
+	switch {
+	case status == 401:
+		e.Kind = ErrAuth
+	case status == 403:
+		// WAF/challenge or forbidden; not proof the login expired.
+		e.Kind = ErrRateLimit
+	case status == 429:
+		e.Kind = ErrRateLimit
+	case status >= 500:
+		e.Kind = ErrServer
+	case status == 0:
+		e.Kind = ErrNetwork
+	case status >= 200 && status < 300:
+		if bizCode == 0 {
+			e.Kind = ""
+			return e
+		}
+		if AuthCodeSet[bizCode] {
+			e.Kind = ErrAuth
+		} else {
+			e.Kind = ErrProtocol
+		}
+	default:
+		e.Kind = ErrProtocol
+	}
+	return e
+}
+
+// SessionPage is one page of sessions plus the cursor for the next (older)
+// page. Next is nil when there are no more pages.
+type SessionPage struct {
+	Sessions []model.Session
+	HasMore  bool
+	Next     *model.Cursor
+}
+
+// History is a decoded /chat/history_messages response.
+type History struct {
+	Session      model.Session
+	Messages     []model.Message
+	Invalid      bool // server explicitly says the session id is gone
+	CurrentMsgID string
+}
+
+// CompletionRequest is the payload of a chat completion.
+type CompletionRequest struct {
+	SessionID       string
+	ParentMessageID string // empty means null (new conversation)
+	Prompt          string
+	ModelType       string
+	Thinking        bool
+	Search          bool
+}
+
+// StreamEvent kinds emitted by a completion stream.
+const (
+	EvReady = "ready"
+	EvMeta  = "meta"  // initial assistant message (fragments may be empty)
+	EvFrag  = "frag"  // append/set one fragment
+	EvTitle = "title" // auto-generated session title
+	EvHint  = "hint"  // server-side hint/toast
+	EvClose = "close" // server finished the stream logically
+	EvError = "error" // transport/API error, sanitized
+	EvEnd   = "end"   // channel finished
+)
+
+// StreamEvent is a normalized completion event. Bridge JS does the SSE and
+// JSON-path parsing so Go only sees small semantic events.
+type StreamEvent struct {
+	Kind       string
+	ResponseID string
+	RequestID  string
+	ModelType  string
+
+	MessageID string
+	ParentID  string
+	Fragments []model.Fragment
+
+	Index   int
+	FragTyp string
+	Op      string // "append" | "set"
+	Text    string
+
+	Title   string
+	Content string
+	Reason  string
+	Err     *Error
+}
+
+// Stream is one in-flight completion.
+type Stream interface {
+	Events() <-chan StreamEvent
+	// Stop cancels the HTTP stream and asks the server to stop generating.
+	Stop(ctx context.Context) error
+	// Close releases client-side resources. It is safe to call more than once.
+	Close()
+}
+
+// Transport is the interface the service layer depends on. Both the default
+// BridgeTransport and the optional DirectTransport implement it.
+type Transport interface {
+	Name() string
+	CurrentUser(ctx context.Context) (model.User, error)
+	FetchSessions(ctx context.Context, cursor *model.Cursor, limit int) (SessionPage, error)
+	FetchHistory(ctx context.Context, sessionID string) (History, error)
+	CreateSession(ctx context.Context) (model.Session, error)
+	DeleteSession(ctx context.Context, sessionID string) error
+	RenameSession(ctx context.Context, sessionID, title string) error
+	Complete(ctx context.Context, req CompletionRequest) (Stream, error)
+	StopStream(ctx context.Context, sessionID, responseMessageID string) error
+	Logout(ctx context.Context) error
+}
+
+// SanitizeDetail trims an error detail to a short category-like string and
+// strips query strings or token-looking substrings.
+func SanitizeDetail(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexAny(s, "?#"); i >= 0 {
+		s = s[:i]
+	}
+	if len(s) > 120 {
+		s = s[:120]
+	}
+	return s
+}

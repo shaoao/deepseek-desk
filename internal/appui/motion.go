@@ -1,0 +1,51 @@
+package appui
+
+import (
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// Motion tokens. Every duration and curve used by the interface lives here,
+// matching the product animation spec:
+//
+//	hover / press        background cross-fade, press scales to 0.97   120ms ease-out
+//	send bubble          rises from the composer and fades in          spring response .35 damping .85
+//	waiting for token    breathing dots, cross-fade on first token     1.2s loop
+//	streaming text       new words fade in, caret follows              120–180ms
+//	thinking expand      height + opacity, chevron rotates             280ms ease-in-out
+//	collapse sidebar     width spring, content reflows                 spring response .4 damping .9
+//	switch session       fade + 8pt rise                               200ms ease-out
+//	modal                scale .96→1 + fade, exit faster               in 220ms / out 140ms
+//	list insert / delete remaining rows close the gap                 250ms
+//	send / stop button   icon morph                                   180ms
+//
+// Animations use mygo's implicit AnimateTo / Keyframes, which keep the
+// current value (and velocity for springs) when a target changes mid-flight,
+// run only while something is moving, and fall back to simple fades when the
+// system asks for reduced motion.
+var (
+	motionHover   = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
+	motionPress   = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
+	motionSend    = ui.Animation{Spring: ui.SpringOptions{Duration: 350 * time.Millisecond, Bounce: 0.15}} // response .35, damping .85
+	motionSidebar = ui.Animation{Spring: ui.SpringOptions{Duration: 400 * time.Millisecond, Bounce: 0.10}} // response .40, damping .90
+	motionThink   = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseInOut}
+	motionSession = ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}
+	motionModalIn = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut}
+	motionModalOut = ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}
+	motionList    = ui.Animation{Duration: 250 * time.Millisecond, Ease: ui.EaseOut}
+	motionMorph   = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}
+	motionFade    = ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
+	motionStream  = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
+	motionReveal  = 160 * time.Millisecond
+
+	// breathingFrame is the pulse used by waiting dots and the live caret:
+	// 0.35 → 1 over half of motionBreath, then back.
+	breathingFrames = []ui.Keyframe{
+		{At: 0, Value: 0.35},
+		{At: motionBreath / 2, Value: 1, Ease: ui.EaseInOut},
+		{At: motionBreath, Value: 0.35, Ease: ui.EaseInOut},
+	}
+)
+
+const motionBreath = 1200 * time.Millisecond

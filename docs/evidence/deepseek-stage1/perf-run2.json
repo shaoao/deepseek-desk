@@ -1,0 +1,36 @@
+{
+  "generated_at": "2026-12-22T00:53:09+08:00",
+  "mode": "local synthetic stream + seeded long conversation (no network)",
+  "duration_sec": 12,
+  "streaming_long_conversation": {
+    "frames": 1078,
+    "fps": 158.36,
+    "avg_interval_ms": 6.31,
+    "p50_ms": 6.25,
+    "p95_ms": 6.39,
+    "p99_ms": 6.47,
+    "max_ms": 69.8,
+    "build_p50_ms": 0,
+    "build_p95_ms": 0.001,
+    "build_p99_ms": 0.003,
+    "build_max_ms": 0.039,
+    "intervals_over_33ms": 1,
+    "intervals_over_50ms": 1
+  },
+  "switching_sessions": {
+    "frames": 603,
+    "fps": 100.7,
+    "avg_interval_ms": 9.93,
+    "p50_ms": 6.27,
+    "p95_ms": 22.38,
+    "p99_ms": 22.87,
+    "max_ms": 59.58,
+    "build_p50_ms": 0,
+    "build_p95_ms": 0.001,
+    "build_p99_ms": 0.002,
+    "build_max_ms": 0.003,
+    "intervals_over_33ms": 2,
+    "intervals_over_50ms": 2
+  },
+  "notes": "Frame intervals are measured between view builds while animations request frames. Phase 0 streams a long Markdown answer with LaTeX, code and tables into the 20-turn seeded session; phase 1 switches between the long session and another session every 1.2s. Frames are only built when something changes, so this reflects active-interaction pacing, not idle redraws. build_*_ms is the Go view-construction time inside one frame; the remainder of each frame interval is the native renderer/raster pipeline."
+}

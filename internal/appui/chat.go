@@ -1,0 +1,669 @@
+package appui
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"deepmac/internal/model"
+	"deepmac/internal/service"
+
+	"github.com/egoist/mygo/plugins/glass"
+	"github.com/egoist/mygo/ui"
+)
+
+var suggestions = []string{
+	"用一句话解释递归",
+	"证明勾股定理，带公式",
+	"用表格对比 TCP 和 UDP",
+}
+
+// view is the single native frame builder for the main window.
+func (a *App) view(c *ui.Context) {
+	if a.perfRec != nil {
+		start := time.Now()
+		a.perfRec.begin(start)
+		defer a.perfRec.end(time.Now(), start)
+	}
+	sysDark := c.Theme() != nil && c.Theme().Dark
+	snap := a.svc.Snapshot()
+	dark := sysDark
+	switch snap.Settings.Theme {
+	case model.ThemeDark:
+		dark = true
+	case model.ThemeLight:
+		dark = false
+	}
+	di := 0
+	if dark {
+		di = 1
+	}
+	c.SetTheme(a.themes[di])
+	a.md.Theme = mdTheme(dark)
+	p := a.pals[di]
+
+	root := ui.Column(c).Fill().Background(p.bg)
+	root.Children(func() {
+		ui.Row(c).Grow(1).FillWidth().Children(func() {
+			a.sidebar(c, p, snap)
+			a.main(c, p, snap)
+		})
+	})
+	// Floating controls anchored to the window, above the panes.
+	a.sidebarRevealButton(c, p)
+	a.settingsOverlay(c, p, snap)
+}
+
+func statusInfo(snap service.Snapshot) (label string, dot func(p palette) ui.Color) {
+	switch snap.Auth.Status {
+	case model.AuthAuthenticated:
+		if snap.Syncing {
+			return "同步中…", func(p palette) ui.Color { return p.muted }
+		}
+		return "已连接", func(p palette) ui.Color { return p.ok }
+	case model.AuthUnauthenticated:
+		return "未登录", func(p palette) ui.Color { return p.warn }
+	case model.AuthOffline:
+		return "离线 · 本地缓存", func(p palette) ui.Color { return p.faint }
+	default:
+		return "检查中…", func(p palette) ui.Color { return p.faint }
+	}
+}
+
+// sidebar builds the collapsible, translucent sidebar. Its width is a spring
+// so content reflows continuously while it opens or closes.
+func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
+	target := float32(0)
+	if a.sidebarOpen {
+		target = 258
+	}
+	col := ui.Column(c).Key("sidebar").FillHeight().Clip()
+	w := col.AnimateTo("width", target, motionSidebar)
+	col.Width(w)
+	if w < 1.5 {
+		return
+	}
+	// Frosted material with a translucent tint on top: only the sidebar,
+	// floating layers and the composer use glass.
+	col.Material(glass.Blur{Radius: 26})
+	col.Children(func() {
+		inner := ui.Column(c).Width(258).FillHeight().Background(p.sidebar).
+			BorderWidth(0, 1, 0, 0).BorderColor(p.border)
+		inner.Children(func() {
+			// Native traffic lights sit over the left part of this strip.
+			ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
+				Padding(0, 12, 0, 12).Children(func() {
+				ui.Spacer(c)
+				iconButton(c, p, iconSidebar, 26, "收起侧边栏", func() { a.toggleSidebar() })
+			})
+
+			ui.Column(c).Grow(1).Padding(0, 10, 6, 10).Gap(8).Children(func() {
+				a.newChatButton(c, p)
+
+				ui.Text(c, "最近对话").FontSize(11).FontWeight(600).LetterSpacing(0.4).
+					TextColor(p.faint).Padding(6, 8, 0, 8)
+
+				ui.Scroll(c).Grow(1).Children(func() {
+					ui.Column(c).Gap(1).Padding(0, 0, 6, 0).Children(func() {
+						for i := range snap.Sessions {
+							a.sessionRow(c, p, snap, snap.Sessions[i])
+						}
+					})
+				})
+
+				if snap.HasMore {
+					label := "加载更多对话"
+					if snap.LoadingMore {
+						label = "正在加载…"
+					}
+					more := ui.Row(c).Height(28).FillWidth().Radius(8).Center().
+						Cursor(ui.CursorPointer).OnClick(func() {
+						if !snap.LoadingMore {
+							a.svc.LoadMoreSessions()
+						}
+					})
+					more.Children(func() {
+						ui.Text(c, label).FontSize(12).TextColor(p.muted)
+					})
+				}
+
+				// Footer: connection state + settings.
+				ui.Column(c).Gap(6).Children(func() {
+					ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+					ui.Row(c).AlignItems(ui.Center).Gap(7).Padding(2, 4, 0, 6).Children(func() {
+						label, dot := statusInfo(snap)
+						ui.Box(c).Size(6, 6).Radius(3).Background(dot(p))
+						status := ui.Row(c).Grow(1).Height(26).AlignItems(ui.Center).Gap(4).
+							Cursor(ui.CursorPointer).Label("登录状态：" + label)
+						if snap.Auth.Status == model.AuthUnauthenticated {
+							status.OnClick(func() { a.OpenLogin() })
+						}
+						status.Children(func() {
+							ui.Text(c, label).FontSize(12).TextColor(p.muted)
+						})
+						iconButton(c, p, iconSliders, 28, "设置", func() {
+							if a.settingsOpen {
+								a.closeSettings()
+							} else {
+								a.openSettings()
+							}
+						})
+					})
+				})
+			})
+		})
+	})
+}
+
+func (a *App) newChatButton(c *ui.Context, p palette) {
+	btn := ui.Row(c).Height(36).FillWidth().Padding(0, 12).Radius(10).Gap(7).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("新对话").
+		OnClick(func() { a.newChat() })
+	hovered, pressed := btn.Hovered(), btn.Pressed()
+	bgTarget := p.inverseBg
+	if hovered {
+		bgTarget = ui.RGBA(245, 245, 247, 0.88)
+		if !p.dark {
+			bgTarget = ui.RGBA(29, 29, 31, 0.86)
+		}
+	}
+	bg := btn.AnimateColor("new-bg", bgTarget, motionHover)
+	fg := btn.AnimateColor("new-fg", p.inverseText, motionHover)
+	sc := btn.AnimateTo("press", pressScale(pressed), motionPress)
+	btn.Background(bg).Scale(sc, sc)
+	btn.Children(func() {
+		ui.Icon(c, iconCompose).Size(15, 15).TextColor(fg)
+		ui.Text(c, "新对话").FontSize(13.5).FontWeight(600).TextColor(fg).Grow(1)
+		ui.Text(c, "⌘N").FontSize(11).FontWeight(500).TextColor(fg).Opacity(0.55)
+	})
+}
+
+func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s model.Session) {
+	selected := (s.Draft && snap.CurrentID == "") || (!s.Draft && snap.CurrentID == s.ID)
+	key := s.ID
+	if key == "" {
+		key = "draft"
+	}
+	row := ui.Row(c).Key(key).Transition(ui.ElementTransition{
+		Duration: 250 * time.Millisecond, Ease: ui.EaseOut,
+		Position: true, Size: true,
+		Enter: &ui.Motion{Collapse: true, Opacity: 0},
+		Exit:  &ui.Motion{Collapse: true, Opacity: 0},
+	}).FillWidth().Height(34).Radius(9).AlignItems(ui.Center).Padding(0, 4, 0, 4)
+	hovered := row.Hovered()
+	bgTarget := ui.Transparent
+	if selected {
+		bgTarget = p.selected
+	} else if hovered {
+		bgTarget = p.hoverRow
+	}
+	bg := row.AnimateColor("row-bg", bgTarget, motionHover)
+	row.Background(bg)
+	row.Children(func() {
+		// Main click area: icon + title.
+		main := ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center).Gap(7).
+			Padding(0, 5, 0, 5).Cursor(ui.CursorPointer)
+		main.OnClick(func() {
+			a.confirmDelete = ""
+			if s.Draft {
+				if snap.CurrentID != "" {
+					a.newChat()
+				}
+			} else if snap.CurrentID != s.ID {
+				a.svc.SelectSession(s.ID)
+				a.list = ui.ListState{}
+				a.listSession = "\x00"
+				a.resetInputFocus()
+			}
+		})
+		main.Children(func() {
+			if s.Draft {
+				ui.Icon(c, iconCompose).Size(13, 13).TextColor(p.muted)
+			}
+			title := s.DisplayTitle()
+			col := p.text
+			if !selected {
+				col = p.muted
+			}
+			ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(col).MaxLines(1).Grow(1)
+			if !s.Draft && s.Pinned {
+				ui.Icon(c, iconPin).Size(11, 11).TextColor(p.faint)
+			}
+		})
+		if !s.Draft && (selected || hovered || a.confirmDelete == s.ID) {
+			a.sessionDelete(c, p, s)
+		}
+	})
+}
+
+// sessionDelete is the two-step delete affordance on a session row.
+func (a *App) sessionDelete(c *ui.Context, p palette, s model.Session) {
+	if a.confirmDelete == s.ID {
+		confirming := ui.Row(c).Height(24).Padding(0, 7).Radius(7).AlignItems(ui.Center).
+			Cursor(ui.CursorPointer).Label("确认删除").OnClick(func() {
+			a.confirmDelete = ""
+			a.svc.DeleteSession(s.ID)
+			a.list = ui.ListState{}
+			a.listSession = "\x00"
+		})
+		bg := confirming.AnimateColor("del-bg", p.danger, motionHover)
+		confirming.Background(bg)
+		confirming.Children(func() {
+			ui.Text(c, "确认删除").FontSize(11).FontWeight(600).TextColor(p.inverseBg)
+		})
+		return
+	}
+	btn := ui.Box(c).Size(24, 24).Radius(7).Center().Cursor(ui.CursorPointer).
+		Label("删除对话").OnClick(func() { a.confirmDelete = s.ID })
+	hovered := btn.Hovered()
+	bgTarget := ui.Transparent
+	if hovered {
+		bgTarget = p.surfaceHov
+	}
+	bg := btn.AnimateColor("del-bg", bgTarget, motionHover)
+	fg := btn.AnimateColor("del-fg", pick(hovered, p.danger, p.faint), motionHover)
+	btn.Background(bg)
+	btn.Children(func() {
+		ui.Icon(c, iconTrash).Size(13, 13).TextColor(fg)
+	})
+}
+
+func pick(cond bool, a, b ui.Color) ui.Color {
+	if cond {
+		return a
+	}
+	return b
+}
+
+func (a *App) newChat() {
+	a.svc.NewChat()
+	a.confirmDelete = ""
+	a.list = ui.ListState{}
+	a.listSession = "\x00"
+	a.resetInputFocus()
+}
+
+func (a *App) toggleSidebar() {
+	a.sidebarOpen = !a.sidebarOpen
+	a.redraw()
+}
+
+// sidebarRevealButton floats beside the traffic lights while the sidebar is
+// collapsed, so the window never locks the user out of the conversation list.
+func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
+	btn := ui.Box(c).Key("reveal-sidebar").Absolute().Left(78).Top(8).
+		Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
+		Label("展开侧边栏").OnClick(func() {
+		if !a.sidebarOpen {
+			a.sidebarOpen = true
+			a.redraw()
+		}
+	})
+	target := float32(0)
+	if !a.sidebarOpen {
+		target = 1
+	}
+	t := btn.AnimateTo("show", target, motionFade)
+	hovered := btn.Hovered()
+	bgTarget := ui.Transparent
+	if hovered && t > 0.5 {
+		bgTarget = p.surfaceHov
+	}
+	bg := btn.AnimateColor("rev-bg", bgTarget, motionHover)
+	btn.Opacity(t).Scale(0.9+0.1*t, 0.9+0.1*t).Background(bg)
+	btn.Disabled(t <= 0.5)
+	btn.Children(func() {
+		ui.Icon(c, iconSidebar).Size(16, 16).TextColor(p.muted)
+	})
+}
+
+func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
+	ui.Column(c).Grow(1).FillHeight().Background(p.bg).Children(func() {
+		// Drag strip of the conversation pane: no title, no toolbar.
+		ui.Row(c).Height(44).FillWidth().DragWindow()
+
+		if kind, text, action := a.bannerFor(snap); text != "" {
+			a.banner(c, p, kind, text, action)
+		}
+
+		if len(snap.Messages) == 0 {
+			a.welcome(c, p, snap)
+		} else {
+			a.transcript(c, p, snap)
+		}
+
+		a.composer(c, p, snap)
+		a.scrollToEndButton(c, p, snap)
+	})
+}
+
+func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
+	if a.listSession != snap.CurrentID {
+		a.list = ui.ListState{}
+		a.listSession = snap.CurrentID
+	}
+	a.list.FollowEnd = true
+	a.list.FollowAnimation = &ui.Smooth
+	a.list.MoveAnimation = &motionList
+	// Session switch: the view fades in with an 8 pt rise (200 ms ease-out).
+	ui.Column(c).Key("view:"+snap.CurrentID).Transition(ui.ElementTransition{
+		Duration: motionSession.Duration, Ease: motionSession.Ease,
+		Enter: &ui.Motion{Y: 8, Opacity: 0},
+		Exit:  &ui.Motion{Opacity: 0},
+		ExitDuration: 120 * time.Millisecond,
+		Position: true, Size: true,
+	}).Grow(1).FillWidth().AlignItems(ui.Center).Children(func() {
+		ui.List(c, &a.list, len(snap.Messages), func(i int) {
+			a.renderMessage(c, p, snap.Messages[i], snap.Streaming, i)
+		}).Grow(1).WidthPercent(100).MaxWidth(780).Padding(6, 28, 22, 28).Gap(28)
+	})
+}
+
+// bannerFor chooses the single top toast from auth state and transient
+// notices.
+func (a *App) bannerFor(snap service.Snapshot) (kind, text, action string) {
+	if snap.Auth.Status == model.AuthUnauthenticated {
+		return "auth", "登录状态已失效或尚未登录。本地缓存仍保留。", "登录"
+	}
+	if snap.Auth.Status == model.AuthOffline {
+		return "warn", "网络不可用，正在显示本地缓存；登录状态未受影响。", "重试"
+	}
+	if snap.Notice != "" {
+		switch snap.NoticeKind {
+		case "auth":
+			return "auth", snap.Notice, "登录"
+		case "error":
+			return "error", snap.Notice, "关闭"
+		case "warn":
+			return "warn", snap.Notice, "关闭"
+		default:
+			return "info", snap.Notice, "关闭"
+		}
+	}
+	return "", "", ""
+}
+
+// banner is a compact floating toast at the top of the conversation pane.
+func (a *App) banner(c *ui.Context, p palette, kind, text, action string) {
+	icon := iconAlert
+	tone := p.muted
+	switch kind {
+	case "auth":
+		tone = p.warn
+	case "error":
+		tone = p.danger
+	case "warn":
+		tone = p.warn
+	}
+	ui.Column(c).Key("banner-wrap").FillWidth().Padding(2, 20, 0, 20).AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Key("banner:"+kind+":"+text).Transition(ui.ElementTransition{
+			Duration: 220 * time.Millisecond, Ease: ui.EaseOut,
+			Enter: &ui.Motion{Y: -10, Opacity: 0},
+			Exit:  &ui.Motion{Y: -8, Opacity: 0},
+			ExitDuration: 130 * time.Millisecond,
+			Position: true, Size: true,
+		}).MaxWidth(620).Background(p.surface).Border(1, p.borderStrong).Radius(14).
+			Padding(7, 8, 7, 13).Gap(9).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, icon).Size(15, 15).TextColor(tone)
+			ui.Text(c, text).FontSize(12.5).LineHeight(1.45).TextColor(p.text).Grow(1)
+			if action != "" {
+				inverse := action == "登录"
+				act := action
+				softButton(c, p, action, inverse, func() {
+					switch act {
+					case "登录":
+						a.OpenLogin()
+					case "重试":
+						a.svc.SyncNow()
+					default:
+						a.svc.ClearNotice()
+					}
+				})
+			}
+		})
+	})
+}
+
+func (a *App) welcome(c *ui.Context, p palette, snap service.Snapshot) {
+	ui.Column(c).Grow(1).FillWidth().Center().Padding(0, 24).Children(func() {
+		ui.Column(c).AlignItems(ui.Center).Gap(10).MaxWidth(700).Children(func() {
+			badge := ui.Column(c).Size(48, 48).Radius(24).Background(p.surface).
+				Border(1, p.border).Center().Margin(0, 0, 2, 0)
+			badge.Children(func() {
+				ui.Icon(c, iconSpark).Size(23, 23).TextColor(p.text)
+			})
+			ui.Text(c, "有什么可以帮你？").FontSize(30).FontWeight(650).
+				LetterSpacing(-0.5).TextColor(p.text)
+			ui.Text(c, "原生 macOS 客户端 · 公式与代码原生排版").
+				FontSize(13.5).LetterSpacing(0.1).TextColor(p.muted)
+
+			ui.Row(c).Gap(10).Margin(18, 0, 0, 0).AlignItems(ui.Stretch).Children(func() {
+				for i, q := range suggestions {
+					a.suggestionCard(c, p, q, i)
+				}
+			})
+		})
+	})
+}
+
+func (a *App) suggestionCard(c *ui.Context, p palette, q string, idx int) {
+	card := ui.Column(c).Key(idx).Transition(ui.ElementTransition{
+		Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.12},
+			Delay: time.Duration(idx) * 55 * time.Millisecond},
+		Enter:    &ui.Motion{Y: 12, Opacity: 0},
+		Position: true, Size: true, Colors: true,
+	}).Width(204).Height(96).Padding(14).Radius(16).Gap(6).
+		Cursor(ui.CursorPointer).Label(q).OnClick(func() {
+		a.input = q
+		a.resetInputFocus()
+	})
+	hovered, pressed := card.Hovered(), card.Pressed()
+	bgTarget := p.surface
+	borderTarget := p.border
+	if hovered {
+		bgTarget = p.surfaceHov
+		borderTarget = p.borderStrong
+	}
+	bg := card.AnimateColor("card-bg", bgTarget, motionHover)
+	bd := card.AnimateColor("card-bd", borderTarget, motionHover)
+	dy := card.AnimateTo("card-dy", pickF(hovered && !pressed, -2, 0), motionHover)
+	sc := card.AnimateTo("card-sc", pressScale(pressed), motionPress)
+	card.Background(bg).BorderColor(bd).Translate(0, dy).Scale(sc, sc)
+	card.Children(func() {
+		ui.Text(c, q).FontSize(13.5).FontWeight(540).LineHeight(1.42).
+			TextColor(p.text).Grow(1).MaxLines(2)
+		ui.Row(c).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, "试试这样问").FontSize(11).LetterSpacing(0.1).TextColor(p.faint).Grow(1)
+			arrow := ui.Box(c).Size(22, 22).Radius(11).Background(p.surfaceHov).Center()
+			arrow.Children(func() {
+				ui.Icon(c, iconArrowUp).Size(12, 12).TextColor(p.muted).Rotate(45)
+			})
+		})
+	})
+}
+
+func pickF(cond bool, a, b float32) float32 {
+	if cond {
+		return a
+	}
+	return b
+}
+
+// composer is the floating glass input card. It stays anchored to the bottom
+// of the conversation pane in both welcome and transcript states.
+func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
+	ui.Column(c).Key("composer").FillWidth().AlignItems(ui.Center).
+		Padding(0, 24, 12, 24).Children(func() {
+		ui.Column(c).Key("composer-col").WidthPercent(100).MaxWidth(780).Gap(8).Children(func() {
+			card := ui.Column(c).Key("composer-card").FillWidth().
+				Border(1, p.borderStrong).Radius(22).
+				Material(glass.Blur{Radius: 24})
+			card.Children(func() {
+				tint := p.glassTint
+				if !p.dark {
+					tint = ui.RGBA(255, 255, 255, 0.84)
+				} else {
+					tint = ui.RGBA(23, 23, 26, 0.84)
+				}
+				inner := ui.Column(c).FillWidth().Background(tint).Radius(21).
+					Padding(6, 6, 6, 8).Gap(2)
+				inner.Children(func() {
+					ta := ui.TextArea(c, &a.input).
+						Label("消息").
+						Placeholder("给 DeepSeek 发送消息…").
+						PlaceholderColor(p.faint).
+						FontSize(15).LineHeight(1.56).
+						Lines(1, 8).
+						Background(ui.Transparent).Border(0, p.border).
+						Padding(9, 9, 2, 9).
+						OnTextKey(func(k ui.TextKey) bool {
+							if k.Key == ui.KeyEnter {
+								if k.Mods == ui.Shift {
+									return false // Shift+Enter breaks the line
+								}
+								if k.Mods == 0 || k.Mods == ui.Cmd {
+									text := strings.TrimSpace(k.Text())
+									if text == "" || a.svc.Streaming() {
+										return true
+									}
+									if a.submit(text) {
+										k.SetText("")
+										a.input = ""
+									}
+									return true
+								}
+							}
+							if k.Key == ui.KeyEscape && a.svc.Streaming() {
+								a.svc.Stop()
+								return true
+							}
+							return false
+						})
+					if a.focusInput {
+						ta.AutoFocus()
+						a.focusInput = false
+					}
+					ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(0, 4, 0, 4).Children(func() {
+						toggleChip(c, p, iconSpark, "深度思考", snap.Settings.Thinking, func() { a.svc.ToggleThinking() })
+						toggleChip(c, p, iconGlobe, "联网搜索", snap.Settings.Search, func() { a.svc.ToggleSearch() })
+						ui.Spacer(c)
+						a.sendControl(c, p, snap)
+					})
+				})
+			})
+			ui.Text(c, "内容由 AI 生成，请仔细甄别").
+				FontSize(11.5).LetterSpacing(0.1).TextColor(p.faint).AlignSelf(ui.Center)
+		})
+	})
+}
+
+// sendControl is one circular button whose icon morphs between the send
+// arrow and the stop square (180 ms) as generation starts and stops.
+func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot) {
+	empty := strings.TrimSpace(a.input) == ""
+	streaming := snap.Streaming
+	enabled := streaming || !empty
+
+	btn := ui.Box(c).Key("send-btn").Size(32, 32).Radius(16).Center().
+		Cursor(ui.CursorPointer).Label(pickText(streaming, "停止生成", "发送")).
+		OnClick(func() {
+			if a.svc.Streaming() {
+				a.svc.Stop()
+				return
+			}
+			if text := strings.TrimSpace(a.input); text != "" {
+				if a.submit(text) {
+					a.input = ""
+				}
+			}
+		})
+	hovered, pressed := btn.Hovered(), btn.Pressed()
+	bgTarget := p.inverseBg
+	fgTarget := p.inverseText
+	if streaming {
+		bgTarget = p.surfaceHov
+		fgTarget = p.text
+		if hovered {
+			bgTarget = p.surfacePress
+		}
+	} else if empty {
+		bgTarget = p.surfaceHov
+		fgTarget = p.faint
+	} else if hovered {
+		bgTarget = ui.RGBA(245, 245, 247, 0.88)
+		if !p.dark {
+			bgTarget = ui.RGBA(29, 29, 31, 0.86)
+		}
+	}
+	bg := btn.AnimateColor("send-bg", bgTarget, motionHover)
+	fg := btn.AnimateColor("send-fg", fgTarget, motionHover)
+	sc := btn.AnimateTo("send-sc", pressScale(pressed && enabled), motionPress)
+	morphTarget := float32(0)
+	if streaming {
+		morphTarget = 1
+	}
+	m := btn.AnimateTo("send-morph", morphTarget, motionMorph)
+	btn.Background(bg).Scale(sc, sc).Disabled(!enabled && !streaming)
+
+	btn.Children(func() {
+		// The two icons cross-morph: the arrow turns out while the stop
+		// square scales in, driven by the same 0..1 progress.
+		arrow := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center()
+		arrow.Opacity(clamp01(1 - m*1.5)).Rotate(m * 90).Scale(1-0.35*m, 1-0.35*m)
+		arrow.Children(func() {
+			ui.Icon(c, iconArrowUp).Size(17, 17).TextColor(fg)
+		})
+		stop := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center()
+		stop.Opacity(clamp01(m*1.5 - 0.25)).Rotate((1 - m) * -90).Scale(0.6+0.4*m, 0.6+0.4*m)
+		stop.Children(func() {
+			ui.Icon(c, iconStop).Size(16, 16).TextColor(fg)
+		})
+	})
+}
+
+func pickText(cond bool, a, b string) string {
+	if cond {
+		return a
+	}
+	return b
+}
+
+// scrollToEndButton floats above the composer while the transcript is
+// scrolled away from its end; clicking it glides back and resumes following.
+func (a *App) scrollToEndButton(c *ui.Context, p palette, snap service.Snapshot) {
+	show := false
+	if len(snap.Messages) > 0 && a.listSession == snap.CurrentID {
+		if _, last := a.list.Visible(); last >= 0 && !a.list.AtEnd() {
+			show = true
+		}
+	}
+	btn := ui.Box(c).Key("to-end").Absolute().Right(28).Bottom(148).Size(34, 34).
+		Radius(17).Center().Cursor(ui.CursorPointer).Label("回到底部").
+		OnClick(func() {
+			if show {
+				a.list.ScrollToEnd()
+				a.redraw()
+			}
+		})
+	t := btn.AnimateTo("show", pickF(show, 1, 0), motionFade)
+	hovered := btn.Hovered()
+	bgTarget := p.surface
+	if hovered {
+		bgTarget = p.surfaceHov
+	}
+	bg := btn.AnimateColor("end-bg", bgTarget, motionHover)
+	bd := btn.Border(1, p.borderStrong)
+	_ = bd
+	btn.Material(glass.Blur{Radius: 20})
+	btn.Opacity(t).Scale(0.86+0.14*t, 0.86+0.14*t).Translate(0, (1-t)*6)
+	btn.Disabled(t < 0.5)
+	btn.Children(func() {
+		inner := ui.Column(c).Fill().Background(bg).Radius(17).Center()
+		inner.Children(func() {
+			ui.Icon(c, iconArrowDown).Size(16, 16).TextColor(p.text)
+		})
+	})
+}
+
+// fmtTime is a tiny helper kept for diagnostics formatting.
+func fmtTime(d time.Duration) string { return fmt.Sprintf("%.1fms", float64(d.Microseconds())/1000) }

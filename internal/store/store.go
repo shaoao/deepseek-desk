@@ -1,0 +1,298 @@
+// Package store is DeepMac's local cache: sessions, messages and non-sensitive
+// settings in a pure-Go SQLite database. It never stores cookies, tokens,
+// headers or account profile fields.
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"deepmac/internal/model"
+
+	_ "modernc.org/sqlite"
+)
+
+// Store wraps one SQLite database.
+type Store struct {
+	db *sql.DB
+}
+
+// Open opens (creating if needed) the cache database at path.
+func Open(path string) (*Store, error) {
+	if path == "" {
+		return nil, errors.New("store: empty path")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, fmt.Errorf("store: create dir: %w", err)
+	}
+	dsn := "file:" + path + "?_pragma=busy_timeout(4000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("store: open: %w", err)
+	}
+	// One connection keeps writes ordered and avoids SQLITE_BUSY churn; the
+	// cache workload is tiny (UI thread reads snapshots, service writes).
+	db.SetMaxOpenConns(1)
+	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{db: db}, nil
+}
+
+func migrate(db *sql.DB) error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS sessions (
+			id TEXT PRIMARY KEY,
+			title TEXT NOT NULL DEFAULT '',
+			updated_at INTEGER NOT NULL DEFAULT 0,
+			pinned INTEGER NOT NULL DEFAULT 0,
+			model_type TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE TABLE IF NOT EXISTS messages (
+			session_id TEXT NOT NULL,
+			id TEXT NOT NULL,
+			parent_id TEXT NOT NULL DEFAULT '',
+			role TEXT NOT NULL,
+			status TEXT NOT NULL,
+			fragments TEXT NOT NULL,
+			created_at INTEGER NOT NULL DEFAULT 0,
+			error TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (session_id, id)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_messages_order ON messages(session_id, created_at)`,
+		`CREATE TABLE IF NOT EXISTS settings (
+			key TEXT PRIMARY KEY,
+			value TEXT NOT NULL
+		)`,
+	}
+	for _, s := range stmts {
+		if _, err := db.Exec(s); err != nil {
+			return fmt.Errorf("store: migrate: %w", err)
+		}
+	}
+	return nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+// LoadSessions returns cached sessions in display order.
+func (s *Store) LoadSessions() ([]model.Session, error) {
+	rows, err := s.db.Query(`SELECT id, title, updated_at, pinned, model_type, created_at FROM sessions`)
+	if err != nil {
+		return nil, fmt.Errorf("store: load sessions: %w", err)
+	}
+	defer rows.Close()
+	var out []model.Session
+	for rows.Next() {
+		var x model.Session
+		var pinned int
+		if err := rows.Scan(&x.ID, &x.Title, &x.UpdatedAt, &pinned, &x.ModelType, &x.CreatedAt); err != nil {
+			return nil, err
+		}
+		x.Pinned = pinned != 0
+		x.FromCache = true
+		out = append(out, x)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// UpsertSessions writes sessions and returns nothing; order is decided by the
+// caller via SortSessions.
+func (s *Store) UpsertSessions(list []model.Session) error {
+	if len(list) == 0 {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.Prepare(`INSERT INTO sessions(id, title, updated_at, pinned, model_type, created_at)
+		VALUES(?,?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET
+			title=excluded.title,
+			updated_at=excluded.updated_at,
+			pinned=excluded.pinned,
+			model_type=CASE WHEN excluded.model_type<>'' THEN excluded.model_type ELSE sessions.model_type END`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, x := range list {
+		if x.ID == "" {
+			continue
+		}
+		if _, err := stmt.Exec(x.ID, x.Title, x.UpdatedAt, boolInt(x.Pinned), x.ModelType, x.CreatedAt); err != nil {
+			return fmt.Errorf("store: upsert session: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+// DeleteSession removes a session and its messages.
+func (s *Store) DeleteSession(id string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM messages WHERE session_id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM sessions WHERE id=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// LoadMessages returns messages of a session in chronological order.
+func (s *Store) LoadMessages(sessionID string) ([]model.Message, error) {
+	rows, err := s.db.Query(`SELECT id, parent_id, role, status, fragments, created_at, error
+		FROM messages WHERE session_id=? ORDER BY created_at, rowid`, sessionID)
+	if err != nil {
+		return nil, fmt.Errorf("store: load messages: %w", err)
+	}
+	defer rows.Close()
+	var out []model.Message
+	for rows.Next() {
+		var m model.Message
+		var role, status, frags, errText string
+		if err := rows.Scan(&m.ID, &m.ParentID, &role, &status, &frags, &m.CreatedAt, &errText); err != nil {
+			return nil, err
+		}
+		m.Role = model.Role(role)
+		m.Status = model.Status(status)
+		m.Error = errText
+		if err := json.Unmarshal([]byte(frags), &m.Fragments); err != nil {
+			m.Fragments = nil
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// SaveMessage inserts or updates one message.
+func (s *Store) SaveMessage(sessionID string, m model.Message) error {
+	frags, err := json.Marshal(m.Fragments)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO messages(session_id, id, parent_id, role, status, fragments, created_at, error)
+		VALUES(?,?,?,?,?,?,?,?)
+		ON CONFLICT(session_id, id) DO UPDATE SET
+			parent_id=excluded.parent_id, role=excluded.role, status=excluded.status,
+			fragments=excluded.fragments, error=excluded.error`,
+		sessionID, m.ID, m.ParentID, string(m.Role), string(m.Status), string(frags), m.CreatedAt, m.Error)
+	if err != nil {
+		return fmt.Errorf("store: save message: %w", err)
+	}
+	return nil
+}
+
+// ReplaceMessages replaces the stored transcript of a session (used after a
+// full history refresh from the server).
+func (s *Store) ReplaceMessages(sessionID string, msgs []model.Message) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM messages WHERE session_id=?`, sessionID); err != nil {
+		return err
+	}
+	stmt, err := tx.Prepare(`INSERT INTO messages(session_id, id, parent_id, role, status, fragments, created_at, error)
+		VALUES(?,?,?,?,?,?,?,?)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for _, m := range msgs {
+		frags, _ := json.Marshal(m.Fragments)
+		if _, err := stmt.Exec(sessionID, m.ID, m.ParentID, string(m.Role), string(m.Status), string(frags), m.CreatedAt, m.Error); err != nil {
+			return fmt.Errorf("store: replace messages: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+// LoadSettings reads settings or returns defaults when none are stored.
+func (s *Store) LoadSettings() model.Settings {
+	set := model.DefaultSettings()
+	var raw string
+	if err := s.db.QueryRow(`SELECT value FROM settings WHERE key='settings'`).Scan(&raw); err != nil {
+		return set
+	}
+	if err := json.Unmarshal([]byte(raw), &set); err != nil {
+		return model.DefaultSettings()
+	}
+	set.Normalize()
+	return set
+}
+
+// SaveSettings stores settings as JSON.
+func (s *Store) SaveSettings(set model.Settings) error {
+	b, err := json.Marshal(set)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`INSERT INTO settings(key, value) VALUES('settings', ?)
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, string(b))
+	return err
+}
+
+// GetMeta reads a small metadata value.
+func (s *Store) GetMeta(key string) string {
+	var v string
+	if err := s.db.QueryRow(`SELECT value FROM settings WHERE key=?`, "meta:"+key).Scan(&v); err != nil {
+		return ""
+	}
+	return v
+}
+
+// SetMeta writes a small metadata value.
+func (s *Store) SetMeta(key, value string) error {
+	_, err := s.db.Exec(`INSERT INTO settings(key, value) VALUES(?, ?)
+		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, "meta:"+key, value)
+	return err
+}
+
+// PruneOldMessages deletes messages of sessions not seen since the cutoff. It
+// is not called yet; kept for cache housekeeping.
+func (s *Store) PruneOldMessages(cutoff time.Time) error {
+	_, err := s.db.Exec(`DELETE FROM messages WHERE session_id IN (SELECT id FROM sessions WHERE updated_at < ?)`, cutoff.UnixMilli())
+	return err
+}
+
+// ClearAll removes every cached session, message and setting. Used by the
+// explicit logout action.
+func (s *Store) ClearAll() error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{`DELETE FROM messages`, `DELETE FROM sessions`, `DELETE FROM settings`} {
+		if _, err := tx.Exec(q); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}

@@ -1,3 +1,6 @@
+// Command deepmac is DeepMac, a native macOS client for chat.deepseek.com.
+// The chat UI is native mygo; WebKit is used only for the manual sign-in page
+// that also hosts the in-page bridge requests.
 package main
 
 import (
@@ -5,67 +8,116 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"runtime"
 	"time"
 
-	"deepmac/internal/probe"
+	"deepmac/internal/appui"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
 )
 
 func main() {
-	probeID := flag.String("probe", probe.ProbeIME, "probe page: ime | list | motion | md | chrome | web | a11y")
-	width := flag.Int("width", 1180, "window width")
-	height := flag.Int("height", 820, "window height")
-	shot := flag.String("shot", "", "capture the window's last rendered frame to this PNG file, then quit")
-	delay := flag.Duration("delay", 2*time.Second, "how long to wait for the page to settle before -shot")
+	version := flag.Bool("version", false, "print version and quit")
+	diag := flag.Bool("diag", false, "print local diagnostics directory and quit")
+	shot := flag.String("shot", "", "capture the main window to this PNG after -shot-delay")
+	shotDelay := flag.Duration("shot-delay", 2500*time.Millisecond, "delay before -shot")
+	shotQuit := flag.Bool("shot-quit", false, "quit after -shot")
+	shotLogin := flag.String("shot-login", "", "capture the login/bridge WebView to this PNG after -shot-delay")
+	// Development helpers for visual previews and frame-time evidence.
+	openSettings := flag.Bool("open-settings", false, "open the settings panel at launch (dev preview)")
+	collapsed := flag.Bool("collapsed", false, "start with the sidebar collapsed (dev preview)")
+	demoStream := flag.Bool("demo-stream", false, "start a synthetic local streaming answer at launch (offline preview)")
+	forceTheme := flag.String("force-theme", "", "override appearance: light|dark|system (dev preview)")
+	perfOut := flag.String("perf", "", "run the frame-time harness and write JSON to this path")
+	perfSecs := flag.Float64("perf-secs", 12, "seconds of frame-time sampling for -perf")
 	flag.Parse()
+	if *version {
+		fmt.Printf("DeepMac %s (%s/%s, mygo v0.10.0)\n", appui.Version, runtime.GOOS, runtime.GOARCH)
+		return
+	}
+	if *diag {
+		fmt.Println(appui.DataDir())
+		return
+	}
 
-	app := probe.NewApp()
-	app.Probe = *probeID
-	probe.SetupMenu(app)
+	// One instance only: a second launch forwards its arguments to the first
+	// window instead of opening another WebKit session that could race the
+	// account.
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+	mygo.App.OnSecondInstance(func(args []string, dir string) {
+		appui.FocusExisting()
+	})
 
+	app, err := appui.NewApp()
+	if err != nil {
+		log.Printf("deepmac: %v", err)
+		os.Exit(1)
+	}
+	if *perfOut != "" {
+		app.SetPerfModeDev(true)
+	}
 	mygo.App.WhenReady(func() {
-		app.Win = mygo.NewWindow(mygo.WindowOptions{
-			Title:                "DeepMac · 阶段 0 可行性探针",
-			Width:                *width,
-			Height:               *height,
-			MinWidth:             920,
-			MinHeight:            620,
-			TitleBarStyle:        mygo.TitleBarHidden,
-			TrafficLightPosition: &mygo.Point{X: 14, Y: 14},
-			Vibrancy:             mygo.VibrancySidebar,
-			BackgroundColor:      "light-dark(#f4f4f5, #0b0b0c)",
-			StateKey:             "deepmac-phase0",
-			Content:              ui.View(app.Root),
-		})
-		app.OnWindowReady()
-		app.Win.Focus()
-		if *shot != "" {
+		app.Start()
+		if *forceTheme != "" {
+			app.OverrideThemeDev(*forceTheme)
+		}
+		if *collapsed {
+			app.SetSidebarOpenDev(false)
+		}
+		if *openSettings {
+			app.OpenSettingsDev()
+		}
+		if *demoStream {
 			go func() {
-				time.Sleep(*delay)
-				app.Win.Focus()
-				app.Win.Invalidate()
-				time.Sleep(400 * time.Millisecond)
-				deadline := time.Now().Add(15 * time.Second)
-				for {
-					png, err := app.Win.CapturePage()
-					if err == nil {
-						if werr := os.WriteFile(*shot, png, 0o644); werr != nil {
-							log.Fatalf("write %s: %v", *shot, werr)
+				time.Sleep(600 * time.Millisecond)
+				app.StartDemoStream()
+			}()
+		}
+		if *perfOut != "" {
+			app.SetSuppressLoginPromptDev(true)
+			go func() {
+				time.Sleep(900 * time.Millisecond)
+				app.RunPerf(*perfOut, *perfSecs)
+			}()
+		}
+		if *shot != "" || *shotLogin != "" {
+			go func() {
+				time.Sleep(*shotDelay)
+				if *shot != "" {
+					win := app.Window()
+					if win == nil || win.IsDestroyed() {
+						log.Printf("[shot] window unavailable")
+					} else {
+						win.Invalidate()
+						time.Sleep(250 * time.Millisecond)
+						if png, err := win.CapturePage(); err != nil {
+							log.Printf("[shot] capture: %v", err)
+						} else if err := os.WriteFile(*shot, png, 0o644); err != nil {
+							log.Printf("[shot] write: %v", err)
+						} else {
+							log.Printf("[shot] wrote %s (%d bytes)", *shot, len(png))
 						}
-						fmt.Printf("[shot] %s (%d bytes)\n", *shot, len(png))
-						os.Exit(0)
 					}
-					if time.Now().After(deadline) {
-						log.Fatalf("capture %s: %v", *shot, err)
+				}
+				if *shotLogin != "" {
+					if png, err := app.CaptureLogin(); err != nil {
+						log.Printf("[shot-login] capture: %v", err)
+					} else if err := os.WriteFile(*shotLogin, png, 0o644); err != nil {
+						log.Printf("[shot-login] write: %v", err)
+					} else {
+						log.Printf("[shot-login] wrote %s (%d bytes)", *shotLogin, len(png))
 					}
-					time.Sleep(120 * time.Millisecond)
+				}
+				if *shotQuit {
+					os.Exit(0)
 				}
 			}()
 		}
 	})
 	if err := mygo.App.Run(); err != nil {
-		log.Fatal(err)
+		log.Printf("deepmac: run: %v", err)
 	}
+	app.Shutdown()
 }

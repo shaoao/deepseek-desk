@@ -1,0 +1,1301 @@
+// Package service is DeepMac's UI-independent state layer: sessions, message
+// transcripts, streaming state, cached login state and settings. It talks to
+// transport.Transport and store.Store and calls an onChange callback when a
+// snapshot changed so the native UI can redraw. It imports no UI framework.
+package service
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"deepmac/internal/model"
+	"deepmac/internal/store"
+	"deepmac/internal/transport"
+)
+
+// AuthInfo is the locally known login state. Offline means the check could
+// not be completed — the cached login and UI stay as they are.
+type AuthInfo struct {
+	Status   model.AuthStatus
+	Checked  time.Time
+	Detail   string // short sanitized reason, never a token or response body
+	LoginURL string
+}
+
+// Snapshot is an immutable view for one UI frame.
+type Snapshot struct {
+	Sessions     []model.Session
+	CurrentID    string // "" means the untitled local draft
+	Draft        bool
+	Messages     []model.Message
+	Streaming    bool // current session has an active model turn
+	ActiveID     string
+	Auth         AuthInfo
+	Syncing      bool
+	LoadingMore  bool
+	LoadingHist  bool
+	HasMore      bool
+	Notice       string
+	NoticeKind   string // info | warn | error | auth
+	Settings     model.Settings
+	Attached     bool
+	TotalTurns   int
+	LastSyncedAt time.Time
+}
+
+// activeStream tracks the single in-flight completion (single-flight keeps
+// request pacing calm and matches the one-account web usage pattern).
+type activeStream struct {
+	sessionID     string
+	userLocalID   string
+	assistLocalID string
+	stream        transport.Stream
+	cancel        context.CancelFunc
+	responseID    string
+	running       bool
+	stopped       bool
+	created       bool
+}
+
+// Service is the application state machine.
+type Service struct {
+	mu sync.RWMutex
+
+	st *store.Store
+	tr transport.Transport
+
+	settings model.Settings
+	sessions []model.Session
+	msgs     map[string][]model.Message
+	current  string // session ID, "" = draft
+	active   *activeStream
+
+	auth         AuthInfo
+	attached     bool
+	syncing      bool
+	loadingMore  bool
+	loadingHist  bool
+	hasMore      bool
+	nextCursor   *model.Cursor
+	lastHistory  map[string]time.Time
+	lastSyncedAt time.Time
+	notice       string
+	noticeKind   string
+	noticeSeq    int
+	localSeq     int
+
+	onChange func()
+	// retryArmed prevents overlapping background auth retry timers.
+	retryArmed bool
+}
+
+// New loads cached sessions, messages and settings from st. It never touches
+// the network; call Start for the silent verification pass.
+func New(st *store.Store, tr transport.Transport) *Service {
+	s := &Service{
+		st:          st,
+		tr:          tr,
+		msgs:        map[string][]model.Message{},
+		lastHistory: map[string]time.Time{},
+		auth:        AuthInfo{Status: model.AuthUnknown},
+	}
+	if st != nil {
+		s.settings = st.LoadSettings()
+		s.settings.Normalize()
+		list, err := st.LoadSessions()
+		if err == nil {
+			model.SortSessions(list)
+			s.sessions = list
+		}
+	}
+	if len(s.sessions) > 0 {
+		s.current = s.sessions[0].ID
+		if st != nil {
+			if list, err := st.LoadMessages(s.current); err == nil {
+				s.msgs[s.current] = normalizeMessages(list)
+			}
+		}
+	}
+	return s
+}
+
+// SetOnChange registers the callback invoked after state changes. It may be
+// called from any goroutine; UI code typically wraps window.Update.
+func (s *Service) SetOnChange(fn func()) {
+	s.mu.Lock()
+	s.onChange = fn
+	s.mu.Unlock()
+}
+
+func (s *Service) changed() {
+	s.mu.RLock()
+	fn := s.onChange
+	s.mu.RUnlock()
+	if fn != nil {
+		fn()
+	}
+}
+
+// Settings returns the current preferences.
+func (s *Service) Settings() model.Settings {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.settings
+}
+
+// PatchSettings mutates settings under lock and persists them.
+func (s *Service) PatchSettings(fn func(*model.Settings)) {
+	s.mu.Lock()
+	fn(&s.settings)
+	s.settings.Normalize()
+	set := s.settings
+	st := s.st
+	s.mu.Unlock()
+	if st != nil {
+		_ = st.SaveSettings(set)
+	}
+	s.changed()
+}
+
+// ToggleThinking flips the DeepThink switch used for the next message.
+func (s *Service) ToggleThinking() {
+	s.PatchSettings(func(set *model.Settings) { set.Thinking = !set.Thinking })
+}
+
+// ToggleSearch flips the web-search switch used for the next message.
+func (s *Service) ToggleSearch() {
+	s.PatchSettings(func(set *model.Settings) { set.Search = !set.Search })
+}
+
+// SetAttached records whether the bridge page currently accepts evaluation.
+func (s *Service) SetAttached(v bool) {
+	s.mu.Lock()
+	s.attached = v
+	s.mu.Unlock()
+	s.changed()
+}
+
+// SetLoginURL stores where the login window should navigate.
+func (s *Service) SetLoginURL(u string) {
+	s.mu.Lock()
+	s.auth.LoginURL = u
+	s.mu.Unlock()
+}
+
+// Current returns the ID of the shown session ("" for draft).
+func (s *Service) Current() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.current
+}
+
+// Snapshot builds an immutable copy of what the UI needs to draw one frame.
+func (s *Service) Snapshot() Snapshot {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	snap := Snapshot{
+		CurrentID:    s.current,
+		Draft:        s.current == "",
+		Auth:         s.auth,
+		Syncing:      s.syncing,
+		LoadingMore:  s.loadingMore,
+		LoadingHist:  s.loadingHist,
+		HasMore:      s.hasMore,
+		Notice:       s.notice,
+		NoticeKind:   s.noticeKind,
+		Settings:     s.settings,
+		Attached:     s.attached,
+		LastSyncedAt: s.lastSyncedAt,
+	}
+	if snap.Auth.LoginURL == "" {
+		snap.Auth.LoginURL = "https://chat.deepseek.com/sign_in"
+	}
+	// Sessions with the local draft at the top.
+	snap.Sessions = make([]model.Session, 0, len(s.sessions)+1)
+	snap.Sessions = append(snap.Sessions, model.Session{
+		ID:        "",
+		Title:     "新对话",
+		UpdatedAt: model.NowMillis(),
+		Draft:     true,
+		ModelType: s.settingsDefaultModel(),
+	})
+	snap.Sessions = append(snap.Sessions, s.sessions...)
+
+	if list := s.msgs[s.current]; len(list) > 0 {
+		snap.Messages = make([]model.Message, len(list))
+		for i, m := range list {
+			snap.Messages[i] = m.Clone()
+			if len(m.Fragments) > 0 {
+				// Clone is shallow for fragment strings, which are immutable.
+			}
+		}
+	}
+	for _, m := range snap.Messages {
+		if m.Role == model.RoleAssistant {
+			snap.TotalTurns++
+		}
+	}
+	if s.active != nil && s.active.running {
+		snap.ActiveID = s.active.sessionID
+		snap.Streaming = s.active.sessionID == s.current || (s.current == "" && s.active.sessionID == "")
+	}
+	return snap
+}
+
+// settingsDefaultModel returns the model hint used by drafts.
+func (s *Service) settingsDefaultModel() string { return "" }
+
+func normalizeMessages(list []model.Message) []model.Message {
+	for i := range list {
+		if list[i].Fragments == nil {
+			list[i].Fragments = []model.Fragment{}
+		}
+	}
+	return list
+}
+
+// SetNotice sets a transient banner. kind: info | warn | error | auth.
+func (s *Service) SetNotice(kind, text string) {
+	s.mu.Lock()
+	s.notice, s.noticeKind = text, kind
+	s.mu.Unlock()
+	s.changed()
+}
+
+// ClearNotice removes the banner.
+func (s *Service) ClearNotice() {
+	s.mu.Lock()
+	if s.notice != "" {
+		s.notice, s.noticeKind = "", ""
+	}
+	s.mu.Unlock()
+	s.changed()
+}
+
+// Start runs the silent post-launch check: verify the cached login, then sync
+// sessions and refresh the open conversation if authenticated. The caller has
+// already rendered the cached UI before calling.
+func (s *Service) Start(ctx context.Context) {
+	go func() {
+		st := s.CheckAuth(ctx)
+		if st == model.AuthAuthenticated {
+			s.SyncSessions(ctx)
+			if id := s.Current(); id != "" {
+				s.RefreshHistory(ctx, id, false)
+			}
+		}
+		s.mu.RLock()
+		needRetry := st == model.AuthOffline || st == model.AuthUnknown
+		s.mu.RUnlock()
+		if needRetry {
+			s.armAuthRetry()
+		}
+	}()
+}
+
+// armAuthRetry schedules one background re-check after a network failure.
+// It is deliberately single-shot with a delay: no polling loops.
+func (s *Service) armAuthRetry() {
+	s.mu.Lock()
+	if s.retryArmed {
+		s.mu.Unlock()
+		return
+	}
+	s.retryArmed = true
+	s.mu.Unlock()
+	go func() {
+		t := time.NewTimer(8 * time.Second)
+		defer t.Stop()
+		<-t.C
+		s.mu.Lock()
+		s.retryArmed = false
+		status := s.auth.Status
+		s.mu.Unlock()
+		if status == model.AuthOffline || status == model.AuthUnknown {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			if s.CheckAuth(ctx) == model.AuthAuthenticated {
+				s.SyncSessions(ctx)
+				if id := s.Current(); id != "" {
+					s.RefreshHistory(ctx, id, false)
+				}
+			}
+		}
+	}()
+}
+
+// CheckAuth asks the server who we are. Only an explicit auth rejection
+// (http 401 or a known business auth code) marks the user signed out; network,
+// timeout, 429 and 5xx keep the cached state and report offline.
+func (s *Service) CheckAuth(ctx context.Context) model.AuthStatus {
+	if !transportAttached(s.tr) {
+		s.mu.Lock()
+		s.auth.Status = model.AuthOffline
+		s.auth.Checked = time.Now()
+		s.auth.Detail = "bridge 页面尚未就绪"
+		s.mu.Unlock()
+		s.changed()
+		return model.AuthOffline
+	}
+	cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	_, err := s.tr.CurrentUser(cctx)
+	s.mu.Lock()
+	s.auth.Checked = time.Now()
+	var status model.AuthStatus
+	switch {
+	case err == nil:
+		status = model.AuthAuthenticated
+		s.auth.Detail = ""
+		s.notice, s.noticeKind = "", ""
+	case transport.IsAuth(err):
+		status = model.AuthUnauthenticated
+		s.auth.Detail = "服务端明确返回登录已失效"
+		s.notice, s.noticeKind = "登录状态已失效，请重新登录。本地缓存仍保留。", "auth"
+	default:
+		status = model.AuthOffline
+		s.auth.Detail = sanitizeErr(err)
+		if s.auth.Status != model.AuthAuthenticated {
+			if s.notice == "" {
+				s.notice, s.noticeKind = "网络不可用，正在显示本地缓存；登录状态未受影响。", "warn"
+			}
+		}
+	}
+	s.auth.Status = status
+	s.mu.Unlock()
+	s.changed()
+	return status
+}
+
+func transportAttached(tr transport.Transport) bool {
+	type attacher interface{ Attached() bool }
+	if a, ok := tr.(attacher); ok {
+		return a.Attached()
+	}
+	return tr != nil
+}
+
+// ReportAuth records an auth probe result observed by the login watcher
+// without issuing another request. detail is a short sanitized reason.
+func (s *Service) ReportAuth(status model.AuthStatus, detail string) {
+	s.mu.Lock()
+	prev := s.auth.Status
+	s.auth.Status = status
+	s.auth.Checked = time.Now()
+	s.auth.Detail = detail
+	switch status {
+	case model.AuthUnauthenticated:
+		s.notice, s.noticeKind = "登录状态已失效或尚未登录，请重新登录。本地缓存仍保留。", "auth"
+	case model.AuthOffline:
+		if prev != model.AuthAuthenticated {
+			s.notice, s.noticeKind = "网络不可用，正在显示本地缓存；登录状态未受影响。", "warn"
+		}
+	case model.AuthAuthenticated:
+		s.notice, s.noticeKind = "", ""
+	}
+	s.mu.Unlock()
+	s.changed()
+}
+
+// Logout signs out on the server (best effort), then clears the cached
+// sessions and transcripts. It is only called after explicit user
+// confirmation in settings.
+func (s *Service) Logout() {
+	s.Stop()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = s.tr.Logout(ctx)
+	s.mu.Lock()
+	s.sessions = nil
+	s.msgs = map[string][]model.Message{}
+	s.current = ""
+	s.hasMore = false
+	s.nextCursor = nil
+	s.lastHistory = map[string]time.Time{}
+	s.auth.Status = model.AuthUnauthenticated
+	s.auth.Checked = time.Now()
+	s.auth.Detail = "用户主动退出登录"
+	s.notice, s.noticeKind = "已退出登录，本机缓存已清除。", "info"
+	if s.st != nil {
+		_ = s.st.ClearAll()
+	}
+	s.mu.Unlock()
+	s.changed()
+}
+
+// MarkAuthenticated is called by the login watcher after the user completed
+// login in the WebView. It runs the sync pass in the background.
+func (s *Service) MarkAuthenticated() {
+	s.mu.Lock()
+	s.auth.Status = model.AuthAuthenticated
+	s.auth.Checked = time.Now()
+	s.auth.Detail = ""
+	s.notice, s.noticeKind = "", ""
+	s.mu.Unlock()
+	s.changed()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		s.SyncSessions(ctx)
+		if id := s.Current(); id != "" {
+			s.RefreshHistory(ctx, id, false)
+		} else if st := s.snapshotFirstSession(); st != "" {
+			s.SelectSession(st)
+		}
+	}()
+}
+
+func (s *Service) snapshotFirstSession() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if len(s.sessions) > 0 {
+		return s.sessions[0].ID
+	}
+	return ""
+}
+
+// SyncNow re-checks auth and syncs sessions; used by manual refresh.
+func (s *Service) SyncNow() {
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		switch s.CheckAuth(ctx) {
+		case model.AuthAuthenticated:
+			s.SyncSessions(ctx)
+			if id := s.Current(); id != "" {
+				s.RefreshHistory(ctx, id, true)
+			}
+		case model.AuthOffline:
+			s.armAuthRetry()
+		}
+	}()
+}
+
+// SyncSessions fetches the newest page of sessions and merges it with local
+// state. Server order is authoritative for returned rows; older cached rows
+// stay available until load-more replaces them.
+func (s *Service) SyncSessions(ctx context.Context) {
+	s.mu.Lock()
+	if s.syncing {
+		s.mu.Unlock()
+		return
+	}
+	s.syncing = true
+	s.mu.Unlock()
+	s.changed()
+	defer func() {
+		s.mu.Lock()
+		s.syncing = false
+		s.mu.Unlock()
+		s.changed()
+	}()
+
+	page, err := s.tr.FetchSessions(ctx, nil, 60)
+	if err != nil {
+		s.handleSyncErr(err, "会话列表")
+		return
+	}
+	s.mu.Lock()
+	byID := make(map[string]model.Session, len(s.sessions))
+	for _, x := range s.sessions {
+		byID[x.ID] = x
+	}
+	for _, x := range page.Sessions {
+		if x.ID == "" {
+			continue
+		}
+		byID[x.ID] = x
+	}
+	list := make([]model.Session, 0, len(byID))
+	for _, x := range byID {
+		list = append(list, x)
+	}
+	model.SortSessions(list)
+	s.sessions = list
+	s.nextCursor = page.Next
+	s.hasMore = page.HasMore
+	s.lastSyncedAt = time.Now()
+	if s.auth.Status == model.AuthAuthenticated {
+		s.syncing = false
+	}
+	s.mu.Unlock()
+	if s.st != nil {
+		_ = s.st.UpsertSessions(page.Sessions)
+	}
+	s.changed()
+}
+
+// LoadMoreSessions fetches the next older page.
+func (s *Service) LoadMoreSessions() {
+	s.mu.Lock()
+	if s.loadingMore || !s.hasMore || s.nextCursor == nil {
+		s.mu.Unlock()
+		return
+	}
+	cur := *s.nextCursor
+	s.loadingMore = true
+	s.mu.Unlock()
+	s.changed()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		page, err := s.tr.FetchSessions(ctx, &cur, 60)
+		s.mu.Lock()
+		s.loadingMore = false
+		if err != nil {
+			s.mu.Unlock()
+			s.handleSyncErr(err, "更多会话")
+			return
+		}
+		byID := make(map[string]model.Session, len(s.sessions))
+		for _, x := range s.sessions {
+			byID[x.ID] = x
+		}
+		for _, x := range page.Sessions {
+			if x.ID == "" {
+				continue
+			}
+			byID[x.ID] = x
+		}
+		list := make([]model.Session, 0, len(byID))
+		for _, x := range byID {
+			list = append(list, x)
+		}
+		model.SortSessions(list)
+		s.sessions = list
+		s.nextCursor = page.Next
+		s.hasMore = page.HasMore && page.Next != nil
+		s.mu.Unlock()
+		if s.st != nil {
+			_ = s.st.UpsertSessions(page.Sessions)
+		}
+		s.changed()
+	}()
+}
+
+func (s *Service) handleSyncErr(err error, what string) {
+	if transport.IsAuth(err) {
+		s.mu.Lock()
+		s.auth.Status = model.AuthUnauthenticated
+		s.auth.Checked = time.Now()
+		s.auth.Detail = "同步时服务端返回登录失效"
+		s.notice, s.noticeKind = "登录状态已失效，请重新登录。本地缓存仍保留。", "auth"
+		s.mu.Unlock()
+		s.changed()
+		return
+	}
+	s.mu.Lock()
+	text := "同步" + what + "失败：" + sanitizeErr(err)
+	if transport.KindOf(err) == transport.ErrRateLimit {
+		text = "请求过于频繁，已暂停同步；登录状态已保留，请稍后再试。"
+	}
+	s.notice, s.noticeKind = text, "warn"
+	s.mu.Unlock()
+	s.changed()
+}
+
+// SelectSession switches the visible conversation and loads its cached
+// messages immediately; a background history refresh runs at most once every
+// 20 seconds per session.
+func (s *Service) SelectSession(id string) {
+	s.mu.Lock()
+	if s.current == id {
+		s.mu.Unlock()
+		return
+	}
+	s.current = id
+	if id != "" {
+		if _, ok := s.msgs[id]; !ok && s.st != nil {
+			if list, err := s.st.LoadMessages(id); err == nil {
+				s.msgs[id] = normalizeMessages(list)
+			}
+		}
+	}
+	last := s.lastHistory[id]
+	s.mu.Unlock()
+	s.changed()
+	if id != "" && time.Since(last) > 20*time.Second {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			defer cancel()
+			s.RefreshHistory(ctx, id, false)
+		}()
+	}
+}
+
+// NewChat switches to the local draft. A running stream for another session
+// is stopped so the single-flight lane stays for the visible conversation.
+func (s *Service) NewChat() {
+	s.Stop()
+	s.mu.Lock()
+	s.current = ""
+	s.msgs[""] = nil
+	s.mu.Unlock()
+	s.changed()
+}
+
+// RefreshHistory loads /chat/history_messages for id and replaces the cached
+// transcript (the request omits cache_version, so the server returns the full
+// list). It never runs while that session has a live stream.
+func (s *Service) RefreshHistory(ctx context.Context, id string, manual bool) {
+	if id == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.active != nil && s.active.running && s.active.sessionID == id {
+		s.mu.Unlock()
+		return
+	}
+	if s.st == nil && s.tr == nil {
+		s.mu.Unlock()
+		return
+	}
+	s.loadingHist = true
+	s.mu.Unlock()
+	if manual {
+		s.changed()
+	}
+	h, err := s.tr.FetchHistory(ctx, id)
+	s.mu.Lock()
+	s.loadingHist = false
+	stillIdle := !(s.active != nil && s.active.running && s.active.sessionID == id)
+	if err != nil {
+		s.mu.Unlock()
+		if manual {
+			s.handleSyncErr(err, "对话记录")
+		}
+		return
+	}
+	if h.Invalid {
+		// Server explicitly says this session id no longer exists.
+		s.removeSessionLocked(id)
+		s.mu.Unlock()
+		if s.st != nil {
+			_ = s.st.DeleteSession(id)
+		}
+		s.changed()
+		return
+	}
+	if !stillIdle {
+		s.mu.Unlock()
+		return
+	}
+	list := normalizeMessages(h.Messages)
+	s.msgs[id] = list
+	s.lastHistory[id] = time.Now()
+	s.mergeSessionLocked(h.Session, id)
+	s.mu.Unlock()
+	if s.st != nil {
+		_ = s.st.ReplaceMessages(id, list)
+		if h.Session.Title != "" {
+			_ = s.st.UpsertSessions([]model.Session{h.Session})
+		}
+	}
+	s.changed()
+}
+
+func (s *Service) removeSessionLocked(id string) {
+	out := s.sessions[:0]
+	for _, x := range s.sessions {
+		if x.ID != id {
+			out = append(out, x)
+		}
+	}
+	s.sessions = out
+	delete(s.msgs, id)
+	if s.current == id {
+		if len(s.sessions) > 0 {
+			s.current = s.sessions[0].ID
+		} else {
+			s.current = ""
+		}
+	}
+}
+
+func (s *Service) mergeSessionLocked(from model.Session, id string) {
+	if from.ID == "" {
+		from.ID = id
+	}
+	for i := range s.sessions {
+		if s.sessions[i].ID == id {
+			if from.Title != "" {
+				s.sessions[i].Title = from.Title
+			}
+			if from.UpdatedAt > 0 {
+				s.sessions[i].UpdatedAt = from.UpdatedAt
+			}
+			if from.ModelType != "" {
+				s.sessions[i].ModelType = from.ModelType
+			}
+		}
+	}
+}
+
+// DeleteSession removes a session on the server and locally. When offline,
+// local removal still succeeds for the cache while the server call may fail
+// with a notice.
+func (s *Service) DeleteSession(id string) {
+	if id == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.active != nil && s.active.running && s.active.sessionID == id {
+		s.mu.Unlock()
+		s.SetNotice("warn", "该会话正在生成回复，请先停止再删除。")
+		return
+	}
+	s.removeSessionLocked(id)
+	s.mu.Unlock()
+	if s.st != nil {
+		_ = s.st.DeleteSession(id)
+	}
+	s.changed()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := s.tr.DeleteSession(ctx, id); err != nil && transport.IsAuth(err) {
+			s.handleSyncErr(err, "删除会话")
+		}
+	}()
+}
+
+// Send appends the user's prompt and an assistant placeholder, then runs the
+// completion in the background. It returns false when there is a live turn.
+func (s *Service) Send(text string) bool {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return false
+	}
+	s.mu.Lock()
+	if s.auth.Status == model.AuthUnauthenticated {
+		s.mu.Unlock()
+		s.SetNotice("auth", "请先登录 DeepSeek，登录后会自动同步并发送。")
+		return false
+	}
+	if s.active != nil && s.active.running {
+		s.mu.Unlock()
+		return false
+	}
+	sessionID := s.current
+	parentID := ""
+	list := s.msgs[sessionID]
+	for i := len(list) - 1; i >= 0; i-- {
+		if list[i].ID != "" && !isLocalID(list[i].ID) {
+			parentID = list[i].ID
+			break
+		}
+	}
+	modelType := ""
+	if sessionID != "" {
+		for _, x := range s.sessions {
+			if x.ID == sessionID {
+				modelType = x.ModelType
+				break
+			}
+		}
+	}
+	s.localSeq++
+	uID := fmt.Sprintf("local-u-%d", s.localSeq)
+	aID := fmt.Sprintf("local-a-%d", s.localSeq)
+	now := model.NowMillis()
+	list = append(list,
+		model.Message{
+			ID: uID, ParentID: parentID, Role: model.RoleUser, Status: model.StatusOK,
+			Fragments: []model.Fragment{{Type: model.FragRequest, Content: text}},
+			CreatedAt: now,
+		},
+		model.Message{
+			ID: aID, ParentID: uID, Role: model.RoleAssistant, Status: model.StatusStream,
+			Fragments: []model.Fragment{}, CreatedAt: now + 1,
+		},
+	)
+	s.msgs[sessionID] = list
+	ctx, cancel := context.WithCancel(context.Background())
+	active := &activeStream{
+		sessionID:     sessionID,
+		userLocalID:   uID,
+		assistLocalID: aID,
+		cancel:        cancel,
+		running:       true,
+	}
+	s.active = active
+	thinking := s.settings.Thinking
+	search := s.settings.Search
+	s.notice, s.noticeKind = "", ""
+	s.mu.Unlock()
+	s.changed()
+	go s.runSend(ctx, active, text, parentID, modelType, thinking, search)
+	return true
+}
+
+func isLocalID(id string) bool { return strings.HasPrefix(id, "local-") }
+
+// errText converts a transport error into a short user-facing Chinese line.
+// It never includes response bodies, headers or tokens.
+func errText(err error) string {
+	te, ok := err.(*transport.Error)
+	if !ok {
+		switch transport.KindOf(err) {
+		case transport.ErrAuth:
+			return "登录状态已失效，请重新登录"
+		case transport.ErrCanceled:
+			return ""
+		default:
+			return "请求失败，请稍后重试（登录状态已保留）"
+		}
+	}
+	switch te.Kind {
+	case transport.ErrNetwork:
+		return "网络连接失败，请检查网络后重试（登录状态已保留）"
+	case transport.ErrTimeout:
+		return "请求超时，请稍后重试（登录状态已保留）"
+	case transport.ErrRateLimit:
+		return "请求过于频繁或触发了人机校验，已自动退避；请稍后再试（登录状态已保留）"
+	case transport.ErrServer:
+		return "DeepSeek 服务暂时不可用，请稍后重试（登录状态已保留）"
+	case transport.ErrAuth:
+		return "登录状态已失效，请重新登录"
+	case transport.ErrPoW:
+		return "人机验证（PoW）未通过，请稍后重试（登录状态已保留）"
+	case transport.ErrProtocol:
+		if te.Code > 0 {
+			return fmt.Sprintf("请求被服务端拒绝（业务码 %d），请稍后重试", te.Code)
+		}
+		return "请求被服务端拒绝，请稍后重试"
+	case transport.ErrCanceled:
+		return ""
+	default:
+		return "请求失败，请稍后重试"
+	}
+}
+
+func sanitizeErr(err error) string {
+	if te, ok := err.(*transport.Error); ok {
+		if te.Kind == transport.ErrNetwork {
+			return "网络连接失败"
+		}
+		if te.Kind == transport.ErrTimeout {
+			return "请求超时"
+		}
+		if te.Kind == transport.ErrRateLimit {
+			return "请求过于频繁或触发风控校验"
+		}
+		if te.Kind == transport.ErrServer {
+			if te.Status != 0 {
+				return fmt.Sprintf("服务端错误 %d", te.Status)
+			}
+			return "服务端错误"
+		}
+		if te.Kind == transport.ErrAuth {
+			return "登录已失效"
+		}
+		if te.Kind == transport.ErrPoW {
+			return "人机验证失败"
+		}
+		return "请求被拒绝"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "请求超时"
+	}
+	if errors.Is(err, context.Canceled) {
+		return "已取消"
+	}
+	return "请求失败"
+}
+
+// runSend creates the session when needed and consumes one completion stream.
+func (s *Service) runSend(ctx context.Context, active *activeStream, prompt, parentID, modelType string, thinking, search bool) {
+	sessionID := active.sessionID
+	// 1. A draft needs a server session first.
+	if sessionID == "" {
+		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		sess, err := s.tr.CreateSession(cctx)
+		cancel()
+		if err != nil {
+			s.finalizeTurn(active, sessionID, err)
+			return
+		}
+		if sess.Title == "" {
+			sess.Title = "新对话"
+		}
+		if sess.UpdatedAt == 0 {
+			sess.UpdatedAt = model.NowMillis()
+		}
+		s.mu.Lock()
+		list := s.msgs[""]
+		delete(s.msgs, "")
+		sessionID = sess.ID
+		active.sessionID = sessionID
+		s.msgs[sessionID] = list
+		// Keep the user looking at the new conversation if they did not
+		// navigate elsewhere while it was being created.
+		if s.current == "" {
+			s.current = sessionID
+		}
+		if !s.hasSessionLocked(sessionID) {
+			s.sessions = append([]model.Session{sess}, s.sessions...)
+			model.SortSessions(s.sessions)
+		}
+		s.mu.Unlock()
+		if s.st != nil {
+			_ = s.st.UpsertSessions([]model.Session{sess})
+			s.persist(sessionID)
+		}
+		s.changed()
+	}
+
+	// 2. Start the stream. Complete itself returns immediately; the PoW and
+	// SSE fetch run inside the returned stream.
+	req := transport.CompletionRequest{
+		SessionID:       sessionID,
+		ParentMessageID: parentID,
+		Prompt:          prompt,
+		ModelType:       modelType,
+		Thinking:        thinking,
+		Search:          search,
+	}
+	stream, err := s.tr.Complete(ctx, req)
+	if err != nil {
+		s.finalizeTurn(active, sessionID, err)
+		return
+	}
+	s.mu.Lock()
+	active.stream = stream
+	assistID := active.assistLocalID
+	stopped := active.stopped
+	s.mu.Unlock()
+	if stopped {
+		go stream.Stop(context.Background())
+	}
+
+	// 3. Consume normalized events. Persist partial transcripts at most once
+	// per 1.2s so the cache survives a crash without hammering SQLite.
+	persistTick := time.NewTicker(1200 * time.Millisecond)
+	defer persistTick.Stop()
+	dirty := false
+	var lastErr error
+	events := stream.Events()
+	for {
+		select {
+		case <-ctx.Done():
+			if lastErr == nil {
+				s.finalizeTurn(active, sessionID, nil)
+			} else {
+				s.finalizeTurn(active, sessionID, lastErr)
+			}
+			return
+		case <-persistTick.C:
+			if dirty {
+				s.persist(sessionID)
+				dirty = false
+			}
+		case ev, ok := <-events:
+			if !ok {
+				s.finalizeTurn(active, sessionID, lastErr)
+				return
+			}
+			switch ev.Kind {
+			case transport.EvReady:
+				s.mu.Lock()
+				if ev.RequestID != "" {
+					s.rekeyMessageLocked(sessionID, active.userLocalID, ev.RequestID)
+					active.userLocalID = ev.RequestID
+				}
+				if ev.ResponseID != "" {
+					assistID = s.rekeyAssistantLocked(sessionID, assistID, ev.ResponseID, ev.RequestID)
+					active.assistLocalID = assistID
+					active.responseID = ev.ResponseID
+				}
+				s.mu.Unlock()
+				dirty = true
+			case transport.EvMeta:
+				s.mu.Lock()
+				if ev.MessageID != "" {
+					assistID = s.rekeyAssistantLocked(sessionID, assistID, ev.MessageID, ev.ParentID)
+					active.assistLocalID = assistID
+					active.responseID = ev.MessageID
+				}
+				if m := s.findMessageLocked(sessionID, assistID); m != nil {
+					if ev.ParentID != "" {
+						m.ParentID = ev.ParentID
+					}
+					if len(ev.Fragments) > 0 {
+						m.Fragments = append([]model.Fragment(nil), ev.Fragments...)
+					}
+				}
+				s.mu.Unlock()
+				dirty = true
+				s.changed()
+			case transport.EvFrag:
+				s.mu.Lock()
+				if m := s.findMessageLocked(sessionID, assistID); m != nil {
+					applyFragment(m, ev)
+				}
+				s.mu.Unlock()
+				dirty = true
+				s.changed()
+			case transport.EvTitle:
+				if t := strings.TrimSpace(ev.Title); t != "" {
+					s.mu.Lock()
+					for i := range s.sessions {
+						if s.sessions[i].ID == sessionID {
+							s.sessions[i].Title = t
+							s.sessions[i].UpdatedAt = model.NowMillis()
+							break
+						}
+					}
+					s.mu.Unlock()
+					if s.st != nil {
+						s.persistSession(sessionID)
+					}
+					s.changed()
+				}
+			case transport.EvHint:
+				if ev.Content != "" {
+					s.SetNotice("info", ev.Content)
+				}
+			case transport.EvError:
+				lastErr = ev.Err
+				s.mu.Lock()
+				if m := s.findMessageLocked(sessionID, assistID); m != nil {
+					m.Status = model.StatusError
+					m.Error = errText(ev.Err)
+				}
+				if ev.Err != nil && transport.IsAuth(ev.Err) {
+					s.auth.Status = model.AuthUnauthenticated
+					s.auth.Checked = time.Now()
+					s.auth.Detail = "生成时服务端返回登录失效"
+					s.notice, s.noticeKind = "登录状态已失效，请重新登录。本地缓存仍保留。", "auth"
+				}
+				s.mu.Unlock()
+				s.changed()
+			case transport.EvClose:
+				// Close is the logical end; EvEnd follows when the reader closes.
+			case transport.EvEnd:
+				s.finalizeTurn(active, sessionID, lastErr)
+				return
+			}
+		}
+	}
+}
+
+// applyFragment applies one frag event to the assistant message.
+func applyFragment(m *model.Message, ev transport.StreamEvent) {
+	idx := ev.Index
+	if idx < 0 {
+		idx = len(m.Fragments) - 1
+	}
+	if idx < 0 {
+		idx = 0
+	}
+	typ := ev.FragTyp
+	if typ == "" {
+		if idx < len(m.Fragments) && m.Fragments[idx].Type != "" {
+			typ = m.Fragments[idx].Type
+		} else {
+			typ = model.FragResponse
+		}
+	}
+	for len(m.Fragments) <= idx {
+		m.Fragments = append(m.Fragments, model.Fragment{Type: typ})
+	}
+	frag := &m.Fragments[idx]
+	if frag.Type == "" {
+		frag.Type = typ
+	}
+	if ev.Op == "append" {
+		frag.Content += ev.Text
+	} else {
+		frag.Content = ev.Text
+	}
+}
+
+// rekeyMessageLocked renames the local user message once the server sends its
+// request message id.
+func (s *Service) rekeyMessageLocked(sessionID, oldID, newID string) {
+	if oldID == newID || newID == "" {
+		return
+	}
+	list := s.msgs[sessionID]
+	for i := range list {
+		if list[i].ID == oldID {
+			list[i].ID = newID
+			// The assistant placeholder pointed at the local id.
+			for j := range list {
+				if list[j].ParentID == oldID {
+					list[j].ParentID = newID
+				}
+			}
+			return
+		}
+	}
+}
+
+// rekeyAssistantLocked renames the assistant placeholder to the server id.
+func (s *Service) rekeyAssistantLocked(sessionID, oldID, newID, parentID string) string {
+	if newID == "" || oldID == newID {
+		return oldID
+	}
+	list := s.msgs[sessionID]
+	for i := range list {
+		if list[i].ID == oldID {
+			list[i].ID = newID
+			if parentID != "" {
+				list[i].ParentID = parentID
+			}
+			return newID
+		}
+	}
+	return oldID
+}
+
+func (s *Service) findMessageLocked(sessionID, id string) *model.Message {
+	list := s.msgs[sessionID]
+	for i := range list {
+		if list[i].ID == id {
+			return &list[i]
+		}
+	}
+	return nil
+}
+
+func (s *Service) hasSessionLocked(id string) bool {
+	for _, x := range s.sessions {
+		if x.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// finalizeTurn finishes the assistant placeholder with the right status,
+// persists the transcript and releases the active slot.
+func (s *Service) finalizeTurn(active *activeStream, sessionID string, turnErr error) {
+	s.mu.Lock()
+	assistID := active.assistLocalID
+	m := s.findMessageLocked(sessionID, assistID)
+	stopped := active.stopped
+	if m != nil {
+		if turnErr != nil {
+			if m.Status != model.StatusError {
+				m.Status = model.StatusError
+				m.Error = errText(turnErr)
+			}
+		} else if stopped {
+			m.Status = model.StatusStopped
+			if m.Error == "" {
+				m.Error = "已停止生成"
+			}
+		} else if m.Status == model.StatusStream {
+			m.Status = model.StatusOK
+		}
+	}
+	if sessionID != "" {
+		now := model.NowMillis()
+		for i := range s.sessions {
+			if s.sessions[i].ID == sessionID {
+				s.sessions[i].UpdatedAt = now
+				break
+			}
+		}
+	}
+	if s.active == active {
+		s.active.running = false
+	}
+	stream := active.stream
+	cancel := active.cancel
+	s.mu.Unlock()
+	if stream != nil {
+		stream.Close()
+	}
+	if cancel != nil {
+		cancel()
+	}
+	if sessionID != "" {
+		s.persist(sessionID)
+		s.persistSession(sessionID)
+	}
+	s.changed()
+}
+
+// Stop cancels the active turn, if any. The stream is asked to stop and the
+// page fetch is aborted; the assistant message becomes "已停止生成".
+func (s *Service) Stop() {
+	s.mu.Lock()
+	a := s.active
+	if a == nil || !a.running {
+		s.mu.Unlock()
+		return
+	}
+	a.stopped = true
+	stream := a.stream
+	cancel := a.cancel
+	s.mu.Unlock()
+	go func() {
+		if stream != nil {
+			ctx, c := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = stream.Stop(ctx)
+			c()
+		}
+		if cancel != nil {
+			cancel()
+		}
+	}()
+}
+
+func (s *Service) persist(sessionID string) {
+	if s.st == nil {
+		return
+	}
+	s.mu.RLock()
+	list := append([]model.Message(nil), s.msgs[sessionID]...)
+	s.mu.RUnlock()
+	if sessionID == "" {
+		return
+	}
+	_ = s.st.ReplaceMessages(sessionID, list)
+}
+
+func (s *Service) persistSession(sessionID string) {
+	if s.st == nil {
+		return
+	}
+	s.mu.RLock()
+	var found *model.Session
+	for i := range s.sessions {
+		if s.sessions[i].ID == sessionID {
+			x := s.sessions[i]
+			found = &x
+			break
+		}
+	}
+	s.mu.RUnlock()
+	if found != nil {
+		_ = s.st.UpsertSessions([]model.Session{*found})
+	}
+}
+
+// MessagesFor returns a copy of a session's messages (used by tests and
+// diagnostics).
+func (s *Service) MessagesFor(sessionID string) []model.Message {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	list := s.msgs[sessionID]
+	out := make([]model.Message, len(list))
+	for i, m := range list {
+		out[i] = m.Clone()
+	}
+	return out
+}
+
+// Streaming reports whether a turn is running (any session).
+func (s *Service) Streaming() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.active != nil && s.active.running
+}

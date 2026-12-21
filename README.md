@@ -1,0 +1,76 @@
+# DeepMac
+
+> **非官方客户端**：DeepMac 是第三方开源实验项目，与 DeepSeek 官方无关。它不调用官方 API、不需要 API Key；登录态由用户在应用内嵌的系统 WebView 中访问 chat.deepseek.com 手动建立。
+
+DeepMac 是一个原生 macOS DeepSeek 网页版客户端：聊天主界面完全由 mygo 原生控件绘制（会话列表、对话流、输入框、设置、动效），WebKit 仅用于手动登录/验证码/第三方登录回调以及页内 Bridge 请求宿主。
+
+## 功能
+
+- 原生窗口：无标题栏、左上角原生红绿灯；纯黑白灰界面，深色 / 浅色 / 跟随系统。
+- 侧边栏：毛玻璃材质、弹簧收起/展开（⌘\\）、新对话（⌘N）、会话置顶、悬停操作、两步删除确认、分页加载。
+- 对话流：虚拟化列表、消息弹簧入场、思考过程折叠展开、逐词流式淡入、呼吸等待点、停止生成、复制整条回答、错误/停止/超时状态保留。
+- 输入卡：毛玻璃圆角卡片、自动 1–8 行、Enter 发送 / Shift+Enter 换行 / Esc 停止、深度思考与联网搜索开关、发送↔停止形变按钮。
+- 渲染：GFM 表格、任务列表、删除线、引用、代码高亮与一键复制；**LaTeX 公式由纯 Go 排版器 untie 原生渲染**（内嵌 NewCMMath 字体，离线可用）；未闭合代码块/公式在流式过程中以占位符平滑过渡。
+- 本地缓存：SQLite 保存会话标题、消息与设置；启动先上屏缓存，后台校验登录态；离线不误判登出。
+- 隐私：不读取/保存密码，不自动填表，不读取 Cookie/Token；日志、截图、测试、提交均不含凭证；`scripts/check-secrets.sh` 在提交前扫描。
+
+## 构建与运行
+
+要求：macOS 15+、Go 1.27+（Apple Silicon 已验证）。
+
+```bash
+go build -o bin/deepmac .
+./bin/deepmac
+```
+
+首次启动显示本地界面；点击“登录”在内置 WebView 中手动登录 DeepSeek，登录成功后会话自动同步。
+
+开发/预览参数：
+
+| 参数 | 用途 |
+| --- | --- |
+| `-version` | 打印版本 |
+| `-diag` | 打印本地数据目录 |
+| `-open-settings` | 启动即打开设置 |
+| `-collapsed` | 启动即折叠侧边栏 |
+| `-force-theme light\|dark\|system` | 覆盖外观（写入本地设置） |
+| `-demo-stream` | 离线合成流式回答演示（不触网） |
+| `-shot <png> [-shot-delay 2.5s] [-shot-quit]` | 窗口截图 |
+| `-perf <json> [-perf-secs 12]` | 离线帧时间采样，输出 JSON |
+
+环境：`DEEPMAC_HOME` 可覆盖本地数据目录（默认 `~/Library/Application Support/DeepMac`）。
+
+## 测试
+
+```bash
+go test ./...
+go vet ./...
+```
+
+## 打包
+
+```bash
+./scripts/package.sh
+```
+
+产物：`dist/DeepMac.app` 与 `dist/DeepMac-0.1.0-arm64.dmg`。构建脚本执行 ad-hoc 签名（`codesign --sign -`），**未做 Apple 公证**；分发到其他机器时首次打开需在“系统设置 → 隐私与安全性”允许，或使用自己的 Developer ID 重签。证书与公证说明见脚本内注释。
+
+## 文档
+
+- [`docs/protocol.md`](docs/protocol.md)：接口观察、BridgeTransport 与隐私边界
+- [`docs/rendering.md`](docs/rendering.md)：公式三种方案对比（untie / 自研 / KaTeX）、流式占位、动效令牌
+- [`docs/features.md`](docs/features.md)：功能清单与验收状态
+- [`docs/evidence/deepseek-stage1/`](docs/evidence/deepseek-stage1/)：界面截图、帧时间 JSON、证据说明
+- [`docs/version-migration.md`](docs/version-migration.md)、[`docs/login-gate.md`](docs/login-gate.md)、[`docs/feasibility.md`](docs/feasibility.md)
+
+## 已知限制
+
+- 登录、历史同步与发送依赖 chat.deepseek.com 页面接口，接口变化可能导致失效；本项目仅对观察到的页面协议做了适配。
+- 设置中的“实验性直连”禁用且不提供实现：跳过页内上下文会显著提高风控概率。
+- 第三方登录（如 Google/微信）在 WKWebView 内的回调可用性未实测。
+- 60/120 Hz 外接显示器、真实账号在线吞吐与首字延迟、VoiceOver 与输入法候选窗位置需人工验收，详见 `docs/features.md`。
+- 本次离线帧时间采样见 `docs/evidence/deepseek-stage1/`；真实网络与前台滚动性能以人工实测为准。
+
+## 许可
+
+代码仅供学习与个人使用；DeepSeek 名称与商标归其权利人所有。内嵌数学字体为 GUST Font License（见 `internal/mathrender/assets/` 许可文件）。

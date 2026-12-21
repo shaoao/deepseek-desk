@@ -1,0 +1,30 @@
+package appui
+
+import "github.com/egoist/mygo/ui"
+
+// A small, uniform icon set: 20×20 viewBox, 1.6 stroke, round caps and joins,
+// tinted by the text color so icons inherit hierarchy from typography.
+func iconSVG(body string) *ui.SVG {
+	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">` + body + `</svg>`))
+}
+
+var (
+	iconCompose   = iconSVG(`<path d="M10.5 3.5H5.2A1.7 1.7 0 0 0 3.5 5.2v9.6a1.7 1.7 0 0 0 1.7 1.7h9.6a1.7 1.7 0 0 0 1.7-1.7v-5.3"/><path d="M14.6 2.9a1.7 1.7 0 0 1 2.4 2.4l-6.2 6.2-3 .6.6-3 6.2-6.2Z"/>`)
+	iconSidebar   = iconSVG(`<rect x="3" y="3.5" width="14" height="13" rx="2.6"/><path d="M7.8 3.5v13"/>`)
+	iconChevron   = iconSVG(`<path d="M7.5 5l5 5-5 5"/>`)
+	iconChevronD  = iconSVG(`<path d="M5 7.5l5 5 5-5"/>`)
+	iconArrowUp   = iconSVG(`<path d="M10 15.5v-11"/><path d="M5.3 9.2 10 4.5l4.7 4.7"/>`)
+	iconArrowDown = iconSVG(`<path d="M10 4.5v11"/><path d="M5.3 10.8 10 15.5l4.7-4.7"/>`)
+	iconCopy      = iconSVG(`<rect x="7" y="7" width="9.5" height="9.5" rx="2"/><path d="M5.2 12.8H4.7A1.7 1.7 0 0 1 3 11.1V4.7A1.7 1.7 0 0 1 4.7 3h6.4A1.7 1.7 0 0 1 12.8 4.7v.4"/>`)
+	iconCheck     = iconSVG(`<path d="M4.5 10.5l3.4 3.4 7.6-8"/>`)
+	iconX         = iconSVG(`<path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/>`)
+	iconPin       = iconSVG(`<path d="M4.5 4.5l2.2-.9 4.7 4.7-.8 2.2 2.1 2.1-1.3 1.3-2.1-2.1-2.2.8-4.7-4.7.9-2.2Z" transform="translate(1.8 1.8) rotate(-12 10 10)"/>`)
+	iconSpark     = iconSVG(`<path d="M10 2.8c.5 3.9 2.3 5.7 6.2 6.2-3.9.5-5.7 2.3-6.2 6.2-.5-3.9-2.3-5.7-6.2-6.2 3.9-.5 5.7-2.3 6.2-6.2Z"/><path d="M15.4 13.4c.2 1.4.9 2.1 2.3 2.3-1.4.2-2.1.9-2.3 2.3-.2-1.4-.9-2.1-2.3-2.3 1.4-.2 2.1-.9 2.3-2.3Z"/>`)
+	iconGlobe     = iconSVG(`<circle cx="10" cy="10" r="6.6"/><path d="M3.6 10h12.8"/><path d="M10 3.4c1.8 1.8 2.7 4 2.7 6.6S11.8 14.8 10 16.6C8.2 14.8 7.3 12.6 7.3 10S8.2 5.2 10 3.4Z"/>`)
+	iconSliders   = iconSVG(`<path d="M4 6.2h5.2M12.8 6.2H16M4 13.8h2.2M9.8 13.8H16"/><circle cx="11" cy="6.2" r="1.8"/><circle cx="8" cy="13.8" r="1.8"/>`)
+	iconAlert     = iconSVG(`<circle cx="10" cy="10" r="6.8"/><path d="M10 6.2v4.6"/><circle cx="10" cy="13.5" r=".55" fill="currentColor" stroke="none"/>`)
+	iconLogin     = iconSVG(`<path d="M8 4.2H5.6A1.8 1.8 0 0 0 3.8 6v8a1.8 1.8 0 0 0 1.8 1.8H8"/><path d="M12.6 13l3-3-3-3M15.4 10H8"/>`)
+	iconRetry     = iconSVG(`<path d="M15.8 10a5.8 5.8 0 1 1-1.7-4.1"/><path d="M15.8 3.6v3.8h-3.8"/>`)
+	iconStop      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect x="5.6" y="5.6" width="8.8" height="8.8" rx="2.2" fill="currentColor"/></svg>`))
+	iconTrash     = iconSVG(`<path d="M4.2 5.8h11.6M8 5.8V4.4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.4M6 5.8l.6 8.6a1.6 1.6 0 0 0 1.6 1.5h3.6a1.6 1.6 0 0 0 1.6-1.5l.6-8.6"/>`)
+)

@@ -1,3 +1,10 @@
 bin/
 .refs/
 .DS_Store
+.runtime/
+tmp/
+*.har
+*.cookies
+*.cookie
+*.db
+*.sqlite

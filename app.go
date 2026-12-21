@@ -85,9 +85,9 @@ type app struct {
 	copiedID string
 	copyAt   time.Time
 
-	speakingID    string
-	speakingConv  string
-	speakLoading  bool
+	speakingID   string
+	speakingConv string
+	speakLoading bool
 
 	showSettings bool
 	settingsTab  int
@@ -101,6 +101,17 @@ type app struct {
 	welcomeAt     time.Time
 	focusComposer bool
 	testDark      bool // 仅测试使用：无窗口时模拟系统深色
+
+	// 网页协议相关状态
+	web            *webClient
+	account        *webAccount
+	loginMode      int // 0 邮箱 1 手机号
+	loginEmail     string
+	loginMobile    string
+	loginPassword  string
+	loginError     string
+	loginBusy      bool
+	historyLoading bool
 }
 
 type pendingToast struct {
@@ -142,6 +153,23 @@ func newApp(win *mygo.Window, dir string, backend ChatBackend, apiKey string) *a
 	}
 	a.list.FollowEnd = true
 	a.list.FollowAnimation = &ui.Smooth
+	if wc, ok := backend.(*webClient); ok {
+		a.web = wc
+		wc.refresh = func(ctx context.Context) error {
+			creds, err := loadWebCredentials()
+			if err != nil || creds.Password == "" {
+				return errors.New("需要重新登录")
+			}
+			token, _, err := wc.login(ctx, webLogin{
+				Email: creds.Email, Mobile: creds.Mobile, AreaCode: creds.AreaCode, Password: creds.Password,
+			})
+			if err != nil {
+				return err
+			}
+			a.dispatch(func() { a.apiKey = token })
+			return nil
+		}
+	}
 	return a
 }
 
@@ -280,6 +308,22 @@ func (a *app) ensureConv() *Conversation {
 		Thinking:  a.draftThinking,
 		Effort:    a.draftEffort,
 		WebSearch: a.draftWebSearch,
+		ModelType: "default",
+	}
+	if a.web != nil && a.apiKey != "" {
+		sess, err := a.web.createSession(context.Background())
+		if err != nil {
+			a.toast("创建会话失败：" + err.Error())
+			return nil
+		}
+		c.ID = sess.ID
+		c.Title = sess.Title
+		c.Pinned = sess.Pinned
+		c.CreatedAt = time.UnixMilli(sess.UpdatedAt)
+		c.UpdatedAt = c.CreatedAt
+		if sess.ModelType != "" {
+			c.ModelType = sess.ModelType
+		}
 	}
 	a.convs = append(a.convs, c)
 	a.activeID = c.ID
@@ -297,6 +341,9 @@ func (a *app) send(text string) {
 		return
 	}
 	conv := a.ensureConv()
+	if conv == nil {
+		return
+	}
 	now := time.Now()
 	if len(conv.Messages) == 0 {
 		conv.Title = deriveTitle(text)
@@ -336,6 +383,18 @@ func (a *app) startReply(conv *Conversation, historyEnd int) {
 		Effort:      effort,
 		WebSearch:   conv.WebSearch,
 		Temperature: -1,
+		SessionID:   conv.ID,
+		ModelType:   conv.ModelType,
+	}
+	for i := historyEnd - 1; i >= 0; i-- {
+		m := conv.Messages[i]
+		if m.isUser() && strings.TrimSpace(m.Content) != "" {
+			req.Content = m.Content
+			if m.ServerID != "" {
+				req.ParentMessageID = m.ServerID
+			}
+			break
+		}
 	}
 	if !conv.Thinking {
 		req.Temperature = a.settings.Temperature
@@ -443,6 +502,9 @@ func (a *app) runStream(ctx context.Context, conv *Conversation, msg *Message, r
 		}
 		stopped := errors.Is(err, context.Canceled) || ctx.Err() != nil
 		if res != nil {
+			if res.MessageID != "" {
+				msg.ServerID = res.MessageID
+			}
 			// 兜底：某些实现（或网络中间件）只在最后一帧给出完整内容。
 			if res.Content != "" && len(msg.Content) < len(res.Content) {
 				msg.Content = res.Content
@@ -493,9 +555,24 @@ func (a *app) runStream(ctx context.Context, conv *Conversation, msg *Message, r
 }
 
 func (a *app) stop() {
-	if conv := a.activeConv(); conv != nil {
-		if rs := a.runs[conv.ID]; rs != nil {
-			rs.cancel()
+	conv := a.activeConv()
+	if conv == nil {
+		return
+	}
+	if rs := a.runs[conv.ID]; rs != nil {
+		rs.cancel()
+	}
+	if a.web != nil {
+		for i := len(conv.Messages) - 1; i >= 0; i-- {
+			m := conv.Messages[i]
+			if !m.isUser() && m.ServerID != "" {
+				go func(sessionID, messageID string) {
+					ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+					defer cancel()
+					_ = a.web.stopStream(ctx, sessionID, messageID)
+				}(conv.ID, m.ServerID)
+				break
+			}
 		}
 	}
 }
@@ -539,6 +616,9 @@ func (a *app) selectConversation(id string) {
 	a.menuFor = ""
 	a.renamingID = ""
 	a.query = ""
+	if conv := a.convByID(id); conv != nil {
+		a.loadHistory(conv)
+	}
 }
 
 func (a *app) renameCommit() {
@@ -549,6 +629,7 @@ func (a *app) renameCommit() {
 	if conv != nil {
 		if t := strings.TrimSpace(a.renameText); t != "" {
 			conv.Title = truncateRunes(t, 60)
+			a.webRename(conv, conv.Title)
 		}
 	}
 	a.renamingID = ""
@@ -563,6 +644,7 @@ func (a *app) togglePin(id string) {
 	if conv := a.convByID(id); conv != nil {
 		conv.Pinned = !conv.Pinned
 		a.saveConvs()
+		a.webPin(conv)
 	}
 }
 
@@ -586,6 +668,7 @@ func (a *app) deleteConversation(c *ui.Context, id string) {
 		a.stopSpeaking()
 	}
 	a.convs = append(a.convs[:idx], a.convs[idx+1:]...)
+	a.webDelete([]string{id})
 	if a.activeID == id {
 		a.activeID = ""
 		a.resetDraft()
@@ -771,48 +854,84 @@ func (a *app) speak(convID string, msg *Message) {
 	a.speakLoading = true
 
 	voice := a.settings.TTSVoice
-	voiceID := a.settings.TTSVoiceID
 	rate := a.settings.TTSRate
-	key := a.apiKey
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 		defer cancel()
-		var wav []byte
-		var err error
-		if voice == "system" {
-			wav, err = synthesizeSystemVoice(ctx, text, rate)
-		} else {
-			wav, err = synthesizeDeepSeekVoice(ctx, a.tts.hc, defaultAPIBase, key, text, voiceID)
-			if err != nil {
-				if w, e2 := synthesizeSystemVoice(ctx, text, rate); e2 == nil {
-					wav, err = w, nil
+
+		// 播放完成后统一回到 UI 线程复位状态。
+		onEnd := func() {
+			a.dispatch(func() {
+				if a.speakingID == id {
+					a.speakingID = ""
+					a.speakingConv = ""
+					a.speakLoading = false
 				}
+			})
+		}
+		playErr := func(err error) {
+			a.dispatch(func() {
+				if a.speakingID != id {
+					return
+				}
+				a.speakLoading = false
+				a.speakingID = ""
+				a.speakingConv = ""
+				a.toast("朗读失败：" + friendlyError(err))
+			})
+		}
+
+		// 网页协议模式：优先使用 DeepSeek 官方音色朗读云端消息。
+		// 只有服务端已存在的消息（带 ServerID）才能朗读，失败时回退系统语音。
+		if voice == "deepseek" && a.web != nil && msg.ServerID != "" && convID != "" {
+			samples, err := a.web.synthesizeWebTTS(ctx, convID, msg.ServerID)
+			if err == nil {
+				a.dispatch(func() {
+					if a.speakingID != id {
+						return
+					}
+					a.speakLoading = false
+					if e := a.tts.PlaySamples(samples, ttsSampleRate, onEnd); e != nil {
+						playErr(e)
+					}
+				})
+				return
 			}
+			// 网页朗读失败，继续走系统语音兜底。
+		}
+
+		if voice == "deepseek" {
+			// 无云端 ID（例如本地新消息、试听）时，无法走网页 TTS，直接用系统语音。
+			wav, err := synthesizeSystemVoice(ctx, text, rate)
+			if err != nil {
+				playErr(err)
+				return
+			}
+			a.dispatch(func() {
+				if a.speakingID != id {
+					return
+				}
+				a.speakLoading = false
+				if e := a.tts.PlayWAV(wav, onEnd); e != nil {
+					playErr(e)
+				}
+			})
+			return
+		}
+
+		wav, err := synthesizeSystemVoice(ctx, text, rate)
+		if err != nil {
+			playErr(err)
+			return
 		}
 		a.dispatch(func() {
 			if a.speakingID != id {
 				return
 			}
 			a.speakLoading = false
-			if err != nil {
-				a.speakingID = ""
-				a.speakingConv = ""
-				a.toast("朗读失败：" + friendlyError(err))
-				return
-			}
-			if err := a.tts.PlayWAV(wav, func() {
-				a.dispatch(func() {
-					if a.speakingID == id {
-						a.speakingID = ""
-						a.speakingConv = ""
-						a.speakLoading = false
-					}
-				})
-			}); err != nil {
-				a.speakingID = ""
-				a.speakingConv = ""
-				a.toast("音频播放失败：" + err.Error())
+			if e := a.tts.PlayWAV(wav, onEnd); e != nil {
+				playErr(e)
 			}
 		})
 	}()

@@ -62,6 +62,12 @@ type ChatRequest struct {
 	Effort      string
 	WebSearch   bool
 	Temperature float64 // 小于 0 表示不发送
+
+	// 网页协议专用字段
+	Content         string
+	SessionID       string
+	ParentMessageID string
+	ModelType       string
 }
 
 // ServerToolAction 是服务端 Web 工具的动作参数。
@@ -149,6 +155,7 @@ type Delta struct {
 type ChatResult struct {
 	Content         string
 	Reasoning       string
+	MessageID       string
 	FinishReason    string
 	Usage           *Usage
 	ServerToolCalls json.RawMessage
@@ -160,17 +167,17 @@ type ChatResult struct {
 type wireChunk struct {
 	Choices []struct {
 		Delta struct {
-			Content          string           `json:"content"`
-			ReasoningContent string           `json:"reasoning_content"`
-			ServerToolCalls  json.RawMessage  `json:"server_tool_calls"`
-			Annotations      json.RawMessage  `json:"annotations"`
-			Title            string           `json:"title"`
+			Content          string          `json:"content"`
+			ReasoningContent string          `json:"reasoning_content"`
+			ServerToolCalls  json.RawMessage `json:"server_tool_calls"`
+			Annotations      json.RawMessage `json:"annotations"`
+			Title            string          `json:"title"`
 		} `json:"delta"`
 		FinishReason    string           `json:"finish_reason"`
 		ServerToolEvent *ServerToolEvent `json:"server_tool_event"`
 	} `json:"choices"`
-	Usage *Usage      `json:"usage"`
-	Error *wireError  `json:"error"`
+	Usage *Usage     `json:"usage"`
+	Error *wireError `json:"error"`
 }
 
 type wireError struct {
@@ -240,7 +247,7 @@ func buildChatBody(req ChatRequest) map[string]any {
 func (c *dsClient) Stream(ctx context.Context, req ChatRequest, onDelta func(Delta)) (*ChatResult, error) {
 	key := c.apiKey()
 	if key == "" {
-		return nil, &APIError{Code: "no_key", Message: "尚未配置 API Key，请在「设置 → 账户」中填写。"}
+		return nil, &APIError{Code: "no_key", Message: "尚未登录 DeepSeek 账号，请在「设置 → 账户」中登录。"}
 	}
 	payload, err := json.Marshal(buildChatBody(req))
 	if err != nil {
@@ -529,9 +536,9 @@ func friendlyError(err error) string {
 			}
 			return "请求参数有误，请检查模型与设置。"
 		case http.StatusUnauthorized:
-			return "API Key 无效或已过期，请在「设置 → 账户」中重新填写。"
+			return "登录状态已失效，请在「设置 → 账户」中重新登录。"
 		case http.StatusPaymentRequired:
-			return "账户余额不足，请前往 DeepSeek 开放平台充值。"
+			return "账户额度不足，请前往 DeepSeek 网页版查看。"
 		case http.StatusUnprocessableEntity:
 			return "请求内容无法处理：" + ae.Message
 		case http.StatusTooManyRequests:
@@ -556,10 +563,10 @@ func friendlyError(err error) string {
 // ---------- 账户余额与模型列表 ----------
 
 type BalanceEntry struct {
-	Currency  string `json:"currency"`
-	Total     string `json:"total_balance"`
-	Granted   string `json:"granted_balance"`
-	ToppedUp  string `json:"topped_up_balance"`
+	Currency string `json:"currency"`
+	Total    string `json:"total_balance"`
+	Granted  string `json:"granted_balance"`
+	ToppedUp string `json:"topped_up_balance"`
 }
 
 type BalanceInfo struct {
@@ -589,7 +596,7 @@ func (b *BalanceInfo) display() (amount, currency string) {
 func (c *dsClient) getJSON(ctx context.Context, path string, out any) error {
 	key := c.apiKey()
 	if key == "" {
-		return &APIError{Code: "no_key", Message: "尚未配置 API Key"}
+		return &APIError{Code: "no_key", Message: "尚未登录 DeepSeek 账号"}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
 	if err != nil {

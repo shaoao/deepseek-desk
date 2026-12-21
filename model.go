@@ -29,10 +29,10 @@ type Settings struct {
 	SystemPrompt string  `json:"systemPrompt"`
 	Temperature  float64 `json:"temperature"` // 0 ~ 2，仅非思考模式生效
 
-	TTSVoice  string `json:"ttsVoice"` // deepseek | system
+	TTSVoice   string `json:"ttsVoice"`   // deepseek | system
 	TTSVoiceID string `json:"ttsVoiceId"` // stella | tide
-	TTSRate   int    `json:"ttsRate"`     // 系统语音语速（词/分钟）
-	AutoSpeak bool   `json:"autoSpeak"`
+	TTSRate    int    `json:"ttsRate"`    // 系统语音语速（词/分钟）
+	AutoSpeak  bool   `json:"autoSpeak"`
 
 	SidebarOpen bool `json:"sidebarOpen"`
 }
@@ -41,7 +41,7 @@ func defaultSettings() Settings {
 	return Settings{
 		Theme:        "system",
 		FontSize:     15,
-		DefaultModel: "deepseek-flash",
+		DefaultModel: "default",
 		Thinking:     false,
 		Effort:       "high",
 		WebSearch:    false,
@@ -90,12 +90,13 @@ type ModelInfo struct {
 	Effort          *ModelEffort `json:"effort"`
 }
 
-const defaultModelID = "deepseek-flash"
+const defaultModelID = "default"
 
-// fallbackModels 在网络不可用或尚未填写 API Key 时用于展示。
+// fallbackModels 在未登录或模型列表尚未加载时用于展示，与网页协议的类型一致。
 var fallbackModels = []ModelInfo{
-	{ID: "deepseek-flash", Name: "DeepSeek Flash", ContextWindow: 1000000, Effort: &ModelEffort{SupportedLevels: []string{"low", "high", "max"}, DefaultLevel: "high"}},
-	{ID: "deepseek-v4-pro", Name: "DeepSeek V4 Pro", ContextWindow: 1000000, Effort: &ModelEffort{SupportedLevels: []string{"low", "high", "max"}, DefaultLevel: "high"}},
+	{ID: "default", Name: "深度思考", ContextWindow: 1000000, Effort: &ModelEffort{SupportedLevels: []string{"low", "high", "max"}, DefaultLevel: "high"}},
+	{ID: "vision", Name: "视觉理解", ContextWindow: 1000000},
+	{ID: "expert", Name: "专家模式", ContextWindow: 1000000},
 }
 
 func (m ModelInfo) displayName() string {
@@ -197,7 +198,8 @@ type Usage struct {
 
 type Message struct {
 	ID        string    `json:"id"`
-	Role      string    `json:"role"` // user | assistant
+	ServerID  string    `json:"serverId,omitempty"` // 网页协议返回的消息 ID
+	Role      string    `json:"role"`               // user | assistant
 	Content   string    `json:"content"`
 	Reasoning string    `json:"reasoning,omitempty"`
 	Model     string    `json:"model,omitempty"`
@@ -223,6 +225,7 @@ type Conversation struct {
 	UpdatedAt time.Time  `json:"updatedAt"`
 	Pinned    bool       `json:"pinned,omitempty"`
 	Model     string     `json:"model,omitempty"`
+	ModelType string     `json:"modelType,omitempty"` // default | vision | expert
 	Thinking  bool       `json:"thinking"`
 	Effort    string     `json:"effort,omitempty"`
 	WebSearch bool       `json:"webSearch"`

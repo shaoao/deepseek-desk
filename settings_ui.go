@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -16,7 +15,7 @@ type settingsTabDef struct {
 }
 
 var settingsTabs = []settingsTabDef{
-	{"key.fill", "账户", "API Key 与账户余额"},
+	{"key.fill", "账户", "登录状态与云端同步"},
 	{"cpu", "模型", "默认模型、思考强度与系统提示词"},
 	{"paintbrush", "外观", "主题与字号"},
 	{"waveform", "语音", "朗读引擎、音色与语速"},
@@ -100,7 +99,7 @@ func (a *app) settingsPane(c *ui.Context, t *ui.Theme, p palette) {
 		})
 
 		ui.Box(c).Key("settings-body").Grow(1).MinHeight(0).Margin(14, 0, 0, 0).Children(func() {
-			ui.Column(c).Key("stab:"+tab.Title).Absolute().Fill().
+			ui.Column(c).Key("stab:" + tab.Title).Absolute().Fill().
 				Transition(ui.ElementTransition{
 					Animation:    &motionQuick,
 					Enter:        &ui.Motion{X: 10},
@@ -157,115 +156,80 @@ func settingRow(c *ui.Context, p palette, label, detail string, control func()) 
 // ---------- 账户 ----------
 
 func (a *app) settingsAccount(c *ui.Context, t *ui.Theme, p palette) {
-	settingGroup(c, p, func() {
-		ui.Column(c).Padding(12, 0).Gap(10).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				sym(c, "key.fill", 13, p.muted, sfsymbolsMedium)
-				ui.Text(c, "API Key").FontSize(13.5).FontWeight(500).TextColor(p.text)
-				ui.Spacer(c)
-				ui.Text(c, "保存在 macOS 钥匙串").FontSize(11.5).TextColor(p.muted)
-			})
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				in := ui.TextInput(c, &a.keyInput).Grow(1).MinWidth(0).
-					Placeholder("sk-…").Label("API Key").FontSize(13).
-					OnTextKey(func(k ui.TextKey) bool {
-						if k.Key == ui.KeyEscape {
-							a.showSettings = false
-							return true
+	if a.keyOK && a.apiKey != "" {
+		// 已登录：展示账号状态与退出入口
+		settingGroup(c, p, func() {
+			ui.Column(c).Padding(14, 14).Gap(10).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+					box := ui.Row(c).Size(38, 38).AlignItems(ui.Center).Justify(ui.Center).Radius(19).
+						Background(p.accentSoft).Clip()
+					box.Children(func() { sym(c, "person.crop.circle.fill", 22, p.accent, sfsymbolsMedium) })
+					ui.Column(c).Grow(1).Gap(2).Children(func() {
+						label := "DeepSeek 账号"
+						if a.account != nil {
+							if a.account.Email != "" {
+								label = a.account.Email
+							} else if a.account.Mobile != "" {
+								label = a.account.Mobile
+							}
 						}
-						return false
+						ui.Text(c, label).FontSize(14).FontWeight(600).TextColor(p.text).SingleLine()
+						ui.Text(c, "已登录 · 会话凭据保存在本机钥匙串").FontSize(12).TextColor(p.muted)
 					})
-				if !a.showKey {
+					softBadge(c, p, "checkmark.circle.fill", "在线", p.success, p.success.Alpha(0.12))
+				})
+				settingDivider(c, p)
+				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, "云端对话会与网页版保持同步，重新打开应用无需再次登录。").FontSize(12.5).TextColor(p.muted).Grow(1)
+					out := ui.Button(c, "退出登录").Disabled(a.loginBusy)
+					if out.Clicked() {
+						a.logout()
+						a.showSettings = false
+					}
+				})
+			})
+		})
+		return
+	}
+
+	// 未登录：原生登录表单
+	settingGroup(c, p, func() {
+		ui.Column(c).Padding(14, 14).Gap(12).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				sym(c, "person.crop.circle", 15, p.accent, sfsymbolsMedium)
+				ui.Text(c, "登录 DeepSeek 账号").FontSize(14).FontWeight(600).TextColor(p.text)
+			})
+			ui.Segmented(c, &a.loginMode, "邮箱登录", "手机号登录").Changed()
+			input := func(label, placeholder string, v *string, password bool) {
+				in := ui.TextInput(c, v).Height(34).Placeholder(placeholder).Label(label).FontSize(13)
+				if password {
 					in = in.Password()
 				}
-				if in.Changed() {
-					a.keyStatus = ""
-					a.keyOK = false
-				}
-				if in.Submitted() {
-					a.validateKey()
-				}
-				eyeIcon := "eye"
-				if a.showKey {
-					eyeIcon = "eye.slash"
-				}
-				iconButton(c, p, eyeIcon, "显示或隐藏 API Key", 14, func() { a.showKey = !a.showKey })
-				label := "验证并保存"
-				if a.keyChecking {
-					label = "验证中…"
-				}
-				save := ui.PrimaryButton(c, label).Disabled(a.keyChecking || strings.TrimSpace(a.keyInput) == "")
-				if save.Clicked() {
-					a.validateKey()
-				}
-			})
-			if a.keyStatus != "" {
-				col := p.success
-				icon := "checkmark.circle.fill"
-				if !a.keyOK {
-					col = p.danger
-					icon = "exclamationmark.circle.fill"
-				}
+				in.Changed()
+			}
+			if a.loginMode == 0 {
+				input("邮箱", "name@example.com", &a.loginEmail, false)
+			} else {
+				input("手机号", "请输入手机号", &a.loginMobile, false)
+			}
+			input("密码", "请输入密码", &a.loginPassword, true)
+			if a.loginError != "" {
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-					sym(c, icon, 12, col, sfsymbolsMedium)
-					ui.Text(c, a.keyStatus).FontSize(12).TextColor(col).Selectable().Grow(1)
+					sym(c, "exclamationmark.circle.fill", 12, p.danger, sfsymbolsMedium)
+					ui.Text(c, a.loginError).FontSize(12).TextColor(p.danger).Grow(1)
 				})
 			}
-		})
-	})
-
-	// 余额
-	settingGroup(c, p, func() {
-		amount, _ := a.balance.display()
-		settingRow(c, p, "账户余额", "来自 DeepSeek 开放平台", func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				switch {
-				case a.balanceLoading && amount == "":
-					ui.Spinner(c)
-				case amount != "":
-					ui.Text(c, amount).FontSize(16).FontWeight(600).TextColor(p.text)
-				case a.balanceErr != "":
-					ui.Text(c, "查询失败").FontSize(12.5).TextColor(p.danger).Tooltip(a.balanceErr)
-				default:
-					ui.Text(c, "—").FontSize(14).TextColor(p.muted)
-				}
-				iconButton(c, p, "arrow.clockwise", "刷新余额", 13, a.refreshBalance)
-			})
-		})
-		if a.balance != nil && len(a.balance.Infos) > 0 {
-			entry := a.balance.Infos[0]
-			for _, e := range a.balance.Infos {
-				if e.Currency == "CNY" {
-					entry = e
-					break
-				}
+			label := "登录"
+			if a.loginBusy {
+				label = "登录中…"
 			}
-			settingDivider(c, p)
-			settingRow(c, p, "余额构成", "充值余额 "+entry.ToppedUp+" · 赠送余额 "+entry.Granted, func() {
-				if a.balance.IsAvailable {
-					softBadge(c, p, "checkmark.circle.fill", "可用", p.success, p.success.Alpha(0.12))
-				} else {
-					softBadge(c, p, "exclamationmark.circle.fill", "余额不足", p.danger, p.dangerSoft)
-				}
-			})
-		}
-	})
-
-	// 说明与链接
-	ui.Column(c).Padding(2, 2).Gap(8).Children(func() {
-		ui.Text(c, "DeepSeek Desk 直接调用 DeepSeek 官方 API，不读取浏览器登录态、不模拟网页协议，从源头避免账号风控。API Key 仅保存在本机钥匙串中，不会上传到任何第三方。").
-			FontSize(12.5).LineHeight(1.6).TextColor(p.muted)
-		row := ui.Row(c).AlignItems(ui.Center).Gap(6).Cursor(ui.CursorPointer).Label("前往 DeepSeek 开放平台获取 API Key").AlignSelf(ui.Start)
-		row.Children(func() {
-			sym(c, "arrow.up.right", 11, p.accent, sfsymbolsSemibold)
-			ui.Text(c, "前往 DeepSeek 开放平台获取 API Key").FontSize(12.5).FontWeight(500).TextColor(p.accent)
+			btn := ui.PrimaryButton(c, label).Disabled(a.loginBusy)
+			if btn.Clicked() {
+				a.login()
+			}
+			ui.Text(c, "登录状态会长期保留在本机；密码仅用于令牌过期时自动续期，保存在钥匙串中。").
+				FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 		})
-		if row.Hovered() {
-			row.Opacity(0.8)
-		}
-		if row.Clicked() {
-			a.openURL("https://platform.deepseek.com/api_keys")
-		}
 	})
 }
 
@@ -483,9 +447,9 @@ func (a *app) settingsSearch(c *ui.Context, t *ui.Theme, p palette) {
 			ui.Text(c, "由 DeepSeek 官方服务端工具提供").FontSize(13.5).FontWeight(600).TextColor(p.text)
 		})
 		for _, line := range []string{
-			"联网搜索使用 Chat Completions 的 deepseek_web_search 与 deepseek_read_url 服务端工具，由模型自行决定是否搜索、搜索什么。",
-			"搜索与网页读取都在服务端完成，客户端不抓取任何第三方网页，也不需要额外配置搜索 API Key。",
-			"服务端搜索本身不额外计费，只按模型 token 计费；搜索结果与网页内容会进入上下文。",
+			"联网搜索与网页版一致：开启后由服务端决定是否搜索、搜索什么，并在回答中给出引用来源。",
+			"搜索与网页读取都在服务端完成，客户端不抓取任何第三方网页，也不需要额外配置。",
+			"搜索结果与网页内容会进入上下文，回答中可查看并跳转每条来源。",
 			"同时开启深度思考时会进入「深度思考搜索」，模型可以多轮搜索并打开链接后再作答。",
 		} {
 			ui.Row(c).AlignItems(ui.Start).Gap(8).Children(func() {
@@ -559,8 +523,8 @@ func (a *app) settingsAbout(c *ui.Context, t *ui.Theme, p palette) {
 	})
 
 	ui.Row(c).Gap(10).Children(func() {
-		if ui.Button(c, "DeepSeek 开放平台").Clicked() {
-			a.openURL("https://platform.deepseek.com")
+		if ui.Button(c, "DeepSeek 网页版").Clicked() {
+			a.openURL(webBaseURL)
 		}
 		if ui.Button(c, "GitHub 仓库").Clicked() {
 			a.openURL(repoURL)

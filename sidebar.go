@@ -241,50 +241,43 @@ func (a *app) sidebarFooter(c *ui.Context, t *ui.Theme, p palette) {
 
 		if a.apiKey == "" {
 			btn := ui.Row(c).Height(34).AlignItems(ui.Center).Gap(8).Padding(0, 10).Radius(9).
-				Background(p.accentSoft).Cursor(ui.CursorPointer).Label("配置 API Key")
+				Background(p.accentSoft).Cursor(ui.CursorPointer).Label("登录 DeepSeek 账号")
 			if btn.Hovered() {
 				btn.Background(p.accentSoftHi)
 			}
 			btn.Transition(ui.ElementTransition{Colors: true, Duration: 140 * time.Millisecond})
 			btn.Children(func() {
-				sym(c, "key.fill", 12, p.accent, sfsymbolsSemibold)
-				ui.Text(c, "配置 API Key").FontSize(12.5).FontWeight(600).TextColor(p.accent).Grow(1)
+				sym(c, "person.crop.circle", 13, p.accent, sfsymbolsSemibold)
+				ui.Text(c, "登录 DeepSeek 账号").FontSize(12.5).FontWeight(600).TextColor(p.accent).Grow(1)
 				sym(c, "chevron.right", 9, p.accent, sfsymbolsSemibold)
 			})
 			if btn.Clicked() {
 				a.openSettings(0)
 			}
 		} else {
+			label := "已登录 · 云端同步"
+			if a.account != nil && a.account.Email != "" {
+				label = a.account.Email
+			} else if a.account != nil && a.account.Mobile != "" {
+				label = a.account.Mobile
+			}
 			bal := ui.Row(c).Height(30).AlignItems(ui.Center).Gap(7).Padding(0, 10).Radius(8).
-				Cursor(ui.CursorPointer).Label("账户余额").Tooltip("点击刷新余额")
+				Cursor(ui.CursorPointer).Label(label).Tooltip("查看账号设置")
 			if bal.Hovered() {
 				bal.Background(p.cardHover)
 			}
 			bal.Transition(ui.ElementTransition{Colors: true, Duration: 120 * time.Millisecond})
 			bal.Children(func() {
-				dot := p.success
-				amount, _ := a.balance.display()
-				label := "余额查询中…"
-				if a.balanceErr != "" {
-					dot = p.warning
-					label = "余额不可用"
-				}
-				if amount != "" {
-					label = "余额 " + amount
-				}
-				if a.balanceLoading && amount == "" {
-					label = "正在查询余额…"
-				}
-				sym(c, "circle.fill", 6, dot, sfsymbolsMedium)
-				ui.Text(c, label).FontSize(12).TextColor(p.muted).Grow(1)
-				if a.balanceLoading {
+				sym(c, "circle.fill", 6, p.success, sfsymbolsMedium)
+				ui.Text(c, label).FontSize(12).TextColor(p.muted).Grow(1).SingleLine()
+				if a.historyLoading {
 					ui.Spinner(c)
 				} else {
-					sym(c, "arrow.clockwise", 10, p.muted, sfsymbolsMedium)
+					sym(c, "chevron.right", 9, p.muted, sfsymbolsSemibold)
 				}
 			})
 			if bal.Clicked() {
-				a.refreshBalance()
+				a.openSettings(0)
 			}
 		}
 

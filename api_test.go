@@ -3,8 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -215,7 +215,7 @@ func TestDSClientErrorAndBalance(t *testing.T) {
 	if !errors.As(err, &ae) || ae.Status != 401 || ae.Code == "" && ae.Message == "" {
 		t.Fatalf("错误解析: %v", err)
 	}
-	if !strings.Contains(friendlyError(err), "API Key") {
+	if !strings.Contains(friendlyError(err), "登录") {
 		t.Fatalf("友好错误: %q", friendlyError(err))
 	}
 	b, err := c.Balance(context.Background())

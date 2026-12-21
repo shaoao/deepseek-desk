@@ -197,7 +197,7 @@ func (a *app) reasoningBlock(c *ui.Context, t *ui.Theme, p palette, m *Message, 
 		label = "正在深度思考…"
 	}
 
-	box := ui.Column(c).Key("think:"+m.ID).Gap(0)
+	box := ui.Column(c).Key("think:" + m.ID).Gap(0)
 	box.Children(func() {
 		head := ui.Row(c).Height(28).AlignItems(ui.Center).Gap(6).Padding(0, 8).Radius(8).
 			Cursor(ui.CursorPointer).Label(label).AlignSelf(ui.Start)
@@ -214,7 +214,7 @@ func (a *app) reasoningBlock(c *ui.Context, t *ui.Theme, p palette, m *Message, 
 			a.reasoningOpen[m.ID] = !open
 		}
 
-		body := ui.Column(c).Key("think-body:"+m.ID).Clip().
+		body := ui.Column(c).Key("think-body:" + m.ID).Clip().
 			Transition(ui.ElementTransition{Height: true, Animation: &motionSoft})
 		body.Children(func() {
 			if !open {
@@ -255,7 +255,7 @@ func (a *app) sourcesBlock(c *ui.Context, p palette, m *Message) {
 	}
 
 	if count > 0 {
-		panel := ui.Column(c).Key("src-panel:"+m.ID).Clip().
+		panel := ui.Column(c).Key("src-panel:" + m.ID).Clip().
 			Transition(ui.ElementTransition{Height: true, Animation: &motionSoft})
 		panel.Children(func() {
 			if !open {
@@ -412,7 +412,7 @@ func (a *app) errorCard(c *ui.Context, p palette, m *Message, streaming bool) {
 				a.regenerate(m.ID)
 			}
 
-			if strings.Contains(m.Error, "API Key") || strings.Contains(m.Error, "余额") {
+			if strings.Contains(m.Error, "尚未登录") || strings.Contains(m.Error, "登录") || strings.Contains(m.Error, "鉴权") {
 				open := ui.Row(c).Height(28).AlignItems(ui.Center).Padding(0, 12).Radius(999).
 					Border(1, p.line).Cursor(ui.CursorPointer).Label("打开设置")
 				if open.Hovered() {

@@ -43,7 +43,7 @@ func iconButton(c *ui.Context, p palette, name, tooltip string, iconSize float32
 
 // brandMark 是品牌标识：品牌蓝渐变圆角方块 + 白色星芒；active 时缓慢呼吸。
 func brandMark(c *ui.Context, p palette, size float32, active bool) ui.Element {
-	box := ui.Row(c).Size(size, size).AlignItems(ui.Center).Justify(ui.Center).Radius(size * 0.29).
+	box := ui.Row(c).Size(size, size).AlignItems(ui.Center).Justify(ui.Center).Radius(size*0.29).
 		LinearGradient(ui.LinearGradient{From: p.accent, To: p.accentLight, Angle: 140, Oklab: true}).
 		Shadow(0, size*0.14, size*0.34, 0, p.accent.Alpha(0.34))
 	if active {

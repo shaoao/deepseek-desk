@@ -17,7 +17,7 @@ func sampleConversation() *Conversation {
 		Title:     "解释一下 Go 的并发模型",
 		CreatedAt: now.Add(-10 * time.Minute),
 		UpdatedAt: now.Add(-2 * time.Minute),
-		Model:     "deepseek-flash",
+		Model:     "default",
 		Thinking:  true,
 		Effort:    "high",
 		WebSearch: true,
@@ -25,7 +25,7 @@ func sampleConversation() *Conversation {
 	conv.Messages = []*Message{
 		{ID: "m-u1", Role: roleUser, Content: "请用通俗的语言解释 Go 的 goroutine 和 channel，并给一个简单的例子。", CreatedAt: now.Add(-9 * time.Minute)},
 		{
-			ID: "m-a1", Role: roleAssistant, Model: "deepseek-flash",
+			ID: "m-a1", Role: roleAssistant, Model: "default",
 			Reasoning: "用户想了解 Go 的并发模型。我应该先解释 goroutine 的调度，再说明 channel 的通信方式，最后给一个能运行的例子。",
 			Content: "Go 的并发模型可以概括为：**用通信来共享内存，而不是共享内存来通信**。\n\n" +
 				"### 两个核心概念\n\n" +
@@ -35,7 +35,7 @@ func sampleConversation() *Conversation {
 				"```go\nfunc worker(id int, jobs <-chan int, results chan<- int) {\n    for j := range jobs {\n        results <- j * 2\n    }\n}\n```\n\n" +
 				"| 特性 | Goroutine | 操作系统线程 |\n| --- | --- | --- |\n| 栈大小 | 动态增长 | 固定（通常 1–8 MB） |\n| 切换成本 | 很低 | 较高 |\n\n" +
 				"> 提示：使用 `go run` 即可运行上面的示例。",
-			ThinkingMs: 3200,
+			ThinkingMs:    3200,
 			SearchQueries: []string{"Go goroutine 调度原理"},
 			Sources: []Source{
 				{Title: "Go 并发编程指南", URL: "https://go.dev/doc/effective_go", SiteName: "go.dev", Snippet: "Go 的并发原语让编写高并发程序变得更加容易。"},
@@ -48,18 +48,18 @@ func sampleConversation() *Conversation {
 }
 
 func seededApp(dark bool) *app {
-	a := newApp(nil, "", &fakeBackend{}, "sk-test-key")
+	a := newApp(nil, "", &fakeBackend{}, "web-token-test")
 	a.testDark = dark
+	a.account = &webAccount{Email: "user@example.com"}
 	a.welcomeAt = time.Now().Add(-2 * time.Second)
 	sample := sampleConversation()
 	older := &Conversation{
-		ID: "c-old", Title: "帮我写一封项目延期的邮件", Model: "deepseek-flash",
+		ID: "c-old", Title: "帮我写一封项目延期的邮件", Model: "default",
 		CreatedAt: time.Now().Add(-26 * time.Hour), UpdatedAt: time.Now().Add(-26 * time.Hour),
 		Messages: []*Message{{ID: "m-old1", Role: roleUser, Content: "帮我写一封邮件", CreatedAt: time.Now().Add(-26 * time.Hour)}},
 	}
 	a.convs = []*Conversation{sample, older}
 	a.activeID = sample.ID
-	a.balance = &BalanceInfo{IsAvailable: true, Infos: []BalanceEntry{{Currency: "CNY", Total: "42.50", ToppedUp: "40.00", Granted: "2.50"}}}
 	return a
 }
 

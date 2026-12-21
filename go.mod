@@ -2,7 +2,11 @@ module deepseekdesk
 
 go 1.27.3
 
-require github.com/egoist/mygo v0.11.1
+require (
+	github.com/egoist/mygo v0.11.1
+	github.com/tetratelabs/wazero v1.12.0
+	nhooyr.io/websocket v1.8.17
+)
 
 require (
 	github.com/ProtonMail/go-crypto v1.4.1 // indirect

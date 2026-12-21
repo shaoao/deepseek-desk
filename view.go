@@ -145,7 +145,7 @@ func (a *app) content(c *ui.Context, t *ui.Theme, p palette) {
 					a.welcome(c, t, p)
 				})
 			} else {
-				ui.Column(c).Key("page:"+conv.ID).Absolute().Fill().Transition(pageTransition).Children(func() {
+				ui.Column(c).Key("page:" + conv.ID).Absolute().Fill().Transition(pageTransition).Children(func() {
 					a.conversation(c, t, p, conv)
 				})
 			}
@@ -285,6 +285,17 @@ func (a *app) welcome(c *ui.Context, t *ui.Theme, p palette) {
 			e2 := a.enter(c, 2)
 			ui.Text(c, "有什么可以帮你的？可以问我任何问题，或从下面的示例开始。").FontSize(15).TextColor(p.muted).
 				Opacity(e2).Translate(0, (1-e2)*14).Margin(8, 0, 0, 0)
+			if a.apiKey == "" {
+				loginCard := ui.Row(c).Height(36).AlignItems(ui.Center).Gap(8).Padding(0, 14).Radius(18).
+					Background(p.accentSoft).Cursor(ui.CursorPointer).Label("登录 DeepSeek 账号")
+				loginCard.Children(func() {
+					sym(c, "person.crop.circle", 13, p.accent, sfsymbolsSemibold)
+					ui.Text(c, "登录账号后可同步云端历史记录").FontSize(12.5).FontWeight(500).TextColor(p.accent)
+				})
+				if loginCard.Clicked() {
+					a.openSettings(0)
+				}
+			}
 
 			ui.Column(c).AlignSelf(ui.Stretch).Gap(12).Margin(28, 0, 0, 0).Children(func() {
 				for row := 0; row < 2; row++ {
@@ -379,7 +390,7 @@ func (a *app) commandItems() []command.Item {
 		{ID: "speak", Title: "朗读最后一条回答", Keywords: "tts speak voice 语音 朗读", Disabled: last == nil},
 		{ID: "copy", Title: "复制最后一条回答", Keywords: "copy 复制", Disabled: last == nil},
 		{ID: "export", Title: "导出当前对话为 Markdown", Keywords: "export markdown 导出", Disabled: !hasConv},
-		{ID: "platform", Title: "打开 DeepSeek 开放平台", Detail: "platform.deepseek.com", Keywords: "billing api key 充值 余额 开放平台"},
+		{ID: "platform", Title: "打开 DeepSeek 网页版", Detail: "chat.deepseek.com", Keywords: "web 网页 登录 账号"},
 	}
 	return items
 }
@@ -416,7 +427,7 @@ func (a *app) runCommand(c *ui.Context, id string) {
 	case "export":
 		a.exportMarkdown()
 	case "platform":
-		a.openURL("https://platform.deepseek.com")
+		a.openURL("https://chat.deepseek.com")
 	}
 }
 

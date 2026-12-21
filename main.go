@@ -20,12 +20,7 @@ func main() {
 			dir = ""
 		}
 		key := loadStoredKey()
-		client := newDSClient(func() string {
-			if a == nil {
-				return ""
-			}
-			return a.apiKey
-		})
+		client := newWebClient(key)
 		a = newApp(nil, dir, client, key)
 		a.useKeychain = true
 		a.win = mygo.NewWindow(mygo.WindowOptions{
@@ -41,8 +36,8 @@ func main() {
 			Content:              ui.View(a.view),
 		})
 		if a.apiKey != "" {
-			a.loadModels()
-			a.refreshBalance()
+			a.keyOK = true
+			a.loadSessions()
 		}
 	})
 	if err := mygo.App.Run(); err != nil {
@@ -52,20 +47,20 @@ func main() {
 
 // loadStoredKey 优先读取环境变量，其次读取 macOS 钥匙串。
 func loadStoredKey() string {
-	if v := strings.TrimSpace(os.Getenv("DEEPSEEK_API_KEY")); v != "" {
+	if v := strings.TrimSpace(os.Getenv("DEEPSEEK_WEB_TOKEN")); v != "" {
 		return v
 	}
-	data, err := mygo.Secrets.Get("deepseek-api-key")
+	data, err := mygo.Secrets.Get("deepseek-web-token")
 	if err != nil {
 		return ""
 	}
 	return strings.TrimSpace(string(data))
 }
 
-// storeKey 把 API Key 写入 macOS 钥匙串。
+// storeKey 把网页会话令牌写入 macOS 钥匙串。
 func storeKey(v string) error {
 	if strings.TrimSpace(v) == "" {
-		return mygo.Secrets.Delete("deepseek-api-key")
+		return mygo.Secrets.Delete("deepseek-web-token")
 	}
-	return mygo.Secrets.Set("deepseek-api-key", []byte(v))
+	return mygo.Secrets.Set("deepseek-web-token", []byte(v))
 }

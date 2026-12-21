@@ -58,7 +58,7 @@ func TestSendAndStream(t *testing.T) {
 		t.Fatalf("不应有错误: %+v", assistant)
 	}
 	req := b.request()
-	if req.Model != "deepseek-flash" || !req.Thinking || !req.WebSearch || req.Effort != "high" {
+	if req.Model != "default" || !req.Thinking || !req.WebSearch || req.Effort != "high" {
 		t.Fatalf("请求参数: %+v", req)
 	}
 	if len(req.Messages) != 2 || req.Messages[0].Role != roleSystem || req.Messages[0].Content != "请用中文回答" {
@@ -118,7 +118,7 @@ func TestStreamError(t *testing.T) {
 		t.Fatal("无窗口模式下流式请求应同步结束")
 	}
 	msg := a.activeConv().Messages[1]
-	if !strings.Contains(msg.Error, "API Key") || msg.Content != "部分" {
+	if !strings.Contains(msg.Error, "登录") || msg.Content != "部分" {
 		t.Fatalf("错误状态: %+v", msg)
 	}
 	// 有部分内容的回复保留上下文；完全失败的空回复才会跳过

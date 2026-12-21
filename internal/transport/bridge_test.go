@@ -415,3 +415,90 @@ func TestNumericIDsAndFractionalTimestamps(t *testing.T) {
 		t.Fatalf("text mismatch: %q / %q", h.Messages[0].Text(), h.Messages[1].Text())
 	}
 }
+
+func TestCompletionBodyParentIDNumeric(t *testing.T) {
+	b, err := completionBody(CompletionRequest{SessionID: "s1", ParentMessageID: "42", Prompt: "hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok := m["parent_message_id"].(float64); !ok || v != 42 {
+		t.Fatalf("numeric parent should be a JSON number: %#v", m["parent_message_id"])
+	}
+	b, _ = completionBody(CompletionRequest{SessionID: "s1", ParentMessageID: "req-abc", Prompt: "hi"})
+	m = map[string]any{}
+	_ = json.Unmarshal(b, &m)
+	if v, ok := m["parent_message_id"].(string); !ok || v != "req-abc" {
+		t.Fatalf("non-numeric parent should stay a string: %#v", m["parent_message_id"])
+	}
+}
+
+func TestToolFragmentsFromStream(t *testing.T) {
+	seed := deepSeekHashV1([]byte("fixedsalt_1700000000_1137"))
+	challenge := hex.EncodeToString(seed[:])
+	tr := NewBridge()
+	polls := 0
+	tr.Attach(func(ctx context.Context, code string) (any, error) {
+		switch {
+		case strings.HasPrefix(code, "return (function"):
+			return "ok", nil
+		case strings.Contains(code, "powChallenge"):
+			return fmt.Sprintf(`{"status":200,"net":false,"code":0,"challenge":{"algorithm":"DeepSeekHashV1","challenge":"%s","salt":"fixedsalt","signature":"fixedsig","difficulty":200000,"expire_at":1700000000}}`, challenge), nil
+		case strings.Contains(code, "startCompletion("):
+			return "1", nil
+		case strings.Contains(code, "pollStream("):
+			polls++
+			if polls == 1 {
+				return `{"events":[{"t":"meta","id":"m2","parent_id":"m1","fragments":[
+					{"type":"THINK","content":"想","elapsed_secs":0.4},
+					{"type":"TOOL_SEARCH","status":"FINISHED","content":"Found 9 web pages","queries":[{"query":"天气"}],"results":[{"url":"https://e.test/a","title":"标题A","site_name":"站点A","site_icon":"https://e.test/i.png"}]},
+					{"type":"TOOL_OPEN","status":"FINISHED","result":{"url":"https://e.test/b","title":"标题B","site_name":"站点B"}}
+				]}],"done":false}`, nil
+			}
+			return `{"events":[
+				{"t":"fragmeta","i":1,"f":{"type":"TOOL_SEARCH","status":"FINISHED","content":"搜索到 9 个网页","results":[{"url":"https://e.test/c","title":"标题C","site_name":"站点C"}]}},
+				{"t":"frag","i":3,"typ":"RESPONSE","op":"append","v":"答案"}
+			],"done":true}`, nil
+		default:
+			return "{}", nil
+		}
+	})
+	s, err := tr.Complete(context.Background(), CompletionRequest{SessionID: "s1", Prompt: "hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var got []StreamEvent
+	timeout := time.After(6 * time.Second)
+loop:
+	for {
+		select {
+		case ev := <-s.Events():
+			got = append(got, ev)
+			if ev.Kind == EvEnd {
+				break loop
+			}
+		case <-timeout:
+			t.Fatalf("timeout, got %+v", got)
+		}
+	}
+	if len(got) < 4 || got[0].Kind != EvMeta || got[1].Kind != EvFragMeta || got[2].Kind != EvFrag || got[3].Kind != EvEnd {
+		t.Fatalf("events = %+v", got)
+	}
+	meta := got[0].Fragments
+	if len(meta) != 3 || meta[0].ElapsedSecs != 0.4 || meta[1].Type != "TOOL_SEARCH" ||
+		len(meta[1].Results) != 1 || meta[1].Results[0].SiteName != "站点A" ||
+		meta[2].Result == nil || meta[2].Result.Title != "标题B" {
+		t.Fatalf("meta fragments = %+v", meta)
+	}
+	fm := got[1].Fragment
+	if got[1].Index != 1 || fm.Type != "TOOL_SEARCH" || len(fm.Results) != 1 || fm.Results[0].Title != "标题C" {
+		t.Fatalf("fragmeta = %+v", got[1])
+	}
+	if got[2].Text != "答案" || got[2].FragTyp != "RESPONSE" {
+		t.Fatalf("frag = %+v", got[2])
+	}
+}

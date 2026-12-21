@@ -28,7 +28,7 @@ DeepSeek 网页接口存在两套信封，桥接层 `bizOf()` 兼容二者：
 | POST | `/api/v0/chat_session/delete` | 删除会话 | 是 | |
 | POST | `/api/v0/chat_session/update_title` | 重命名（或标题更新） | 是 | |
 | POST | `/api/v0/chat/create_pow_challenge` | 获取 PoW 挑战（`target_path`） | 是 | 配合 `DeepSeekHashV1` 本地求解，见 §4 |
-| POST | `/api/v0/chat/completion` | 发送消息并接收 SSE | 是 | 响应头 `X-DS-PoW-Response` 携带 base64 PoW 结果 |
+| POST | `/api/v0/chat/completion` | 发送消息并接收 SSE | 是 | 请求头 `X-DS-PoW-Response` 携带 base64 PoW 结果；`parent_message_id` 必须是 JSON **数字**（字符串化数字会得到 HTTP 422）；`model_type:"default"` 与省略均可；`thinking_enabled` / `search_enabled` 均可用 |
 | POST | `/api/v0/chat/stop_stream` | 停止生成 | 是 | 需要会话 ID 与响应消息 ID（若已获得） |
 | POST | `/api/v0/users/logout` | 退出登录 | 是 | 同时清本地缓存并回登录页 |
 
@@ -42,22 +42,33 @@ DeepSeek 网页接口存在两套信封，桥接层 `bizOf()` 兼容二者：
 - 哈希函数：SHA3-256 的 Keccak-f[1600]（rate 136 字节、capacity 64 字节，域分隔 `0x06`、末字节 `0x80`，输出 32 字节），但**跳过 Keccak 的第 0 轮，只执行第 1..23 轮**。
 - 输入为 `salt + "_" + strconv(expire_at) + "_" + 十进制(answer)`；客户端在 `[0, difficulty)` 内搜索使摘要等于 `challenge` 的 `answer`。实现有快路径：前缀 + 20 位数字 ≤136 字节时直接构造单块吸收，每候选一次置换，无分配。仓库内 `pow_test.go` 固定了公开发表的测试向量与 3 个求解用例。
 - 请求头 `X-DS-PoW-Response` 为 base64(JSON `{algorithm,challenge,salt,answer,signature,target_path}`)，不包含 `expire_at` / `difficulty`。
+- `chat/completion` 的请求体（实测可用的最小集合）：`chat_session_id`、`parent_message_id`（首轮 `null`，后续为数字消息 ID）、`prompt`、`ref_file_ids:[]`、`thinking_enabled`、`search_enabled`、`source:null`、`action:null`、`preempt:false`，`model_type` 可省略或传 `"default"`。
 
 头像：`users/current` 的 `id_profile.picture` 是一个 https 图片 URL。原生层优先直接 HTTPS 下载（带 `Referer` 与图片 `Accept`，上限 2 MB），失败时回退到已登录页面的 `fetch`（`credentials: "include"`，仅在 `content-type` 为 `image/*` 且 ≤2 MB 时返回 base64），再用内嵌解码器生成 `ui.Image`。头像 URL 与图片字节不写日志；下载在后台单飞执行，失败后进入 20 秒冷却并显示占位人形图标。
 
-## 5. `/api/v0/chat/completion` 的 SSE 事件
+## 5. `/api/v0/chat/completion` 的 SSE 事件与片段模型
 
-从页面 `fetch` 响应流读取后，桥接层归一为以下内部事件并经 `fetchShim` 回传原生层：
+实测 SSE 由 `event:` 与 `data:` 块组成，`data` 为 JSON 补丁（`{p,o,v}` 或裸 `{v}`），桥接层在页内解析为语义事件后经 `pollStream` 回传原生层：
 
-| 事件 | 含义 | 状态层处理 |
+| SSE 形态 | 含义 | 归一事件 |
 | --- | --- | --- |
-| `ready` / `meta` | 流已建立、消息元信息 | 标记正在生成，记录响应消息 ID |
-| `delta` | 增量片段（思考 / 正文） | 解析片段类型，追加到 `thinking` / `content` |
-| `title` | 服务端生成/更新会话标题 | 更新会话标题并刷新列表 |
-| `hint` | 服务端提示（限流、内容等） | 显示非阻塞提示条 |
-| `close` | 流正常结束 | 收尾本轮状态并持久化 |
-| `error` | 传输或协议错误 | 标记消息错误，保留已收到的部分内容 |
-| `finish` | 生成结束标记 | 触发收尾 |
+| `event: ready` | `{request_message_id,response_message_id,model_type}` | `ready` |
+| 首个 `data: {"v":{"response":{...}}}` | 完整响应对象（含 `fragments` 初始片段） | `meta`（完整片段快照） |
+| `p:"response"`, `o:"BATCH"`, `v:[{p:"fragments",v:[...]}]` | 新增/替换片段快照（新思考段、搜索、打开页面等） | `meta`（完整片段快照，含富字段） |
+| `p:"response/fragments/-N/content"` + `o:"APPEND"` 或裸 `{v:"..."}` | 追加当前片段内容 | `frag`（append/set） |
+| `p:"response/fragments/-N/results|queries|result|status|elapsed_secs"` | 工具片段元数据更新（可能无 `o`，为省略的 BATCH 数组） | `fragmeta`（完整单片段替换） |
+| `event: title` / `toast` / `hint` | 标题、服务端提示 | `title` / `hint` |
+| `event: close` | 流逻辑结束 | `close` → `end` |
+| `error`（HTTP 非 2xx 或读流异常） | 传输/协议错误 | `error`（仅含状态码与业务码） |
+
+片段类型（`fragments[].type`）与字段：
+
+- `THINK`：`content` + `elapsed_secs`（思考段耗时，秒）。
+- `RESPONSE` / `TEMPLATE_RESPONSE`：正文 `content`，其中引用标记 `[reference:N]` 在原生展示前移除。
+- `TOOL_SEARCH`：`content`（如“搜索到 N 个网页”/“Found N web pages”）、`queries:[{query}]`、`results:[{url,title,snippet,site_name,site_icon}]`、`status:"WIP|FINISHED"`。
+- `TOOL_OPEN`：`result:{url,title,snippet,site_name,site_icon}`、`reference`、`status`；连续多个 `TOOL_OPEN` 在界面中合并为“浏览 N 个页面 + 可点击标题”。
+- 负索引 `-1` 指最后一个片段、`-N` 指倒数第 N 个片段；省略 `o` 且 `v` 为 `{p,v}` 数组时按 BATCH 处理。
+- 历史接口 `history_messages` 返回同样的富片段（含 `elapsed_secs`、`queries`、`results`、`result`），原生层持久化并原样还原思考/搜索过程。
 
 `chat/completion` 的错误同样可能以两套信封出现，桥接层按 §2 统一解析。停止生成先调用 `stop_stream`，随后本地立即将消息置为“已停止生成”，并保留已有内容。
 
@@ -93,6 +104,8 @@ DeepSeek 网页接口存在两套信封，桥接层 `bizOf()` 兼容二者：
 - 启动后无需再次登录：日志显示 `app chat.deepseek.com/` → `current_user ok`（Bearer 注入生效）→ 切换原生对话，随后同步到真实会话列表（60 条）与历史消息（表格/引用/长文正常渲染）。
 - 头像：`users/current` 返回 `id_profile.picture`，下载解码后侧栏底部显示真实头像；设置入口为齿轮图标。
 - 完整发送流：`fetch_page` → 创建会话 → `create_pow_challenge`（64 hex、difficulty 144000）→ 本地求解 → `completion` SSE → `ready×1, meta×1, frag×7 (RESPONSE), title×1, close×1, end×1`（36 字符），随后删除测试会话成功。
+- 修复后经真实 `Service.Send` 路径（临时测试会话，完成后删除）实测三轮：第 1 轮（草稿→创建会话）`status=ok`、正文 6 字；第 2 轮（同会话，`parent_message_id` 为数字，`model_type:"default"`）`status=ok`、正文 6 字；第 3 轮开启深度思考+联网搜索 `status=ok`、正文 176 字、思考 1625 字，片段序列 `[THINK, TOOL_SEARCH, THINK, TOOL_OPEN×5, THINK, RESPONSE]`；6 条消息全部持久化。此前界面发送失败（HTTP 422 “请求被服务端拒绝”）的根因是 `parent_message_id` 被序列化为字符串，已改为 JSON 数字并补回归测试。
+- 界面实测（`cmd/seedpreview` 合成数据，截图 `08/09`）：侧栏按 今天/昨天/7 天内/30 天内/具体日期 分组，无“加载更多对话”按钮，滚动触底懒加载并在列表底部渐隐（毛玻璃渐隐层）；对话区显示“已思考（用时 N 秒）”、思考段落、“搜索到 N 个网页”+站点徽标、“浏览 N 个页面”+可点击标题。
 - 以上验证只输出事件计数与布尔结果，不含消息正文、令牌、Cookie 或用户身份信息；真实账号截图不纳入仓库。
 
 仍需人工验收：输入法候选窗位置、前景帧率主观流畅度、浅色主题与毛玻璃观感、VoiceOver；第三方登录回调在 WKWebView 中的可用性、429 退避的长时间压测与凭证失效后的重登表现。

@@ -381,3 +381,59 @@ func TestSyncSessionsMergesAndSorts(t *testing.T) {
 		t.Fatalf("order = %v", ids)
 	}
 }
+
+func TestToolFragmentsSurviveStreamAndCache(t *testing.T) {
+	ft := &fakeTransport{
+		user:       model.User{ID: "u1"},
+		createSess: model.Session{ID: "s-tools", Title: "新对话", UpdatedAt: 1700000005000},
+	}
+	svc, st := newTestService(t, ft)
+	if got := svc.CheckAuth(context.Background()); got != model.AuthAuthenticated {
+		t.Fatalf("auth = %v", got)
+	}
+	if !svc.Send("今天北京天气怎么样？") {
+		t.Fatal("send refused")
+	}
+	waitFor(t, "completion started", func() bool {
+		ft.mu.Lock()
+		defer ft.mu.Unlock()
+		return ft.lastStream != nil
+	})
+	ft.mu.Lock()
+	fs := ft.lastStream
+	ft.mu.Unlock()
+	fs.ch <- transport.StreamEvent{Kind: transport.EvReady, ResponseID: "m-a", RequestID: "m-u"}
+	fs.ch <- transport.StreamEvent{Kind: transport.EvMeta, MessageID: "m-a", ParentID: "m-u", Fragments: []model.Fragment{
+		{Type: model.FragThink, Content: "先查天气。", ElapsedSecs: 0.4},
+		{Type: "TOOL_SEARCH", Status: "WIP", Queries: []model.SearchQuery{{Query: "北京天气"}}},
+		{Type: "TOOL_OPEN", Result: &model.SearchResult{URL: "https://e.test/a", Title: "天气页", SiteName: "站点A"}},
+		{Type: model.FragResponse, Content: ""},
+	}}
+	fs.ch <- transport.StreamEvent{Kind: transport.EvFragMeta, Index: 1, Fragment: model.Fragment{
+		Type: "TOOL_SEARCH", Status: "FINISHED", Content: "搜索到 9 个网页",
+		Results: []model.SearchResult{{URL: "https://e.test/a", Title: "天气页", SiteName: "站点A"}},
+	}}
+	fs.ch <- transport.StreamEvent{Kind: transport.EvFrag, Index: 3, FragTyp: model.FragResponse, Op: "append", Text: "今天北京晴。参见[reference:0]"}
+	fs.ch <- transport.StreamEvent{Kind: transport.EvClose}
+	fs.ch <- transport.StreamEvent{Kind: transport.EvEnd}
+
+	waitFor(t, "turn finalized", func() bool { return !svc.Streaming() })
+	snap := svc.Snapshot()
+	if len(snap.Messages) != 2 {
+		t.Fatalf("messages = %+v", snap.Messages)
+	}
+	a := snap.Messages[1]
+	if a.Status != model.StatusOK || len(a.Fragments) != 4 {
+		t.Fatalf("assistant = %+v", a)
+	}
+	if a.Fragments[0].ElapsedSecs != 0.4 || a.Fragments[1].Type != "TOOL_SEARCH" || len(a.Fragments[1].Results) != 1 ||
+		a.Fragments[2].Result == nil || a.Fragments[2].Result.Title != "天气页" || a.Fragments[3].Content != "今天北京晴。参见[reference:0]" {
+		t.Fatalf("fragments = %+v", a.Fragments)
+	}
+	// Rich fragments persist in the local cache.
+	persisted, err := st.LoadMessages("s-tools")
+	if err != nil || len(persisted) != 2 || len(persisted[1].Fragments) != 4 ||
+		len(persisted[1].Fragments[1].Results) != 1 || persisted[1].Fragments[2].Result == nil {
+		t.Fatalf("persisted = %+v err=%v", persisted, err)
+	}
+}

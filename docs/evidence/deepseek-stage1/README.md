@@ -15,6 +15,8 @@
 | `05-sidebar-collapsed.png` | 侧栏折叠：对话列居中，左上展开按钮 |
 | `06-light-gfm.png` | 浅色主题：代码块高亮、GFM 表格、引用、任务列表与勾选状态 |
 | `07-login-embedded.png` | 单窗口内嵌登录页：仅原生 44 pt 拖拽标题区可见；WKWebView 页面内容不参与 `CapturePage` 合成层 |
+| `08-chat-trace-dark.png` | 深色：侧栏按今天/昨天/7 天内/30 天内/日期分组、无“加载更多”按钮、列表底部模糊渐隐；对话区显示“已思考（用时 N 秒）”、思考段落、“搜索到 N 个网页”站点徽标与“浏览 N 个页面”可点击标题（数据来自 `cmd/seedpreview`） |
+| `09-chat-trace-light.png` | 浅色主题下的同一思考/搜索过程与日期分组（合成样本） |
 | `perf-run1.json` / `perf-run2.json` | `-perf` 离线帧时间采样（160 Hz 内置屏，12 s，两次独立运行） |
 
 相关文档：`docs/protocol.md`（接口与 BridgeTransport）、`docs/rendering.md`（公式方案对比与流式稳定）、`docs/features.md`（功能与验收清单）、`docs/login-gate.md`。

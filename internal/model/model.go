@@ -36,11 +36,39 @@ const (
 	FragRequest  = "REQUEST"
 )
 
-// Fragment is one piece of a message: thinking, final answer, or the user's
-// request text.
+// SearchResult is one web result attached to a TOOL_SEARCH or TOOL_OPEN
+// fragment (title, URL and site identity for the tool-step display).
+type SearchResult struct {
+	URL      string `json:"url,omitempty"`
+	Title    string `json:"title,omitempty"`
+	SiteName string `json:"site_name,omitempty"`
+	SiteIcon string `json:"site_icon,omitempty"`
+	Snippet  string `json:"snippet,omitempty"`
+}
+
+// SearchQuery is one query string issued by a TOOL_SEARCH fragment.
+type SearchQuery struct {
+	Query string `json:"query,omitempty"`
+}
+
+// Fragment is one piece of a message: reasoning (THINK), final answer
+// (RESPONSE / TEMPLATE_RESPONSE), the user's request (REQUEST), or a web
+// tool step (TOOL_SEARCH / TOOL_OPEN) with its queries/results. DeepSeek's
+// rich fragment fields are kept so the renderer can show the full thinking
+// process (search counts, opened pages) rather than only plain text.
 type Fragment struct {
-	Type    string `json:"type"`
-	Content string `json:"content"`
+	Type        string         `json:"type"`
+	Content     string         `json:"content"`
+	Status      string         `json:"status,omitempty"`
+	ElapsedSecs float64        `json:"elapsed_secs,omitempty"`
+	Queries     []SearchQuery  `json:"queries,omitempty"`
+	Results     []SearchResult `json:"results,omitempty"`
+	Result      *SearchResult  `json:"result,omitempty"`
+}
+
+// IsTool reports whether f is a web-tool step fragment.
+func (f Fragment) IsTool() bool {
+	return f.Type == "TOOL_SEARCH" || f.Type == "TOOL_OPEN" || f.Type == "SEARCH"
 }
 
 // Message is one chat turn. For user messages the prompt lives in a REQUEST

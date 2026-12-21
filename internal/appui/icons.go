@@ -29,4 +29,7 @@ var (
 	iconRetry     = iconSVG(`<path d="M15.8 10a5.8 5.8 0 1 1-1.7-4.1"/><path d="M15.8 3.6v3.8h-3.8"/>`)
 	iconStop      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><rect x="5.6" y="5.6" width="8.8" height="8.8" rx="2.2" fill="currentColor"/></svg>`))
 	iconTrash     = iconSVG(`<path d="M4.2 5.8h11.6M8 5.8V4.4a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.4M6 5.8l.6 8.6a1.6 1.6 0 0 0 1.6 1.5h3.6a1.6 1.6 0 0 0 1.6-1.5l.6-8.6"/>`)
+	iconSearch    = iconSVG(`<circle cx="8.8" cy="8.8" r="5"/><path d="M12.6 12.6 16.4 16.4"/>`)
+	iconPage      = iconSVG(`<path d="M5 3.4h6.4L14.6 6.6v10H5z"/><path d="M11.2 3.4v3.4h3.4"/><path d="M7.4 10h4.6M7.4 12.8h4.6"/>`)
+	iconArrowUR   = iconSVG(`<path d="M6 14 14 6"/><path d="M7.6 6H14v6.4"/>`)
 )

@@ -1,0 +1,304 @@
+package appui
+
+import (
+	"fmt"
+	"math"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+
+	"deepmac/internal/model"
+
+	"github.com/egoist/mygo/ui"
+)
+
+var (
+	reFoundPages = regexp.MustCompile(`(?i)^found\s+(\d+)\s+web\s+pages?`)
+	reCitation   = regexp.MustCompile(`\[reference:\d+\]`)
+)
+
+// hasTraceFragment reports whether f contributes to the visible thinking
+// process (reasoning text or a web-tool step).
+func hasTraceFragment(f model.Fragment) bool {
+	if f.Type == model.FragThink {
+		return true
+	}
+	if f.IsTool() {
+		return true
+	}
+	return false
+}
+
+// hasTrace reports whether the assistant message has any thinking / tool
+// fragments to draw above the final answer.
+func hasTrace(m model.Message) bool {
+	for _, f := range m.Fragments {
+		if hasTraceFragment(f) {
+			return true
+		}
+	}
+	return false
+}
+
+// traceSeconds sums the server-reported thinking time across THINK fragments.
+func traceSeconds(frags []model.Fragment) float64 {
+	total := 0.0
+	for _, f := range frags {
+		if f.Type == model.FragThink && f.ElapsedSecs > 0 {
+			total += f.ElapsedSecs
+		}
+	}
+	return total
+}
+
+// stripCitationRefs removes DeepSeek's internal [reference:N] markers from
+// answer text before Markdown rendering.
+func stripCitationRefs(s string) string {
+	if !strings.Contains(s, "[reference:") {
+		return s
+	}
+	return reCitation.ReplaceAllString(s, "")
+}
+
+// searchLabel produces the Chinese summary for a TOOL_SEARCH fragment:
+// the server's localized content when present, otherwise a count of results.
+func searchLabel(f model.Fragment) string {
+	c := strings.TrimSpace(f.Content)
+	if c != "" {
+		if m := reFoundPages.FindStringSubmatch(c); len(m) == 2 {
+			return "搜索到 " + m[1] + " 个网页"
+		}
+		return c
+	}
+	if n := len(f.Results); n > 0 {
+		return fmt.Sprintf("搜索到 %d 个网页", n)
+	}
+	if strings.EqualFold(f.Status, "WIP") {
+		return "正在搜索…"
+	}
+	return "已搜索网页"
+}
+
+func openPagesLabel(n int, wip bool) string {
+	if wip && n == 0 {
+		return "正在浏览页面…"
+	}
+	return fmt.Sprintf("浏览 %d 个页面", n)
+}
+
+// siteMonogram returns a single-character badge for a search result's site.
+func siteMonogram(r model.SearchResult) string {
+	name := strings.TrimSpace(r.SiteName)
+	if name == "" {
+		if u, err := url.Parse(r.URL); err == nil && u.Host != "" {
+			name = strings.TrimPrefix(u.Hostname(), "www.")
+		}
+	}
+	for _, rn := range name {
+		if unicode.IsLetter(rn) || unicode.IsDigit(rn) {
+			return strings.ToUpper(string(rn))
+		}
+	}
+	return "网"
+}
+
+// safeExternalURL accepts only http(s) links from search results.
+func safeExternalURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	if u.Scheme != "https" && u.Scheme != "http" {
+		return ""
+	}
+	return u.String()
+}
+
+// renderTrace draws the collapsible thinking process: server-reported
+// reasoning paragraphs interleaved with web-tool steps (searched pages with
+// site badges, opened pages with clickable titles). Chevron rotation and body
+// collapse both animate over 280 ms.
+func (a *App) renderTrace(c *ui.Context, p palette, m model.Message, live, hasAnswer bool) {
+	frags := m.Fragments
+	id := m.ID
+	open, ok := a.thinkOpen[id]
+	if !ok {
+		// Expanded by default so thinking and search steps are visible; the
+		// header toggles it and the choice sticks for this message.
+		open = true
+	}
+	seconds := traceSeconds(frags)
+	liveThinking := live && !hasAnswer
+	label := "已思考"
+	if liveThinking && seconds == 0 {
+		label = "正在思考…"
+	} else if seconds > 0 {
+		sec := int(math.Round(seconds))
+		if sec < 1 {
+			sec = 1
+		}
+		label = fmt.Sprintf("已思考（用时 %d 秒）", sec)
+	}
+
+	ui.Column(c).Gap(7).Children(func() {
+		hdr := ui.Row(c).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+			Label("思考过程：" + label).OnClick(func() {
+			a.thinkOpen[id] = !open
+			a.redraw()
+		})
+		hdr.Children(func() {
+			ui.Icon(c, iconSpark).Size(14, 14).TextColor(p.muted)
+			ui.Text(c, label).FontSize(12.5).FontWeight(560).TextColor(p.muted)
+			if liveThinking {
+				breathingDot(c, p, 4, 4, 0, p.muted)
+			}
+			chev := ui.Icon(c, iconChevron)
+			rotTarget := float32(0)
+			if open {
+				rotTarget = 90
+			}
+			rot := chev.AnimateTo("rot", rotTarget, motionThink)
+			chev.Size(12, 12).TextColor(p.faint).Rotate(rot)
+		})
+
+		if open {
+			ui.Column(c).Key("think-body").Transition(ui.ElementTransition{
+				Duration:     280 * time.Millisecond,
+				Ease:         ui.EaseInOut,
+				ExitDuration: 280 * time.Millisecond,
+				Enter:        &ui.Motion{Collapse: true, Opacity: 0},
+				Exit:         &ui.Motion{Collapse: true, Opacity: 0},
+				Size:         true,
+			}).Children(func() {
+				ui.Column(c).Padding(1, 0, 2, 13).BorderWidth(0, 0, 0, 2).
+					BorderColor(p.borderStrong).Children(func() {
+					ui.Column(c).Padding(1, 0, 1, 10).Gap(10).Children(func() {
+						for i := 0; i < len(frags); i++ {
+							f := frags[i]
+							switch {
+							case f.Type == model.FragThink:
+								text := strings.TrimSpace(f.Content)
+								if text == "" {
+									continue
+								}
+								ui.Text(c, text).FontSize(13.5).LineHeight(1.62).
+									TextColor(p.muted).Selectable()
+							case f.Type == "TOOL_OPEN":
+								// Consecutive opened pages form one step.
+								j := i
+								var pages []model.SearchResult
+								wip := false
+								for j < len(frags) && frags[j].Type == "TOOL_OPEN" {
+									if strings.EqualFold(frags[j].Status, "WIP") {
+										wip = true
+									}
+									if frags[j].Result != nil && strings.TrimSpace(frags[j].Result.Title) != "" {
+										pages = append(pages, *frags[j].Result)
+									} else if frags[j].Content != "" {
+										pages = append(pages, model.SearchResult{Title: frags[j].Content})
+									}
+									j++
+								}
+								a.renderOpenPages(c, p, j-i, pages, wip && len(pages) == 0)
+								i = j - 1
+							case f.IsTool():
+								a.renderSearchStep(c, p, f)
+							}
+						}
+					})
+				})
+			})
+		}
+	})
+}
+
+// renderSearchStep draws one search step row: magnifier, localized label and
+// up to six site monogram badges (with a +N chip for the rest).
+func (a *App) renderSearchStep(c *ui.Context, p palette, f model.Fragment) {
+	label := searchLabel(f)
+	wip := strings.EqualFold(f.Status, "WIP") && len(f.Results) == 0
+	ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+		ui.Icon(c, iconSearch).Size(14, 14).TextColor(p.muted)
+		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(p.muted).MaxLines(1)
+		if wip {
+			breathingDot(c, p, 4, 4, 0, p.muted)
+			return
+		}
+		// Distinct sites, in result order.
+		seen := map[string]bool{}
+		var sites []model.SearchResult
+		for _, r := range f.Results {
+			key := r.SiteName
+			if key == "" {
+				key = r.URL
+			}
+			if key == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			sites = append(sites, r)
+			if len(sites) >= 6 {
+				break
+			}
+		}
+		for _, r := range sites {
+			badge := ui.Box(c).Size(16, 16).Radius(8).Background(p.surfaceHov).
+				Border(1, p.border).Center()
+			badge.Children(func() {
+				ui.Text(c, siteMonogram(r)).FontSize(8.5).FontWeight(650).TextColor(p.muted)
+			})
+		}
+		if rest := len(f.Results) - len(sites); rest > 0 {
+			ui.Text(c, fmt.Sprintf("+%d", rest)).FontSize(11).TextColor(p.faint)
+		}
+	})
+}
+
+// renderOpenPages draws one "opened N pages" step and its clickable titles.
+func (a *App) renderOpenPages(c *ui.Context, p palette, n int, pages []model.SearchResult, wip bool) {
+	ui.Column(c).Gap(5).Children(func() {
+		ui.Row(c).Gap(7).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, iconPage).Size(14, 14).TextColor(p.muted)
+			ui.Text(c, openPagesLabel(n, wip)).FontSize(12.5).FontWeight(500).TextColor(p.muted)
+			if wip {
+				breathingDot(c, p, 4, 4, 0, p.muted)
+			}
+		})
+		if len(pages) == 0 {
+			return
+		}
+		ui.Column(c).Gap(3).Padding(0, 0, 0, 21).Children(func() {
+			for _, r := range pages {
+				r := r
+				link := safeExternalURL(r.URL)
+				row := ui.Row(c).AlignItems(ui.Center).Gap(4).Clip()
+				if link != "" {
+					row.Cursor(ui.CursorPointer).Label("打开：" + r.Title).OnClick(func() {
+						c.OpenURL(link)
+					})
+				}
+				hovered := link != "" && row.Hovered()
+				row.Children(func() {
+					col := p.muted
+					if hovered {
+						col = p.text
+					}
+					title := ui.Text(c, r.Title).FontSize(12).LineHeight(1.45).
+						MaxLines(1).Grow(1)
+					if link != "" {
+						tc := title.AnimateColor("link-fg", col, motionHover)
+						title.TextColor(tc)
+					} else {
+						title.TextColor(col)
+					}
+					if link != "" {
+						ui.Icon(c, iconArrowUR).Size(10, 10).TextColor(p.faint)
+					}
+				})
+			}
+		})
+	})
+}

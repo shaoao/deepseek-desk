@@ -1042,6 +1042,20 @@ func (s *Service) runSend(ctx context.Context, active *activeStream, prompt, par
 				s.mu.Unlock()
 				dirty = true
 				s.changed()
+			case transport.EvFragMeta:
+				idx := ev.Index
+				if idx >= 0 {
+					s.mu.Lock()
+					if m := s.findMessageLocked(sessionID, assistID); m != nil {
+						for len(m.Fragments) <= idx {
+							m.Fragments = append(m.Fragments, model.Fragment{Type: model.FragResponse})
+						}
+						m.Fragments[idx] = ev.Fragment
+					}
+					s.mu.Unlock()
+					dirty = true
+					s.changed()
+				}
 			case transport.EvFrag:
 				s.mu.Lock()
 				if m := s.findMessageLocked(sessionID, assistID); m != nil {

@@ -38,8 +38,8 @@ func (a *App) renderUser(c *ui.Context, p palette, m model.Message, rowKey int) 
 }
 
 func (a *App) renderAssistant(c *ui.Context, p palette, m model.Message, streaming bool, rowKey int) {
-	think := m.Thinking()
-	text := m.Text()
+	trace := hasTrace(m)
+	text := stripCitationRefs(m.Text())
 	live := m.Status == model.StatusStream
 
 	ui.Row(c).Key(rowKey).Transition(ui.ElementTransition{
@@ -56,13 +56,13 @@ func (a *App) renderAssistant(c *ui.Context, p palette, m model.Message, streami
 				})
 				ui.Text(c, "DeepSeek").FontSize(12).FontWeight(600).LetterSpacing(0.1).TextColor(p.muted)
 				ui.Spacer(c)
-				if text != "" || think != "" {
+				if text != "" || trace {
 					a.copyButton(c, p, m)
 				}
 			})
 
-			if think != "" {
-				a.renderThinking(c, p, m, think, live && text == "")
+			if trace {
+				a.renderTrace(c, p, m, live, text != "")
 			}
 			if text != "" {
 				if live {
@@ -82,7 +82,7 @@ func (a *App) renderAssistant(c *ui.Context, p palette, m model.Message, streami
 						}
 					})
 					label := "正在思考"
-					if think != "" {
+					if trace {
 						label = "正在组织回答"
 					}
 					ui.Text(c, label).FontSize(12.5).LetterSpacing(0.1).TextColor(p.muted)
@@ -119,54 +119,6 @@ func (a *App) renderAssistant(c *ui.Context, p palette, m model.Message, streami
 				ui.Text(c, "内容被安全策略过滤").FontSize(12).TextColor(p.muted)
 			}
 		})
-	})
-}
-
-// renderThinking draws the collapsible trace: chevron rotates 280 ms while
-// the body collapses its height and opacity together.
-func (a *App) renderThinking(c *ui.Context, p palette, m model.Message, think string, thinking bool) {
-	open, ok := a.thinkOpen[m.ID]
-	if !ok {
-		if m.Status == model.StatusStream {
-			open = a.settingsShowThink()
-		} else {
-			open = false
-		}
-	}
-	id := m.ID
-	ui.Column(c).Gap(7).Children(func() {
-		hdr := ui.Row(c).Gap(5).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-			Label("思考过程").OnClick(func() {
-			a.thinkOpen[id] = !open
-		})
-		hdr.Children(func() {
-			chev := ui.Icon(c, iconChevron)
-			rotTarget := float32(0)
-			if open {
-				rotTarget = 90
-			}
-			rot := chev.AnimateTo("rot", rotTarget, motionThink)
-			chev.Size(12, 12).TextColor(p.muted).Rotate(rot)
-			ui.Text(c, "思考过程").FontSize(12.5).FontWeight(540).TextColor(p.muted)
-			if thinking {
-				breathingDot(c, p, 4, 4, 0, p.muted)
-			}
-		})
-		if open {
-			ui.Column(c).Key("think-body").Transition(ui.ElementTransition{
-				Duration: 280 * time.Millisecond, Ease: ui.EaseInOut,
-				ExitDuration: 280 * time.Millisecond,
-				Enter:        &ui.Motion{Collapse: true, Opacity: 0},
-				Exit:         &ui.Motion{Collapse: true, Opacity: 0},
-				Size:         true,
-			}).Children(func() {
-				ui.Column(c).Padding(1, 0, 2, 13).BorderWidth(0, 0, 0, 2).
-					BorderColor(p.borderStrong).Children(func() {
-					ui.Text(c, think).FontSize(13.5).LineHeight(1.62).
-						TextColor(p.muted).Selectable()
-				})
-			})
-		}
 	})
 }
 

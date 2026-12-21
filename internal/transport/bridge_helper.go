@@ -6,8 +6,8 @@ package transport
 // returns a JSON string; raw response bodies, cookies and headers are never
 // returned except the parsed API payload the caller needs.
 const bridgeHelperJS = `(function () {
-  if (window.__deepmac && window.__deepmac.v === 4) return "ok";
-  const dm = { v: 4, streams: {}, seq: 0 };
+  if (window.__deepmac && window.__deepmac.v === 5) return "ok";
+  const dm = { v: 5, streams: {}, seq: 0 };
 
   function jstr(x) { return JSON.stringify(x); }
 
@@ -148,13 +148,50 @@ const bridgeHelperJS = `(function () {
   // ---- completion streaming -------------------------------------------------
   // SSE events are parsed here; Go polls small semantic events through
   // dm.pollStream. The completion fetch itself runs in the logged-in page.
+  // Fragment objects keep their rich fields (elapsed_secs, queries, results,
+  // result, status) so the native UI can draw the full thinking process:
+  // reasoning paragraphs, "searched N pages", "opened N pages" and links.
 
   function push(st, ev) { st.queue.push(ev); }
 
+  function toResult(r) {
+    if (!r || typeof r !== "object") return null;
+    return {
+      url: String(r.url || ""),
+      title: String(r.title || ""),
+      site_name: String(r.site_name || ""),
+      site_icon: String(r.site_icon || ""),
+      snippet: String(r.snippet || "").slice(0, 300)
+    };
+  }
+
+  function normFrag(f, defType) {
+    const out = { type: String((f && f.type) || defType || "RESPONSE"), content: "" };
+    if (f && typeof f === "object") {
+      if (typeof f.content === "string") out.content = f.content;
+      if (typeof f.status === "string" && f.status) out.status = f.status;
+      if (typeof f.elapsed_secs === "number" && isFinite(f.elapsed_secs)) out.elapsed_secs = f.elapsed_secs;
+      if (Array.isArray(f.queries) && f.queries.length) {
+        out.queries = f.queries.slice(0, 12).map(function (q) { return { query: String((q && q.query) || "") }; }).filter(function (q) { return q.query !== ""; });
+      }
+      if (Array.isArray(f.results) && f.results.length) {
+        out.results = f.results.slice(0, 24).map(toResult).filter(Boolean);
+      }
+      if (f.result && typeof f.result === "object") {
+        const r = toResult(f.result);
+        if (r) out.result = r;
+      }
+    }
+    return out;
+  }
+
+  function ensureMsg(st) {
+    if (!st.msg) st.msg = { id: "", parent_id: "", thinking_enabled: false, fragments: [] };
+    return st.msg;
+  }
+
   function inferFragType(st, idx) {
-    const msg = st.msg || (st.msg = { fragments: [], thinking_enabled: false });
-    const existing = msg.fragments[idx];
-    if (existing && existing.type) return existing.type;
+    const msg = ensureMsg(st);
     if (msg.thinking_enabled) {
       const hasThink = msg.fragments.some(function (f) { return f && f.type === "THINK"; });
       const hasResp = msg.fragments.some(function (f) { return f && (f.type === "RESPONSE" || f.type === "TEMPLATE_RESPONSE"); });
@@ -164,12 +201,38 @@ const bridgeHelperJS = `(function () {
   }
 
   function ensureFrag(st, idx) {
-    const msg = st.msg || (st.msg = { fragments: [], thinking_enabled: false });
+    const msg = ensureMsg(st);
     while (msg.fragments.length <= idx) {
-      const typ = inferFragType(st, msg.fragments.length);
-      msg.fragments.push({ type: typ, content: "" });
+      msg.fragments.push({ type: inferFragType(st, msg.fragments.length), content: "" });
     }
     return msg.fragments[idx];
+  }
+
+  function resolveIdx(st, raw) {
+    const msg = ensureMsg(st);
+    let idx = Number(raw);
+    if (!isFinite(idx)) return -1;
+    idx = Math.trunc(idx);
+    if (idx < 0) idx = msg.fragments.length + idx;
+    return idx;
+  }
+
+  function pushMeta(st) {
+    const msg = ensureMsg(st);
+    const sig = JSON.stringify([msg.id || "", msg.parent_id || "", msg.fragments]);
+    if (st.metaSig === sig) return;
+    st.metaSig = sig;
+    push(st, { t: "meta", id: msg.id || "", parent_id: msg.parent_id || "", fragments: msg.fragments.slice() });
+  }
+
+  function pushFragMeta(st, idx) {
+    const msg = ensureMsg(st);
+    if (idx < 0 || idx >= msg.fragments.length) return;
+    st.fragSig = st.fragSig || {};
+    const sig = JSON.stringify(msg.fragments[idx]);
+    if (st.fragSig[idx] === sig) return;
+    st.fragSig[idx] = sig;
+    push(st, { t: "fragmeta", i: idx, f: msg.fragments[idx] });
   }
 
   function initResponse(st, resp) {
@@ -179,30 +242,82 @@ const bridgeHelperJS = `(function () {
       id: String(resp.message_id === undefined || resp.message_id === null ? "" : resp.message_id),
       parent_id: String(resp.parent_id === undefined || resp.parent_id === null ? "" : resp.parent_id),
       thinking_enabled: !!resp.thinking_enabled,
-      fragments: frags.map(function (f) { return { type: String(f.type || ""), content: String(f.content || "") }; })
+      fragments: frags.map(function (f) { return normFrag(f); })
     };
-    // If the initial snapshot carries fragments, tell Go the full snapshot.
-    if (st.msg.fragments.length > 0) {
-      push(st, { t: "meta", id: st.msg.id, parent_id: st.msg.parent_id, fragments: st.msg.fragments.slice() });
-    }
+    st.metaSig = "";
+    st.fragSig = {};
+    pushMeta(st);
   }
 
   function emitFrag(st, idx, op, value) {
-    const msg = st.msg || (st.msg = { fragments: [], thinking_enabled: false });
-    // Numeric index -1 means the last fragment, like the web client's writer.
+    const msg = ensureMsg(st);
     if (idx < 0) idx = msg.fragments.length + idx;
     if (idx < 0) idx = 0;
-    // Appending a fresh fragment object (not a string) at an out-of-range
-    // index creates it.
-    if (typeof value === "string" && idx > msg.fragments.length) return;
-    const frag = ensureFrag(st, idx);
+    if (idx > msg.fragments.length + 1) return;
+    let frag = ensureFrag(st, idx);
     if (op === "APPEND") {
-      frag.content += value;
+      frag.content = (frag.content || "") + value;
       push(st, { t: "frag", i: idx, typ: frag.type, op: "append", v: value });
     } else {
       frag.content = value;
       push(st, { t: "frag", i: idx, typ: frag.type, op: "set", v: value });
     }
+    if (st.fragSig) delete st.fragSig[idx];
+  }
+
+  function setFragField(st, rawIdx, field, op, value) {
+    const msg = ensureMsg(st);
+    let idx = resolveIdx(st, rawIdx);
+    if (idx < 0) return;
+    const frag = ensureFrag(st, idx);
+    switch (field) {
+      case "content":
+        if (typeof value === "string") emitFrag(st, idx, op === "APPEND" ? "APPEND" : "SET", value);
+        return;
+      case "status":
+        if (typeof value === "string" && value) frag.status = value;
+        pushFragMeta(st, idx);
+        return;
+      case "elapsed_secs":
+        if (typeof value === "number" && isFinite(value)) frag.elapsed_secs = value;
+        pushFragMeta(st, idx);
+        return;
+      case "queries":
+        if (Array.isArray(value)) {
+          frag.queries = value.slice(0, 12).map(function (q) { return { query: String((q && q.query) || "") }; }).filter(function (q) { return q.query !== ""; });
+          pushFragMeta(st, idx);
+        }
+        return;
+      case "results":
+        if (Array.isArray(value)) {
+          frag.results = value.slice(0, 24).map(toResult).filter(Boolean);
+          pushFragMeta(st, idx);
+        }
+        return;
+      case "result":
+        if (value && typeof value === "object") {
+          const r = toResult(value);
+          if (r) frag.result = r;
+          pushFragMeta(st, idx);
+        }
+        return;
+      default:
+        // Fragment metadata the UI does not render (references, stage ids).
+        return;
+    }
+  }
+
+  function setFragments(st, op, value) {
+    if (!Array.isArray(value)) return;
+    const msg = ensureMsg(st);
+    if (op === "APPEND") {
+      for (const f of value) msg.fragments.push(normFrag(f));
+    } else {
+      msg.fragments = value.map(function (f) { return normFrag(f); });
+    }
+    st.metaSig = "";
+    st.fragSig = {};
+    pushMeta(st);
   }
 
   function applyOp(st, path, op, value) {
@@ -214,15 +329,11 @@ const bridgeHelperJS = `(function () {
       initResponse(st, value.response);
       return;
     }
-    if (path === "response" && op === "SET" && value && typeof value === "object" && ("message_id" in value || "fragments" in value)) {
+    if ((path === "response" || path === "") && op === "SET" && value && typeof value === "object" && ("message_id" in value || "fragments" in value)) {
       initResponse(st, value);
       return;
     }
-    if (seg[0] !== "response") {
-      // Other top-level streams (e.g. search progress) are intentionally
-      // ignored; the native UI renders the final answer and thinking.
-      return;
-    }
+    if (seg[0] !== "response") return;
     if (seg[1] === "status" || path === "response/status") {
       push(st, { t: "status", v: String(value === undefined ? "" : value) });
       return;
@@ -230,27 +341,23 @@ const bridgeHelperJS = `(function () {
     if (seg[1] === "fragments") {
       const rest = seg.slice(2);
       if (rest.length === 0) {
-        if (op === "APPEND" && Array.isArray(value)) {
-          for (const f of value) appendFragmentObject(st, f);
-        } else if (op === "SET" && Array.isArray(value)) {
-          const msg = st.msg || (st.msg = { fragments: [], thinking_enabled: false });
-          msg.fragments = value.map(function (f) { return { type: String(f.type || ""), content: String(f.content || "") }; });
-          push(st, { t: "meta", id: msg.id || "", parent_id: msg.parent_id || "", fragments: msg.fragments.slice() });
+        setFragments(st, op, value);
+        return;
+      }
+      const rawIdx = rest[0];
+      if (rest.length === 1) {
+        // A single fragment replaced as a whole.
+        if (op === "APPEND" && value && typeof value === "object" && !Array.isArray(value)) {
+          const msg = ensureMsg(st);
+          msg.fragments.push(normFrag(value));
+          st.metaSig = "";
+          st.fragSig = {};
+          pushMeta(st);
         }
         return;
       }
-      const rawIdx = Number(rest[0]);
-      if (!Number.isFinite(rawIdx)) return;
       const field = rest[1] || "content";
-      if (field === "content" && typeof value === "string") {
-        emitFrag(st, rawIdx, op, value);
-        return;
-      }
-      if (rest.length === 1 && op === "APPEND" && value && typeof value === "object" && !Array.isArray(value)) {
-        appendFragmentObject(st, value);
-        return;
-      }
-      // Fragment metadata such as search result lists is not rendered.
+      setFragField(st, rawIdx, field, op, value);
       return;
     }
     // Legacy path variants: response/content or response/thinking_content.
@@ -259,26 +366,16 @@ const bridgeHelperJS = `(function () {
       return;
     }
     if (path === "response/thinking_content" && typeof value === "string") {
-      const msg = st.msg || (st.msg = { fragments: [], thinking_enabled: true });
+      const msg = ensureMsg(st);
+      msg.thinking_enabled = true;
       let idx = msg.fragments.findIndex(function (f) { return f.type === "THINK"; });
       if (idx < 0) {
         idx = msg.fragments.length;
         msg.fragments.push({ type: "THINK", content: "" });
       }
-      const frag = msg.fragments[idx];
-      if (op === "APPEND") frag.content += value; else frag.content = value;
-      push(st, { t: "frag", i: idx, typ: "THINK", op: op === "APPEND" ? "append" : "set", v: value });
+      emitFrag(st, idx, op, value);
       return;
     }
-  }
-
-  function appendFragmentObject(st, f) {
-    if (!f || typeof f !== "object") return;
-    const msg = st.msg || (st.msg = { fragments: [], thinking_enabled: false });
-    const idx = msg.fragments.length;
-    const frag = { type: String(f.type || "RESPONSE"), content: String(f.content || "") };
-    msg.fragments.push(frag);
-    push(st, { t: "frag", i: idx, typ: frag.type, op: "set", v: frag.content });
   }
 
   function applyDelta(st, d) {
@@ -304,7 +401,11 @@ const bridgeHelperJS = `(function () {
     path = path || "";
     local.op = op;
     local.path = path;
-    if (op === "BATCH") {
+    // The server often sends a BATCH as a plain array of {p,v} items with
+    // no "o":"BATCH" marker (e.g. {"p":"response/fragments/-3","v":[...]}).
+    const looksBatch = op === "BATCH" || (Array.isArray(item.v) && item.v.length > 0 &&
+      item.v.every(function (x) { return x && typeof x === "object" && "p" in x; }));
+    if (looksBatch) {
       const child = { op: "SET", path: "" };
       const items = Array.isArray(item.v) ? item.v : [];
       for (const sub of items) applyItem(st, sub, child, path);

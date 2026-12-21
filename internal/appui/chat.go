@@ -120,31 +120,57 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 			ui.Column(c).Grow(1).Padding(0, 10, 6, 10).Gap(8).Children(func() {
 				a.newChatButton(c, p)
 
-				ui.Text(c, "最近对话").FontSize(11).FontWeight(600).LetterSpacing(0.4).
-					TextColor(p.faint).Padding(6, 8, 0, 8)
+				// Session list: dated sections, infinite lazy loading (no button),
+				// and a soft frosted fade where rows meet the footer.
+				listWrap := ui.Box(c).Key("sess-list").Grow(1).FillWidth().Clip()
+				listWrap.Children(func() {
+					scroll := ui.Scroll(c).Key("sess-scroll").Fill().TrackScroll(&a.sessScroll)
+					scroll.Children(func() {
+						ui.Column(c).Gap(1).Padding(0, 0, 30, 0).Children(func() {
+							for i := range snap.Sessions {
+								if snap.Sessions[i].Draft {
+									a.sessionRow(c, p, snap, snap.Sessions[i])
+								}
+							}
+							for _, g := range groupSessions(snap.Sessions, time.Now()) {
+								ui.Text(c, g.Label).FontSize(11).FontWeight(600).LetterSpacing(0.4).
+									TextColor(p.faint).Padding(10, 8, 3, 8)
+								for i := range g.Sessions {
+									a.sessionRow(c, p, snap, g.Sessions[i])
+								}
+							}
+							if snap.LoadingMore {
+								ui.Row(c).Height(26).FillWidth().Center().Gap(5).Children(func() {
+									for i := 0; i < 3; i++ {
+										breathingDot(c, p, 4, 4, time.Duration(i)*150*time.Millisecond, p.faint)
+									}
+								})
+							}
+						})
+					})
 
-				ui.Scroll(c).Grow(1).Children(func() {
-					ui.Column(c).Gap(1).Padding(0, 0, 6, 0).Children(func() {
-						for i := range snap.Sessions {
-							a.sessionRow(c, p, snap, snap.Sessions[i])
-						}
+					fadeTarget := float32(0)
+					if snap.HasMore || (a.sessScroll.MaxY > 0 && a.sessScroll.Y < a.sessScroll.MaxY-4) {
+						fadeTarget = 1
+					}
+					fade := ui.Box(c).Key("sess-fade").Absolute().Left(0).Right(0).Bottom(0).
+						Height(34).IgnoreInput(true)
+					ft := fade.AnimateTo("fade", fadeTarget, motionFade)
+					fade.Material(glass.Blur{Radius: 18}).Opacity(ft).LinearGradient(ui.LinearGradient{
+						Angle: 180,
+						Stops: []ui.GradientStop{
+							{Color: ui.Transparent, At: 0},
+							{Color: p.sidebarSolid, At: 0.92},
+						},
 					})
 				})
 
-				if snap.HasMore {
-					label := "加载更多对话"
-					if snap.LoadingMore {
-						label = "正在加载…"
-					}
-					more := ui.Row(c).Height(28).FillWidth().Radius(8).Center().
-						Cursor(ui.CursorPointer).OnClick(func() {
-						if !snap.LoadingMore {
-							a.svc.LoadMoreSessions()
-						}
-					})
-					more.Children(func() {
-						ui.Text(c, label).FontSize(12).TextColor(p.muted)
-					})
+				// Infinite scroll: request the next page as the bottom nears.
+				if snap.HasMore && !snap.LoadingMore && a.sessScroll.MaxY > 0 &&
+					a.sessScroll.Y >= a.sessScroll.MaxY-140 &&
+					time.Since(a.sessMoreAt) > 2*time.Second {
+					a.sessMoreAt = time.Now()
+					go a.svc.LoadMoreSessions()
 				}
 
 				// Footer: profile (avatar + name + connection) and settings gear.

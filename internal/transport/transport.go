@@ -148,14 +148,15 @@ type CompletionRequest struct {
 
 // StreamEvent kinds emitted by a completion stream.
 const (
-	EvReady = "ready"
-	EvMeta  = "meta"  // initial assistant message (fragments may be empty)
-	EvFrag  = "frag"  // append/set one fragment
-	EvTitle = "title" // auto-generated session title
-	EvHint  = "hint"  // server-side hint/toast
-	EvClose = "close" // server finished the stream logically
-	EvError = "error" // transport/API error, sanitized
-	EvEnd   = "end"   // channel finished
+	EvReady    = "ready"
+	EvMeta     = "meta"     // full fragment snapshot of the assistant message
+	EvFragMeta = "fragmeta" // one fragment's rich metadata (tool results / status)
+	EvFrag     = "frag"     // append/set one fragment's content
+	EvTitle    = "title"    // auto-generated session title
+	EvHint     = "hint"     // server-side hint/toast
+	EvClose    = "close"    // server finished the stream logically
+	EvError    = "error"    // transport/API error, sanitized
+	EvEnd      = "end"      // channel finished
 )
 
 // StreamEvent is a normalized completion event. Bridge JS does the SSE and
@@ -169,6 +170,7 @@ type StreamEvent struct {
 	MessageID string
 	ParentID  string
 	Fragments []model.Fragment
+	Fragment  model.Fragment // EvFragMeta: updated fragment at Index
 
 	Index   int
 	FragTyp string

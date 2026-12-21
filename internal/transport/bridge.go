@@ -122,7 +122,7 @@ func (b *BridgeTransport) evalString(ctx context.Context, op, code string) (stri
 	}
 }
 
-// inject ensures window.__deepmac v3 is installed in the current page. The
+// inject ensures window.__deepmac v5 is installed in the current page. The
 // helper checks its own version first, so a second injection is a cheap "ok".
 func (b *BridgeTransport) inject(ctx context.Context, op string) error {
 	if _, err := b.evalString(ctx, op, "return "+bridgeHelperJS); err != nil {
@@ -164,6 +164,7 @@ type jsEvent struct {
 	Net        bool             `json:"net"`
 	Click      string           `json:"click"`
 	Reason     string           `json:"reason"`
+	F          json.RawMessage  `json:"f"`
 }
 
 // callOnce injects the helper (if needed) and invokes one helper expression.
@@ -592,7 +593,14 @@ func completionBody(req CompletionRequest) ([]byte, error) {
 		"preempt":           false,
 	}
 	if req.ParentMessageID != "" {
-		body["parent_message_id"] = req.ParentMessageID
+		// The web API rejects a stringified numeric parent id with HTTP 422;
+		// message ids are integers, so send them as JSON numbers and keep
+		// non-numeric ids as strings.
+		if n, perr := strconv.ParseInt(req.ParentMessageID, 10, 64); perr == nil {
+			body["parent_message_id"] = n
+		} else {
+			body["parent_message_id"] = req.ParentMessageID
+		}
 	}
 	if req.ModelType != "" {
 		body["model_type"] = req.ModelType
@@ -830,6 +838,12 @@ func (s *bridgeStream) convertEvent(je jsEvent) (StreamEvent, bool) {
 		}
 		s.mu.Unlock()
 		return StreamEvent{Kind: EvMeta, MessageID: je.ID, ParentID: je.ParentID, Fragments: je.Fragments}, true
+	case "fragmeta":
+		var f model.Fragment
+		if len(je.F) == 0 || json.Unmarshal(je.F, &f) != nil || f.Type == "" {
+			return StreamEvent{}, false
+		}
+		return StreamEvent{Kind: EvFragMeta, Index: je.I, Fragment: f}, true
 	case "frag":
 		text := ""
 		if len(je.V) > 0 {

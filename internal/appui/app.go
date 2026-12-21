@@ -40,6 +40,8 @@ type App struct {
 	md            markdown.Options
 	settingsOpen  bool
 	sidebarOpen   bool
+	sessScroll    ui.ScrollState // sidebar session list scroll position
+	sessMoreAt    time.Time      // last lazy-load request (throttles retries)
 	thinkOpen     map[string]bool
 	copiedID      string
 	confirmDelete string
@@ -342,12 +344,6 @@ func (a *App) OpenSettingsDev() {
 // StartDemoStream plays the synthetic offline answer (demo/perf only).
 func (a *App) StartDemoStream() bool {
 	return a.svc.DemoStream(demoAnswer)
-}
-
-// OpenURL opens an external link in the system browser.
-func openExternal(url string) {
-	// mygo handles external links through the ui context; kept for future use.
-	_ = url
 }
 
 func (a *App) logf(format string, args ...any) {

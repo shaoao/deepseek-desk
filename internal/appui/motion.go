@@ -25,19 +25,19 @@ import (
 // run only while something is moving, and fall back to simple fades when the
 // system asks for reduced motion.
 var (
-	motionHover   = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
-	motionPress   = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
-	motionSend    = ui.Animation{Spring: ui.SpringOptions{Duration: 350 * time.Millisecond, Bounce: 0.15}} // response .35, damping .85
-	motionSidebar = ui.Animation{Spring: ui.SpringOptions{Duration: 400 * time.Millisecond, Bounce: 0.10}} // response .40, damping .90
-	motionThink   = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseInOut}
-	motionSession = ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}
-	motionModalIn = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut}
+	motionHover    = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
+	motionPress    = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
+	motionSend     = ui.Animation{Spring: ui.SpringOptions{Duration: 350 * time.Millisecond, Bounce: 0.15}} // response .35, damping .85
+	motionSidebar  = ui.Animation{Spring: ui.SpringOptions{Duration: 400 * time.Millisecond, Bounce: 0.10}} // response .40, damping .90
+	motionThink    = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseInOut}
+	motionSession  = ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}
+	motionModalIn  = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut}
 	motionModalOut = ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}
-	motionList    = ui.Animation{Duration: 250 * time.Millisecond, Ease: ui.EaseOut}
-	motionMorph   = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}
-	motionFade    = ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
-	motionStream  = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
-	motionReveal  = 160 * time.Millisecond
+	motionList     = ui.Animation{Duration: 250 * time.Millisecond, Ease: ui.EaseOut}
+	motionMorph    = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}
+	motionFade     = ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
+	motionStream   = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
+	motionReveal   = 160 * time.Millisecond
 
 	// breathingFrame is the pulse used by waiting dots and the live caret:
 	// 0.35 → 1 over half of motionBreath, then back.

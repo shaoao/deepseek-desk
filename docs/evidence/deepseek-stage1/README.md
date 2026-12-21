@@ -14,6 +14,7 @@
 | `04-settings.png` | 设置浮层：主题分段控件、自绘开关（开启/关闭/禁用）、两步退出登录 |
 | `05-sidebar-collapsed.png` | 侧栏折叠：对话列居中，左上展开按钮 |
 | `06-light-gfm.png` | 浅色主题：代码块高亮、GFM 表格、引用、任务列表与勾选状态 |
+| `07-login-embedded.png` | 单窗口内嵌登录页：仅原生 44 pt 拖拽标题区可见；WKWebView 页面内容不参与 `CapturePage` 合成层 |
 | `perf-run1.json` / `perf-run2.json` | `-perf` 离线帧时间采样（160 Hz 内置屏，12 s，两次独立运行） |
 
 相关文档：`docs/protocol.md`（接口与 BridgeTransport）、`docs/rendering.md`（公式方案对比与流式稳定）、`docs/features.md`（功能与验收清单）、`docs/login-gate.md`。

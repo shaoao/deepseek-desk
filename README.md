@@ -2,7 +2,7 @@
 
 > **非官方客户端**：DeepMac 是第三方开源实验项目，与 DeepSeek 官方无关。它不调用官方 API、不需要 API Key；登录态由用户在应用内嵌的系统 WebView 中访问 chat.deepseek.com 手动建立。
 
-DeepMac 是一个原生 macOS DeepSeek 网页版客户端：聊天主界面完全由 mygo 原生控件绘制（会话列表、对话流、输入框、设置、动效），WebKit 仅用于手动登录/验证码/第三方登录回调以及页内 Bridge 请求宿主。
+DeepMac 是一个原生 macOS DeepSeek 网页版客户端：只有一个主窗口。聊天界面由 mygo 原生控件绘制（会话列表、对话流、输入框、设置、动效）；未登录时同一窗口内嵌 WebKit 登录页（可拖动顶部栏移动窗口），登录成功后自动切回原生对话，WebKit 页面隐藏但保留会话并继续作为页内 Bridge 请求宿主。
 
 ## 功能
 
@@ -23,7 +23,7 @@ go build -o bin/deepmac .
 ./bin/deepmac
 ```
 
-首次启动显示本地界面；点击“登录”在内置 WebView 中手动登录 DeepSeek，登录成功后会话自动同步。
+首次启动直接在唯一窗口内显示 DeepSeek 登录页；手动登录成功后自动进入原生对话并同步会话。也可点右上角“稍后进入”先查看本地缓存，之后用提示条里的“登录”回到内嵌登录页。
 
 开发/预览参数：
 
@@ -33,6 +33,7 @@ go build -o bin/deepmac .
 | `-diag` | 打印本地数据目录 |
 | `-open-settings` | 启动即打开设置 |
 | `-collapsed` | 启动即折叠侧边栏 |
+| `-skip-login` | 启动直接进入原生对话界面（跳过内嵌登录页，开发预览） |
 | `-force-theme light\|dark\|system` | 覆盖外观（写入本地设置） |
 | `-demo-stream` | 离线合成流式回答演示（不触网） |
 | `-shot <png> [-shot-delay 2.5s] [-shot-quit]` | 窗口截图 |

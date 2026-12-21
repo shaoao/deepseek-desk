@@ -26,6 +26,7 @@ func main() {
 	// Development helpers for visual previews and frame-time evidence.
 	openSettings := flag.Bool("open-settings", false, "open the settings panel at launch (dev preview)")
 	collapsed := flag.Bool("collapsed", false, "start with the sidebar collapsed (dev preview)")
+	skipLogin := flag.Bool("skip-login", false, "start directly on the native chat UI without the embedded login pane (dev preview)")
 	demoStream := flag.Bool("demo-stream", false, "start a synthetic local streaming answer at launch (offline preview)")
 	forceTheme := flag.String("force-theme", "", "override appearance: light|dark|system (dev preview)")
 	perfOut := flag.String("perf", "", "run the frame-time harness and write JSON to this path")
@@ -57,6 +58,9 @@ func main() {
 	}
 	if *perfOut != "" {
 		app.SetPerfModeDev(true)
+	}
+	if *skipLogin {
+		app.SetSkipLoginDev(true)
 	}
 	mygo.App.WhenReady(func() {
 		app.Start()

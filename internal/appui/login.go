@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"deepmac/internal/model"
+	"deepmac/internal/service"
 	"deepmac/internal/transport"
 
 	"github.com/egoist/mygo"
@@ -27,90 +28,132 @@ const (
 	probeNet
 )
 
-// loginView renders the separate WebKit window. It contains only the web view
-// and the native traffic lights over it — no toolbar, no fake browser chrome.
-func (a *App) loginView(c *ui.Context) {
+// shouldShowLogin reports whether the single app window should show the
+// embedded login page instead of the native chat UI. The bridge page lives
+// in the same window and is only painted while the login pane is active.
+func (a *App) shouldShowLogin(snap service.Snapshot) bool {
+	if a.perfMode || a.suppressLoginPrompt {
+		return false
+	}
+	a.lmu.Lock()
+	requested := a.loginRequested
+	skipped := a.loginSkipped
+	a.lmu.Unlock()
+	if requested {
+		return true
+	}
+	if skipped {
+		return false
+	}
+	switch snap.Auth.Status {
+	case model.AuthUnauthenticated:
+		return true
+	case model.AuthUnknown:
+		// Fresh install with no cached conversation starts directly on the
+		// embedded sign-in page. With cached sessions the native chat shows
+		// first and a background probe decides whether login is needed.
+		return len(snap.Sessions) <= 1
+	}
+	return false
+}
+
+// loginPane is the full-window login screen shown inside the main window:
+// a slim draggable header (traffic lights sit over its left side) and the
+// WKWebView filling the rest. The web view keeps its page while hidden, so
+// after login the chat takes over without creating another window.
+func (a *App) loginPane(c *ui.Context, p palette, snap service.Snapshot) {
 	a.lmu.Lock()
 	web := a.loginWeb
+	ready := web != nil && !web.IsDestroyed()
 	a.lmu.Unlock()
-	bg := ui.Hex("#0c0c0e")
-	if web == nil {
-		ui.Column(c).Fill().Background(bg).Center().Children(func() {
-			ui.Text(c, "正在打开 DeepSeek 登录页…").FontSize(13).TextColor(ui.Hex("#8e8e96"))
+
+	ui.Column(c).Key("login-pane").Fill().Background(p.bg).Children(func() {
+		// Native drag strip; the traffic lights are drawn by the window over
+		// its left portion (window padding 78 keeps labels clear of them).
+		ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
+			BorderWidth(0, 0, 1, 0).BorderColor(p.hairline).
+			Padding(0, 10, 0, 78).Gap(8).Children(func() {
+			ui.Text(c, "登录 DeepSeek").FontSize(12.5).FontWeight(540).TextColor(p.muted)
+			ui.Spacer(c)
+			iconButton(c, p, iconRetry, 28, "重新加载登录页", func() {
+				a.reloadLoginPage()
+			})
+			softButton(c, p, "稍后进入", false, func() {
+				a.skipLogin()
+			})
 		})
-		return
-	}
-	ui.Column(c).Fill().Background(bg).Children(func() {
-		ui.WebView(c, web).Fill()
+
+		if !ready {
+			ui.Column(c).Grow(1).FillWidth().Center().Gap(12).Children(func() {
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+					breathingDot(c, p, 5, 5, 0, p.muted)
+					breathingDot(c, p, 5, 5, 150*time.Millisecond, p.muted)
+					breathingDot(c, p, 5, 5, 300*time.Millisecond, p.muted)
+				})
+				ui.Text(c, "正在打开 DeepSeek 登录页…").FontSize(13).TextColor(p.muted)
+			})
+			return
+		}
+
+		ui.Column(c).Grow(1).FillWidth().Background(p.bg).Children(func() {
+			ui.WebView(c, web).Fill()
+		})
 	})
 }
 
-// createBridgeWindow builds the hidden (or visible) login/bridge window once.
-// The WebKit view uses the persistent "deepseek" session so cookies and
-// localStorage survive app and machine restarts without Go ever seeing them.
-func (a *App) createBridgeWindow(hidden bool) (*mygo.Window, *mygo.WebView) {
+// ensureBridgeView creates the embedded WebKit page inside the main window
+// once. It is the only WebView in the app: hidden when native chat is shown,
+// visible as the login screen when the user must sign in.
+func (a *App) ensureBridgeView() {
 	a.createMu.Lock()
 	defer a.createMu.Unlock()
 
 	a.lmu.Lock()
-	if a.loginWin != nil && !a.loginWin.IsDestroyed() {
-		w, web := a.loginWin, a.loginWeb
-		a.lmu.Unlock()
-		return w, web
-	}
-	a.loginWin, a.loginWeb = nil, nil
+	existing := a.loginWeb
 	a.lmu.Unlock()
+	if existing != nil && !existing.IsDestroyed() {
+		a.startBridgeWatcher(existing)
+		a.redraw()
+		return
+	}
 
+	win := a.win
+	if win == nil || win.IsDestroyed() {
+		return
+	}
 	sess := mygo.NewSession("deepseek")
-	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:                "DeepSeek 登录",
-		Width:                1040,
-		Height:               780,
-		MinWidth:             720,
-		MinHeight:            560,
-		TitleBarStyle:        mygo.TitleBarHidden,
-		TrafficLightPosition: &mygo.Point{X: 14, Y: 14},
-		BackgroundColor:      "light-dark(#0c0c0e, #0c0c0e)",
-		Hidden:               hidden,
-		Content:              ui.View(a.loginView),
-	})
 	web, err := win.NewWebView(mygo.WebViewOptions{
 		URL:             loginPageURL,
-		BackgroundColor: "light-dark(#0c0c0e, #0c0c0e)",
+		BackgroundColor: "light-dark(#ffffff, #0b0b0d)",
 		Page:            mygo.PageOptions{Session: sess},
 	})
 	if err != nil {
 		a.logf("bridge web view: %v", err)
-		win.Destroy()
-		return nil, nil
+		a.svc.SetNotice("error", "无法创建内嵌登录页，请重启应用后重试。")
+		a.redraw()
+		return
 	}
 	eval := transport.EvalFunc(func(ctx context.Context, code string) (any, error) {
 		return web.Page().EvalContext(ctx, code)
 	})
 	a.bridge.Attach(eval)
 	a.lmu.Lock()
-	a.loginWin = win
 	a.loginWeb = web
-	a.loginShown = !hidden
 	a.loginAuthed = false
 	a.bridgeReady = false
 	a.loginStarted = time.Now()
 	a.lmu.Unlock()
 	a.svc.SetAttached(true)
-	if !hidden {
-		win.Focus()
-	}
-	// Build a frame so ui.WebView attaches the web view to the window.
-	win.Update(func() {})
-	a.diag("window", fmt.Sprintf("bridge window created hidden=%v", hidden))
-	return win, web
+	a.startBridgeWatcher(web)
+	a.diag("window", "embedded bridge view created")
+	a.redraw()
 }
 
 // startBridgeWatcher invalidates any previous watcher and starts a new one that
 // watches only the page URL (local) until login succeeds; API probes are sent
 // at most once per state change, never in a tight loop.
-func (a *App) startBridgeWatcher(win *mygo.Window, web *mygo.WebView) {
-	if win == nil || web == nil {
+func (a *App) startBridgeWatcher(web *mygo.WebView) {
+	if web == nil || web.IsDestroyed() {
 		return
 	}
 	a.lmu.Lock()
@@ -119,44 +162,69 @@ func (a *App) startBridgeWatcher(win *mygo.Window, web *mygo.WebView) {
 	a.loginAuthed = false
 	a.loginStarted = time.Now()
 	a.lmu.Unlock()
-	go a.watchLogin(win, web, gen)
+	go a.watchLogin(web, gen)
 }
 
-// ensureBridgeWindow is used at startup: it creates the hidden window if
-// needed and starts its watcher.
-func (a *App) ensureBridgeWindow(hidden bool) {
-	win, web := a.createBridgeWindow(hidden)
-	if win == nil || web == nil {
+// reloadLoginPage reloads the embedded page (used by the login header).
+func (a *App) reloadLoginPage() {
+	a.lmu.Lock()
+	web := a.loginWeb
+	a.lmu.Unlock()
+	if web == nil || web.IsDestroyed() {
+		go a.ensureBridgeView()
 		return
 	}
-	a.startBridgeWatcher(win, web)
+	if p := web.Page(); p != nil {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			_, _ = p.EvalContext(ctx, "try { location.reload(); } catch (e) {}; 'ok'")
+			a.redraw()
+		}()
+	}
 }
 
-// OpenLogin is called from the UI (login banner / settings) to bring up the
-// login window and navigate to DeepSeek's sign-in page.
+// OpenLogin is called from the UI (login banner / settings) to switch the
+// single window to the embedded DeepSeek sign-in page.
 func (a *App) OpenLogin() {
+	a.lmu.Lock()
+	a.loginRequested = true
+	a.loginSkipped = false
+	web := a.loginWeb
+	a.lmu.Unlock()
+	a.redraw()
 	go func() {
-		win, web := a.createBridgeWindow(false)
-		if win == nil || web == nil {
-			a.svc.SetNotice("error", "无法创建登录窗口，请重启应用后重试。")
-			return
+		if web == nil || web.IsDestroyed() {
+			a.ensureBridgeView()
+		} else {
+			a.navigateToSignIn(web)
+			a.startBridgeWatcher(web)
 		}
-		a.lmu.Lock()
-		a.loginShown = true
-		a.loginAuthed = false
-		a.lmu.Unlock()
-		win.Show()
-		win.Focus()
-		// Best effort navigation back to sign-in if the page is on the app.
-		if page := web.Page(); page != nil {
-			go func() {
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer cancel()
-				_, _ = page.EvalContext(ctx, "try { if (!location.pathname.startsWith('/sign_in')) location.assign('https://chat.deepseek.com/sign_in'); } catch (e) {}; 'ok'")
-			}()
-		}
-		a.startBridgeWatcher(win, web)
+		a.redraw()
 	}()
+}
+
+// skipLogin lets the user look at the cached native UI without signing in;
+// the auth banner keeps a one-click way back to the login pane.
+func (a *App) skipLogin() {
+	a.lmu.Lock()
+	a.loginRequested = false
+	a.loginSkipped = true
+	a.lmu.Unlock()
+	a.redraw()
+}
+
+func (a *App) navigateToSignIn(web *mygo.WebView) {
+	if web == nil || web.IsDestroyed() {
+		return
+	}
+	p := web.Page()
+	if p == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, _ = p.EvalContext(ctx, "try { if (!location.pathname.startsWith('/sign_in')) location.assign('https://chat.deepseek.com/sign_in'); } catch (e) {}; 'ok'")
 }
 
 func (a *App) evalString(ctx context.Context, page *mygo.Page, code string) (string, error) {
@@ -224,7 +292,7 @@ func (a *App) probeCurrentUser(eval transport.EvalFunc) probeResult {
 // watchLogin runs on a goroutine. It polls only location.href (a local WebKit
 // call, no network) every 1.2s. A server probe happens once after page load
 // and after each URL state change, with a cooldown while offline.
-func (a *App) watchLogin(win *mygo.Window, web *mygo.WebView, gen int) {
+func (a *App) watchLogin(web *mygo.WebView, gen int) {
 	page := web.Page()
 	if page == nil {
 		return
@@ -235,8 +303,8 @@ func (a *App) watchLogin(win *mygo.Window, web *mygo.WebView, gen int) {
 	lastProbe := time.Time{}
 
 	stale := func() bool {
-		if win.IsDestroyed() {
-			a.onLoginWindowGone(win, gen)
+		if web.IsDestroyed() {
+			a.onLoginWindowGone(web, gen)
 			return true
 		}
 		a.lmu.Lock()
@@ -277,15 +345,13 @@ func (a *App) watchLogin(win *mygo.Window, web *mygo.WebView, gen int) {
 					lastResult = a.probeCurrentUser(nil)
 					switch lastResult {
 					case probeOK:
-						a.onAuthSuccess(win, web, gen)
-						a.monitorDestroyed(win, gen)
+						a.onAuthSuccess(web, gen)
+						a.monitorDestroyed(web, gen)
 						return
 					case probeAuthErr:
-						a.onAuthRejected(win, gen)
+						a.onAuthRejected(web, gen)
 						if state == "app" {
-							ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-							_, _ = page.EvalContext(ctx, "try { location.assign('https://chat.deepseek.com/sign_in'); } catch (e) {}; 'ok'")
-							cancel()
+							a.navigateToSignIn(web)
 						}
 					case probeNet:
 						a.onAuthNetwork(gen)
@@ -306,7 +372,7 @@ func safePath(href string) string {
 	return u.Host + u.Path
 }
 
-func (a *App) onAuthSuccess(win *mygo.Window, web *mygo.WebView, gen int) {
+func (a *App) onAuthSuccess(web *mygo.WebView, gen int) {
 	a.lmu.Lock()
 	if a.watcherGen != gen {
 		a.lmu.Unlock()
@@ -315,7 +381,8 @@ func (a *App) onAuthSuccess(win *mygo.Window, web *mygo.WebView, gen int) {
 	first := !a.loginAuthed
 	a.loginAuthed = true
 	a.bridgeReady = true
-	a.loginShown = false
+	a.loginRequested = false
+	a.loginSkipped = false
 	if first {
 		a.loginAt = time.Now()
 	}
@@ -323,11 +390,10 @@ func (a *App) onAuthSuccess(win *mygo.Window, web *mygo.WebView, gen int) {
 
 	a.svc.SetAttached(true)
 	if first {
-		a.diag("auth", "login verified; hiding bridge window")
+		a.diag("auth", "login verified; switching to native chat")
 	}
-	win.Hide()
-
 	if a.svc.Snapshot().Auth.Status == model.AuthAuthenticated {
+		a.redraw()
 		return
 	}
 	a.diag("auth", "mark authenticated and start sync")
@@ -335,20 +401,14 @@ func (a *App) onAuthSuccess(win *mygo.Window, web *mygo.WebView, gen int) {
 	a.redraw()
 }
 
-func (a *App) onAuthRejected(win *mygo.Window, gen int) {
+func (a *App) onAuthRejected(web *mygo.WebView, gen int) {
 	a.svc.ReportAuth(model.AuthUnauthenticated, "服务端返回未登录")
-	show := false
 	a.lmu.Lock()
-	if a.watcherGen == gen && !a.loginShown && !a.loginAuthed {
-		a.loginShown = true
-		show = true
+	if a.watcherGen == gen {
+		a.loginRequested = false
 	}
 	a.lmu.Unlock()
-	if show && !a.suppressLoginPrompt {
-		a.diag("auth", "login required; showing bridge window")
-		win.Show()
-		win.Focus()
-	}
+	a.diag("auth", "login required; embedded login pane available")
 	a.redraw()
 }
 
@@ -357,12 +417,12 @@ func (a *App) onAuthNetwork(gen int) {
 	a.redraw()
 }
 
-// monitorDestroyed only checks window liveness locally; no network traffic.
-func (a *App) monitorDestroyed(win *mygo.Window, gen int) {
+// monitorDestroyed only checks web view liveness locally; no network traffic.
+func (a *App) monitorDestroyed(web *mygo.WebView, gen int) {
 	for {
 		time.Sleep(900 * time.Millisecond)
-		if win.IsDestroyed() {
-			a.onLoginWindowGone(win, gen)
+		if web.IsDestroyed() {
+			a.onLoginWindowGone(web, gen)
 			return
 		}
 		a.lmu.Lock()
@@ -374,22 +434,22 @@ func (a *App) monitorDestroyed(win *mygo.Window, gen int) {
 	}
 }
 
-// onLoginWindowGone handles the user closing the login/bridge window.
-func (a *App) onLoginWindowGone(win *mygo.Window, gen int) {
+// onLoginWindowGone handles losing the embedded web view.
+func (a *App) onLoginWindowGone(web *mygo.WebView, gen int) {
 	a.lmu.Lock()
-	if a.loginWin != win {
+	if a.loginWeb != web {
 		a.lmu.Unlock()
 		return
 	}
 	a.watcherGen++
-	a.loginWin, a.loginWeb = nil, nil
-	a.loginShown, a.loginAuthed, a.bridgeReady = false, false, false
+	a.loginWeb = nil
+	a.loginAuthed, a.bridgeReady = false, false
 	a.lmu.Unlock()
 
 	a.bridge.Detach()
 	a.svc.SetAttached(false)
-	a.svc.ReportAuth(model.AuthOffline, "登录/连接窗口已关闭")
-	a.svc.SetNotice("warn", "登录/连接窗口已关闭。点击“登录”可重新打开并恢复连接。")
-	a.diag("window", "bridge window destroyed")
+	a.svc.ReportAuth(model.AuthOffline, "登录/连接页面已关闭")
+	a.svc.SetNotice("warn", "登录/连接页面已关闭。点击“登录”可重新打开并恢复连接。")
+	a.diag("window", "embedded bridge view destroyed")
 	a.redraw()
 }

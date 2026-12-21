@@ -1,9 +1,6 @@
 package appui
 
 import (
-	"context"
-	"time"
-
 	"deepmac/internal/model"
 	"deepmac/internal/service"
 
@@ -35,6 +32,8 @@ func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 		anim = motionModalIn
 	}
 	t := overlay.AnimateTo("modal", target, anim)
+	// A closed overlay must never take pointer events from the UI beneath it.
+	overlay.IgnoreInput(!a.settingsOpen)
 	if t <= 0.002 {
 		return
 	}
@@ -170,19 +169,20 @@ func (a *App) logoutAndClear() {
 	a.list = ui.ListState{}
 	a.listSession = "\x00"
 	a.thinkOpen = map[string]bool{}
-	// Navigate the hidden bridge page back to sign-in so the next login starts clean.
 	a.lmu.Lock()
+	a.loginRequested = true
+	a.loginSkipped = false
 	web := a.loginWeb
 	a.lmu.Unlock()
-	if web != nil && web.Page() != nil {
+	// Send the embedded bridge page back to sign-in so the login pane starts
+	// clean inside the same window.
+	if web != nil {
 		go func() {
-			pg := web.Page()
-			if pg == nil {
-				return
+			if web.Page() != nil {
+				a.navigateToSignIn(web)
+				a.startBridgeWatcher(web)
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-			defer cancel()
-			_, _ = pg.EvalContext(ctx, "try { location.assign('https://chat.deepseek.com/sign_in'); } catch (e) {}; 'ok'")
+			a.redraw()
 		}()
 	}
 	a.svc.ReportAuth(model.AuthUnauthenticated, "已退出登录")

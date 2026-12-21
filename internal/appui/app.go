@@ -56,16 +56,17 @@ type App struct {
 	// so the frame-time harness measures only the native UI.
 	perfMode bool
 
-	// Login/bridge window state shared with watcher goroutines.
-	lmu          sync.Mutex
-	createMu     sync.Mutex
-	loginWin     *mygo.Window
-	loginWeb     *mygo.WebView
-	loginShown   bool
-	loginAuthed  bool
-	bridgeReady  bool
-	watcherGen   int
-	loginStarted time.Time
+	// Login/bridge state shared with watcher goroutines. The bridge page is a
+	// WebView embedded in the single main window, not a second window.
+	lmu            sync.Mutex
+	createMu       sync.Mutex
+	loginWeb       *mygo.WebView
+	loginRequested bool
+	loginSkipped   bool
+	loginAuthed    bool
+	bridgeReady    bool
+	watcherGen     int
+	loginStarted   time.Time
 
 	// Diagnostics (no secrets): timestamps and counters used for the stage 1
 	// evidence report.
@@ -168,15 +169,16 @@ func (a *App) Start() {
 		// conversation and local synthetic stream.
 		return
 	}
-	// Background: create the hidden WebKit page that both keeps the DeepSeek
-	// login session and serves as the BridgeTransport host, then silently
-	// verify auth and sync. The native UI is already on screen.
+	// Background: create the embedded WebKit page inside this same window;
+	// it is painted as the login screen while needed, and stays hidden (but
+	// alive, keeping its session) as the in-page BridgeTransport host once
+	// the native chat is showing. The native UI is already on screen.
+	go a.ensureBridgeView()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		a.svc.Start(ctx)
 	}()
-	go a.ensureBridgeWindow(true)
 }
 
 var current *App
@@ -267,13 +269,15 @@ func (a *App) CaptureLogin() ([]byte, error) {
 	return web.CapturePage()
 }
 
-// Shutdown closes the cache. Called after the mygo event loop returns.
+// Shutdown closes the bridge page and the cache. Called after the mygo event
+// loop returns.
 func (a *App) Shutdown() {
 	a.lmu.Lock()
-	win := a.loginWin
+	web := a.loginWeb
+	a.loginWeb = nil
 	a.lmu.Unlock()
-	if win != nil && !win.IsDestroyed() {
-		win.Destroy()
+	if web != nil && !web.IsDestroyed() {
+		web.Destroy()
 	}
 	if a.store != nil {
 		_ = a.store.Close()
@@ -292,11 +296,26 @@ func (a *App) SetSidebarOpenDev(open bool) {
 	a.redraw()
 }
 
-// SetSuppressLoginPromptDev keeps the login window hidden during perf runs
-// so a popup cannot steal focus while frames are being sampled.
+// SetSuppressLoginPromptDev keeps the login pane out of the way during perf
+// runs so the native chat is what gets sampled.
 func (a *App) SetSuppressLoginPromptDev(v bool) {
 	a.suppressLoginPrompt = v
 }
+
+// SetSkipLoginDev starts directly on the native chat UI (dev preview only),
+// as if the user had chosen "稍后进入" on the login pane.
+func (a *App) SetSkipLoginDev(v bool) {
+	a.lmu.Lock()
+	a.loginSkipped = v
+	a.loginRequested = false
+	a.lmu.Unlock()
+	if v {
+		a.redraw()
+	}
+}
+
+// SkipLoginDev is the exported preview hook for the "稍后进入" action.
+func (a *App) SkipLoginDev() { a.skipLogin() }
 
 // SetPerfModeDev makes Start build only the native UI (no WebKit/bridge),
 // which the offline frame-time harness uses. Must be called before Start.

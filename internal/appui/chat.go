@@ -42,6 +42,11 @@ func (a *App) view(c *ui.Context) {
 	a.md.Theme = mdTheme(dark)
 	p := a.pals[di]
 
+	if a.shouldShowLogin(snap) {
+		a.loginPane(c, p, snap)
+		return
+	}
+
 	root := ui.Column(c).Fill().Background(p.bg)
 	root.Children(func() {
 		ui.Row(c).Grow(1).FillWidth().Children(func() {
@@ -311,6 +316,7 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 	}
 	bg := btn.AnimateColor("rev-bg", bgTarget, motionHover)
 	btn.Opacity(t).Scale(0.9+0.1*t, 0.9+0.1*t).Background(bg)
+	btn.IgnoreInput(t <= 0.05)
 	btn.Disabled(t <= 0.5)
 	btn.Children(func() {
 		ui.Icon(c, iconSidebar).Size(16, 16).TextColor(p.muted)
@@ -346,12 +352,12 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 	a.list.FollowAnimation = &ui.Smooth
 	a.list.MoveAnimation = &motionList
 	// Session switch: the view fades in with an 8 pt rise (200 ms ease-out).
-	ui.Column(c).Key("view:"+snap.CurrentID).Transition(ui.ElementTransition{
+	ui.Column(c).Key("view:" + snap.CurrentID).Transition(ui.ElementTransition{
 		Duration: motionSession.Duration, Ease: motionSession.Ease,
-		Enter: &ui.Motion{Y: 8, Opacity: 0},
-		Exit:  &ui.Motion{Opacity: 0},
+		Enter:        &ui.Motion{Y: 8, Opacity: 0},
+		Exit:         &ui.Motion{Opacity: 0},
 		ExitDuration: 120 * time.Millisecond,
-		Position: true, Size: true,
+		Position:     true, Size: true,
 	}).Grow(1).FillWidth().AlignItems(ui.Center).Children(func() {
 		ui.List(c, &a.list, len(snap.Messages), func(i int) {
 			a.renderMessage(c, p, snap.Messages[i], snap.Streaming, i)
@@ -398,10 +404,10 @@ func (a *App) banner(c *ui.Context, p palette, kind, text, action string) {
 	ui.Column(c).Key("banner-wrap").FillWidth().Padding(2, 20, 0, 20).AlignItems(ui.Center).Children(func() {
 		ui.Row(c).Key("banner:"+kind+":"+text).Transition(ui.ElementTransition{
 			Duration: 220 * time.Millisecond, Ease: ui.EaseOut,
-			Enter: &ui.Motion{Y: -10, Opacity: 0},
-			Exit:  &ui.Motion{Y: -8, Opacity: 0},
+			Enter:        &ui.Motion{Y: -10, Opacity: 0},
+			Exit:         &ui.Motion{Y: -8, Opacity: 0},
 			ExitDuration: 130 * time.Millisecond,
-			Position: true, Size: true,
+			Position:     true, Size: true,
 		}).MaxWidth(620).Background(p.surface).Border(1, p.borderStrong).Radius(14).
 			Padding(7, 8, 7, 13).Gap(9).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icon).Size(15, 15).TextColor(tone)
@@ -609,12 +615,12 @@ func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot) {
 		// The two icons cross-morph: the arrow turns out while the stop
 		// square scales in, driven by the same 0..1 progress.
 		arrow := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center()
-		arrow.Opacity(clamp01(1 - m*1.5)).Rotate(m * 90).Scale(1-0.35*m, 1-0.35*m)
+		arrow.Opacity(clamp01(1-m*1.5)).Rotate(m*90).Scale(1-0.35*m, 1-0.35*m)
 		arrow.Children(func() {
 			ui.Icon(c, iconArrowUp).Size(17, 17).TextColor(fg)
 		})
 		stop := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center()
-		stop.Opacity(clamp01(m*1.5 - 0.25)).Rotate((1 - m) * -90).Scale(0.6+0.4*m, 0.6+0.4*m)
+		stop.Opacity(clamp01(m*1.5-0.25)).Rotate((1-m)*-90).Scale(0.6+0.4*m, 0.6+0.4*m)
 		stop.Children(func() {
 			ui.Icon(c, iconStop).Size(16, 16).TextColor(fg)
 		})

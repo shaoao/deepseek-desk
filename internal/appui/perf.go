@@ -3,9 +3,9 @@ package appui
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/egoist/mygo"
 	"log"
 	"math"
-	"github.com/egoist/mygo"
 	"os"
 	"sort"
 	"sync"
@@ -116,12 +116,12 @@ func round2(v float64) float64 { return math.Round(v*100) / 100 }
 func round3(v float64) float64 { return math.Round(v*1000) / 1000 }
 
 type perfReport struct {
-	GeneratedAt   string    `json:"generated_at"`
-	Mode          string    `json:"mode"`
-	DurationSec   float64   `json:"duration_sec"`
-	StreamPhase   perfStats `json:"streaming_long_conversation"`
-	BrowsePhase   perfStats `json:"switching_sessions"`
-	Notes         string    `json:"notes"`
+	GeneratedAt string    `json:"generated_at"`
+	Mode        string    `json:"mode"`
+	DurationSec float64   `json:"duration_sec"`
+	StreamPhase perfStats `json:"streaming_long_conversation"`
+	BrowsePhase perfStats `json:"switching_sessions"`
+	Notes       string    `json:"notes"`
 }
 
 // RunPerf drives a seeded conversation through two phases and writes frame

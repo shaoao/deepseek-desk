@@ -7,6 +7,8 @@ import (
 	"math"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // The highlight must stay locked to the voice at any playback speed: the
@@ -118,5 +120,46 @@ func TestReadingDemoReturnsProgress(t *testing.T) {
 	}
 	if seg2 == seg0 && tok2 == tok0 {
 		t.Fatalf("demo progress did not advance: seg %d tok %d", seg2, tok2)
+	}
+}
+
+func TestReadingHighlightUsesOnlySoftBackground(t *testing.T) {
+	p := darkPalette()
+	base := []ui.Span{
+		{Text: "第一", Color: p.text},
+		{Text: "句。", Color: p.text},
+		{Text: "\n", Color: p.text},
+		{Text: "第二句", Color: p.text},
+	}
+	tokens := []readingToken{{Text: "第一", Weight: 1}, {Text: "句", Weight: 1}, {Text: "。", Weight: 1}, {Text: "\n", Weight: 1}, {Text: "第二", Weight: 1}}
+	if len(base) != len(tokens) {
+		// include one token per span to mirror production layout
+		base = []ui.Span{{Text: "第一", Color: p.text}, {Text: "句", Color: p.text}, {Text: "。", Color: p.text}, {Text: "\n", Color: p.text}, {Text: "第二", Color: p.text}}
+	}
+	// Active inside the first sentence: text colors never change and the
+	// sentence gets a rounded background.
+	spans := readingHighlightSpans(base, tokens, 1, 0.6, p)
+	for _, sp := range spans {
+		if sp.Color != p.text {
+			t.Fatalf("glyph color changed to %v (want %v)", sp.Color, p.text)
+		}
+		if sp.Text == "\n" && sp.Background != (ui.Color{}) {
+			t.Fatalf("newline should not be highlighted")
+		}
+	}
+	if spans[0].Background == (ui.Color{}) || spans[0].Radius <= 0 || spans[0].PaddingY <= 0 {
+		t.Fatalf("active sentence missing rounded background: %+v", spans[0])
+	}
+	// At the start of the next sentence both sentences cross-fade; once past
+	// the fade the background is stable instead of stepping per token.
+	spansA := readingHighlightSpans(base, tokens, 4, 0.35, p)
+	spansB := readingHighlightSpans(base, tokens, 4, 0.85, p)
+	if spansA[0].Background != spansB[0].Background {
+		t.Fatalf("background stepped within the same sentence")
+	}
+	for _, sp := range spansA {
+		if sp.Color != p.text {
+			t.Fatalf("glyph color changed while moving within sentence: %v", sp.Color)
+		}
 	}
 }

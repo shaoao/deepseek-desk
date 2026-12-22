@@ -349,10 +349,14 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 			if current != nil {
 				pal.accent = accentFor(current.accentID, dark)
 			}
-			// r already spans the whole object box, descent included. Filling
-			// it exactly also masks the link decoration at rest and on hover.
+			// The hover link underline is "solid" (drawn through descenders), so
+			// it can sit a hair below the inline object's descent box and peek
+			// out under the pill. Extending the painted fill a little downward
+			// keeps the badge clean with no line beneath it.
+			rr := r
+			rr.H += size * 0.18
 			top := pal.accent.Mix(ui.Hex("#ffffff"), 0.10)
-			p.FillGradient(r, ui.LinearGradient{
+			p.FillGradient(rr, ui.LinearGradient{
 				Angle: 180,
 				Stops: []ui.GradientStop{
 					{Color: top, At: 0},
@@ -362,7 +366,7 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 			x := r.X + (r.W-tw)/2
 			// Put the digit's visual centre (baseline - capH/2) on the badge's
 			// vertical centre, so it reads centered instead of riding high.
-			y := r.Y + r.H/2 + capH/2 - baseline
+			y := rr.Y + rr.H/2 + capH/2 - baseline
 			p.TextLayout(m, x, y, ui.Hex("#ffffff"))
 		},
 	}, true

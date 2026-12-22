@@ -660,67 +660,147 @@ func currentAccentID() string {
 	return ""
 }
 
-// activeReadingSpans rebuilds the spans of the block being read: the spoken
-// prefix is merged into one span per base style so the renderer paints one
-// continuous rounded ribbon per wrapped line (instead of a separate pill per
-// word, whose zero horizontal padding left gaps and scalloped edges), and the
-// word currently being spoken stays a solid pill that melts into the wash.
-func activeReadingSpans(base []ui.Span, activeTok int, activeFrac float32, p palette) []ui.Span {
-	if activeTok >= len(base) {
-		activeTok = len(base) - 1
-	}
-	f := clamp01(activeFrac)
-	f = f * f * (3 - 2*f) // smoothstep: the pill melts into the wash
-	washBg := p.accent.Alpha(0.16).Over(p.bg)
-	out := make([]ui.Span, 0, len(base))
-	var run []ui.Span
-	flush := func() {
-		if len(run) == 0 {
-			return
+// readingSentenceRange is one sentence-like run of tokens. Highlighting a
+// whole sentence with a continuously fading rounded background gives a calm,
+// silky reading indicator without recoloring glyphs or popping word pills.
+func readingSentenceRanges(tokens []readingToken) [][2]int {
+	var out [][2]int
+	start := 0
+	for i, t := range tokens {
+		boundary := t.Text == "\n"
+		if !boundary && t.Text != "" {
+			boundary = strings.ContainsAny(t.Text, "。！？!?；;") || t.Text == "."
 		}
-		m := run[0]
-		var b strings.Builder
-		for _, sp := range run {
-			b.WriteString(sp.Text)
+		if boundary {
+			if i > start {
+				out = append(out, [2]int{start, i + 0})
+				// Newline itself is not part of a highlight range.
+				if t.Text != "\n" {
+					// punctuation belongs to the sentence it closes
+					out[len(out)-1][1] = i + 1
+					start = i + 1
+				} else {
+					start = i + 1
+				}
+			} else if t.Text != "\n" {
+				start = i + 1
+			} else {
+				start = i + 1
+			}
 		}
-		m.Text = b.String()
-		m.Color = p.accent
-		m.Background = washBg
-		m.Radius = 5
-		m.PaddingY = 2.5
-		out = append(out, m)
-		run = run[:0]
 	}
-	for j := 0; j <= activeTok && j < len(base); j++ {
-		sp := base[j]
-		if sp.Text == "\n" {
-			flush()
-			out = append(out, sp)
-			continue
-		}
-		if len(run) > 0 && !sameReadingBase(run[len(run)-1], sp) {
-			flush()
-		}
-		run = append(run, sp)
-	}
-	flush()
-	if activeTok < len(base) && base[activeTok].Text != "\n" {
-		cur := base[activeTok]
-		active := 1 - f
-		cur.Color = ui.Hex("#ffffff").Mix(p.accent, f)
-		cur.Background = p.accent.Alpha(0.16 + 0.84*active).Over(washBg)
-		cur.Radius = 5
-		cur.PaddingY = 2.5
-		out = append(out, cur)
-	}
-	if activeTok+1 < len(base) {
-		out = append(out, base[activeTok+1:]...)
+	if start < len(tokens) {
+		out = append(out, [2]int{start, len(tokens)})
 	}
 	return out
 }
 
-// sameReadingBase reports whether two base spans share the typography that
-// lets their text merge without changing layout.
+func readingRangeWeight(tokens []readingToken, a, b int) float64 {
+	if a < 0 {
+		a = 0
+	}
+	if b > len(tokens) {
+		b = len(tokens)
+	}
+	var w float64
+	for i := a; i < b; i++ {
+		w += tokens[i].Weight
+	}
+	if w <= 0 {
+		w = 0.01
+	}
+	return w
+}
+
+// readingHighlightSpans paints only a soft rounded background on the active
+// sentence. Typography and glyph colors are left untouched; the background
+// cross-fades between consecutive sentences as playback reaches them, so the
+// highlight moves smoothly at any playback speed instead of stepping per word.
+func readingHighlightSpans(base []ui.Span, tokens []readingToken, activeTok int, activeFrac float32, p palette) []ui.Span {
+	if len(base) == 0 || len(tokens) == 0 {
+		return base
+	}
+	if activeTok < 0 {
+		activeTok = 0
+	}
+	if activeTok >= len(base) {
+		activeTok = len(base) - 1
+	}
+	ranges := readingSentenceRanges(tokens)
+	if len(ranges) == 0 {
+		ranges = [][2]int{{0, len(tokens)}}
+	}
+	ci := -1
+	for i, r := range ranges {
+		if activeTok >= r[0] && activeTok < r[1] {
+			ci = i
+			break
+		}
+	}
+	if ci < 0 {
+		ci = len(ranges) - 1
+	}
+	cur := ranges[ci]
+	wCur := readingRangeWeight(tokens, cur[0], cur[1])
+	var before float64
+	for j := cur[0]; j < activeTok && j < len(tokens); j++ {
+		before += tokens[j].Weight
+	}
+	if activeTok >= 0 && activeTok < len(tokens) {
+		before += float64(clamp01(activeFrac)) * tokens[activeTok].Weight
+	}
+	local := before / wCur
+	if local < 0 {
+		local = 0
+	}
+	if local > 1 {
+		local = 1
+	}
+	const fadePortion = 0.10
+	ramp := 1.0
+	if local < fadePortion {
+		ramp = smoothStep01(local / fadePortion)
+	}
+	alphas := make([]float32, len(base))
+	apply := func(r [2]int, a float64) {
+		if a <= 0.004 {
+			return
+		}
+		for j := r[0]; j < r[1] && j < len(alphas); j++ {
+			if j < len(tokens) && tokens[j].Text == "\n" {
+				continue
+			}
+			if float32(a) > alphas[j] {
+				alphas[j] = float32(a)
+			}
+		}
+	}
+	apply(cur, ramp)
+	if ci > 0 && local < fadePortion {
+		prev := ranges[ci-1]
+		apply(prev, 1-ramp)
+	}
+
+	out := make([]ui.Span, 0, len(base))
+	for j, sp := range base {
+		a := alphas[j]
+		if a > 0.004 && sp.Text != "\n" {
+			sp.Background = p.accent.Alpha(0.17 * a).Over(p.bg)
+			sp.Radius = 6
+			sp.PaddingY = 2.5
+		}
+		if n := len(out); n > 0 && sp.Text != "\n" && out[n-1].Text != "\n" &&
+			sameReadingBase(out[n-1], sp) && out[n-1].Background == sp.Background &&
+			out[n-1].Radius == sp.Radius && out[n-1].PaddingY == sp.PaddingY &&
+			out[n-1].Color == sp.Color {
+			out[n-1].Text += sp.Text
+			continue
+		}
+		out = append(out, sp)
+	}
+	return out
+}
+
 func sameReadingBase(a, b ui.Span) bool {
 	return a.Font == b.Font && a.Size == b.Size && a.Weight == b.Weight && a.Italic == b.Italic &&
 		a.Underline == b.Underline && a.WavyUnderline == b.WavyUnderline && a.DottedUnderline == b.DottedUnderline &&
@@ -728,11 +808,19 @@ func sameReadingBase(a, b ui.Span) bool {
 		a.Features == b.Features && a.Lang == b.Lang && a.BaselineShift == b.BaselineShift &&
 		a.ObjectWidth == b.ObjectWidth && a.ObjectHeight == b.ObjectHeight
 }
+func smoothStep01(v float64) float64 {
+	if v <= 0 {
+		return 0
+	}
+	if v >= 1 {
+		return 1
+	}
+	return v * v * (3 - 2*v)
+}
 
-// renderReadingAnswer renders the answer being read with word-by-word
-// karaoke highlighting that follows the audio playback position. Past words
-// settle in the accent color while the active word fades in a soft accent
-// pill; the active block scrolls smoothly into view.
+// renderReadingAnswer renders the answer being read with a soft rounded
+// background that follows the sentence being spoken. Text colors never change;
+// the active block scrolls smoothly into view.
 func (a *App) renderReadingAnswer(c *ui.Context, p palette, m model.Message, ls float32) {
 	src := m.Text()
 	cache := a.readingSegments(m.ID, src)
@@ -781,7 +869,7 @@ func (a *App) renderReadingAnswer(c *ui.Context, p palette, m model.Message, ls 
 					base := cache.baseSpans[i]
 					spans := base
 					if i == activeSeg && activeTok >= 0 {
-						spans = activeReadingSpans(base, activeTok, activeFrac, p)
+						spans = readingHighlightSpans(base, seg.tokens, activeTok, activeFrac, p)
 					}
 					rt := ui.RichText(c, spans...)
 					rt.Key(fmt.Sprintf("read-rt-%s-%d", m.ID, i)).

@@ -16,6 +16,7 @@ var (
 	iconArrowUp       = iconSVG(`<path d="M10 15.5v-11"/><path d="M5.3 9.2 10 4.5l4.7 4.7"/>`)
 	iconArrowDown     = iconSVG(`<path d="M10 4.5v11"/><path d="M5.3 10.8 10 15.5l4.7-4.7"/>`)
 	iconCopy          = iconSVG(`<rect x="7" y="7" width="9.5" height="9.5" rx="2"/><path d="M5.2 12.8H4.7A1.7 1.7 0 0 1 3 11.1V4.7A1.7 1.7 0 0 1 4.7 3h6.4A1.7 1.7 0 0 1 12.8 4.7v.4"/>`)
+	iconDownload      = iconSVG(`<path d="M10 3.6v9.2"/><path d="M6.2 9.4 10 13.2l3.8-3.8"/><path d="M4 15.8h12"/>`)
 	iconCheck         = iconSVG(`<path d="M4.5 10.5l3.4 3.4 7.6-8"/>`)
 	iconX             = iconSVG(`<path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/>`)
 	iconPin           = iconSVG(`<path d="M4.5 4.5l2.2-.9 4.7 4.7-.8 2.2 2.1 2.1-1.3 1.3-2.1-2.1-2.2.8-4.7-4.7.9-2.2Z" transform="translate(1.8 1.8) rotate(-12 10 10)"/>`)

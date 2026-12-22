@@ -45,8 +45,12 @@ var mimeByExt = map[string]string{
 	".pdf": "application/pdf", ".txt": "text/plain", ".md": "text/markdown", ".markdown": "text/markdown",
 	".csv": "text/csv", ".json": "application/json", ".xml": "application/xml",
 	".html": "text/html", ".htm": "text/html", ".css": "text/css", ".js": "text/javascript",
-	".ts": "text/plain", ".go": "text/plain", ".py": "text/plain", ".java": "text/plain",
-	".c": "text/plain", ".cpp": "text/plain", ".h": "text/plain", ".rs": "text/plain",
+	".ts": "text/plain", ".tsx": "text/plain", ".jsx": "text/plain", ".go": "text/plain", ".py": "text/plain",
+	".java": "text/plain", ".kt": "text/plain", ".c": "text/plain", ".cpp": "text/plain", ".h": "text/plain",
+	".rs": "text/plain", ".rb": "text/plain", ".php": "text/plain", ".swift": "text/plain", ".sh": "text/plain",
+	".yaml": "text/plain", ".yml": "text/plain", ".toml": "text/plain", ".ini": "text/plain", ".log": "text/plain",
+	".sql": "text/plain", ".vue": "text/plain", ".svelte": "text/plain", ".scss": "text/plain", ".less": "text/plain",
+	".tsv": "text/tab-separated-values", ".jsonl": "application/jsonl", ".bat": "text/plain", ".ps1": "text/plain",
 	".doc":  "application/msword",
 	".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 	".xls":  "application/vnd.ms-excel",
@@ -180,8 +184,39 @@ func (a *App) readyAttachments() ([]service.OutAttachment, bool) {
 	return out, true
 }
 
-// pickFiles opens the native file chooser off the UI thread and queues the
-// selected files.
+// supportedAttachExts lists the document, image, text and code formats the
+// composer accepts. Video/audio/archive uploads are intentionally excluded
+// because DeepSeek's file parser rejects them.
+var supportedAttachExts = []string{
+	// images
+	"png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "svg",
+	// documents
+	"pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx",
+	// text & code
+	"txt", "md", "markdown", "csv", "tsv", "json", "jsonl", "xml", "html", "htm", "css", "scss", "less",
+	"js", "jsx", "ts", "tsx", "mjs", "cjs", "py", "go", "java", "kt", "c", "h", "cpp", "cc", "hpp", "cs",
+	"rs", "rb", "php", "swift", "m", "mm", "sh", "bash", "zsh", "fish", "sql", "yaml", "yml", "toml",
+	"ini", "conf", "cfg", "properties", "vue", "svelte", "lua", "r", "dart", "scala", "pl", "bat", "ps1",
+	"gradle", "log", "diff", "patch",
+}
+
+func isSupportedAttachName(name string) bool {
+	base := strings.ToLower(filepath.Base(name))
+	if base == "dockerfile" || base == "makefile" || base == "gradle" || strings.HasPrefix(base, "dockerfile.") {
+		return true
+	}
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(base), "."))
+	if ext == "" {
+		return false
+	}
+	for _, e := range supportedAttachExts {
+		if ext == e {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *App) pickFiles() {
 	if len(a.attachments) >= maxAttachCount {
 		a.showToast("最多上传 20 个文件")
@@ -193,40 +228,73 @@ func (a *App) pickFiles() {
 			Parent:      win,
 			Title:       "选择要上传的文件",
 			ButtonLabel: "上传",
-			Message:     "支持各类文档和图片，最多 20 个，每个 100 MB",
+			Message:     "支持 PDF、DOC、XLSX、PPT、图片、文本和代码文件，最多 20 个，每个 100 MB",
 			Multiple:    true,
 			Filters: []mygo.FileFilter{
-				{Name: "文档与图片", MIMETypes: []string{"image/*", "text/*", "application/pdf"}, Extensions: []string{
-					"png", "jpg", "jpeg", "webp", "gif", "bmp", "heic", "svg",
-					"pdf", "txt", "md", "csv", "json", "xml", "html",
-					"doc", "docx", "xls", "xlsx", "ppt", "pptx", "zip",
-				}},
+				{Name: "文档、图片、文本与代码", Extensions: supportedAttachExts},
 				{Name: "所有文件", Extensions: []string{"*"}},
 			},
 		})
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		for _, pth := range paths {
-			info, statErr := os.Stat(pth)
-			if statErr != nil || info.IsDir() {
-				continue
-			}
-			name := filepath.Base(pth)
-			if info.Size() > maxAttachBytes {
-				a.win.Update(func() { a.showToast("文件超过 100 MB，已跳过：" + name) })
-				continue
-			}
-			data, readErr := os.ReadFile(pth)
-			if readErr != nil {
-				continue
-			}
-			nm := name
-			mime := mimeByName(name)
-			d := data
-			a.win.Update(func() { a.addAttachmentBytes(nm, mime, d) })
-		}
+		a.importAttachmentPaths(paths)
 	}()
+}
+
+// handleFileDrop queues files dropped from Finder anywhere on the window.
+// Reading happens off the UI thread; addAttachmentBytes runs on the UI thread.
+func (a *App) handleFileDrop(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	go a.importAttachmentPaths(paths)
+}
+
+func (a *App) importAttachmentPaths(paths []string) {
+	var skipped []string
+	for _, pth := range paths {
+		info, statErr := os.Stat(pth)
+		if statErr != nil || info.IsDir() {
+			continue
+		}
+		name := filepath.Base(pth)
+		if !isSupportedAttachName(name) {
+			skipped = append(skipped, name)
+			continue
+		}
+		if info.Size() > maxAttachBytes {
+			a.showToastOnUI("文件超过 100 MB，已跳过：" + name)
+			continue
+		}
+		data, readErr := os.ReadFile(pth)
+		if readErr != nil {
+			a.showToastOnUI("无法读取文件：" + name)
+			continue
+		}
+		nm := name
+		mime := mimeByName(name)
+		d := data
+		a.runOnUI(func() { a.addAttachmentBytes(nm, mime, d) })
+	}
+	if len(skipped) > 0 {
+		a.showToastOnUI("不支持该文件格式：" + skipped[0] + "（支持 PDF、DOC、XLSX、PPT、图片、文本、代码）")
+	}
+}
+
+func (a *App) runOnUI(fn func()) {
+	win := a.win
+	if win == nil || win.IsDestroyed() {
+		return
+	}
+	win.Update(fn)
+}
+
+func (a *App) showToastOnUI(msg string) {
+	if msg == "" {
+		return
+	}
+	a.runOnUI(func() { a.showToast(msg) })
 }
 
 // handlePaste intercepts clipboard images: a pasted image becomes an

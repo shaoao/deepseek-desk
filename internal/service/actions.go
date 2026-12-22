@@ -39,6 +39,16 @@ func (s *Service) Regenerate(sessionID, assistantID string) bool {
 		return false
 	}
 	m := &list[idx]
+	if s.settings.KeepRegenCompare && len(m.Fragments) > 0 {
+		// Preserve the previous answer read-only for the comparison UI while
+		// the regenerated answer streams into m.
+		old := m.Clone()
+		old.AltAnswer = nil
+		if old.ID == assistantID {
+			old.ID = assistantID + ":old"
+		}
+		m.AltAnswer = &old
+	}
 	m.Fragments = []model.Fragment{}
 	m.Status = model.StatusStream
 	m.Error = ""

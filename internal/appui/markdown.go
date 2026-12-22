@@ -15,6 +15,8 @@ import (
 	"deepmac/internal/mathrender"
 	"deepmac/internal/model"
 
+	"github.com/egoist/mygo"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
@@ -36,7 +38,7 @@ func initMarkdownOptions(opts *markdown.Options) {
 		CatchUp: 90 * time.Millisecond,
 		Fade:    110 * time.Millisecond,
 	}
-	opts.CodeBlock = deepmacCodeBlock
+	opts.CodeBlock = func(c *ui.Context, b *markdown.CodeBlockView) { deepmacCodeBlock(c, b, false) }
 	// Citation chips, hover source cards and link handling. These read the
 	// message / context the view is currently building (nil-safe in tests).
 	opts.LinkIcon = refLinkIcon
@@ -174,7 +176,7 @@ var codeCopyAt sync.Map
 // deepmacCodeBlock is the custom code block: quiet language label, Chinese
 // copy action that morphs to a check mark, hairline border and a 14pt
 // rounded card. Highlighting still comes from markdown's own tokenizer.
-func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView) {
+func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 	dark := c.Theme() != nil && c.Theme().Dark
 	p := paletteFor(dark)
 	code := b.Code()
@@ -189,7 +191,13 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView) {
 		AlignSelf(ui.Stretch).Clip()
 	box.Role(ui.RoleGroup)
 	box.Children(func() {
-		head := ui.Row(c).AlignItems(ui.Center).Padding(7, 8, 7, 14)
+		head := ui.Row(c).AlignItems(ui.Center).Padding(7, 8, 7, 14).Background(p.codeBg)
+		if sticky {
+			// Body code blocks keep their title/actions pinned to the top of
+			// the transcript while the code scrolls, so copy/download stay
+			// reachable on very long blocks. Thinking blocks pass sticky=false.
+			head.Sticky().Top(transcriptTopFadeH)
+		}
 		head.Children(func() {
 			lang := b.Language
 			if lang == "" {
@@ -213,6 +221,24 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView) {
 					if openHTMLPreview(code) && current != nil {
 						current.showToast("已在新窗口打开 HTML 预览")
 					}
+				}
+			}
+			dl := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).
+				Disabled(b.Open).Label("下载代码").Tooltip("下载到「下载」文件夹")
+			dlBg := dl.AnimateColor("code-dl-bg", copyHoverColor(dl.Hovered(), p), motionHover)
+			dl.Background(dlBg)
+			dl.Children(func() {
+				ui.Icon(c, iconDownload).Size(13, 13).TextColor(p.muted)
+				ui.Text(c, "下载").FontSize(11.5).FontWeight(500).TextColor(p.muted)
+			})
+			if dl.Clicked() && !b.Open {
+				if name, err := saveCodeToDownloads(code, b.Language); err == nil {
+					if current != nil {
+						current.showToast("已保存到下载文件夹：" + name)
+					}
+				} else if current != nil {
+					current.showToast("下载失败，请检查「下载」文件夹权限")
 				}
 			}
 			btn := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
@@ -426,4 +452,80 @@ func streamingLiteral(s string) string {
 	s = strings.ReplaceAll(s, "`", "ˋ")
 	s = strings.ReplaceAll(s, "\r", "")
 	return s
+}
+
+// saveCodeToDownloads writes a code block into the user's Downloads folder
+// with a collision-free, human-readable name and returns the file name.
+func saveCodeToDownloads(code, lang string) (string, error) {
+	dir, err := mygo.App.Path(mygo.PathDownloads)
+	if err != nil || strings.TrimSpace(dir) == "" {
+		home, herr := os.UserHomeDir()
+		if herr != nil {
+			return "", herr
+		}
+		dir = filepath.Join(home, "Downloads")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	ext := codeExtForLang(lang)
+	base := "deepmac-code-" + time.Now().Format("20060102-150405")
+	name := base + ext
+	for i := 2; ; i++ {
+		if _, statErr := os.Stat(filepath.Join(dir, name)); os.IsNotExist(statErr) {
+			break
+		}
+		name = base + "-" + strconv.Itoa(i) + ext
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(code), 0o644); err != nil {
+		return "", err
+	}
+	return name, nil
+}
+
+func codeExtForLang(lang string) string {
+	switch strings.ToLower(strings.TrimSpace(lang)) {
+	case "go", "golang":
+		return ".go"
+	case "python", "py":
+		return ".py"
+	case "javascript", "js":
+		return ".js"
+	case "typescript", "ts":
+		return ".ts"
+	case "tsx":
+		return ".tsx"
+	case "jsx":
+		return ".jsx"
+	case "html", "htm":
+		return ".html"
+	case "css":
+		return ".css"
+	case "json":
+		return ".json"
+	case "yaml", "yml":
+		return ".yaml"
+	case "java":
+		return ".java"
+	case "kotlin":
+		return ".kt"
+	case "swift":
+		return ".swift"
+	case "c":
+		return ".c"
+	case "cpp", "c++":
+		return ".cpp"
+	case "rust":
+		return ".rs"
+	case "shell", "bash", "sh", "zsh":
+		return ".sh"
+	case "sql":
+		return ".sql"
+	case "xml":
+		return ".xml"
+	case "markdown", "md":
+		return ".md"
+	}
+	return ".txt"
 }

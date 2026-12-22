@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"deepmac/internal/model"
 	"deepmac/internal/transport"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
 )
@@ -104,6 +106,12 @@ type readState struct {
 	pipe        pcmCloser
 	received    *atomic.Int64
 	synthesized *atomic.Bool
+}
+
+func (a *App) readingLocked() bool {
+	a.ttsMu.Lock()
+	defer a.ttsMu.Unlock()
+	return a.tts.cancel != nil
 }
 
 func (a *App) isSpeaking(id string) bool {
@@ -239,6 +247,7 @@ func (a *App) startRead(sessionID, msgID string) {
 	})
 	player.Play()
 	a.redraw()
+	a.bridge.SetTTSAuth(a.ttsCookieHeader())
 
 	go func() {
 		var err error
@@ -283,7 +292,6 @@ func (a *App) startRead(sessionID, msgID string) {
 			a.endReadUI()
 			a.showToast(readErrorText(err))
 		})
-		time.AfterFunc(2*time.Second, a.maybeRecycleAfterRead)
 	}()
 }
 
@@ -306,7 +314,6 @@ func (a *App) finishRead(gen int) {
 	}
 	a.endReadUI()
 	a.redraw()
-	time.AfterFunc(2*time.Second, a.maybeRecycleAfterRead)
 }
 
 // stopRead cancels the active read and releases its audio player.
@@ -330,7 +337,6 @@ func (a *App) stopRead() {
 	}
 	a.endReadUI()
 	a.redraw()
-	time.AfterFunc(2*time.Second, a.maybeRecycleAfterRead)
 }
 
 func readErrorText(err error) string {
@@ -411,4 +417,18 @@ func (d *pcmStreamDecoder) Read(dst []float32) (int, error) {
 	d.started = true
 	d.buf = d.buf[2*n:]
 	return n, nil
+}
+
+// ttsCookieHeader snapshots the chat.deepseek.com cookies for the native TTS
+// WebSocket. Called on the UI thread just before a read starts.
+func (a *App) ttsCookieHeader() string {
+	list, err := mygo.Cookies.List(mygo.CookieFilter{URL: "https://chat.deepseek.com/"})
+	if err != nil || len(list) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(list))
+	for _, c := range list {
+		parts = append(parts, c.Name+"="+c.Value)
+	}
+	return strings.Join(parts, "; ")
 }

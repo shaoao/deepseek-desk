@@ -71,6 +71,7 @@ type activeStream struct {
 	running       bool
 	stopped       bool
 	created       bool
+	continueMode  bool // appending to an existing stopped answer
 }
 
 // Service is the application state machine.
@@ -806,9 +807,28 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 		s.SetNotice("auth", "请先登录 DeepSeek，登录后会自动同步并发送。")
 		return false
 	}
+	preempted := false
+	var preemptStop transport.Stream
 	if s.active != nil && s.active.running {
-		s.mu.Unlock()
-		return false
+		// Typing and sending a follow-up while the model is still answering
+		// mirrors the official client: the in-flight answer is interrupted
+		// (marked stopped/incomplete, still continuable) and the new question
+		// is sent immediately with preempt=true.
+		old := s.active
+		preempted = true
+		old.stopped = true
+		old.running = false
+		preemptStop = old.stream
+		if m := s.findMessageLocked(old.sessionID, old.assistLocalID); m != nil && m.Status == model.StatusStream {
+			m.Status = model.StatusStopped
+			if m.Error == "" {
+				m.Error = "已停止生成"
+			}
+		}
+		if old.cancel != nil {
+			old.cancel()
+		}
+		s.active = nil
 	}
 	sessionID := s.current
 	parentID := ""
@@ -870,8 +890,15 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 	search := s.settings.Search
 	s.notice, s.noticeKind = "", ""
 	s.mu.Unlock()
+	if preemptStop != nil {
+		go func(st transport.Stream) {
+			cctx, ccancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = st.Stop(cctx)
+			ccancel()
+		}(preemptStop)
+	}
 	s.changed()
-	go s.runSend(ctx, active, text, parentID, modelType, thinking, search, refIDs)
+	go s.runSend(ctx, active, text, parentID, modelType, thinking, search, refIDs, preempted)
 	return true
 }
 
@@ -951,7 +978,7 @@ func sanitizeErr(err error) string {
 }
 
 // runSend creates the session when needed and consumes one completion stream.
-func (s *Service) runSend(ctx context.Context, active *activeStream, prompt, parentID, modelType string, thinking, search bool, refFileIDs []string) {
+func (s *Service) runSend(ctx context.Context, active *activeStream, prompt, parentID, modelType string, thinking, search bool, refFileIDs []string, preempt bool) {
 	sessionID := active.sessionID
 	// 1. A draft needs a server session first.
 	if sessionID == "" {
@@ -1001,6 +1028,7 @@ func (s *Service) runSend(ctx context.Context, active *activeStream, prompt, par
 		Thinking:        thinking,
 		Search:          search,
 		RefFileIDs:      refFileIDs,
+		Preempt:         preempt,
 	}
 	stream, err := s.tr.Complete(ctx, req)
 	if err != nil {
@@ -1073,7 +1101,11 @@ func (s *Service) consumeStream(ctx context.Context, active *activeStream, strea
 						m.ParentID = ev.ParentID
 					}
 					if len(ev.Fragments) > 0 {
-						m.Fragments = append([]model.Fragment(nil), ev.Fragments...)
+						if active.continueMode && len(m.Fragments) > 0 {
+							m.Fragments = mergeContinueFragments(m.Fragments, ev.Fragments)
+						} else {
+							m.Fragments = append([]model.Fragment(nil), ev.Fragments...)
+						}
 					}
 				}
 				s.mu.Unlock()
@@ -1162,6 +1194,121 @@ func (s *Service) consumeStream(ctx context.Context, active *activeStream, strea
 			}
 		}
 	}
+}
+
+// mergeContinueFragments reconciles an EvMeta snapshot from /chat/continue
+// with the fragments already cached for an interrupted answer. Depending on
+// the server path it may send the whole merged message, an unchanged prefix,
+// or only the newly continue-generated suffix; none of them may lose text.
+func mergeContinueFragments(old, incoming []model.Fragment) []model.Fragment {
+	oldText := fragmentsPlainText(old)
+	newText := fragmentsPlainText(incoming)
+	switch {
+	case oldText == "":
+		return append([]model.Fragment(nil), incoming...)
+	case newText == "" || strings.HasPrefix(oldText, newText):
+		return old
+	case strings.Contains(newText, oldText):
+		return append([]model.Fragment(nil), incoming...)
+	default:
+		// Incoming looks like a delta: append its contents onto matching
+		// fragments (by type/index) so existing text is preserved.
+		out := append([]model.Fragment(nil), old...)
+		for i, f := range incoming {
+			idx := -1
+			for j := range out {
+				if out[j].Type == f.Type {
+					idx = j
+					break
+				}
+			}
+			if idx < 0 && i < len(out) && out[i].Type == "" {
+				idx = i
+			}
+			if idx < 0 {
+				nf := f
+				nf.Content = ""
+				out = append(out, nf)
+				idx = len(out) - 1
+			}
+			if f.Content != "" && !strings.HasSuffix(out[idx].Content, f.Content) {
+				out[idx].Content += f.Content
+			}
+			if len(f.Queries) > 0 {
+				out[idx].Queries = append(out[idx].Queries, f.Queries...)
+			}
+			if len(f.Results) > 0 {
+				out[idx].Results = append(out[idx].Results, f.Results...)
+			}
+			if len(f.References) > 0 {
+				out[idx].References = append(out[idx].References, f.References...)
+			}
+		}
+		return out
+	}
+}
+
+func fragmentsPlainText(frags []model.Fragment) string {
+	var b strings.Builder
+	for _, f := range frags {
+		b.WriteString(f.Content)
+	}
+	return b.String()
+}
+
+// ContinueGeneration resumes a stopped/interrupted assistant answer using
+// the official /api/v0/chat/continue endpoint. The existing text stays and
+// new tokens are appended to the same message.
+func (s *Service) ContinueGeneration(sessionID, assistantID string) bool {
+	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(assistantID) == "" {
+		return false
+	}
+	ct, ok := s.tr.(transport.Continuer)
+	if !ok {
+		s.SetNotice("warn", "当前连接不支持继续生成。")
+		return false
+	}
+	s.mu.Lock()
+	if s.active != nil && s.active.running {
+		s.mu.Unlock()
+		return false
+	}
+	list := s.msgs[sessionID]
+	idx := -1
+	for i := range list {
+		if list[i].ID == assistantID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 || list[idx].Role != model.RoleAssistant || isLocalID(assistantID) {
+		s.mu.Unlock()
+		return false
+	}
+	m := &list[idx]
+	m.Status = model.StatusStream
+	m.Error = ""
+	ctx, cancel := context.WithCancel(context.Background())
+	active := &activeStream{
+		sessionID:     sessionID,
+		assistLocalID: assistantID,
+		cancel:        cancel,
+		running:       true,
+		continueMode:  true,
+	}
+	s.active = active
+	s.notice, s.noticeKind = "", ""
+	s.mu.Unlock()
+	s.changed()
+	go func() {
+		stream, err := ct.Continue(ctx, transport.ContinueRequest{SessionID: sessionID, MessageID: assistantID})
+		if err != nil {
+			s.finalizeTurn(active, sessionID, err)
+			return
+		}
+		s.consumeStream(ctx, active, stream, sessionID)
+	}()
+	return true
 }
 
 // applyFragment applies one frag event to the assistant message.
@@ -1261,15 +1408,17 @@ func (s *Service) finalizeTurn(active *activeStream, sessionID string, turnErr e
 	m := s.findMessageLocked(sessionID, assistID)
 	stopped := active.stopped
 	if m != nil {
-		if turnErr != nil {
+		if stopped {
+			// User stopped or preempted the turn: keep it in the continuable
+			// stopped state even if cancelling the stream produced an error.
+			m.Status = model.StatusStopped
+			if m.Error == "" || m.Error == "已停止生成" {
+				m.Error = "已停止生成"
+			}
+		} else if turnErr != nil {
 			if m.Status != model.StatusError {
 				m.Status = model.StatusError
 				m.Error = errText(turnErr)
-			}
-		} else if stopped {
-			m.Status = model.StatusStopped
-			if m.Error == "" {
-				m.Error = "已停止生成"
 			}
 		} else if m.Status == model.StatusStream {
 			m.Status = model.StatusOK

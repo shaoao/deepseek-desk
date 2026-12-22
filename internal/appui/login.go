@@ -286,7 +286,7 @@ func classifyURL(href string) string {
 
 func (a *App) probeCurrentUser() (probeResult, model.User) {
 	a.lastProbeAt = time.Now()
-	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	u, err := a.bridge.CurrentUser(ctx)
 	switch {
@@ -361,6 +361,7 @@ func (a *App) watchLogin(web *mygo.WebView, gen int) {
 	reported := "" // "", "unauth", "net"
 	lastResult := probeNet
 	lastProbe := time.Time{}
+	startedAt := time.Now()
 	authFails := 0
 
 	stale := func() bool {
@@ -415,6 +416,16 @@ func (a *App) watchLogin(web *mygo.WebView, gen int) {
 				probedSig = sig
 				lastProbe = time.Now()
 				res, user := a.probeCurrentUser()
+				if res == probeNet && token {
+					// A cached token is a strong signal the user is still signed in.
+					// Retry once after a short pause so a transient hiccup during
+					// page startup never flashes the offline banner.
+					time.Sleep(500 * time.Millisecond)
+					if stale() {
+						return
+					}
+					res, user = a.probeCurrentUser()
+				}
 				lastResult = res
 				switch res {
 				case probeOK:
@@ -435,7 +446,13 @@ func (a *App) watchLogin(web *mygo.WebView, gen int) {
 				}
 			}
 		}
-		time.Sleep(800 * time.Millisecond)
+		// Poll quickly right after launch so cached logins enter the app fast,
+		// then settle to a calm cadence.
+		delay := 800 * time.Millisecond
+		if time.Since(startedAt) < 4*time.Second {
+			delay = 180 * time.Millisecond
+		}
+		time.Sleep(delay)
 	}
 }
 
@@ -510,15 +527,14 @@ func (a *App) monitorDestroyed(web *mygo.WebView, gen int) {
 		}
 		a.lmu.Lock()
 		cur := a.watcherGen
-		requested := a.loginRequested
-		authed := a.loginAuthed
 		a.lmu.Unlock()
 		if cur != gen {
 			return
 		}
-		if !requested && authed && a.shouldRecycleBridge() {
-			a.recycleBridgeView(web)
-		}
+		// The hidden bridge page is never recreated from a background
+		// goroutine: destroying WKWebView off the main thread could trap
+		// WebKit's JSC collector. TTS audio now runs over a native Go
+		// WebSocket so the page's JS heap no longer grows while reading.
 	}
 }
 

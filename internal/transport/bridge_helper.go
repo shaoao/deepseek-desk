@@ -929,122 +929,19 @@ const bridgeHelperJS = `(function () {
   };
 
   // ---- server read-aloud (TTS) ---------------------------------------------
-  // DeepSeek synthesizes an assistant message server-side: the page fetches a
-  // short-lived "tts" ticket, opens the TTS WebSocket and receives PCM frames
-  // (4-byte big-endian sequence + s16le mono 24 kHz audio). Audio payloads are
-  // queued as base64 for Go to play natively; cookies and tickets stay in-page.
-  let tts = null;
-
-  function closeTTS(st) {
-    st.closed = true;
-    if (st.ackTimer) { clearInterval(st.ackTimer); st.ackTimer = null; }
-    const ws = st.ws;
-    st.ws = null;
-    if (ws) {
-      ws.onmessage = null;
-      ws.onerror = null;
-      ws.onclose = null;
-      try { ws.close(); } catch (e) {}
-    }
-  }
-
-  function pushTTS(st, ev) {
-    st.queue.push(ev);
-  }
-
-  dm.ttsStart = async function (sessionId, messageId) {
-    dm.ttsStop();
-    const st = { id: String(++dm.seq), queue: [], done: false, closed: false, ws: null, ackTimer: null, received: 0, lastSeq: -1 };
-    tts = st;
-    const b = bizOf(await getJSON("POST", "/api/v0/auth/ticket", { scope: "tts" }));
-    if (b.net || b.status < 200 || b.status >= 300 || b.code !== 0 || !b.data || !b.data.ticket) {
-      st.done = true;
-      return jstr({ ok: false, status: b.status, code: b.code, net: b.net });
-    }
-    if (tts !== st) return jstr({ ok: false, canceled: true });
-    const q = "chat_session_id=" + encodeURIComponent(sessionId) +
-      "&message_id=" + encodeURIComponent(messageId) +
-      "&ticket=" + encodeURIComponent(b.data.ticket) +
-      "&mode=manual&format=pcm";
-    const proto = location.protocol === "https:" ? "wss://" : "ws://";
-    let ws;
+  // Only a short-lived TTS ticket is fetched in-page. The PCM WebSocket is
+  // opened natively by Go so long read-aloud sessions never build up large JS
+  // heaps (JSC could crash while collecting thousands of base64 frame strings).
+  dm.ttsTicket = async function () {
     try {
-      ws = new WebSocket(proto + location.host + "/api/v0/chat/tts/?" + q);
+      const b = bizOf(await getJSON("POST", "/api/v0/auth/ticket", { scope: "tts" }));
+      if (b.net || b.status < 200 || b.status >= 300 || b.code !== 0 || !b.data || !b.data.ticket) {
+        return jstr({ ok: false, status: b.status, code: b.code, net: b.net });
+      }
+      return jstr({ ok: true, status: b.status, ticket: String(b.data.ticket) });
     } catch (e) {
-      st.done = true;
-      return jstr({ ok: false, reason: "socket" });
+      return jstr({ ok: false, status: 0, code: -1, net: true });
     }
-    st.ws = ws;
-    ws.binaryType = "arraybuffer";
-    ws.onmessage = function (ev) {
-      if (tts !== st || st.closed) return;
-      if (typeof ev.data === "string") {
-        let obj = null;
-        try { obj = JSON.parse(ev.data); } catch (e) {}
-        if (!obj) return;
-        if (obj.event === "ready") {
-          pushTTS(st, { t: "ready", audio_id: String(obj.audio_id || ""), format: String(obj.format || "pcm") });
-        } else if (obj.event === "finish") {
-          pushTTS(st, { t: "finish", code: Number(obj.code || 0), msg: String(obj.msg || "").slice(0, 120) });
-          st.done = true;
-          closeTTS(st);
-        }
-        return;
-      }
-      if (!(ev.data instanceof ArrayBuffer) || ev.data.byteLength <= 4) return;
-      const seq = new DataView(ev.data).getUint32(0, false);
-      if (seq <= st.lastSeq) return;
-      st.lastSeq = seq;
-      st.received++;
-      if (!st.ackTimer) {
-        st.ackTimer = setInterval(function () {
-          if (st.ws && st.ws.readyState === 1) {
-            try { st.ws.send(JSON.stringify({ event: "ack", received_seq: st.received, played_seq: st.received })); } catch (e) {}
-          }
-        }, 1000);
-      }
-      const bytes = new Uint8Array(ev.data, 4);
-      let bin = "";
-      for (let i = 0; i < bytes.length; i += 0x2000) {
-        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x2000));
-      }
-      pushTTS(st, { t: "pcm", seq: seq, b64: btoa(bin) });
-    };
-    ws.onerror = function () {
-      if (tts !== st || st.closed) return;
-      pushTTS(st, { t: "error", reason: "socket" });
-      st.done = true;
-      closeTTS(st);
-    };
-    ws.onclose = function () {
-      if (tts !== st) return;
-      st.ws = null;
-      if (st.ackTimer) { clearInterval(st.ackTimer); st.ackTimer = null; }
-      st.done = true;
-      if (!st.closed) pushTTS(st, { t: "error", reason: "closed" });
-    };
-    return jstr({ ok: true, id: st.id });
-  };
-
-  dm.ttsPoll = function (id) {
-    const st = tts;
-    if (!st || (id && st.id !== id)) return jstr({ events: [], done: true, missing: true });
-    // Bound each reply: one huge base64 blob per poll churned the JS heap.
-    const events = st.queue.splice(0, Math.min(st.queue.length, 8));
-    return jstr({ events: events, done: st.done && st.queue.length === 0 });
-  };
-
-  dm.ttsStop = function (id) {
-    const st = tts;
-    if (!st || (id && st.id !== id)) return "0";
-    tts = null;
-    if (st.ws && st.ws.readyState === 1) {
-      try { st.ws.send(JSON.stringify({ event: "abort", reason: "user_interrupt" })); } catch (e) {}
-    }
-    closeTTS(st);
-    st.done = true;
-    st.queue = [];
-    return "1";
   };
 
   window.__deepmac = dm;

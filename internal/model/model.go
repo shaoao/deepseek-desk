@@ -182,6 +182,11 @@ type Message struct {
 	ThinkingEnabled       bool            `json:"thinking_enabled,omitempty"`
 	SearchEnabled         bool            `json:"search_enabled,omitempty"`
 	SearchTriggered       bool            `json:"search_triggered,omitempty"`
+
+	// AltAnswer keeps the previous answer when "重新生成时保留对比" is on.
+	// The live message becomes the new answer; AltAnswer stays read-only so
+	// the UI can switch between them or show them side by side.
+	AltAnswer *Message `json:"alt_answer,omitempty"`
 }
 
 // Text returns the visible answer of an assistant message, or the prompt of a
@@ -263,6 +268,11 @@ func (m Message) Clone() Message {
 	}
 	if len(m.UsageBreakdown) > 0 {
 		out.UsageBreakdown = append(json.RawMessage(nil), m.UsageBreakdown...)
+	}
+	if m.AltAnswer != nil {
+		alt := m.AltAnswer.Clone()
+		alt.AltAnswer = nil
+		out.AltAnswer = &alt
 	}
 	return out
 }
@@ -529,6 +539,7 @@ type Settings struct {
 	Accent                  string    `json:"accent,omitempty"`                    // theme accent preset id
 	AccentChosen            bool      `json:"accent_chosen,omitempty"`             // true once the user picked a theme color
 	DisableDataOptimization bool      `json:"disable_data_optimization,omitempty"` // local privacy preference
+	KeepRegenCompare        bool      `json:"keep_regen_compare,omitempty"`        // keep the old answer when regenerating
 }
 
 // Typography defaults and bounds for the reading-style settings.

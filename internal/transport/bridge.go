@@ -51,6 +51,8 @@ type BridgeTransport struct {
 	ev      EvalFunc
 	gen     atomic.Int64
 	Metrics BridgeMetrics
+	cookie  string // transient Cookie header for the native TTS WebSocket
+	ttsBase string // test override for the TTS websocket base (empty = chat.deepseek.com)
 }
 
 // NewBridge returns a BridgeTransport with no page attached yet. Call Attach
@@ -74,6 +76,26 @@ func (b *BridgeTransport) Detach() {
 	b.ev = nil
 	b.mu.Unlock()
 	b.gen.Add(1)
+}
+
+// SetTTSAuth stores the Cookie header used by the native read-aloud socket.
+// It is called on the UI thread right before playback starts.
+func (b *BridgeTransport) SetTTSAuth(cookieHeader string) {
+	b.mu.Lock()
+	b.cookie = cookieHeader
+	b.mu.Unlock()
+}
+
+func (b *BridgeTransport) ttsCookieHeader() string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.cookie
+}
+
+func (b *BridgeTransport) ttsWSBase() string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.ttsBase
 }
 
 // Attached reports whether an evaluator is available.
@@ -663,7 +685,7 @@ func completionBody(req CompletionRequest) ([]byte, error) {
 		"search_enabled":    req.Search,
 		"source":            nil,
 		"action":            nil,
-		"preempt":           false,
+		"preempt":           req.Preempt,
 	}
 	if req.ParentMessageID != "" {
 		// The web API rejects a stringified numeric parent id with HTTP 422;

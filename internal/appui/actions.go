@@ -140,6 +140,30 @@ func (a *App) actionButton(c *ui.Context, p palette, o actionOpts) ui.Element {
 func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m model.Message) {
 	const barH = float32(30)
 	ui.Row(c).Key("actions:" + m.ID).Height(barH).FillWidth().AlignItems(ui.Center).Gap(2).Children(func() {
+		// Continue generation for an interrupted answer.
+		interrupted := m.Status == model.StatusStopped || m.Status == model.StatusError || m.Status == model.StatusTimeout
+		if interrupted && m.ID != "" && !isLocalMessage(m.ID) && !snap.Streaming && (hasVisibleText(m.Text()) || m.Thinking() != "") {
+			chip := ui.Row(c).Key("act-continue").Height(28).Padding(0, 10).Radius(8).Gap(5).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("继续生成").
+				Tooltip("从被中断处继续生成").OnClick(func() {
+				if a.svc.ContinueGeneration(snap.CurrentID, m.ID) {
+					a.afterMessageChanged()
+				}
+			})
+			bgT := p.surfaceHov
+			fgT := p.text
+			if chip.Hovered() {
+				bgT = p.accent.Alpha(0.16).Over(p.bg)
+				fgT = p.accent
+			}
+			chip.Background(chip.AnimateColor("continue-bg", bgT, motionHover))
+			fg := chip.AnimateColor("continue-fg", fgT, motionHover)
+			chip.Children(func() {
+				ui.Icon(c, iconPlay).Size(12, 12).TextColor(fg)
+				ui.Text(c, "继续生成").FontSize(12).FontWeight(560).TextColor(fg)
+			})
+			ui.Box(c).Width(4)
+		}
 		// Copy
 		copied := a.copiedID == m.ID && m.ID != ""
 		a.actionButton(c, p, actionOpts{

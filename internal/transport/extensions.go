@@ -3,11 +3,15 @@ package transport
 import (
 	"context"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
 // numericID renders an id as a JSON number when it is numeric, keeping
@@ -38,6 +42,24 @@ func (b *BridgeTransport) Regenerate(ctx context.Context, req RegenerateRequest)
 		return nil, &Error{Kind: ErrProtocol, Op: "regenerate", Detail: "encode request"}
 	}
 	return b.newStream(ctx, "/api/v0/chat/regenerate", raw, req.SessionID), nil
+}
+
+// Continue implements Continuer: /api/v0/chat/continue resumes an interrupted
+// assistant message, appending newly generated fragments to that message.
+func (b *BridgeTransport) Continue(ctx context.Context, req ContinueRequest) (Stream, error) {
+	if strings.TrimSpace(req.SessionID) == "" || strings.TrimSpace(req.MessageID) == "" {
+		return nil, &Error{Kind: ErrProtocol, Op: "continue", Detail: "missing session or message id"}
+	}
+	body := map[string]any{
+		"chat_session_id":    req.SessionID,
+		"message_id":         numericID(req.MessageID),
+		"fallback_to_resume": true,
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return nil, &Error{Kind: ErrProtocol, Op: "continue", Detail: "encode request"}
+	}
+	return b.newStream(ctx, "/api/v0/chat/continue", raw, req.SessionID), nil
 }
 
 // EditMessage implements Editor.
@@ -386,103 +408,128 @@ func (b *BridgeTransport) Speak(ctx context.Context, sessionID, messageID string
 	if err := b.inject(ctx, op); err != nil {
 		return err
 	}
-	startExpr := "window.__deepmac.ttsStart(" + jsStringLit(sessionID) + ", " + jsStringLit(messageID) + ")"
-	raw, err := b.evalString(ctx, "tts_start", "return await "+startExpr)
+	raw, err := b.evalString(ctx, "tts_ticket", "return await window.__deepmac.ttsTicket()")
 	if err != nil {
 		return err
 	}
-	var start struct {
-		OK       bool   `json:"ok"`
-		Canceled bool   `json:"canceled"`
-		Net      bool   `json:"net"`
-		Status   int    `json:"status"`
-		Code     int    `json:"code"`
-		Reason   string `json:"reason"`
-		ID       string `json:"id"`
+	var tk struct {
+		OK     bool   `json:"ok"`
+		Status int    `json:"status"`
+		Code   int    `json:"code"`
+		Net    bool   `json:"net"`
+		Ticket string `json:"ticket"`
 	}
-	if raw == "" || json.Unmarshal([]byte(raw), &start) != nil {
-		return &Error{Kind: ErrProtocol, Op: op, Detail: "malformed tts start reply"}
+	if raw == "" || json.Unmarshal([]byte(raw), &tk) != nil {
+		return &Error{Kind: ErrProtocol, Op: op, Detail: "malformed tts ticket reply"}
 	}
-	if !start.OK {
-		if start.Canceled {
-			return &Error{Kind: ErrCanceled, Op: op}
-		}
-		if start.Reason == "socket" {
-			return &Error{Kind: ErrNetwork, Op: op, Detail: "websocket unavailable"}
-		}
-		if start.Net || start.Status == 0 {
+	if !tk.OK || tk.Ticket == "" {
+		if tk.Net || tk.Status == 0 {
 			return &Error{Kind: ErrNetwork, Op: op}
 		}
-		return ClassifyHTTP(op, start.Status, start.Code)
+		return ClassifyHTTP(op, tk.Status, tk.Code)
 	}
-	defer func() {
-		stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_, _ = b.evalString(stopCtx, "tts_stop", "return window.__deepmac.ttsStop("+jsStringLit(start.ID)+")")
+
+	q := url.Values{}
+	q.Set("chat_session_id", sessionID)
+	q.Set("message_id", messageID)
+	q.Set("ticket", tk.Ticket)
+	q.Set("mode", "manual")
+	q.Set("format", "pcm")
+	base := b.ttsWSBase()
+	if base == "" {
+		base = "https://chat.deepseek.com"
+	}
+	u := strings.TrimRight(base, "/") + "/api/v0/chat/tts/?" + q.Encode()
+	hdr := http.Header{}
+	hdr.Set("Origin", "https://chat.deepseek.com")
+	hdr.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15")
+	hdr.Set("Accept-Language", "zh-CN,zh;q=0.9")
+	if ck := b.ttsCookieHeader(); ck != "" {
+		hdr.Set("Cookie", ck)
+	}
+	dctx, dcancel := context.WithTimeout(ctx, 12*time.Second)
+	conn, _, derr := websocket.Dial(dctx, u, &websocket.DialOptions{HTTPHeader: hdr})
+	dcancel()
+	if derr != nil {
+		if ctx.Err() != nil {
+			return &Error{Kind: ErrCanceled, Op: op}
+		}
+		return &Error{Kind: ErrNetwork, Op: op, Detail: "websocket dial failed"}
+	}
+	defer conn.CloseNow()
+	// Closing the socket unblocks Read as soon as playback is cancelled.
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.CloseNow()
+		case <-done:
+		}
 	}()
 
-	// Poll at a calmer cadence: each reply carries base64 PCM, and a tight
-	// 80 ms loop made WebKit's JS heap churn during long read-aloud sessions.
-	ticker := time.NewTicker(140 * time.Millisecond)
-	defer ticker.Stop()
+	lastSeq := int64(-1)
+	received := int64(0)
+	var lastAck time.Time
+	finished := false
 	for {
-		raw, err := b.evalString(ctx, "tts_poll", "return window.__deepmac.ttsPoll("+jsStringLit(start.ID)+")")
-		if err != nil {
-			return err
-		}
-		var poll struct {
-			Events []struct {
-				T      string `json:"t"`
-				B64    string `json:"b64"`
-				Code   int    `json:"code"`
-				Reason string `json:"reason"`
-			} `json:"events"`
-			Done bool `json:"done"`
-		}
-		if raw == "" || json.Unmarshal([]byte(raw), &poll) != nil {
-			return &Error{Kind: ErrProtocol, Op: op, Detail: "malformed tts poll reply"}
-		}
-		finished := false
-		for _, ev := range poll.Events {
-			switch ev.T {
-			case "pcm":
-				if ev.B64 == "" {
-					continue
+		typ, data, rerr := conn.Read(ctx)
+		if rerr != nil {
+			if finished {
+				return nil
+			}
+			if ctx.Err() != nil {
+				if ctx.Err() == context.DeadlineExceeded {
+					return &Error{Kind: ErrTimeout, Op: op}
 				}
-				pcm, derr := base64.StdEncoding.DecodeString(ev.B64)
-				if derr != nil {
-					return &Error{Kind: ErrProtocol, Op: op, Detail: "bad audio encoding"}
-				}
-				if onPCM != nil {
-					if werr := onPCM(pcm); werr != nil {
-						return werr
-					}
-				}
+				return &Error{Kind: ErrCanceled, Op: op}
+			}
+			return &Error{Kind: ErrNetwork, Op: op, Detail: "websocket closed"}
+		}
+		if typ == websocket.MessageText {
+			var ev struct {
+				Event string `json:"event"`
+				Code  int    `json:"code"`
+				Msg   string `json:"msg"`
+			}
+			if json.Unmarshal(data, &ev) != nil {
+				continue
+			}
+			switch ev.Event {
+			case "ready":
+				lastAck = time.Time{}
 			case "finish":
 				if ev.Code != 0 {
 					return ttsError(ev.Code)
 				}
 				finished = true
-			case "error":
-				if ev.Reason == "closed" {
-					return &Error{Kind: ErrNetwork, Op: op, Detail: "stream closed"}
-				}
-				return &Error{Kind: ErrNetwork, Op: op, Detail: "websocket error"}
+				return nil
+			}
+			continue
+		}
+		// Binary frame: 4-byte big-endian sequence number + s16le mono PCM.
+		if typ != websocket.MessageBinary || len(data) <= 4 {
+			continue
+		}
+		seq := int64(binary.BigEndian.Uint32(data[:4]))
+		if seq <= lastSeq {
+			continue
+		}
+		lastSeq = seq
+		received++
+		if onPCM != nil {
+			if werr := onPCM(data[4:]); werr != nil {
+				return werr
 			}
 		}
-		if finished {
-			return nil
-		}
-		if poll.Done {
-			return &Error{Kind: ErrProtocol, Op: op, Detail: "stream ended without finish"}
-		}
-		select {
-		case <-ctx.Done():
-			if ctx.Err() == context.DeadlineExceeded {
-				return &Error{Kind: ErrTimeout, Op: op}
-			}
-			return &Error{Kind: ErrCanceled, Op: op}
-		case <-ticker.C:
+		if time.Since(lastAck) >= time.Second {
+			lastAck = time.Now()
+			ack, _ := json.Marshal(map[string]any{
+				"event": "ack", "received_seq": received, "played_seq": received,
+			})
+			wctx, wcancel := context.WithTimeout(ctx, 2*time.Second)
+			_ = conn.Write(wctx, websocket.MessageText, ack)
+			wcancel()
 		}
 	}
 }

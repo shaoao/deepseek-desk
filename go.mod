@@ -5,6 +5,7 @@ go 1.27.3
 require (
 	github.com/caelyreth/untie v0.5.1
 	github.com/caelyreth/untie/contrib/mygo v0.5.1
+	github.com/coder/websocket v1.8.15
 	github.com/egoist/mygo v0.10.0
 	github.com/lobehub/lobe-mygo v0.0.0-20261204063053-301314e86855
 	modernc.org/sqlite v1.64.0

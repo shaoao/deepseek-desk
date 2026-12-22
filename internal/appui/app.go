@@ -1,7 +1,6 @@
 package appui
 
 import (
-	"context"
 	"fmt"
 	"log"
 	"os"
@@ -22,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.4"
+const Version = "0.6.5"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -71,6 +70,7 @@ type App struct {
 
 	// Live generation stats (ShowStats): smoothed animated numbers per message.
 	statAnim    map[string]*statAnimState
+	compareMode map[string]int // per-message answer comparison mode: 0 new, 1 old, 2 side-by-side
 	statStart   map[string]time.Time
 	statsTickAt time.Time
 
@@ -297,6 +297,7 @@ func NewApp() (*App, error) {
 		readActiveSeg: -1,
 		readSegCache:  map[string]readSegCacheEntry{},
 		statAnim:      map[string]*statAnimState{},
+		compareMode:   map[string]int{},
 		statStart:     map[string]time.Time{},
 		sidebarOpen:   true,
 		fbPending:     map[string]string{},
@@ -312,9 +313,14 @@ func NewApp() (*App, error) {
 	}
 	if stats, err := st.LoadGenerationStats(); err == nil {
 		for id, g := range stats {
+			// Ignore samples written by the old inflated-speed calculation
+			// (total prompt+output tokens divided by stream time).
+			if g.Speed > 400 || g.Elapsed <= 0 {
+				continue
+			}
 			a.statAnim[id] = &statAnimState{
 				tokens: float32(g.Tokens), speed: float32(g.Speed), elapsed: float32(g.Elapsed),
-				hasRate: true, finalSpeed: g.Speed, rateEMA: g.Speed, saved: true,
+				hasRate: true, finalSpeed: g.Speed, finalElapsed: g.Elapsed, rateEMA: g.Speed, saved: true,
 			}
 		}
 	}
@@ -324,6 +330,8 @@ func NewApp() (*App, error) {
 	a.pals[1] = darkPalette()
 	initMarkdownOptions(&a.md)
 	initMarkdownOptions(&a.mdThink)
+	a.md.CodeBlock = func(c *ui.Context, b *markdown.CodeBlockView) { deepmacCodeBlock(c, b, true) }
+	a.mdThink.CodeBlock = func(c *ui.Context, b *markdown.CodeBlockView) { deepmacCodeBlock(c, b, false) }
 	// Rebuild typography-derived markdown themes on first frame.
 	a.mdTypeKey = "\x00"
 	a.syncSettingsIndices(svc.Settings())
@@ -369,6 +377,7 @@ func (a *App) Start() {
 		})
 	})
 	a.setupMenu()
+	a.wireFileDrop(win)
 	win.Focus()
 
 	if a.perfMode {
@@ -381,11 +390,11 @@ func (a *App) Start() {
 	// alive, keeping its session) as the in-page BridgeTransport host once
 	// the native chat is showing. The native UI is already on screen.
 	go a.ensureBridgeView()
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		a.svc.Start(ctx)
-	}()
+	// Auth is probed by watchLogin as soon as the embedded page reports its
+	// local token state. Starting an unconditional /users/current check here
+	// raced the page load and flashed a false "network unavailable" banner
+	// even when the cached login was healthy; MarkAuthenticated() syncs the
+	// session list and history once the probe succeeds.
 }
 
 var current *App
@@ -605,6 +614,8 @@ func (a *App) StartReadDemoDev() {
 			a.readDemoAt = time.Now()
 			a.readSegMsg = ""
 			a.readActiveSeg = -1
+			a.list.FollowEnd = false
+			a.list.ScrollIntoView(i)
 			a.redraw()
 			return
 		}
@@ -648,3 +659,13 @@ func (a *App) logf(format string, args ...any) {
 }
 
 var _ = time.Now
+
+// wireFileDrop listens for files dropped from Finder onto the window.
+func (a *App) wireFileDrop(win *mygo.Window) {
+	win.OnFileDrop(func(e *mygo.FileDropEvent) {
+		if e == nil || len(e.Paths) == 0 {
+			return
+		}
+		a.handleFileDrop(e.Paths)
+	})
+}

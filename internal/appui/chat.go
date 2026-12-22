@@ -164,10 +164,11 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 							Active: p.scrollThumbActive,
 						})
 					scroll.Children(func() {
-						// Symmetric inset keeps each session pill centred with
-						// equal gaps on both sides; 10pt on the right also
-						// clears the edge-mounted scrollbar thumb.
-						ui.Column(c).Gap(1).Padding(0, 10, 30, 10).Children(func() {
+						// Right inset clears the edge-mounted scrollbar thumb
+						// (track 9 / thumb 5) so the hover "..." button and
+						// ellipsis are never covered; bottom inset leaves a
+						// comfortable breathing gap above the footer.
+						ui.Column(c).Gap(1).Padding(0, 18, 22, 10).Children(func() {
 							for i := range snap.Sessions {
 								if snap.Sessions[i].Draft {
 									a.sessionRow(c, p, snap, snap.Sessions[i])
@@ -590,7 +591,11 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 			}
 		}
 	}
-	a.list.FollowEnd = true
+	// While reading an answer the transcript stays put so the reading card is
+	// never dragged off-screen; the card scrolls the spoken block internally.
+	if a.readDemoMsg == "" && !a.readingLocked() {
+		a.list.FollowEnd = true
+	}
 	a.list.FollowAnimation = &ui.Smooth
 	// Session switch: the view fades in with an 8 pt rise (200 ms ease-out).
 	// Only opacity and position animate: size is never transitioned on the
@@ -606,9 +611,17 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 			// old view at once; the short entrance still reads as a soft fade.
 			ExitDuration: -1,
 		}).Fill().AlignItems(ui.Center).Children(func() {
+			listMax := float32(780)
+			for i := range snap.Messages {
+				m := snap.Messages[i]
+				if m.AltAnswer != nil && m.Status != model.StatusStream && a.compareMode[m.ID] == 2 {
+					listMax = 1080
+					break
+				}
+			}
 			ui.List(c, &a.list, len(snap.Messages), func(i int) {
 				a.renderMessage(c, p, snap, snap.Messages[i], i)
-			}).Grow(1).WidthPercent(100).MaxWidth(780).Padding(6, 28, 22, 28).Gap(28).
+			}).Grow(1).WidthPercent(100).MaxWidth(listMax).Padding(6, 28, 22, 28).Gap(28).
 				TrackScroll(&a.listScroll)
 		})
 		// Top blur fade where scrolled content meets the window chrome.
@@ -618,20 +631,24 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 			fadeTarget = 1
 		}
 		fade := ui.Box(c).Key("transcript-top-fade").Absolute().Left(0).Right(0).Top(0).
-			Height(56).IgnoreInput(true)
+			Height(transcriptTopFadeH).IgnoreInput(true)
 		ft := fade.AnimateTo("fade", fadeTarget, motionFade)
 		if ft > 0.002 {
-			fade.Material(glass.Blur{Radius: 18}).Opacity(ft).LinearGradient(ui.LinearGradient{
+			fade.Material(glass.Blur{Radius: 12}).Opacity(ft).LinearGradient(ui.LinearGradient{
 				Angle: 180,
 				Stops: []ui.GradientStop{
 					{Color: p.bg, At: 0},
-					{Color: p.bg, At: 0.32},
+					{Color: p.bg, At: 0.25},
 					{Color: ui.Transparent, At: 1},
 				},
 			})
 		}
 	})
 }
+
+// transcriptTopFadeH is the height of the top blur scrim; sticky code block
+// headers pin just below it so they stay fully readable.
+const transcriptTopFadeH float32 = 20
 
 // bannerFor chooses the single top toast from auth state and transient
 // notices.
@@ -813,9 +830,13 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 								}
 								if k.Mods == 0 || k.Mods == ui.Cmd {
 									text := strings.TrimSpace(k.Text())
-									if (text == "" && len(a.attachments) == 0) || a.svc.Streaming() {
+									if text == "" && len(a.attachments) == 0 {
 										return true
 									}
+									// While a reply is streaming, a non-empty input
+									// sends the next question immediately (the old
+									// answer is interrupted and remains continuable),
+									// matching the official client's preempt flow.
 									if a.submit(text) {
 										k.SetText("")
 										a.input = ""
@@ -853,12 +874,16 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot) {
 	empty := strings.TrimSpace(a.input) == "" && len(a.attachments) == 0
 	streaming := snap.Streaming
-	enabled := streaming || !empty
+	// While streaming with an empty input the button is Stop. As soon as the
+	// user types the next question it becomes an enabled Send arrow again;
+	// clicking sends right away and preempts the in-flight answer.
+	stopMode := streaming && empty
+	enabled := !empty || stopMode
 
 	btn := ui.Box(c).Key("send-btn").Size(32, 32).Radius(16).Center().
-		Cursor(ui.CursorPointer).Label(pickText(streaming, "停止生成", "发送")).
+		Cursor(ui.CursorPointer).Label(pickText(stopMode, "停止生成", "发送")).
 		OnClick(func() {
-			if a.svc.Streaming() {
+			if stopMode {
 				a.svc.Stop()
 				return
 			}
@@ -869,7 +894,7 @@ func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot) {
 	hovered, pressed := btn.Hovered(), btn.Pressed()
 	bgTarget := p.accent
 	fgTarget := ui.Hex("#ffffff")
-	if streaming {
+	if stopMode {
 		bgTarget = p.surfaceHov
 		fgTarget = p.text
 		if hovered {
@@ -885,11 +910,11 @@ func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot) {
 	fg := btn.AnimateColor("send-fg", fgTarget, motionHover)
 	sc := btn.AnimateTo("send-sc", pressScale(pressed && enabled), motionPress)
 	morphTarget := float32(0)
-	if streaming {
+	if stopMode {
 		morphTarget = 1
 	}
 	m := btn.AnimateTo("send-morph", morphTarget, motionMorph)
-	btn.Background(bg).Scale(sc, sc).Disabled(!enabled && !streaming)
+	btn.Background(bg).Scale(sc, sc).Disabled(!enabled)
 
 	btn.Children(func() {
 		// The two icons cross-morph: the arrow turns out while the stop

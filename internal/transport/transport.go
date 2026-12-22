@@ -146,6 +146,7 @@ type CompletionRequest struct {
 	Thinking        bool
 	Search          bool
 	RefFileIDs      []string // uploaded attachment ids sent as ref_file_ids
+	Preempt         bool     // stop an in-flight answer when a new prompt is sent
 }
 
 // StreamEvent kinds emitted by a completion stream.
@@ -260,6 +261,17 @@ type VoiceInfo struct {
 // Regenerator can regenerate an assistant answer.
 type Regenerator interface {
 	Regenerate(ctx context.Context, req RegenerateRequest) (Stream, error)
+}
+
+// ContinueRequest asks the server to keep generating an interrupted answer.
+type ContinueRequest struct {
+	SessionID string
+	MessageID string // assistant message id that was stopped / interrupted
+}
+
+// Continuer continues a stopped assistant answer from where it ended.
+type Continuer interface {
+	Continue(ctx context.Context, req ContinueRequest) (Stream, error)
 }
 
 // Editor can edit a user message and stream a fresh answer.

@@ -124,6 +124,7 @@ type messageMeta struct {
 	ThinkingEnabled       bool            `json:"thinking_enabled,omitempty"`
 	SearchEnabled         bool            `json:"search_enabled,omitempty"`
 	SearchTriggered       bool            `json:"search_triggered,omitempty"`
+	AltAnswer             *model.Message  `json:"alt_answer,omitempty"`
 }
 
 func encodeMeta(m model.Message) string {
@@ -131,9 +132,11 @@ func encodeMeta(m model.Message) string {
 		Feedback: m.Feedback, BanEdit: m.BanEdit, BanRegenerate: m.BanRegenerate,
 		AccumulatedTokenUsage: m.AccumulatedTokenUsage, UsageBreakdown: m.UsageBreakdown,
 		ThinkingEnabled: m.ThinkingEnabled, SearchEnabled: m.SearchEnabled, SearchTriggered: m.SearchTriggered,
+		AltAnswer: m.AltAnswer,
 	}
 	if mm.Feedback == "" && !mm.BanEdit && !mm.BanRegenerate && mm.AccumulatedTokenUsage == 0 &&
-		len(mm.UsageBreakdown) == 0 && !mm.ThinkingEnabled && !mm.SearchEnabled && !mm.SearchTriggered {
+		len(mm.UsageBreakdown) == 0 && !mm.ThinkingEnabled && !mm.SearchEnabled && !mm.SearchTriggered &&
+		mm.AltAnswer == nil {
 		return ""
 	}
 	b, err := json.Marshal(mm)
@@ -159,6 +162,7 @@ func decodeMeta(raw string, m *model.Message) {
 	m.ThinkingEnabled = mm.ThinkingEnabled
 	m.SearchEnabled = mm.SearchEnabled
 	m.SearchTriggered = mm.SearchTriggered
+	m.AltAnswer = mm.AltAnswer
 }
 
 // Close closes the database.

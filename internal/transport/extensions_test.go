@@ -2,24 +2,29 @@ package transport
 
 import (
 	"context"
-	"encoding/base64"
+	"encoding/binary"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 )
 
-// TestBridgeHelperBoundsTTSHeap guards the JS-side heap controls that keep a
-// long TTS stream from trapping WebKit's JSC collector.
-func TestBridgeHelperBoundsTTSHeap(t *testing.T) {
-	for _, want := range []string{
-		"Math.min(st.queue.length, 8)",
-		"st.done && st.queue.length === 0",
-		"i += 0x2000",
-	} {
+func TestBridgeHelperFetchesOnlyTTSTicket(t *testing.T) {
+	// Read-aloud audio now flows over a native Go WebSocket; the page helper
+	// only returns a short-lived ticket, so the JSC heap never accumulates
+	// PCM/base64 frame queues while reading long answers.
+	for _, want := range []string{"dm.ttsTicket", "/api/v0/auth/ticket", "scope: \"tts\""} {
 		if !strings.Contains(bridgeHelperJS, want) {
 			t.Fatalf("bridge helper missing %q", want)
+		}
+	}
+	for _, banned := range []string{"new WebSocket", "ttsPoll", "ttsStart"} {
+		if strings.Contains(bridgeHelperJS, banned) {
+			t.Fatalf("bridge helper still contains legacy TTS transport %q", banned)
 		}
 	}
 }
@@ -47,85 +52,82 @@ func TestTTSVoicesParsesServerList(t *testing.T) {
 	}
 }
 
-func TestSetVoicePostsVoiceID(t *testing.T) {
-	tr := NewBridge()
-	var body string
-	tr.Attach(func(ctx context.Context, code string) (any, error) {
-		if strings.HasPrefix(code, "return (function") {
-			return "ok", nil
+func TestSpeakStreamsNativePCMAndFinish(t *testing.T) {
+	var gotPath, gotQuery, gotCookie, gotOrigin string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotQuery = r.URL.RawQuery
+		gotCookie = r.Header.Get("Cookie")
+		gotOrigin = r.Header.Get("Origin")
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
 		}
-		body = code
-		return `{"status":200,"code":0}`, nil
-	})
-	if err := tr.SetVoice(context.Background(), "tide"); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(body, "/api/v0/chat/tts/voice") || !strings.Contains(body, `"voice_id":"tide"`) {
-		t.Fatalf("request = %s", body)
-	}
-}
+		defer c.CloseNow()
+		ctx := r.Context()
+		_ = c.Write(ctx, websocket.MessageText, []byte(`{"event":"ready"}`))
+		f1 := make([]byte, 8)
+		binary.BigEndian.PutUint32(f1[:4], 1)
+		copy(f1[4:], []byte{1, 2, 3, 4})
+		_ = c.Write(ctx, websocket.MessageBinary, f1)
+		// Duplicate sequence 1 must be ignored.
+		_ = c.Write(ctx, websocket.MessageBinary, f1)
+		f2 := make([]byte, 6)
+		binary.BigEndian.PutUint32(f2[:4], 2)
+		copy(f2[4:], []byte{5, 6})
+		_ = c.Write(ctx, websocket.MessageBinary, f2)
+		_ = c.Write(ctx, websocket.MessageText, []byte(`{"event":"finish","code":0}`))
+	}))
+	defer srv.Close()
 
-func TestSpeakStreamsPCMAndFinish(t *testing.T) {
 	tr := NewBridge()
-	var mu sync.Mutex
-	polls := 0
-	stopped := false
+	tr.ttsBase = "ws" + strings.TrimPrefix(srv.URL, "http")
+	tr.SetTTSAuth("ds_session_id=abc")
 	tr.Attach(func(ctx context.Context, code string) (any, error) {
-		mu.Lock()
-		defer mu.Unlock()
 		switch {
 		case strings.HasPrefix(code, "return (function"):
 			return "ok", nil
-		case strings.Contains(code, "ttsStart"):
-			if !strings.Contains(code, `"s1"`) || !strings.Contains(code, `"m1"`) {
-				return "", fmt.Errorf("bad ttsStart args: %s", code)
-			}
-			return `{"ok":true}`, nil
-		case strings.Contains(code, "ttsPoll"):
-			polls++
-			if polls == 1 {
-				a := base64.StdEncoding.EncodeToString([]byte{1, 2, 3, 4})
-				b := base64.StdEncoding.EncodeToString([]byte{5, 6})
-				return `{"events":[{"t":"ready"},{"t":"pcm","b64":"` + a + `"},{"t":"pcm","b64":"` + b + `"},{"t":"finish","code":0}],"done":true}`, nil
-			}
-			return `{"events":[],"done":true}`, nil
-		case strings.Contains(code, "ttsStop"):
-			stopped = true
-			return "1", nil
+		case strings.Contains(code, "ttsTicket"):
+			return `{"ok":true,"status":200,"ticket":"tk1"}`, nil
 		}
 		return "", fmt.Errorf("unexpected code: %s", code)
 	})
 	var got []byte
-	err := tr.Speak(context.Background(), "s1", "m1", func(pcm []byte) error {
+	if err := tr.Speak(context.Background(), "s1", "m1", func(pcm []byte) error {
 		got = append(got, pcm...)
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if string(got) != string([]byte{1, 2, 3, 4, 5, 6}) {
 		t.Fatalf("pcm = %v", got)
 	}
-	mu.Lock()
-	defer mu.Unlock()
-	if !stopped {
-		t.Fatal("ttsStop was not called")
+	if gotPath != "/api/v0/chat/tts/" {
+		t.Fatalf("path = %q", gotPath)
+	}
+	for _, want := range []string{"chat_session_id=s1", "message_id=m1", "ticket=tk1", "mode=manual", "format=pcm"} {
+		if !strings.Contains(gotQuery, want) {
+			t.Fatalf("query missing %q: %s", want, gotQuery)
+		}
+	}
+	if gotCookie != "ds_session_id=abc" {
+		t.Fatalf("cookie = %q", gotCookie)
+	}
+	if gotOrigin != "https://chat.deepseek.com" {
+		t.Fatalf("origin = %q", gotOrigin)
 	}
 }
 
-func TestSpeakMapsServerErrors(t *testing.T) {
+func TestSpeakMapsTicketErrors(t *testing.T) {
 	cases := []struct {
 		name     string
-		start    string
-		poll     string
+		reply    string
 		wantKind ErrorKind
 		wantCode int
 	}{
-		{"auth", `{"ok":false,"status":401,"code":-1}`, "", ErrAuth, 0},
-		{"protocol", `{"ok":false,"status":200,"code":99}`, "", ErrProtocol, 99},
-		{"net", `{"ok":false,"status":0,"net":true,"code":-1}`, "", ErrNetwork, 0},
-		{"quota", `{"ok":true}`, `{"events":[{"t":"finish","code":4}],"done":true}`, ErrRateLimit, 4},
-		{"closed", `{"ok":true}`, `{"events":[{"t":"error","reason":"closed"}],"done":true}`, ErrNetwork, 0},
+		{"auth", `{"ok":false,"status":401,"code":-1}`, ErrAuth, 0},
+		{"protocol", `{"ok":false,"status":200,"code":99}`, ErrProtocol, 99},
+		{"net", `{"ok":false,"status":0,"net":true,"code":-1}`, ErrNetwork, 0},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -134,12 +136,8 @@ func TestSpeakMapsServerErrors(t *testing.T) {
 				switch {
 				case strings.HasPrefix(code, "return (function"):
 					return "ok", nil
-				case strings.Contains(code, "ttsStart"):
-					return tc.start, nil
-				case strings.Contains(code, "ttsPoll"):
-					return tc.poll, nil
-				case strings.Contains(code, "ttsStop"):
-					return "1", nil
+				case strings.Contains(code, "ttsTicket"):
+					return tc.reply, nil
 				}
 				return "", fmt.Errorf("unexpected code: %s", code)
 			})
@@ -160,47 +158,77 @@ func TestSpeakMapsServerErrors(t *testing.T) {
 	}
 }
 
-func TestSpeakCancelsAndStopsSocket(t *testing.T) {
-	tr := NewBridge()
-	var mu sync.Mutex
-	stopped := false
-	tr.Attach(func(ctx context.Context, code string) (any, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		switch {
-		case strings.HasPrefix(code, "return (function"):
-			return "ok", nil
-		case strings.Contains(code, "ttsStart"):
-			return `{"ok":true}`, nil
-		case strings.Contains(code, "ttsPoll"):
-			return `{"events":[],"done":false}`, nil
-		case strings.Contains(code, "ttsStop"):
-			stopped = true
-			return "1", nil
+func TestSpeakFinishQuotaError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
 		}
-		return "", fmt.Errorf("unexpected code: %s", code)
+		defer c.CloseNow()
+		_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"event":"finish","code":4}`))
+	}))
+	defer srv.Close()
+	tr := NewBridge()
+	tr.ttsBase = "ws" + strings.TrimPrefix(srv.URL, "http")
+	tr.Attach(func(ctx context.Context, code string) (any, error) {
+		if strings.HasPrefix(code, "return (function") {
+			return "ok", nil
+		}
+		return `{"ok":true,"status":200,"ticket":"tk1"}`, nil
+	})
+	err := tr.Speak(context.Background(), "s1", "m1", nil)
+	if KindOf(err) != ErrRateLimit {
+		t.Fatalf("kind = %q, want rate limit (%v)", KindOf(err), err)
+	}
+}
+
+func TestSpeakCancelsAndClosesSocket(t *testing.T) {
+	closed := make(chan struct{}, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
+		if err != nil {
+			return
+		}
+		defer c.CloseNow()
+		_ = c.Write(r.Context(), websocket.MessageText, []byte(`{"event":"ready"}`))
+		for {
+			if _, _, err := c.Read(r.Context()); err != nil {
+				closed <- struct{}{}
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+	tr := NewBridge()
+	tr.ttsBase = "ws" + strings.TrimPrefix(srv.URL, "http")
+	tr.Attach(func(ctx context.Context, code string) (any, error) {
+		if strings.HasPrefix(code, "return (function") {
+			return "ok", nil
+		}
+		return `{"ok":true,"status":200,"ticket":"tk1"}`, nil
 	})
 	ctx, cancel := context.WithCancel(context.Background())
-	go func() {
-		time.Sleep(120 * time.Millisecond)
-		cancel()
-	}()
-	defer cancel()
-	err := tr.Speak(ctx, "s1", "m1", func([]byte) error { return nil })
-	if KindOf(err) != ErrCanceled {
-		t.Fatalf("err = %v, want canceled", err)
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if !stopped {
-		t.Fatal("ttsStop was not called on cancel")
+	done := make(chan error, 1)
+	go func() { done <- tr.Speak(ctx, "s1", "m1", nil) }()
+	time.Sleep(120 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil || KindOf(err) != ErrCanceled {
+			t.Fatalf("err = %v, want canceled", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Speak did not return after cancel")
 	}
 }
 
 func TestSpeakRejectsMissingIDs(t *testing.T) {
 	tr := NewBridge()
 	if err := tr.Speak(context.Background(), "", "m1", nil); KindOf(err) != ErrProtocol {
-		t.Fatalf("err = %v", err)
+		t.Fatalf("empty session = %v", err)
+	}
+	if err := tr.Speak(context.Background(), "s1", "", nil); KindOf(err) != ErrProtocol {
+		t.Fatalf("empty message = %v", err)
 	}
 }
 

@@ -134,6 +134,7 @@ func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 			a.settingsSidebar(c, p)
 			ui.Box(c).Width(1).FillHeight().Background(p.hairline)
 			a.settingsMain(c, p, snap)
+			a.sharedLinksPage(c, p)
 		})
 		if a.voiceMenuOpen {
 			ui.Box(c).Key("voice-menu-scrim").Absolute().Left(0).Top(0).Right(0).Bottom(0).
@@ -143,7 +144,6 @@ func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 			})
 		}
 		a.voiceMenuOverlay(c, p)
-		a.sharedLinksPage(c, p)
 	})
 }
 
@@ -226,6 +226,10 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 		a.toggleRow(c, p, "显示生成统计", "在回答下方显示输出速度、Token 用量与用时，数字变化带平滑动画",
 			s.ShowStats, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) { st.ShowStats = v })
+			})
+		a.toggleRow(c, p, "重新生成时保留对比", "重新生成回答时保留旧回答，可在「新回答 / 旧回答 / 并排」之间一眼对比",
+			s.KeepRegenCompare, func(v bool) {
+				a.svc.PatchSettings(func(st *model.Settings) { st.KeepRegenCompare = v })
 			})
 	case "reading":
 		a.settingsReading(c, p, s)

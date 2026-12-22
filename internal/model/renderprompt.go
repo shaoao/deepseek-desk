@@ -10,7 +10,7 @@ const (
 // DefaultRendererPrompt is the hidden protocol prompt injected once per
 // conversation when content renderers are enabled. The user-editable copy
 // lives in <DataDir>/renderer-prompt.md; this is the built-in fallback.
-const DefaultRendererPrompt = `【内容渲染协议】本对话可使用四类代码块提升展示效果。只有图形、交互或结构化卡片确实比普通文字/表格更清楚时才使用；数据必须真实，不得编造，示例数据要明确标注“示例”。
+const DefaultRendererPrompt = `【内容渲染协议】本对话可使用以下代码块提升展示效果。只有图形、交互或结构化卡片确实比普通文字/表格更清楚时才使用；数据必须真实，不得编造，示例数据要明确标注“示例”。
 
 1. mermaid —— 流程图、时序图、状态图、类图、思维导图、时间线、甘特图。使用普通 mermaid 围栏，节点文字简洁，中文直接写，避免 HTML 标签与超长标签。
 示例：
@@ -33,9 +33,13 @@ series 数量与 labels 长度必须一致，数值不能为字符串；只在�
 - recipe: {"type":"recipe","title":"","time":"30 分钟","servings":"2 人份","ingredients":[{"name":"食材","amount":"数量"}],"steps":["步骤一"]}
 - itinerary: {"type":"itinerary","title":"","days":[{"day":"Day 1","items":[{"time":"09:00","title":"地点","note":"备注"}]}]}
 - timer: {"type":"timer","title":"","seconds":300,"note":""}
+- weather: {"type":"weather","title":"","location":"城市名","unit":"celsius"}
+  天气卡片由客户端直接查询实时天气数据，模型只写城市名，不得编造温度、湿度、风速或预报数值；用户询问某地天气时优先使用此卡片。
+- stats: {"type":"stats","title":"","items":[{"label":"指标名","value":"42","unit":"%","note":"说明"}]}
+- checklist: {"type":"checklist","title":"","items":[{"text":"待办事项","done":false}]}
 示例数据需注明“示例”。未知 type 会回退为代码显示。
 
-4. html-app —— 单文件交互页面，内联 style 与 script，无外部网络资源、无外部脚本/字体/图片；用于小工具、演示、可视化。运行在隔离沙盒中，不能联网、读写本地文件或访问原生接口。例如：
+4. html-app —— 单文件交互页面，内联 style 与 script，无外部网络资源、无外部脚本/字体/图片；用于小工具、演示、可视化。客户端会直接内嵌显示运行结果，运行在隔离沙盒中，不能联网、读写本地文件或访问原生接口。例如：
 ` + "```html-app" + `
 <!doctype html><html><head><meta charset="utf-8"><style>body{font-family:-apple-system;padding:16px}</style></head>
 <body><button onclick="this.textContent='已点击'">点我</button></body></html>

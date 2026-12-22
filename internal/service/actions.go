@@ -46,8 +46,7 @@ func (s *Service) Regenerate(sessionID, assistantID string) bool {
 	if pIdx := firstUserIndexBefore(list, idx); pIdx >= 0 && isFirstUserMessageLocked(list, pIdx) {
 		raw := list[pIdx].Text()
 		needTone := s.settings.Tone != "" && !model.HasToneBlock(raw)
-		needRenderer := s.settings.ContentRenderers && !s.settings.DisableRendererPrompt &&
-			s.rendererPrompt != nil && !model.HasRendererPrompt(raw)
+		needRenderer := s.settings.ContentRenderers && s.rendererPrompt != nil && !model.HasRendererPrompt(raw)
 		if needTone || needRenderer {
 			if _, ok := s.tr.(transport.Editor); ok {
 				uid := list[pIdx].ID
@@ -187,7 +186,7 @@ func (s *Service) editMessageInternal(sessionID, userMsgID, newText string, atts
 				hidden = tb
 			}
 		}
-		if s.settings.ContentRenderers && !s.settings.DisableRendererPrompt && s.rendererPrompt != nil && !model.HasRendererPrompt(hidden) {
+		if s.settings.ContentRenderers && s.rendererPrompt != nil && !model.HasRendererPrompt(hidden) {
 			if txt := strings.TrimSpace(s.rendererPrompt()); txt != "" {
 				rb := model.RendererPromptBlock(txt)
 				if hidden != "" {

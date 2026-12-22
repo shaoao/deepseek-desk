@@ -213,15 +213,13 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 	switch a.settingsTab {
 	case "chat":
 		a.settingsTonePicker(c, p, s)
-		a.toggleRow(c, p, "内容渲染器", "将 mermaid / chart / html-app / card 代码块渲染为 Mermaid 图、原生图表、HTML 沙盒与原生卡片；普通 html、json 仍按代码显示",
+		a.toggleRow(c, p, "内容渲染器", "开启后将 mermaid / chart / card 等代码块直接渲染为图表与交互卡片，并启用 HTML 预览。下方代码块中的 html-app 会直接运行在隔离沙盒中，普通 html 代码块可点击运行从右侧打开预览。",
 			s.ContentRenderers, func(v bool) {
-				a.svc.PatchSettings(func(st *model.Settings) { st.ContentRenderers = v })
+				a.svc.PatchSettings(func(st *model.Settings) {
+					st.ContentRenderers = v
+					st.DisableRendererPrompt = false
+				})
 			})
-		a.toggleRow(c, p, "注入渲染器提示词", "新对话第一条消息前自动附上四种内容块的用途、格式与示例（界面中隐藏，不会显示在对话里；与语气提示词合并注入）",
-			!s.DisableRendererPrompt, func(v bool) {
-				a.svc.PatchSettings(func(st *model.Settings) { st.DisableRendererPrompt = !v })
-			})
-		a.settingsRendererPromptEditor(c, p)
 		ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
 			ui.Column(c).Grow(1).Gap(3).Children(func() {
 				ui.Text(c, "渲染器演示").FontSize(13.5).FontWeight(500).TextColor(p.text)
@@ -1226,6 +1224,7 @@ func (a *App) logoutAndClear() {
 	a.svc.Logout()
 	a.list = ui.ListState{}
 	a.listSession = "\x00"
+	a.listStates = map[string]ui.ListState{}
 	a.thinkOpen = map[string]bool{}
 	a.mdSrcCache = map[string]mdSrcEntry{}
 	a.clearAvatar()

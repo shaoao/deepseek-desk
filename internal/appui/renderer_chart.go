@@ -245,107 +245,123 @@ func (a *App) renderChartPreview(c *ui.Context, p palette, st *rendererUIState, 
 	dark := p.dark
 	colors := chartPalette(dark)
 	activeType := chartActiveType(spec, st)
+	showLegend := !(activeType == "pie" && len(spec.Series) <= 1) && spec.Type != "sankey"
 
-	// Header row: title/unit + chart type switcher.
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(2, 14, 2, 14).Children(func() {
-		ui.Column(c).Gap(2).Children(func() {
-			ui.Text(c, spec.Title).FontSize(14).FontWeight(620).TextColor(p.text)
-			if spec.Unit != "" {
-				ui.Text(c, "单位："+spec.Unit).FontSize(11).TextColor(p.faint)
-			}
-		})
-		ui.Spacer(c)
-		if spec.Type != "sankey" {
-			for _, t := range []string{"bar", "line", "pie", "radar"} {
-				t := t
-				if t == "pie" && len(spec.Series) > 1 {
-					continue
+	card := ui.Column(c).Key("chart-card:"+e.key+":"+uiKey).FillWidth().Padding(18, 20, 14, 20).Gap(10)
+	rendererCardFrame(card, p, 20)
+	card.Children(func() {
+		// Quiet header: title on the left, segmented type switcher on the right.
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			ui.Column(c).Gap(2).Children(func() {
+				ui.Text(c, spec.Title).FontSize(15.5).FontWeight(620).LetterSpacing(-0.2).TextColor(p.text)
+				if spec.Unit != "" {
+					ui.Text(c, "单位 · "+spec.Unit).FontSize(11).LetterSpacing(0.1).TextColor(p.faint)
 				}
-				on := activeType == t
-				btn := ui.Row(c).Key("ctype:"+t).Height(24).Padding(0, 8).Radius(7).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(chartTypeName(t)).OnClick(func() {
-					st.chartType = t
-					st.hoverValid = false
-					a.redraw()
-				})
-				bgT := ui.Transparent
-				fgT := p.muted
-				if on {
-					bgT = p.accent.Alpha(0.16)
-					fgT = p.accent
-				} else if btn.Hovered() {
-					bgT = p.surfaceHov
-					fgT = p.text
+			})
+			ui.Spacer(c)
+			if spec.Type != "sankey" {
+				var types []string
+				for _, t := range []string{"bar", "line", "pie", "radar"} {
+					if t == "pie" && len(spec.Series) > 1 {
+						continue
+					}
+					types = append(types, t)
 				}
-				btn.Background(btn.AnimateColor("ct-bg", bgT, rendererHoverDur(c))).
-					Border(1, btn.AnimateColor("ct-bd", map[bool]ui.Color{true: p.accent.Alpha(0.35), false: ui.Transparent}[on], rendererHoverDur(c))).
-					Children(func() {
-						ui.Text(c, chartTypeName(t)).FontSize(11).FontWeight(540).TextColor(fgT)
+				if len(types) > 1 {
+					seg := ui.Row(c).Padding(2).Gap(1).Radius(10).Background(p.surfaceHov)
+					seg.Children(func() {
+						for _, t := range types {
+							t := t
+							on := activeType == t
+							btn := ui.Row(c).Key("ctype:"+t).Height(24).Padding(0, 9).Radius(8).
+								AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(chartTypeName(t)).OnClick(func() {
+								st.chartType = t
+								st.hoverValid = false
+								a.redraw()
+							})
+							bgT := ui.Transparent
+							fgT := p.muted
+							if on {
+								bgT = rendererSurfaceColor(p)
+								fgT = p.text
+							} else if btn.Hovered() {
+								bgT = p.surface.Alpha(0.55)
+								fgT = p.text
+							}
+							sc := btn.AnimateTo("ct-press", pressScale(btn.Pressed()), motionPress)
+							btn.Background(btn.AnimateColor("ct-bg", bgT, rendererHoverDur(c))).Scale(sc, sc)
+							btn.Children(func() {
+								ui.Text(c, chartTypeName(t)).FontSize(11).FontWeight(pickInt(on, 600, 520)).TextColor(fgT)
+							})
+						}
 					})
-			}
-		}
-	})
-
-	// Legend (toggleable), hidden for single-series pie.
-	showLegend := !(activeType == "pie" && len(spec.Series) <= 1)
-	if spec.Type == "sankey" {
-		showLegend = false
-	}
-	if showLegend && len(spec.Series) > 0 {
-		ui.Row(c).FillWidth().Wrap().Gap(6).Padding(0, 14, 0, 8).Children(func() {
-			for i, s := range spec.Series {
-				i, s := i, s
-				off := st.legendOff != nil && st.legendOff[i]
-				btn := ui.Row(c).Key("clegend:"+strconv.Itoa(i)).Height(24).Padding(0, 8).Radius(12).
-					AlignItems(ui.Center).Gap(6).Cursor(ui.CursorPointer).
-					Label("图例：" + s.Name).OnClick(func() {
-					if st.legendOff == nil {
-						st.legendOff = map[int]bool{}
-					}
-					st.legendOff[i] = !st.legendOff[i]
-					a.redraw()
-				})
-				bgT := p.surfaceHov
-				if off {
-					bgT = ui.Transparent
 				}
-				btn.Background(btn.AnimateColor("lg-bg", bgT, rendererHoverDur(c))).Children(func() {
-					dot := ui.Box(c).Size(8, 8).Radius(4).Background(colors[i%len(colors)])
-					if off {
-						dot.Opacity(0.3)
-					}
-					name := s.Name
-					ui.Text(c, name).FontSize(11.5).FontWeight(520).TextColor(p.muted)
-					if off {
-						ui.Text(c, s.Name).FontSize(11.5).TextColor(p.faint)
-					}
-				})
 			}
 		})
-	}
 
-	height := float32(260)
-	if expanded {
-		height = 380
-	}
-	chartKey := "chart:" + e.key
-	ui.Box(c).Key(chartKey + ":" + uiKey).FillWidth().Height(height).HandleInput(func(ev ui.InputEvent) bool {
-		switch ev.Kind {
-		case ui.InputPointerMove:
-			if st.chartW > 0 && st.chartH > 0 {
-				hit := chartHitTest(spec, activeType, st, st.chartW, st.chartH, ev.X, ev.Y)
-				st.hoverX, st.hoverY = ev.X, ev.Y
-				st.hoverIndex = hit.Index
-				st.hoverValid = hit.Valid
-			}
-			return true
+		// Borderless legend; clicking a series toggles it without visual noise.
+		if showLegend && len(spec.Series) > 0 {
+			ui.Row(c).FillWidth().Wrap().Gap(4).Children(func() {
+				for i, s := range spec.Series {
+					i, s := i, s
+					off := st.legendOff != nil && st.legendOff[i]
+					btn := ui.Row(c).Key("clegend:"+strconv.Itoa(i)).Height(24).Padding(0, 7).Radius(8).
+						AlignItems(ui.Center).Gap(6).Cursor(ui.CursorPointer).
+						Label("图例：" + s.Name).OnClick(func() {
+						if st.legendOff == nil {
+							st.legendOff = map[int]bool{}
+						}
+						st.legendOff[i] = !st.legendOff[i]
+						a.redraw()
+					})
+					bgT := ui.Transparent
+					if btn.Hovered() {
+						bgT = p.surfaceHov
+					}
+					btn.Background(btn.AnimateColor("lg-bg", bgT, rendererHoverDur(c))).Children(func() {
+						dot := ui.Box(c).Size(7, 7).Radius(4).Background(colors[i%len(colors)])
+						if off {
+							dot.Opacity(0.28)
+						}
+						col := p.muted
+						if off {
+							col = p.faint
+						}
+						ui.Text(c, s.Name).FontSize(11.5).FontWeight(520).TextColor(col)
+					})
+				}
+			})
 		}
-		return false
-	}).Draw(func(pt *ui.Painter, r ui.Rect) {
-		st.chartW, st.chartH = r.W, r.H
-		chartDraw(pt, r, spec, activeType, st, colors, p)
+
+		height := float32(250)
+		if expanded {
+			height = 350
+		}
+		chartKey := "chart:" + e.key
+		ui.Box(c).Key(chartKey + ":" + uiKey).FillWidth().Height(height).HandleInput(func(ev ui.InputEvent) bool {
+			switch ev.Kind {
+			case ui.InputPointerMove:
+				if st.chartW > 0 && st.chartH > 0 {
+					hit := chartHitTest(spec, activeType, st, st.chartW, st.chartH, ev.X, ev.Y)
+					st.hoverX, st.hoverY = ev.X, ev.Y
+					st.hoverIndex = hit.Index
+					st.hoverValid = hit.Valid
+					return true
+				}
+			}
+			return false
+		}).Draw(func(pt *ui.Painter, r ui.Rect) {
+			st.chartW, st.chartH = r.W, r.H
+			chartDraw(pt, r, spec, activeType, st, colors, p)
+		})
 	})
-	ui.Box(c).Height(12)
+}
+
+func pickInt(cond bool, a, b int) int {
+	if cond {
+		return a
+	}
+	return b
 }
 
 func chartTypeName(t string) string {

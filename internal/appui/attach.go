@@ -32,6 +32,9 @@ type attachment struct {
 	FileID    string
 	Uploading bool
 	Err       string
+	// Pasted marks a long clipboard text folded into an attachment card.
+	Pasted  bool
+	TextLen int
 }
 
 const (
@@ -312,24 +315,42 @@ func (a *App) handlePaste(c *ui.Context) func(string) bool {
 				break
 			}
 		}
-		if !hasImage {
-			return false
+		if hasImage {
+			d := svcs.ReadClipboardData(transfer.PNG)
+			if len(d.Items()) != 0 {
+				data, err := d.Read(transfer.PNG)
+				if err == nil && len(data) > 0 {
+					a.addAttachmentBytes("粘贴的图片.png", "image/png", data)
+					// Keep typing right after pasting an image: the keyed text area keeps
+					// its identity across the attachment row insertion, and refocusing
+					// guards against losing focus when the upload redraw lands.
+					a.focusInput = true
+					a.redraw()
+					return true
+				}
+			}
 		}
-		d := svcs.ReadClipboardData(transfer.PNG)
-		if len(d.Items()) == 0 {
-			return false
+		// Pasted prose longer than 3000 characters becomes an attachment card so
+		// the composer stays compact and readable.
+		if text != "" && len([]rune(text)) >= 3000 {
+			if len(a.attachments) >= maxAttachCount {
+				a.showToast("最多上传 20 个文件")
+				return false
+			}
+			a.attachSeq++
+			data := []byte(text)
+			att := &attachment{
+				Key: fmt.Sprintf("att-%d", a.attachSeq), Name: "粘贴的长文本.txt",
+				Mime: "text/plain", Data: data, Size: int64(len(data)),
+				Uploading: true, Pasted: true, TextLen: len([]rune(text)),
+			}
+			a.attachments = append(a.attachments, att)
+			a.focusInput = true
+			a.redraw()
+			go a.uploadAttachment(att)
+			return true
 		}
-		data, err := d.Read(transfer.PNG)
-		if err != nil || len(data) == 0 {
-			return false
-		}
-		a.addAttachmentBytes("粘贴的图片.png", "image/png", data)
-		// Keep typing right after pasting an image: the keyed text area keeps
-		// its identity across the attachment row insertion, and refocusing
-		// guards against losing focus when the upload redraw lands.
-		a.focusInput = true
-		a.redraw()
-		return true
+		return false
 	}
 }
 
@@ -378,6 +399,10 @@ func (a *App) attachmentsRow(c *ui.Context, p palette) {
 }
 
 func (a *App) attachmentChip(c *ui.Context, p palette, att *attachment) {
+	if att.Pasted {
+		a.pastedAttachmentChip(c, p, att)
+		return
+	}
 	key := "att:" + att.Key
 	box := ui.Box(c).Key(key).Size(58, 60).Radius(12).Clip().
 		Background(p.surfaceHov).Border(1, pickColor(att.Err != "", p.danger, p.border))
@@ -433,6 +458,61 @@ func (a *App) attachmentChip(c *ui.Context, p palette, att *attachment) {
 			ui.Icon(c, iconX).Size(11, 11).TextColor(ui.Hex("#ffffff"))
 		})
 	})
+}
+
+// pastedAttachmentChip renders a folded long-text attachment as a compact,
+// full-width card above the composer, matching the material of the input card.
+func (a *App) pastedAttachmentChip(c *ui.Context, p palette, att *attachment) {
+	chip := ui.Row(c).Key("att:"+att.Key).FillWidth().MinHeight(44).Padding(8, 10, 8, 12).
+		Radius(12).Gap(10).AlignItems(ui.Center).Background(p.surfaceHov).
+		Border(1, pickColor(att.Err != "", p.danger, p.border))
+	chip.Children(func() {
+		iconBox := ui.Box(c).Size(30, 30).Radius(8).Center().Background(p.accent.Alpha(0.12))
+		iconBox.Children(func() {
+			ui.Icon(c, iconPage).Size(15, 15).TextColor(p.accent)
+		})
+		ui.Column(c).Grow(1).Gap(1).Children(func() {
+			ui.Text(c, "粘贴的长文本").FontSize(12.5).FontWeight(560).TextColor(p.text).MaxLines(1)
+			sub := fmt.Sprintf("%s 字 · 发送时作为文本附件", formatCount(att.TextLen))
+			switch {
+			case att.Uploading:
+				sub = fmt.Sprintf("%s 字 · 正在整理…", formatCount(att.TextLen))
+			case att.Err != "":
+				sub = "上传失败，可移除后重试"
+			}
+			ui.Text(c, sub).FontSize(10.5).TextColor(pickColor(att.Err != "", p.danger, p.muted)).MaxLines(1)
+		})
+		rm := ui.Box(c).Size(24, 24).Radius(12).Center().Cursor(ui.CursorPointer).
+			Label("移除长文本附件").OnClick(func() { a.removeAttachment(att.Key) })
+		bgT := ui.Transparent
+		fgT := p.faint
+		if rm.Hovered() {
+			bgT = p.danger.Alpha(0.12)
+			fgT = p.danger
+		}
+		rm.Background(rm.AnimateColor("prm-bg", bgT, motionHover)).Children(func() {
+			ui.Icon(c, iconX).Size(11, 11).TextColor(fgT)
+		})
+	})
+}
+
+func formatCount(n int) string {
+	s := strconvItoa(n)
+	if len(s) <= 3 {
+		return s
+	}
+	var b strings.Builder
+	first := len(s) % 3
+	if first > 0 {
+		b.WriteString(s[:first])
+	}
+	for i := first; i < len(s); i += 3 {
+		if b.Len() > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(s[i : i+3])
+	}
+	return b.String()
 }
 
 func pickColor(cond bool, a, b ui.Color) ui.Color {

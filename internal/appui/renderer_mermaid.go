@@ -344,20 +344,22 @@ func maxFloat64(a, b float64) float64 {
 
 func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState, e *rendererEntry, expanded bool, uiKey string) {
 	if e.merm == nil {
-		a.rendererLoading(c, p, "正在渲染 Mermaid…", 168)
+		a.rendererLoading(c, p, "", 168)
 		return
 	}
 	dark := p.dark
 	im := e.merm.images[dark]
 	if im == nil || im.bitmap == nil {
 		if e.merm.viewWeb {
-			ui.Column(c).FillWidth().Padding(14, 14, 14, 14).Gap(9).Children(func() {
+			card := ui.Column(c).Key("mermaid-web-fallback").FillWidth().Padding(16, 16, 16, 16).Gap(10)
+			rendererCardFrame(card, p, 20)
+			card.Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 					ui.Icon(c, iconAlert).Size(15, 15).TextColor(p.warn)
-					ui.Text(c, "这张图无法可靠转换为位图显示，可改用交互 WebView 查看。").FontSize(12.5).LineHeight(1.5).TextColor(p.muted)
+					ui.Text(c, "这张图更适合在交互视图中查看").FontSize(12.5).LineHeight(1.5).TextColor(p.muted)
 				})
 				ui.Row(c).Gap(8).Children(func() {
-					softButton(c, p, "用 WebView 查看", true, func() {
+					softButton(c, p, "交互查看", true, func() {
 						a.mermaidOpenWebView(e.key, e.source, dark)
 					})
 					softButton(c, p, "复制源码", false, func() {
@@ -370,7 +372,7 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 		}
 		// Light/dark switch: ask the worker for the other palette on demand.
 		a.scheduleMermaid(e.key, e.source, dark)
-		a.rendererLoading(c, p, "正在切换深浅色并重绘…", 168)
+		a.rendererLoading(c, p, "", 168)
 		return
 	}
 
@@ -385,41 +387,15 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 		viewportH = 460
 	}
 	if im.w > 0 && im.h > 0 {
-		h := im.h * minFloat32(1, 760/im.w)
-		viewportH = clampFloat(h+24, 150, viewportH)
+		h := im.h * minFloat32(1, 780/im.w)
+		viewportH = clampFloat(h+16, 150, viewportH)
 		if expanded {
-			viewportH = clampFloat(h+24, 180, 640)
+			viewportH = clampFloat(h+16, 180, 640)
 		}
 	}
 
-	// Controls row.
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(0, 12, 0, 8).Children(func() {
-		ui.Text(c, fmt.Sprintf("%d%%", int(st.zoom*100+0.5))).FontSize(11).TextColor(p.faint).Width(40)
-		a.mermaidZoomButton(c, p, "−", "缩小", func() {
-			st.zoom = clampFloat(st.zoom/1.25, 0.5, 6)
-			a.redraw()
-		})
-		a.mermaidZoomButton(c, p, "+", "放大", func() {
-			st.zoom = clampFloat(st.zoom*1.25, 0.5, 6)
-			a.redraw()
-		})
-		a.mermaidZoomButton(c, p, "复位", "复位缩放（双击图表）", func() {
-			st.zoom, st.panX, st.panY = 1, 0, 0
-			a.redraw()
-		})
-		ui.Text(c, "双指缩放 · 拖动平移 · 双击复位").FontSize(10.5).TextColor(p.faint)
-		ui.Spacer(c)
-		a.mermaidZoomButton(c, p, "SVG", "导出 SVG", func() {
-			a.rendererExportMermaidFormat(rendererKindMermaid, e.source, dark, "svg")
-		})
-		a.mermaidZoomButton(c, p, "PNG", "导出 PNG", func() {
-			a.rendererExportMermaidFormat(rendererKindMermaid, e.source, dark, "png")
-		})
-	})
-
 	dragState := [3]float32{}
-	box := ui.Box(c).Key("mermaid-view:"+e.key+":"+uiKey).FillWidth().Height(viewportH).
-		Background(p.codeBg).Border(1, p.hairline).Radius(12).Clip()
+	box := ui.Box(c).Key("mermaid-view:" + e.key + ":" + uiKey).FillWidth().Height(viewportH)
 	box.HandleInput(func(ev ui.InputEvent) bool {
 		switch ev.Kind {
 		case ui.InputZoom:
@@ -433,6 +409,8 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 			st.zoom = nz
 			return true
 		case ui.InputScroll:
+			// Cmd + scroll zooms; a plain wheel keeps scrolling the chat so
+			// diagrams never trap the transcript scroll.
 			if ev.Mods == ui.Cmd {
 				old := st.zoom
 				nz := clampFloat(st.zoom*(1-ev.DY*0.01), 0.5, 6)
@@ -442,11 +420,9 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 					st.panY = ev.Y - (ev.Y-st.panY)*r
 				}
 				st.zoom = nz
-			} else {
-				st.panX += ev.DX
-				st.panY += ev.DY
+				return true
 			}
-			return true
+			return false
 		case ui.InputPointerDown:
 			if ev.Clicks >= 2 {
 				st.zoom, st.panX, st.panY = 1, 0, 0
@@ -482,7 +458,7 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 		if bw <= 0 || bh <= 0 {
 			bw, bh = 720, 420
 		}
-		fit := minFloat32((r.W-24)/bw, (r.H-24)/bh)
+		fit := minFloat32((r.W-8)/bw, (r.H-8)/bh)
 		if fit > 1 {
 			fit = 1
 		}
@@ -495,7 +471,9 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 		dy := r.Y + (r.H-dh)/2 + st.panY
 		pt.Image(im.bitmap, ui.Rect{X: dx, Y: dy, W: dw, H: dh}, ui.Contain)
 	})
-	ui.Box(c).Height(10)
+	card := ui.Column(c).Key("mermaid-card:"+e.key+":"+uiKey).FillWidth().Padding(12, 12, 12, 12)
+	rendererCardFrame(card, p, 20)
+	card.Children(func() { _ = box })
 }
 
 func minFloat32(a, b float32) float32 {

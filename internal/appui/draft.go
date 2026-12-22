@@ -28,6 +28,8 @@ type persistedAttach struct {
 	Width   int    `json:"width,omitempty"`
 	Height  int    `json:"height,omitempty"`
 	FileID  string `json:"file_id"`
+	Pasted  bool   `json:"pasted,omitempty"`
+	TextLen int    `json:"text_len,omitempty"`
 }
 
 func draftKey(sessionID string) string {
@@ -75,6 +77,7 @@ func (a *App) saveDraft(sessionID string) {
 		pd.Attachments = append(pd.Attachments, persistedAttach{
 			Key: att.Key, Name: att.Name, Mime: att.Mime, Size: att.Size,
 			IsImage: att.IsImage, Width: att.Width, Height: att.Height, FileID: att.FileID,
+			Pasted: att.Pasted, TextLen: att.TextLen,
 		})
 	}
 	if a.store != nil {
@@ -116,7 +119,7 @@ func (a *App) restoreDraft(sessionID string) {
 		a.attachments = append(a.attachments, &attachment{
 			Key: k, Name: pa.Name, Mime: pa.Mime, Size: pa.Size,
 			IsImage: pa.IsImage, Width: pa.Width, Height: pa.Height,
-			FileID: pa.FileID,
+			FileID: pa.FileID, Pasted: pa.Pasted, TextLen: pa.TextLen,
 		})
 	}
 }

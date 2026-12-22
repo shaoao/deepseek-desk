@@ -155,7 +155,7 @@ func (s *Service) SetRendererPromptProvider(fn func() string) {
 // Must be called with s.mu held.
 func (s *Service) hiddenSendBlocksLocked(list []model.Message) string {
 	blocks := ""
-	if s.settings.ContentRenderers && !s.settings.DisableRendererPrompt && s.rendererPrompt != nil {
+	if s.settings.ContentRenderers && s.rendererPrompt != nil {
 		if text := strings.TrimSpace(s.rendererPrompt()); text != "" {
 			has := false
 			for _, m := range list {

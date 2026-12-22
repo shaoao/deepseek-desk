@@ -3,11 +3,11 @@ package appui
 import (
 	"context"
 	"fmt"
-	"html"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -27,10 +27,17 @@ const htmlSandboxRulesJSON = `[
 func htmlSandboxWrapperHTML() string {
 	return `<!doctype html><html><head><meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'self' data: blob:; form-action 'none'; base-uri 'none'; navigate-to 'none'">
-<style>html,body{margin:0;padding:0;background:transparent;overflow:hidden}iframe{border:0;width:100%;display:block;height:120px;background:transparent}</style>
+<style>html,body{margin:0;padding:0;background:transparent;overflow:hidden}html,body{height:100%}iframe{border:0;width:100%;display:block;height:120px;background:transparent}</style>
 </head><body><iframe id="frame" sandbox="allow-scripts allow-same-origin" referrerpolicy="no-referrer"></iframe>
 <script>
-window.__dmStatus='checking'; window.__dmHeight=120;
+window.__dmStatus='checking'; window.__dmHeight=120; window.__dmPanel=false;
+window.__dmSetPanel=function(on){
+  window.__dmPanel=!!on;
+  const f=document.getElementById('frame');
+  const h=document.documentElement, b=document.body;
+  if(on){ h.style.height='100%'; b.style.height='100%'; b.style.display='flex'; b.style.flexDirection='column'; f.style.height='100%'; f.style.width='100%'; f.style.flex='1 1 auto'; }
+  else { h.style.height=''; b.style.height=''; b.style.display=''; b.style.flexDirection=''; f.style.height='120px'; f.style.width='100%'; f.style.flex=''; try{window.__dmMeasure();}catch(e){} }
+};
 (async function(){
   let ok = true;
   try { const r = await fetch('https://example.com/', {cache:'no-store'}); ok = false; } catch(e) {}
@@ -60,6 +67,7 @@ window.__dmLoad = function(src){
   f.srcdoc = src;
 };
 window.__dmMeasure = function(){
+  if (window.__dmPanel) return;
   try {
     const f = document.getElementById('frame');
     const d = f.contentDocument;
@@ -74,7 +82,9 @@ new ResizeObserver(window.__dmMeasure).observe(document.documentElement);
 </script></body></html>`
 }
 
-func (a *App) runHTMLSandbox(hash, source string) {
+func (a *App) runHTMLSandbox(hash, source string) { a.runHTMLSandboxIn(hash, source, "inline") }
+
+func (a *App) runHTMLSandboxIn(hash, source, mode string) {
 	r := a.rend
 	if a.win == nil || a.win.IsDestroyed() {
 		a.showToast("窗口不可用")
@@ -94,6 +104,7 @@ func (a *App) runHTMLSandbox(hash, source string) {
 		r.htmlErr = "安全规则初始化失败，已停用 HTML 沙盒运行"
 		r.htmlRunning = false
 		r.htmlHash = hash
+		r.htmlMode = mode
 		r.htmlMu.Unlock()
 		a.redraw()
 		return
@@ -113,6 +124,7 @@ func (a *App) runHTMLSandbox(hash, source string) {
 		r.htmlErr = "无法创建隔离沙盒：" + err.Error()
 		r.htmlRunning = false
 		r.htmlHash = hash
+		r.htmlMode = mode
 		r.htmlMu.Unlock()
 		a.redraw()
 		return
@@ -139,15 +151,16 @@ func (a *App) runHTMLSandbox(hash, source string) {
 	r.htmlHeight = 120
 	r.htmlLastSeen = time.Now()
 	r.htmlSource = source
+	r.htmlMode = mode
 	r.htmlGen++
 	gen := r.htmlGen
 	r.htmlMu.Unlock()
 
-	go a.monitorHTMLSandbox(web, hash, source, gen)
+	go a.monitorHTMLSandbox(web, hash, source, gen, mode)
 	a.redraw()
 }
 
-func (a *App) monitorHTMLSandbox(web *mygo.WebView, hash, source string, gen int) {
+func (a *App) monitorHTMLSandbox(web *mygo.WebView, hash, source string, gen int, mode string) {
 	r := a.rend
 	deadline := time.Now().Add(8 * time.Second)
 	// 1. Wait for the security probe to finish.
@@ -188,7 +201,11 @@ func (a *App) monitorHTMLSandbox(web *mygo.WebView, hash, source string, gen int
 	}
 	// 2. Insert the user's document only after the probe passed.
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	_, _ = web.Page().EvalContext(ctx, "window.__dmLoad("+jsString(source)+"); setTimeout(window.__dmMeasure, 120)")
+	if mode == "panel" {
+		_, _ = web.Page().EvalContext(ctx, "try{window.__dmSetPanel(true)}catch(e){}; window.__dmLoad("+jsString(source)+");")
+	} else {
+		_, _ = web.Page().EvalContext(ctx, "window.__dmLoad("+jsString(source)+"); setTimeout(window.__dmMeasure, 120)")
+	}
 	cancel()
 	r.htmlMu.Lock()
 	if r.htmlGen == gen {
@@ -196,6 +213,16 @@ func (a *App) monitorHTMLSandbox(web *mygo.WebView, hash, source string, gen int
 	}
 	r.htmlMu.Unlock()
 	a.redraw()
+
+	if mode == "panel" {
+		// Panel mode fills the right-side viewport; the iframe scrolls itself.
+		for {
+			time.Sleep(500 * time.Millisecond)
+			if web.IsDestroyed() || !a.htmlGenCurrent(gen) {
+				return
+			}
+		}
+	}
 
 	// 3. Poll height and enforce offscreen release.
 	lastH := float32(120)
@@ -288,83 +315,250 @@ func (a *App) renderHTMLPreview(c *ui.Context, p palette, st *rendererUIState, e
 	r := a.rend
 	r.htmlMu.Lock()
 	running := r.htmlRunning && r.htmlHash == e.key
-	secure := r.htmlSecure
 	web := r.htmlWeb
 	height := r.htmlHeight
 	errMsg := r.htmlErr
-	paused := r.htmlPaused && r.htmlHash == e.key
+	panelOpen := r.previewOpen
+	otherRunning := r.htmlRunning && r.htmlHash != e.key
 	if running {
 		r.htmlLastSeen = time.Now()
 	}
 	r.htmlMu.Unlock()
 	if errMsg != "" && !running {
-		ui.Column(c).FillWidth().Padding(14, 14, 14, 14).Gap(8).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Icon(c, iconAlert).Size(15, 15).TextColor(p.warn)
-				ui.Text(c, errMsg).FontSize(12).LineHeight(1.5).TextColor(p.muted)
-			})
-			ui.Text(c, "已保留上方源码，不会运行该页面。").FontSize(11.5).TextColor(p.faint)
-		})
+		a.rendererHTMLNotice(c, p, errMsg, e.key, e.source)
 		return
 	}
-	if !running || web == nil {
-		if a.rend.autoRunHTML && !a.rend.autoRanHTML && errMsg == "" {
-			a.rend.autoRanHTML = true
-			a.runHTMLSandbox(e.key, e.source)
-			a.rendererLoading(c, p, "正在验证隔离并启动沙盒…", 120)
-			return
+	if running && web != nil && !web.IsDestroyed() {
+		if !panelOpen {
+			c.After(700 * time.Millisecond)
 		}
-		ui.Column(c).FillWidth().Padding(16, 16, 16, 16).Gap(10).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-				iconBox := ui.Box(c).Size(34, 34).Radius(10).Background(p.accent.Alpha(0.12)).Center()
-				iconBox.Children(func() {
-					ui.Icon(c, iconPlay).Size(15, 15).TextColor(p.accent)
-				})
-				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					title := "HTML 沙盒（点击运行）"
-					if paused {
-						title = "HTML 沙盒已暂停（离开屏幕已释放内存）"
-					}
-					ui.Text(c, title).FontSize(13).FontWeight(600).TextColor(p.text)
-					ui.Text(c, "默认不运行。运行在独立无痕 WebView 中：禁止网络、本地文件、弹窗、跳转和下载，不暴露任何原生接口。").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
-				})
-			})
-			ui.Row(c).Gap(8).Children(func() {
-				softButton(c, p, "运行", true, func() {
-					a.runHTMLSandbox(e.key, e.source)
-				})
-				if paused {
-					ui.Text(c, "再次点击运行会重新创建沙盒").FontSize(11).TextColor(p.faint)
-				}
-			})
-		})
+		// The isolated WebView itself is the rendered content: no badge, no
+		// toolbar, no security copy. An html-app block fills directly in place.
+		ui.WebView(c, web).FillWidth().Height(height)
 		return
 	}
-	// Running: show the WebView and controls.
-	if running {
-		c.After(700 * time.Millisecond)
+	if !panelOpen && !otherRunning {
+		// Direct rendering: start the isolated sandbox automatically.
+		a.runHTMLSandboxIn(e.key, e.source, "inline")
+		a.rendererHTMLSkeleton(c, p, height, nil)
+		return
 	}
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(0, 10, 0, 8).Children(func() {
-		ui.Row(c).Height(22).Padding(0, 8).Radius(11).AlignItems(ui.Center).Gap(4).Background(p.ok.Alpha(0.12)).Children(func() {
-			ui.Icon(c, iconCheck).Size(10, 10).TextColor(p.ok)
-			status := "沙盒中运行 · 已断网"
-			if !secure {
-				status = "正在验证隔离…"
+	var openPanel func()
+	if otherRunning && !panelOpen {
+		openPanel = func() { a.openHTMLPreviewPanel(e.source) }
+	}
+	a.rendererHTMLSkeleton(c, p, height, openPanel)
+}
+
+// rendererHTMLSkeleton is the quiet loading surface shown while the isolated
+// WebView spins up or while another HTML preview owns the single sandbox.
+func (a *App) rendererHTMLSkeleton(c *ui.Context, p palette, height float32, onOpen func()) {
+	if height < 96 {
+		height = 96
+	}
+	box := ui.Box(c).Key("html-skeleton").FillWidth().Height(height).Background(p.codeBg).Radius(16).
+		Center()
+	if onOpen != nil {
+		box.Cursor(ui.CursorPointer).Label("在右侧预览 HTML").Tooltip("在右侧预览").OnClick(onOpen)
+	}
+	box.Children(func() {
+		ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+			for i := 0; i < 3; i++ {
+				breathingDot(c, p, 5, 5, time.Duration(i)*160*time.Millisecond, p.faint)
 			}
-			ui.Text(c, status).FontSize(10.5).FontWeight(560).TextColor(p.ok)
-		})
-		ui.Text(c, fmt.Sprintf("高度 %d", int(height))).FontSize(10.5).TextColor(p.faint)
-		ui.Spacer(c)
-		a.rendererToolButton(c, p, iconRefresh, "重载", "重新加载页面", func() {
-			a.runHTMLSandbox(e.key, e.source)
-		})
-		a.rendererToolButton(c, p, iconStop, "停止", "停止并销毁沙盒", func() {
-			a.destroyHTMLSandbox(false)
-			a.redraw()
 		})
 	})
-	if web != nil && !web.IsDestroyed() {
-		ui.WebView(c, web).FillWidth().Height(height)
+}
+
+// rendererHTMLNotice shows a calm error state with a retry affordance.
+func (a *App) rendererHTMLNotice(c *ui.Context, p palette, msg, key, source string) {
+	ui.Column(c).Key("html-notice").FillWidth().Padding(14, 16, 14, 16).Gap(9).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Icon(c, iconAlert).Size(14, 14).TextColor(p.warn)
+			ui.Text(c, msg).FontSize(12).LineHeight(1.5).TextColor(p.muted).Grow(1)
+		})
+		ui.Row(c).Children(func() {
+			softButton(c, p, "重新运行", true, func() {
+				a.runHTMLSandboxIn(key, source, "inline")
+			})
+		})
+	})
+}
+
+// ---- right-side HTML preview panel ----------------------------------------
+
+func (r *rendererRuntime) previewBounds(winW float32) (float32, float32) {
+	minW := float32(340)
+	maxW := winW - 300
+	if winW < 760 {
+		minW = 260
+		maxW = winW - 220
 	}
-	_ = html.EscapeString
+	if maxW < minW {
+		maxW = winW - 80
+		if maxW < 160 {
+			maxW = 160
+		}
+		if minW > maxW {
+			minW = maxW
+		}
+	}
+	return minW, maxW
+}
+
+// openHTMLPreviewPanel loads an ordinary html code block in a minimal
+// right-side sliding panel with a draggable divider. It replaces opening the
+// system browser and is available independently of the content renderer
+// switch.
+func (a *App) openHTMLPreviewPanel(source string) {
+	r := a.rend
+	if r == nil || a.win == nil || a.win.IsDestroyed() {
+		return
+	}
+	winW := float32(1000)
+	if wi, _ := a.win.ContentSize(); wi > 0 {
+		winW = float32(wi)
+	}
+	minW, maxW := r.previewBounds(winW)
+	if r.previewWidth <= 0 {
+		r.previewWidth = clampFloat(winW*0.46, minW, maxW)
+	}
+	r.previewWidth = clampFloat(r.previewWidth, minW, maxW)
+	r.previewOpen = true
+	r.previewSource = source
+	r.previewHash = rendererHash("html-preview", source)
+	a.runHTMLSandboxIn(r.previewHash, source, "panel")
+	a.redraw()
+}
+
+func (a *App) closeHTMLPreviewPanel() {
+	r := a.rend
+	if r == nil {
+		return
+	}
+	if r.previewOpen {
+		r.previewOpen = false
+		r.previewDrag = false
+		a.destroyHTMLSandbox(false)
+		a.redraw()
+	}
+}
+
+// htmlPreviewOverlay draws the panel, its 1:1 draggable divider and the
+// floating close control directly as window-level siblings so the left
+// conversation stays visible and interactive while resizing.
+func (a *App) htmlPreviewOverlay(c *ui.Context, p palette) {
+	r := a.rend
+	if r == nil || !r.previewOpen {
+		return
+	}
+	wi, _ := a.win.ContentSize()
+	winW := float32(wi)
+	if winW <= 0 {
+		return
+	}
+	minW, maxW := r.previewBounds(winW)
+	r.previewWidth = clampFloat(r.previewWidth, minW, maxW)
+	w := r.previewWidth
+	edge := winW - w
+
+	// Panel.
+	panel := ui.Column(c).Key("html-preview-panel").Absolute().Right(0).Top(0).Bottom(0).Width(w).
+		Background(p.bg).BorderWidth(0, 0, 0, 1).BorderColor(p.hairline).Focusable().
+		Transition(func() ui.ElementTransition {
+			if rendererReduceMotion(c) {
+				return ui.ElementTransition{Duration: 90 * time.Millisecond, Ease: ui.EaseOut,
+					Enter: &ui.Motion{Opacity: 0}, Exit: &ui.Motion{Opacity: 0}, ExitDuration: 70 * time.Millisecond, Position: true}
+			}
+			return ui.ElementTransition{
+				Duration: 280 * time.Millisecond, Ease: ui.EaseOut, Position: true,
+				Enter: &ui.Motion{X: 32, Opacity: 0}, Exit: &ui.Motion{X: 32, Opacity: 0},
+				ExitDuration: 180 * time.Millisecond,
+			}
+		}())
+	panel.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape {
+			a.closeHTMLPreviewPanel()
+			return true
+		}
+		return false
+	})
+	panel.Children(func() {
+		r.htmlMu.Lock()
+		web := r.htmlWeb
+		running := r.htmlRunning && r.htmlHash == r.previewHash
+		r.htmlMu.Unlock()
+		if running && web != nil && !web.IsDestroyed() {
+			ui.WebView(c, web).Fill()
+		} else {
+			ui.Box(c).Fill().Center().Children(func() {
+				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+					for i := 0; i < 3; i++ {
+						breathingDot(c, p, 5, 5, time.Duration(i)*160*time.Millisecond, p.faint)
+					}
+				})
+			})
+		}
+	})
+
+	// Divider: a hairline with a generous invisible hit target and a quiet
+	// capsule grip that reveals on hover/drag.
+	handle := ui.Box(c).Key("html-preview-handle").Absolute().Left(edge - 6).Top(0).Width(12).Bottom(0).
+		Cursor(ui.CursorResizeEW)
+	handle.HandleInput(func(ev ui.InputEvent) bool {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			if ev.Clicks >= 2 {
+				r.previewWidth = clampFloat(winW*0.46, minW, maxW)
+				return true
+			}
+			r.previewDrag = true
+			// Respect where inside the handle the pointer grabbed: the panel
+			// edge keeps its exact offset relative to the pointer.
+			r.previewDragGrab = ev.X - (winW - r.previewWidth)
+			return true
+		case ui.InputPointerMove:
+			if r.previewDrag {
+				newEdge := ev.X - r.previewDragGrab
+				r.previewWidth = clampFloat(winW-newEdge, minW, maxW)
+				return true
+			}
+		case ui.InputPointerUp:
+			if r.previewDrag {
+				r.previewDrag = false
+				return true
+			}
+		}
+		return false
+	})
+	hovered := handle.Hovered()
+	gripAlphaT := float32(0)
+	if hovered || r.previewDrag {
+		gripAlphaT = 1
+	}
+	gripAlpha := handle.AnimateTo("grip-a", gripAlphaT, motionHover)
+	if rendererReduceMotion(c) {
+		gripAlpha = gripAlphaT
+	}
+	handle.Children(func() {
+		ui.Box(c).Key("html-preview-line").Width(1).FillHeight().Background(p.hairline).AlignSelf(ui.Center)
+		ui.Box(c).Key("html-preview-grip").Width(4).Height(40).Radius(2).Background(p.borderStrong).
+			Absolute().Right(4).Top(0).Bottom(0).AlignSelf(ui.Center).Opacity(0.35 + 0.65*gripAlpha)
+	})
+
+	// Floating close control, materialized over the page content. Lives as a
+	// window-level sibling anchored to the panel's top-right corner.
+	closeBtn := ui.Box(c).Key("html-preview-close").Absolute().Right(14).Top(12).Size(28, 28).Radius(14).
+		Center().Cursor(ui.CursorPointer).Label("关闭 HTML 预览（Esc）").Tooltip("关闭预览（Esc）")
+	closeBtn.Material(glass.Blur{Radius: 18})
+	hoveredClose := closeBtn.Hovered()
+	bgT := p.surface.Alpha(0.78)
+	if hoveredClose {
+		bgT = p.surfaceHov
+	}
+	closeBtn.Background(closeBtn.AnimateColor("hp-close-bg", bgT, motionHover)).
+		Border(1, p.border).OnClick(func() { a.closeHTMLPreviewPanel() })
+	closeBtn.Children(func() {
+		ui.Icon(c, iconX).Size(12, 12).TextColor(p.muted)
+	})
 }

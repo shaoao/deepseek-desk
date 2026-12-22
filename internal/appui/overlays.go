@@ -214,8 +214,7 @@ func (a *App) deleteConfirmOverlay(c *ui.Context, p palette) {
 					a.deleteTarget = ""
 					a.confirmDelete = ""
 					a.svc.DeleteSession(id)
-					a.list = ui.ListState{}
-					a.listSession = "\x00"
+					a.forgetListSession(id)
 					a.redraw()
 				})
 				bg := btn.AnimateColor("del-confirm-bg", p.danger, motionHover)
@@ -318,8 +317,6 @@ func (a *App) openSearchResult(item transport.SearchItem) {
 	if snap.CurrentID != item.SessionID {
 		a.resetTransient()
 		a.svc.SelectSession(item.SessionID)
-		a.list = ui.ListState{}
-		a.listSession = "\x00"
 		a.resetInputFocus()
 	}
 	if item.MessageID != "" {

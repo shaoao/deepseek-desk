@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.8"
+const Version = "0.6.9"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -35,10 +35,16 @@ type App struct {
 
 	// UI-thread state (only touched while building frames or in OnClick /
 	// OnTextKey handlers on the main thread).
-	input            string
-	list             ui.ListState
-	listScroll       ui.ScrollState // drives animated scroll-to-bottom on the transcript
-	listSession      string
+	input       string
+	list        ui.ListState
+	listStates  map[string]ui.ListState // per-conversation reading position
+	listScroll  ui.ScrollState          // drives animated scroll-to-bottom on the transcript
+	listSession string
+	// Composer history browsing (Up recalls the previous user question, Down
+	// returns toward the draft).
+	histIndex        int
+	histDraft        string
+	histSession      string
 	rend             *rendererRuntime
 	promptDraft      string
 	md               markdown.Options
@@ -496,6 +502,9 @@ func (a *App) submit(text string) bool {
 			a.attachments = nil
 		}
 		a.input = ""
+		a.histIndex = -1
+		a.histDraft = ""
+		a.histSession = ""
 		a.saveDraft(a.draftSession)
 		return true
 	}

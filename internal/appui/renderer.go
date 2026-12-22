@@ -151,6 +151,21 @@ type rendererRuntime struct {
 	htmlKilled   bool
 	htmlLastSeen time.Time
 	htmlGen      int
+	htmlMode     string // "inline" or "panel"
+
+	// Right-side HTML preview panel (ordinary html code blocks). The panel
+	// shares the single isolated HTML WebView with inline html-app blocks.
+	previewOpen     bool
+	previewWidth    float32
+	previewDrag     bool
+	previewDragGrab float32
+	previewSource   string
+	previewHash     string
+
+	// Live weather cache for weather cards (keyed by location + unit).
+	weatherMu   sync.Mutex
+	weather     map[string]*weatherCacheEntry
+	weatherBusy map[string]bool
 
 	// UI thread state
 	frame          uint64
@@ -184,6 +199,8 @@ func newRendererRuntime(dataDir string) *rendererRuntime {
 		queued:      map[string]bool{},
 		ui:          map[string]*rendererUIState{},
 		copiedAt:    map[string]time.Time{},
+		weather:     map[string]*weatherCacheEntry{},
+		weatherBusy: map[string]bool{},
 		canvasWidth: 440,
 		mermQ:       make(chan rendererJob, 32),
 		promptPath:  filepath.Join(dataDir, "renderer-prompt.md"),
@@ -396,12 +413,12 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 	}
 
 	entry := a.rendererEnsure(kind, source, dark)
-	card := ui.Column(c).Key("renderer:"+hash).FillWidth().Background(paletteFor(dark).surface).
-		Border(1, paletteFor(dark).border).Radius(16).Clip()
-	card.Role(ui.RoleGroup)
-	p := paletteFor(dark)
-	hovered := card.Hovered()
-	card.ContextMenu(func(m *ui.Menu) {
+	if kind == rendererKindHTMLApp {
+		a.rendererPreview(c, paletteFor(dark), st, entry, false, hash)
+		return
+	}
+	wrap := ui.Column(c).Key("renderer:" + hash).FillWidth().Role(ui.RoleGroup)
+	wrap.ContextMenu(func(m *ui.Menu) {
 		if m.Item("复制源码").Chosen() {
 			c.WriteClipboard(source)
 			a.rendererMarkCopied(hash)
@@ -409,11 +426,17 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 		if m.Item("导出…").Chosen() {
 			a.rendererExport(kind, source, entry)
 		}
-		if m.Item("在右侧画布打开").Chosen() {
-			a.openRendererCanvas(kind, source, hash, rendererLabel(kind))
-		}
-		if m.Item("全屏查看").Chosen() {
-			a.openRendererFullscreen(kind, source, hash)
+		if kind == rendererKindHTMLApp {
+			if m.Item("在右侧预览").Chosen() {
+				a.openHTMLPreviewPanel(source)
+			}
+		} else {
+			if m.Item("在右侧画布打开").Chosen() {
+				a.openRendererCanvas(kind, source, hash, rendererLabel(kind))
+			}
+			if m.Item("全屏查看").Chosen() {
+				a.openRendererFullscreen(kind, source, hash)
+			}
 		}
 		if m.Item("切换预览 / 源码").Chosen() {
 			st.showSource = !st.showSource
@@ -429,56 +452,43 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 		m.Separator()
 		m.EditItems()
 	})
-	card.Children(func() {
-		// Header row: language glyph + label; hover-revealed toolbar.
-		head := ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(8, 10, 8, 10).Gap(8)
-		head.Children(func() {
-			badge := ui.Row(c).Height(22).Padding(0, 8).Radius(11).AlignItems(ui.Center).Gap(5).
-				Background(p.surfaceHov)
-			badge.Children(func() {
-				ui.Icon(c, rendererKindIcon(kind)).Size(11, 11).TextColor(p.accent)
-				ui.Text(c, rendererKindLabel(kind)).FontSize(11).FontWeight(600).LetterSpacing(0.2).TextColor(p.muted)
-			})
-			ui.Spacer(c)
-		})
-		toolbar := ui.Row(c).AlignItems(ui.Center).Gap(2)
-		tOpacity := float32(0)
-		if hovered {
-			tOpacity = 1
-		}
-		toolbar.Opacity(tOpacity).Children(func() {
-			label := "源码"
-			if st.showSource {
-				label = "预览"
-			}
-			a.rendererToolButton(c, p, iconCode, label, "切换预览 / 源码", func() {
-				st.showSource = !st.showSource
-				a.redraw()
-			})
-			a.rendererToolButton(c, p, iconCopy, "复制", "复制源码", func() {
-				c.WriteClipboard(source)
-				a.rendererMarkCopied(hash)
-			})
-			a.rendererToolButton(c, p, iconDownload, "导出", "导出", func() {
-				a.rendererExport(kind, source, entry)
-			})
-			a.rendererToolButton(c, p, iconExpand, "全屏", "全屏查看", func() {
-				a.openRendererFullscreen(kind, source, hash)
-			})
-			a.rendererToolButton(c, p, iconPanel, "画布", "在右侧画布打开", func() {
-				a.openRendererCanvas(kind, source, hash, rendererLabel(kind))
-			})
-		})
+	wrap.Children(func() {
 		if st.showSource && entry != nil && entry.status == rendererOK {
-			ui.Column(c).Key("render-source:"+hash).FillWidth().Padding(0, 10, 10, 10).Children(func() {
+			ui.Column(c).Key("render-source:"+hash).FillWidth().
+				Background(paletteFor(dark).codeBg).Border(1, paletteFor(dark).border).Radius(16).
+				Padding(12, 14, 12, 14).Children(func() {
 				b.Body(c)
 			})
 		} else {
 			ui.Column(c).Key("render-body:" + hash).FillWidth().Children(func() {
-				a.rendererPreview(c, p, st, entry, false, hash)
+				a.rendererPreview(c, paletteFor(dark), st, entry, false, hash)
 			})
 		}
 	})
+}
+
+// rendererSurfaceColor is the quiet raised surface used by rendered charts
+// and cards. It sits one luminance step above the conversation background.
+func rendererSurfaceColor(p palette) ui.Color {
+	if p.dark {
+		return ui.Hex("#151518")
+	}
+	return ui.Hex("#fbfbfd")
+}
+
+// rendererShadow is a restrained ambient lift; restrained enough that a stack
+// of rendered cards never reads as noisy.
+func rendererShadow(p palette) ui.Color {
+	if p.dark {
+		return ui.RGBA(0, 0, 0, 0.42)
+	}
+	return ui.RGBA(15, 23, 42, 0.07)
+}
+
+// rendererCardFrame applies the shared continuous-corner surface style.
+func rendererCardFrame(el ui.Element, p palette, radius float32) ui.Element {
+	return el.Background(rendererSurfaceColor(p)).Border(1, p.border).Radius(radius).
+		Shadow(0, 10, 28, 0, rendererShadow(p))
 }
 
 func (a *App) rendererToolButton(c *ui.Context, p palette, icon *ui.SVG, label, tip string, onClick func()) {
@@ -529,46 +539,44 @@ func (a *App) rendererMarkCopied(hash string) {
 
 func (a *App) rendererSkeleton(c *ui.Context, kind string, height float32) {
 	p := paletteFor(rendererIsDark(c))
-	ui.Column(c).Key("renderer-skeleton:"+kind).FillWidth().Height(height).Background(p.surface).
-		Border(1, p.border).Radius(16).Padding(14).Gap(10).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Icon(c, rendererKindIcon(kind)).Size(13, 13).TextColor(p.muted)
-			ui.Text(c, rendererKindLabel(kind)).FontSize(11.5).FontWeight(600).TextColor(p.muted)
-			ui.Spacer(c)
-			ui.Text(c, "正在生成…").FontSize(11).TextColor(p.faint)
-		})
-		// Shimmer skeleton bars at fixed height so layout does not jump.
+	body := ui.Column(c).Key("renderer-skeleton:" + kind).FillWidth().Height(height)
+	rendererCardFrame(body, p, 20).Padding(20).Gap(12)
+	body.Children(func() {
 		for i := 0; i < 3; i++ {
-			w := float32(0.86)
+			w := float32(0.88)
 			if i == 1 {
-				w = 0.62
+				w = 0.64
 			} else if i == 2 {
-				w = 0.74
+				w = 0.76
 			}
-			bar := ui.Box(c).Key("sk" + strconv.Itoa(i)).FillWidth().Height(14).Radius(7).Background(p.surfaceHov)
-			bar.WidthPercent(w * 100).Opacity(0.7)
+			bar := ui.Box(c).Key("sk" + strconv.Itoa(i)).Height(14).Radius(7).Background(p.surfaceHov)
+			bar.WidthPercent(w * 100)
+			bar.Opacity(0.55 + 0.25*float32(i))
 		}
-		ui.Spacer(c)
 	})
 }
 
 func (a *App) rendererErrorCard(c *ui.Context, p palette, kind, source, msg string, height float32) {
-	ui.Column(c).FillWidth().Padding(14, 14, 14, 14).Gap(9).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Icon(c, iconAlert).Size(15, 15).TextColor(p.warn)
-			ui.Column(c).Grow(1).Gap(2).Children(func() {
-				ui.Text(c, "这个内容块暂时无法渲染").FontSize(12.5).FontWeight(600).TextColor(p.text)
-				ui.Text(c, msg).FontSize(11.5).LineHeight(1.5).TextColor(p.muted).MaxLines(3)
+	ui.Column(c).FillWidth().Gap(10).Children(func() {
+		card := ui.Column(c).Key("render-error").FillWidth().Padding(16, 16, 16, 16).Gap(10)
+		rendererCardFrame(card, p, 20)
+		card.Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(9).Children(func() {
+				ui.Icon(c, iconAlert).Size(15, 15).TextColor(p.warn)
+				ui.Column(c).Grow(1).Gap(2).Children(func() {
+					ui.Text(c, "内容暂时无法渲染").FontSize(13).FontWeight(600).TextColor(p.text)
+					ui.Text(c, msg).FontSize(11.5).LineHeight(1.5).TextColor(p.muted).MaxLines(3)
+				})
 			})
-		})
-		ui.Column(c).FillWidth().Background(p.codeBg).Border(1, p.border).Radius(10).
-			Padding(10, 12, 10, 12).Children(func() {
-			ui.Text(c, truncateRendererSource(source, 1400)).FontSize(11.5).LineHeight(1.55).
-				TextColor(p.muted)
-		})
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			softButton(c, p, "复制源码", false, func() { c.WriteClipboard(source); a.showToast("已复制源码") })
-			softButton(c, p, "让模型修复", true, func() { a.requestRendererFix(kind, source, msg) })
+			ui.Column(c).FillWidth().Background(p.codeBg).Border(1, p.hairline).Radius(12).
+				Padding(10, 12, 10, 12).Children(func() {
+				ui.Text(c, truncateRendererSource(source, 1400)).FontSize(11.5).LineHeight(1.55).
+					TextColor(p.muted)
+			})
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				softButton(c, p, "复制源码", false, func() { c.WriteClipboard(source); a.showToast("已复制源码") })
+				softButton(c, p, "让模型修复", true, func() { a.requestRendererFix(kind, source, msg) })
+			})
 		})
 	})
 }
@@ -997,7 +1005,9 @@ func loadRendererPromptFile(path string) string {
 }
 
 func (a *App) currentRendererPrompt() string {
-	return loadRendererPromptFile(a.rendererPromptFile())
+	// Always use the built-in protocol: the editable prompt UI is hidden and
+	// stale/custom prompt files must never break card or chart rendering.
+	return model.DefaultRendererPrompt
 }
 
 // shutdown releases all WebViews and caches owned by the renderer runtime.
@@ -1017,6 +1027,7 @@ func (r *rendererRuntime) shutdown() {
 	if merm != nil && !merm.IsDestroyed() {
 		merm.Destroy()
 	}
+	r.previewOpen = false
 	r.htmlMu.Lock()
 	hw := r.htmlWeb
 	r.htmlWeb = nil
@@ -1090,18 +1101,20 @@ func (a *App) SetDemoAutoRunHTMLDev(v bool) { a.rend.autoRunHTML = v }
 // rendererCardFallback shows the raw JSON card code when the card type is
 // unknown or required fields are missing.
 func (a *App) rendererCardFallback(c *ui.Context, p palette, source, errMsg string) {
-	ui.Column(c).FillWidth().Padding(12, 14, 12, 14).Gap(8).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
-			ui.Icon(c, iconAlert).Size(13, 13).TextColor(p.warn)
-			ui.Text(c, "无法识别为已支持的卡片，已按代码显示").FontSize(11.5).FontWeight(540).TextColor(p.muted)
+	card := ui.Column(c).Key("card-fallback").FillWidth().Padding(16, 16, 16, 16).Gap(9)
+	rendererCardFrame(card, p, 20)
+	card.Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Icon(c, iconAlert).Size(14, 14).TextColor(p.warn)
+			ui.Text(c, "无法识别为已支持的卡片").FontSize(12.5).FontWeight(560).TextColor(p.text)
 			ui.Spacer(c)
 			softButton(c, p, "复制", false, func() { c.WriteClipboard(source); a.showToast("已复制源码") })
 		})
 		if errMsg != "" {
-			ui.Text(c, errMsg).FontSize(11).LineHeight(1.5).TextColor(p.faint)
+			ui.Text(c, errMsg).FontSize(11).LineHeight(1.5).TextColor(p.muted)
 		}
-		ui.Column(c).FillWidth().Background(p.codeBg).Border(1, p.border).Radius(10).
-			Padding(10, 12, 10, 12).Children(func() {
+		ui.Column(c).FillWidth().Background(p.codeBg).Border(1, p.hairline).Radius(12).
+			Padding(10, 12, 12, 12).Children(func() {
 			ui.Text(c, truncateRendererSource(source, 2400)).FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
 		})
 	})

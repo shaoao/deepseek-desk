@@ -80,6 +80,13 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 		Exit: &ui.Motion{Opacity: 0}, ExitDuration: motionPageOut.Duration,
 		Position: true, Size: true,
 	})
+	if a.rend != nil && a.rend.demoOpen {
+		// The offline renderer demo replaces the chat shell so background
+		// conversations never compete for WebViews or rendering budget.
+		a.rendererDemoOverlay(c, p)
+		a.toastLayer(c, p)
+		return
+	}
 	root.Children(func() {
 		ui.Row(c).Grow(1).FillWidth().Children(func() {
 			a.sidebar(c, p, snap)
@@ -96,6 +103,7 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	a.shareDeleteConfirmOverlay(c, p)
 	a.deleteConfirmOverlay(c, p)
 	a.searchOverlay(c, p, snap)
+	a.htmlPreviewOverlay(c, p)
 	a.toastLayer(c, p)
 	a.rendererOverlays(c, p)
 	a.rendererMermaidViewOverlay(c, p)
@@ -360,8 +368,6 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 				a.pendingJumpMsg = ""
 				a.flashMsgID = ""
 				a.svc.SelectSession(s.ID)
-				a.list = ui.ListState{}
-				a.listSession = "\x00"
 				a.resetInputFocus()
 			}
 		})
@@ -469,8 +475,7 @@ func (a *App) sessionDelete(c *ui.Context, p palette, s model.Session) {
 			Cursor(ui.CursorPointer).Label("确认删除").OnClick(func() {
 			a.confirmDelete = ""
 			a.svc.DeleteSession(s.ID)
-			a.list = ui.ListState{}
-			a.listSession = "\x00"
+			a.forgetListSession(s.ID)
 		})
 		bg := confirming.AnimateColor("del-bg", p.danger, motionHover)
 		confirming.Background(bg)
@@ -507,9 +512,39 @@ func (a *App) newChat() {
 	a.flashMsgID = ""
 	a.svc.NewChat()
 	a.confirmDelete = ""
-	a.list = ui.ListState{}
-	a.listSession = "\x00"
 	a.resetInputFocus()
+}
+
+// syncListSession saves the outgoing conversation's list state (reading
+// position) and restores the incoming one. Lists stay mounted only for the
+// current conversation; the saved ListState keeps its anchor row and offset.
+func (a *App) syncListSession(sessionID string) {
+	if a.listSession == sessionID {
+		return
+	}
+	if a.listStates == nil {
+		a.listStates = map[string]ui.ListState{}
+	}
+	if a.listSession != "" && a.listSession != "\x00" {
+		a.listStates[a.listSession] = a.list
+	}
+	a.listSession = sessionID
+	if st, ok := a.listStates[sessionID]; ok {
+		a.list = st
+	} else {
+		a.list = ui.ListState{}
+	}
+}
+
+// forgetListSession drops a deleted conversation's saved list state.
+func (a *App) forgetListSession(sessionID string) {
+	if a.listStates != nil {
+		delete(a.listStates, sessionID)
+	}
+	if a.listSession == sessionID {
+		a.list = ui.ListState{}
+		a.listSession = "\x00"
+	}
 }
 
 func (a *App) toggleSidebar() {
@@ -582,10 +617,7 @@ func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 }
 
 func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
-	if a.listSession != snap.CurrentID {
-		a.list = ui.ListState{}
-		a.listSession = snap.CurrentID
-	}
+	a.syncListSession(snap.CurrentID)
 	if a.pendingJumpMsg != "" && a.listSession == snap.CurrentID {
 		for i := range snap.Messages {
 			if snap.Messages[i].ID == a.pendingJumpMsg {
@@ -852,6 +884,11 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 								a.svc.Stop()
 								return true
 							}
+							if k.Mods == 0 && (k.Key == ui.KeyUp || k.Key == ui.KeyDown) {
+								if a.browseHistory(k, snap) {
+									return true
+								}
+							}
 							return false
 						})
 					if a.focusInput {
@@ -871,6 +908,79 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 				FontSize(11.5).LetterSpacing(0.1).TextColor(p.faint).AlignSelf(ui.Center)
 		})
 	})
+}
+
+// browseHistory handles Up/Down in the composer: Up from an empty input
+// recalls the last user question, repeated Up walks older, Down walks back
+// toward the draft. Editing a recalled question ends history browsing so the
+// arrows move the caret normally again.
+func (a *App) browseHistory(k ui.TextKey, snap service.Snapshot) bool {
+	if a.histSession != snap.CurrentID {
+		a.histSession = snap.CurrentID
+		a.histIndex = -1
+		a.histDraft = ""
+	}
+	var history []string
+	for _, m := range snap.Messages {
+		if m.Role != model.RoleUser {
+			continue
+		}
+		if txt := strings.TrimSpace(model.StripToneBlocks(m.Text())); txt != "" {
+			history = append(history, txt)
+		}
+	}
+	if len(history) == 0 {
+		return false
+	}
+	current := strings.TrimSpace(k.Text())
+	if k.Key == ui.KeyUp {
+		if a.histIndex < 0 {
+			if current != "" {
+				return false
+			}
+			a.histDraft = k.Text()
+			a.histIndex = len(history) - 1
+		} else {
+			if current != history[a.histIndex] {
+				// User edited the recalled text: leave it alone.
+				a.histIndex = -1
+				return false
+			}
+			if a.histIndex <= 0 {
+				return true
+			}
+			a.histIndex--
+		}
+		t := history[a.histIndex]
+		k.SetText(t)
+		a.input = t
+		a.redraw()
+		return true
+	}
+	// Down
+	if a.histIndex < 0 {
+		return false
+	}
+	if current != history[a.histIndex] {
+		a.histIndex = -1
+		return false
+	}
+	if a.histIndex < len(history)-1 {
+		a.histIndex++
+		t := history[a.histIndex]
+		k.SetText(t)
+		a.input = t
+		a.redraw()
+		return true
+	}
+	t := a.histDraft
+	a.histIndex = -1
+	a.histDraft = ""
+	k.SetText(t)
+	a.input = t
+	a.focusInput = true
+	a.redraw()
+	return true
 }
 
 // sendControl is one circular button whose icon morphs between the send
@@ -893,6 +1003,9 @@ func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot) {
 			}
 			if a.submit(a.input) {
 				a.input = ""
+				a.histIndex = -1
+				a.histDraft = ""
+				a.histSession = ""
 			}
 		})
 	hovered, pressed := btn.Hovered(), btn.Pressed()

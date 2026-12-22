@@ -33,7 +33,7 @@ while IFS= read -r f; do
       [q{bearer-token}, qr/\bBearer\s+[A-Za-z0-9._~+\/-]{12,}/],
       [q{jwt}, qr/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}/],
       [q{api-key-sk}, qr/\bsk-[A-Za-z0-9_-]{16,}/],
-      [q{session-assignment}, qr/\b(?:sessionid|session_id|ds_session_id|access_token|refresh_token|auth_token|id_token)\s*[=:]\s*["\x27]?[A-Za-z0-9._~%+\/-]{16,}/i],
+      [q{session-assignment}, qr/\b(?:sessionid|session_id|ds_session_id|access_token|refresh_token|auth_token|id_token)\s*[=:]\s*(?!excluded\.)["\x27]?[A-Za-z0-9._~%+\/-]{16,}/i],
       [q{private-key}, qr/-----BEGIN [A-Z ]*PRIVATE KEY-----/],
     );
     for my $r (@rules) {

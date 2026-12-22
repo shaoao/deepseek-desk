@@ -5,6 +5,7 @@ import (
 	"hash/fnv"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -279,7 +280,11 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 					ui.Text(c, "运行").FontSize(11.5).FontWeight(500).TextColor(p.muted)
 				})
 				if run.Clicked() && !b.Open && current != nil {
-					current.openHTMLPreviewPanel(code)
+					if openHTMLPreview(code) {
+						current.showToast("已在默认浏览器中打开预览")
+					} else {
+						current.showToast("打开失败，请检查临时目录权限")
+					}
 				}
 			}
 		})
@@ -313,6 +318,18 @@ func writeHTMLPreview(code string) (string, error) {
 		return "", err
 	}
 	return path, nil
+}
+
+// openHTMLPreview writes an HTML code block to a temp file and opens it in
+// the system default browser, so links, network requests, scripts and storage
+// behave exactly like a normal local page.
+func openHTMLPreview(code string) bool {
+	path, err := writeHTMLPreview(code)
+	if err != nil {
+		return false
+	}
+	go func() { _ = exec.Command("/usr/bin/open", path).Start() }()
+	return true
 }
 
 // streamingSafeSource keeps an answer that is still arriving visually stable:

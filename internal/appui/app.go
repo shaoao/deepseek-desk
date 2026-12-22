@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.14"
+const Version = "0.6.15"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -81,23 +81,25 @@ type App struct {
 	accentID         string    // current theme accent id (also read by markdown paint callbacks)
 
 	// Settings → Appearance popovers, local font catalogue and About updates.
-	accentPopOpen bool
-	accentPopRect ui.Rect
-	accentHex     string
-	accentHexErr  bool
-	accentScroll  ui.ScrollState
-	fontMenuOpen  string // "", "ui", "ui-weight", "code", "code-weight"
-	fontMenuKey   string // stays set through the close animation
-	fontMenuRect  ui.Rect
-	fontQuery     string
-	fontScroll    ui.ScrollState
-	fontFocus     bool
-	fontsLoaded   bool
-	fonts         []ui.FontFamily
-	updatesOpen   bool
-	updatesRange  string // "all", "5", "3"
-	updatesScroll ui.ScrollState
-	redrawPending atomic.Bool
+	accentPopOpen   bool
+	accentPopKey    string
+	accentPopRect   ui.Rect
+	accentHex       string
+	accentHexErr    bool
+	accentScroll    ui.ScrollState
+	fontMenuOpen    string // "", "ui", "ui-weight", "code", "code-weight"
+	fontMenuKey     string // stays set through the close animation
+	fontMenuRect    ui.Rect
+	fontQuery       string
+	fontScroll      ui.ScrollState
+	fontFocus       bool
+	fontsLoaded     bool
+	fonts           []ui.FontFamily
+	updatesOpen     bool
+	updatesRange    string // "all", "5", "3"
+	updatesRangeIdx int
+	updatesScroll   ui.ScrollState
+	redrawPending   atomic.Bool
 
 	// Live generation stats (ShowStats): smoothed animated numbers per message.
 	statAnim    map[string]*statAnimState
@@ -195,6 +197,7 @@ type App struct {
 	voicesAt       time.Time
 	voiceDefaultID string
 	voiceMenuOpen  bool
+	voiceMenuKey   string
 	voiceMenuRect  ui.Rect
 
 	// Per-session composer drafts (text + pending attachments).
@@ -636,6 +639,7 @@ func (a *App) SettingsPopDev(kind string) {
 	switch kind {
 	case "accent":
 		a.accentPopOpen = true
+		a.accentPopKey = "accent"
 		if hex, ok := model.NormalizeAccentHex(a.svc.Settings().Accent); ok {
 			a.accentHex = hex
 		} else {
@@ -651,6 +655,7 @@ func (a *App) SettingsPopDev(kind string) {
 	case "updates":
 		a.updatesOpen = true
 		a.updatesRange = "all"
+		a.updatesRangeIdx = 0
 	}
 	a.redraw()
 }
@@ -674,6 +679,7 @@ func (a *App) OpenVoiceMenuDev() {
 	a.openSettings()
 	a.settingsTab = "voice"
 	a.voiceMenuOpen = true
+	a.voiceMenuKey = "voice"
 	a.loadVoices()
 	a.redraw()
 }

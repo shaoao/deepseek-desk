@@ -35,8 +35,8 @@ const rendererDemoMarkdown = "## 一、Mermaid（离线打包渲染）\n\n" +
 	"```card\n{\"type\":\"word\",\"title\":\"单词卡片\",\"word\":\"ephemeral\",\"phonetic\":\"/ɪˈfemərəl/\",\"part\":\"adj.\",\"meaning\":\"短暂的；转瞬即逝的\",\"example\":\"Fame online is often ephemeral.\",\"translation\":\"网络上的名气往往转瞬即逝。\",\"note\":\"记忆：epi + hemera（一天）\"}\n```\n\n" +
 	"```card\n{\"type\":\"tutorial\",\"title\":\"用 Git 提交第一个改动\",\"note\":\"逐步完成，每一步打勾记录进度\",\"steps\":[{\"title\":\"查看工作区状态\",\"detail\":\"运行 git status，确认改动文件\",\"tip\":\"先用 git diff 检查差异\"},{\"title\":\"暂存改动\",\"detail\":\"git add <file> 或 git add -p 逐块确认\"},{\"title\":\"提交并写清说明\",\"detail\":\"git commit -m \\\"fix: ...\\\"\",\"tip\":\"说明写清改了什么、为什么\"}]}\n```\n\n" +
 	"```card\n{\"type\":\"command\",\"title\":\"启动本地开发\",\"commands\":[{\"label\":\"安装依赖\",\"cmd\":\"npm install\"},{\"label\":\"启动开发服务器\",\"cmd\":\"npm run dev\",\"note\":\"默认监听 5173 端口\"},{\"label\":\"构建生产包\",\"cmd\":\"npm run build\"}]}\n```\n\n" +
-	"## 四、HTML 代码块与右侧预览\n\n" +
-	"```html\n<!doctype html><html><body style=\"margin:0;padding:16px;font-family:-apple-system;background:linear-gradient(135deg,#eef2ff,#fdf2f8)\" tabindex=\"0\">\n<h3 style=\"margin:0 0 8px\">HTML 预览示例</h3>\n<p style=\"margin:0 0 10px;color:#555\">点击代码块右上角的「运行」，从右侧滑出预览面板，可联网并正常交互。</p>\n<button onclick=\"this.textContent='已点击 '+new Date().toLocaleTimeString()\">点我</button>\n</body></html>\n```\n\n" +
+	"## 四、HTML 代码块与浏览器预览\n\n" +
+	"```html\n<!doctype html><html><body style=\"margin:0;padding:16px;font-family:-apple-system;background:linear-gradient(135deg,#eef2ff,#fdf2f8)\" tabindex=\"0\">\n<h3 style=\"margin:0 0 8px\">HTML 预览示例</h3>\n<p style=\"margin:0 0 10px;color:#555\">点击代码块右上角的「运行」，会在默认浏览器中打开预览，可联网并正常交互。</p>\n<button onclick=\"this.textContent='已点击 '+new Date().toLocaleTimeString()\">点我</button>\n</body></html>\n```\n\n" +
 	"## 五、异常与边界状态\n\n" +
 	"### 1. Mermaid 语法错误\n\n" +
 	"```mermaid\nflowchart LR\n  A[开始 --> --> ???\n  B{{{\n```\n\n" +

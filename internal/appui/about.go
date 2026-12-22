@@ -13,134 +13,113 @@ type aboutCapability struct {
 }
 
 var aboutCapabilities = []aboutCapability{
-	{iconSpark, "原生渲染引擎", "mygo 直接绘制界面与组件，不套 Electron；启动快、滚动跟手、动画满帧。"},
-	{iconPanel, "独立 HTML 沙箱", "随机端口本地隔离运行，可联网、可交互、支持本地存储，关闭即回收。"},
-	{iconCode, "原生内容组件", "图表、Mermaid 与十余种交互卡片直接成图，流式输出边到边显。"},
-	{iconUsage, "本地优先与低内存", "会话、草稿与字体偏好只存本机；缓存限额，空闲资源自动释放。"},
+	{iconSpark, "原生渲染引擎", "mygo 直接绘制，启动快、滚动跟手、动画顺滑。"},
+	{iconPanel, "独立 HTML 预览", "点「运行」即在默认浏览器打开，可联网、可交互。"},
+	{iconCode, "原生内容组件", "图表、Mermaid 与交互卡片边生成边呈现。"},
+	{iconUsage, "本地优先与低内存", "数据与偏好只存本机，缓存限额，空闲自动释放。"},
 }
 
-// settingsAbout is the About tab: what the app is and what it does well,
-// without filler. A staggered rise and hover tints carry the motion; text
-// never scales so it stays sharp.
+// settingsAbout is the About tab, laid out like a macOS settings pane:
+// centered app hero on top, then one grouped card for capabilities and a
+// compact shortcuts card. Text never scales so it stays sharp.
 func (a *App) settingsAbout(c *ui.Context, p palette) {
 	enter := func(delay int) *ui.ElementTransition {
 		return &ui.ElementTransition{
 			Animation:    &ui.Animation{Duration: 260 * time.Millisecond, Ease: ui.EaseOut, Delay: time.Duration(delay) * time.Millisecond},
-			Enter:        &ui.Motion{Y: 8, Opacity: 0},
+			Enter:        &ui.Motion{Y: 7, Opacity: 0},
 			ExitDuration: -1,
 		}
 	}
 
 	// Hero ────────────────────────────────────────────────────────────────
-	ui.Column(c).Key("about-hero").FillWidth().Transition(*enter(0)).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(13).Padding(14, 16, 14, 16).Radius(16).
-			Border(1, p.accent.Alpha(0.18)).Children(func() {
-			ui.Column(c).FillWidth().Grow(1).Gap(7).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(9).Children(func() {
-					ui.Box(c).Size(42, 42).Radius(12).Center().Background(p.accent).
-						Shadow(0, 5, 16, 0, p.accent.Alpha(0.28)).Children(func() {
-						ui.Icon(c, iconSpark).Size(22, 22).TextColor(p.accentInk)
-					})
-					ui.Column(c).Gap(2).Children(func() {
-						ui.Text(c, "DeepMac").FontSize(18).FontWeight(700).LetterSpacing(-0.2).TextColor(p.text)
-						ui.Text(c, "原生 mygo 渲染 · 本地优先的 DeepSeek 桌面客户端").
-							FontSize(11.5).LineHeight(1.4).TextColor(p.muted)
-					})
-				})
+	ui.Column(c).Key("about-hero").FillWidth().AlignItems(ui.Center).Gap(8).
+		Padding(6, 0, 2, 0).Transition(*enter(0)).Children(func() {
+		ui.Box(c).Size(54, 54).Radius(15).Center().Background(p.accent).
+			Shadow(0, 8, 22, 0, p.accent.Alpha(0.28)).Children(func() {
+			ui.Icon(c, iconSpark).Size(27, 27).TextColor(p.accentInk)
+		})
+		ui.Text(c, "DeepMac").FontSize(22).FontWeight(700).LetterSpacing(-0.4).TextColor(p.text)
+		ui.Text(c, "原生渲染 · 本地优先 · 轻快干净").FontSize(12).TextColor(p.muted)
+
+		ui.Row(c).AlignItems(ui.Center).Gap(9).Margin(2, 0, 0, 0).Children(func() {
+			ui.Row(c).Height(28).Padding(0, 11).Radius(14).Background(p.bg).
+				Border(1, p.hairline).AlignItems(ui.Center).Children(func() {
+				ui.Text(c, "版本 "+Version).FontSize(11.5).FontWeight(560).TextColor(p.muted)
 			})
-			ui.Column(c).AlignItems(ui.End).Gap(7).Children(func() {
-				ui.Row(c).Height(20).Padding(0, 8).Radius(10).Background(p.accent.Alpha(0.11)).
-					AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "v"+Version).FontSize(10.5).FontWeight(620).TextColor(p.accent)
-				})
-				btn := ui.Row(c).Height(30).Padding(0, 12).Radius(9).AlignItems(ui.Center).Gap(5).
-					Cursor(ui.CursorPointer).Label("查看更新")
-				bgT := p.accent
-				if btn.Hovered() {
-					bgT = p.accentHover
-				}
-				btn.Background(btn.AnimateColor("upd-bg", bgT, motionHover))
-				sc := btn.AnimateTo("upd-sc", pressScale(btn.Pressed()), motionPress)
-				btn.Scale(sc, sc)
-				btn.OnClick(func() {
-					a.updatesOpen = true
-					a.updatesRange = "all"
-					a.updatesScroll = ui.ScrollState{}
-					a.accentPopOpen = false
-					a.fontMenuOpen = ""
-					a.voiceMenuOpen = false
-					a.redraw()
-				})
-				btn.Children(func() {
-					ui.Icon(c, iconRefresh).Size(12, 12).TextColor(p.accentInk)
-					ui.Text(c, "查看更新").FontSize(12).FontWeight(600).TextColor(p.accentInk)
-				})
+			btn := ui.Row(c).Height(28).Padding(0, 12).Radius(14).AlignItems(ui.Center).Gap(5).
+				Cursor(ui.CursorPointer).Label("查看更新")
+			bgT := p.accent
+			if btn.Hovered() {
+				bgT = p.accentHover
+			}
+			btn.Background(btn.AnimateColor("upd-bg", bgT, motionHover))
+			sc := btn.AnimateTo("upd-sc", pressScale(btn.Pressed()), motionPress)
+			btn.Scale(sc, sc)
+			btn.OnClick(func() {
+				a.updatesOpen = true
+				a.updatesRange = "all"
+				a.updatesRangeIdx = 0
+				a.updatesScroll = ui.ScrollState{}
+				a.accentPopOpen = false
+				a.accentPopKey = ""
+				a.fontMenuOpen = ""
+				a.fontMenuKey = ""
+				a.voiceMenuOpen = false
+				a.voiceMenuKey = ""
+				a.redraw()
+			})
+			btn.Children(func() {
+				ui.Icon(c, iconRefresh).Size(11, 11).TextColor(p.accentInk)
+				ui.Text(c, "查看更新").FontSize(11.5).FontWeight(600).TextColor(p.accentInk)
 			})
 		})
 	})
 
-	// Core capabilities ───────────────────────────────────────────────────
-	ui.Text(c, "核心能力").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.muted).
-		Margin(2, 2, 0, 0)
-	for row := 0; row < 2; row++ {
-		row := row
-		ui.Row(c).Key("about-cap-row:" + string(rune('0'+row))).FillWidth().Gap(10).
-			Transition(*enter(45 + row*35)).Children(func() {
-			for col := 0; col < 2; col++ {
-				cp := aboutCapabilities[row*2+col]
-				idx := row*2 + col
-				card := ui.Column(c).Key("about-cap:"+string(rune('0'+idx))).
-					Basis(0).Grow(1).Height(86).Background(p.bg).Border(1, p.hairline).Radius(13).
-					Padding(11, 12).Gap(6)
-				hoverT := card.AnimateTo("hov", pickF(card.Hovered(), 1, 0), motionHover)
-				if rendererReduceMotion(c) {
-					hoverT = pickF(card.Hovered(), 1, 0)
-				}
-				card.Background(card.AnimateColor("cap-bg", p.bg.Mix(p.accent, 0.055*hoverT), motionHover))
-				card.BorderColor(card.AnimateColor("cap-bd", p.hairline.Mix(p.accent, 0.30*hoverT), motionHover))
-				card.Children(func() {
-					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-						tile := ui.Box(c).Size(26, 26).Radius(8).Center().
-							Background(card.AnimateColor("cap-tile", p.accent.Alpha(0.10+0.10*hoverT), motionHover))
-						tile.Children(func() {
-							ui.Icon(c, cp.icon).Size(14, 14).
-								TextColor(card.AnimateColor("cap-fg", p.accent.Alpha(0.82+0.18*hoverT), motionHover))
-						})
-						ui.Text(c, cp.title).FontSize(12.5).FontWeight(620).TextColor(p.text).Grow(1)
-					})
-					ui.Text(c, cp.desc).FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
-				})
+	// Capabilities: one grouped card with hairline separators.
+	group := ui.Column(c).Key("about-caps").FillWidth().Background(p.bg).
+		Border(1, p.hairline).Radius(14).Clip().Transition(*enter(45))
+	group.Children(func() {
+		for i, cp := range aboutCapabilities {
+			cp := cp
+			idx := i
+			row := ui.Row(c).Key("about-cap:"+string(rune('0'+idx))).FillWidth().Height(52).
+				AlignItems(ui.Center).Gap(11).Padding(0, 13)
+			ht := row.AnimateTo("hov", pickF(row.Hovered(), 1, 0), motionHover)
+			if rendererReduceMotion(c) {
+				ht = pickF(row.Hovered(), 1, 0)
 			}
-		})
-	}
-
-	// Quick start ─────────────────────────────────────────────────────────
-	ui.Text(c, "快速上手").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.muted).
-		Margin(4, 2, 0, 0)
-	steps := []struct{ title, desc string }{
-		{"直接开聊", "Enter 发送，Shift+Enter 换行；输入框空时按 ↑ 改上一条提问。"},
-		{"看渲染结果", "HTML 代码点「运行」从右侧分栏预览，拖中间线可调宽度。"},
-		{"按习惯调整", "主题、字体、语气与朗读都在设置里，改完即时生效。"},
-	}
-	for i, st := range steps {
-		row := ui.Row(c).Key("about-step:"+string(rune('0'+i))).FillWidth().Height(30).
-			AlignItems(ui.Center).Gap(9).Padding(0, 10).Radius(9).
-			Transition(*enter(115 + i*25))
-		ht := row.AnimateTo("hov", pickF(row.Hovered(), 1, 0), motionHover)
-		if rendererReduceMotion(c) {
-			ht = pickF(row.Hovered(), 1, 0)
-		}
-		row.Background(row.AnimateColor("step-bg", p.bg.Mix(p.accent, 0.045*ht), motionHover))
-		row.Children(func() {
-			num := ui.Box(c).Size(20, 20).Radius(6).Center().
-				Background(row.AnimateColor("num-bg", p.accent.Alpha(0.10+0.08*ht), motionHover))
-			num.Children(func() {
-				ui.Text(c, string(rune('1'+i))).FontSize(10.5).FontWeight(650).LineHeight(1).
-					TextColor(row.AnimateColor("num-fg", p.accent, motionHover))
+			row.Background(row.AnimateColor("cap-bg", p.bg.Mix(p.accent, 0.05*ht), motionHover))
+			row.Children(func() {
+				tile := ui.Box(c).Size(28, 28).Radius(8).Center().
+					Background(row.AnimateColor("cap-tile", p.accent.Alpha(0.11), motionHover))
+				tile.Children(func() {
+					ui.Icon(c, cp.icon).Size(15, 15).TextColor(p.accent)
+				})
+				ui.Column(c).Grow(1).Gap(1).Children(func() {
+					ui.Text(c, cp.title).FontSize(12.5).FontWeight(600).TextColor(p.text)
+					ui.Text(c, cp.desc).FontSize(11.5).LineHeight(1.4).TextColor(p.muted).MaxLines(1)
+				})
 			})
-			ui.Text(c, st.title).FontSize(12).FontWeight(590).TextColor(p.text).Width(66).MaxLines(1)
-			ui.Text(c, st.desc).FontSize(11.5).LineHeight(1.4).TextColor(p.muted).Grow(1).MaxLines(1)
-		})
-	}
+			if i < len(aboutCapabilities)-1 {
+				ui.Box(c).Height(1).FillWidth().Background(p.hairline).Margin(0, 52, 0, 0)
+			}
+		}
+	})
 
+	// Quick tips in a single quiet card.
+	tips := ui.Column(c).Key("about-tips").FillWidth().Background(p.bg).
+		Border(1, p.hairline).Radius(14).Padding(10, 14).Gap(6).
+		Transition(*enter(90))
+	tips.Children(func() {
+		for _, tip := range []string{
+			"Enter 发送，Shift+Enter 换行；输入框为空时按 ↑ 回看上一条提问。",
+			"HTML 代码块点「运行」，在默认浏览器中打开预览。",
+			"主题、字体、排版与朗读都在设置里，改完即时生效。",
+		} {
+			ui.Row(c).AlignItems(ui.Start).Gap(8).Children(func() {
+				ui.Box(c).Size(4, 4).Radius(2).Background(p.accent.Alpha(0.75)).Margin(6, 0, 0, 0)
+				ui.Text(c, tip).FontSize(11.5).LineHeight(1.5).TextColor(p.muted).Grow(1)
+			})
+		}
+	})
 }

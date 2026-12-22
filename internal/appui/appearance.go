@@ -181,6 +181,7 @@ func (a *App) settingsAccentPicker(c *ui.Context, p palette, s model.Settings) {
 				a.accentPopOpen = !a.accentPopOpen
 				a.accentHexErr = false
 				if a.accentPopOpen {
+					a.accentPopKey = "accent"
 					if b := add.Bounds(); b.W > 0 {
 						a.accentPopRect = b
 					}
@@ -216,6 +217,9 @@ func (a *App) settingsAccentPicker(c *ui.Context, p palette, s model.Settings) {
 
 // accentPickerOverlay is the floating palette anchored under the + button.
 func (a *App) accentPickerOverlay(c *ui.Context, p palette, s model.Settings) {
+	if a.accentPopKey == "" {
+		return
+	}
 	popW, popH := float32(438), float32(276)
 	pop := ui.Column(c).Key("accent-palette").Width(popW).
 		Background(p.surface).Border(1, p.borderStrong).Radius(16).
@@ -232,11 +236,12 @@ func (a *App) accentPickerOverlay(c *ui.Context, p palette, s model.Settings) {
 		v = target
 	}
 	if v <= 0.002 {
+		a.accentPopKey = ""
 		return
 	}
 	winW, winH := float32(1000), float32(700)
 	if a.win != nil {
-		if w, h := a.win.Size(); w > 0 && h > 0 {
+		if w, h := a.win.ContentSize(); w > 0 && h > 0 {
 			winW, winH = float32(w), float32(h)
 		}
 	}
@@ -397,8 +402,7 @@ func (a *App) settingsFontRow(c *ui.Context, p palette, s model.Settings, code b
 	if family != "" {
 		famLabel = family
 	}
-	card := ui.Column(c).FillWidth().Background(p.bg).Border(1, p.hairline).Radius(13).
-		Padding(11, 12).Gap(9)
+	card := ui.Column(c).FillWidth().Padding(2, 0).Gap(7)
 	card.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
 			ui.Text(c, title).FontSize(13).FontWeight(560).TextColor(p.text).Width(84)
@@ -414,7 +418,7 @@ func (a *App) settingsFontRow(c *ui.Context, p palette, s model.Settings, code b
 					a.accentPopOpen = false
 				}
 			})
-			a.fontSelectButton(c, p, wKey, wMenu, title+"字重", weightLabel(weight), 106, false, func(r ui.Rect) {
+			a.fontSelectButton(c, p, wKey, wMenu, title+"字重", "字重 · "+weightLabel(weight), 124, false, func(r ui.Rect) {
 				if a.fontMenuOpen == wMenu {
 					a.fontMenuOpen = ""
 				} else {
@@ -473,22 +477,10 @@ func (a *App) fontMenuOverlay(c *ui.Context, p palette, s model.Settings) {
 		a.fontMenuKey = ""
 		return
 	}
-	winW, winH := float32(1000), float32(700)
-	if a.win != nil {
-		if w, h := a.win.Size(); w > 0 && h > 0 {
-			winW, winH = float32(w), float32(h)
-		}
-	}
 	r := a.fontMenuRect
-	// Keep the popup inside the settings panel instead of hanging past its edge.
-	panelW, panelH := float32(780), float32(580)
-	if panelW > winW*0.94 {
-		panelW = winW * 0.94
-	}
-	if panelH > winH*0.88 {
-		panelH = winH * 0.88
-	}
-	panelX, panelY := (winW-panelW)/2, (winH-panelH)/2
+	// Keep the popup inside the fixed settings panel instead of hanging past
+	// its edge.
+	panelX, panelY, panelW, panelH := a.settingsPanelRect()
 	left := r.X
 	if isWeight {
 		left = r.X + r.W - width
@@ -654,21 +646,20 @@ func (a *App) fontMenuOverlay(c *ui.Context, p palette, s model.Settings) {
 	})
 }
 
-// updatesModalOverlay shows the multi-version changelog like a clean sheet
-// (reference image 2): header + range dropdown + grouped notes.
+// updatesModalOverlay shows the changelog as a clean sheet: large title,
+// segmented range control and a timeline of versions without heavy cards.
 func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 	if !a.updatesOpen && a.updatesRange == "" {
 		return
 	}
 	layer := ui.Box(c).Key("updates-layer").Absolute().Left(0).Top(0).Right(0).Bottom(0)
 	target := float32(0)
+	anim := motionModalOut
 	if a.updatesOpen {
 		target = 1
+		anim = motionModalIn
 	}
-	v := layer.AnimateTo("u-anim", target, motionModalIn)
-	if !a.updatesOpen {
-		v = layer.AnimateTo("u-anim", target, motionModalOut)
-	}
+	v := layer.AnimateTo("u-anim", target, anim)
 	if rendererReduceMotion(c) {
 		v = target
 	}
@@ -684,103 +675,85 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 	if a.updatesRange == "" {
 		a.updatesRange = "all"
 	}
+	if a.updatesRangeIdx < 0 || a.updatesRangeIdx > 2 {
+		a.updatesRangeIdx = 0
+	}
 	shadowA := float32(0.5)
 	if !p.dark {
 		shadowA = 0.18
 	}
 	layer.Children(func() {
-		panel := ui.Row(c).Key("updates-panel").Width(660).MaxWidthPercent(92).Height(520).MaxHeightPercent(86).
-			Background(p.surface).Border(1, p.borderStrong).Radius(18).
-			Shadow(0, 24, 64, 0, ui.RGBA(0, 0, 0, shadowA*clamp01(v))).
-			Opacity(clamp01((v - 0.1) / 0.9)).Clip()
-		sc := 0.955 + 0.045*v
-		panel.Scale(sc, sc)
+		panel := ui.Column(c).Key("updates-panel").Width(640).MaxWidthPercent(92).Height(540).MaxHeightPercent(88).
+			Background(p.surface).Border(1, p.borderStrong).Radius(22).
+			Shadow(0, 26, 70, 0, ui.RGBA(0, 0, 0, shadowA*clamp01(v))).
+			Opacity(clamp01((v - 0.08) / 0.92)).Clip()
+		// Absorb clicks inside the sheet.
 		panel.OnClick(func() {})
 		panel.Children(func() {
-			ui.Column(c).FillWidth().FillHeight().Padding(16, 20, 12, 20).Gap(10).Children(func() {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-					ui.Column(c).Grow(1).Gap(2).Children(func() {
-						ui.Text(c, "更新内容").FontSize(17).FontWeight(650).TextColor(p.text)
-						ui.Text(c, "当前版本 v"+Version+" · 记录近期可感知的改进").FontSize(11.5).TextColor(p.muted)
-					})
-					sel := ui.SelectBase(c.Key("updates-range"), &a.updatesRange)
-					sel.Trigger.Width(158).Height(32).Padding(0, 11).Radius(9).
-						Border(1, p.border).Cursor(ui.CursorPointer).Label("显示范围")
-					bgT := p.bg
-					if sel.Open() || sel.Trigger.Hovered() {
-						bgT = p.surfaceHov
-					}
-					sel.Trigger.Background(sel.Trigger.AnimateColor("ur-bg", bgT, motionHover))
-					rangeLabel := func(id string) string {
-						switch id {
-						case "5":
-							return "最近 5 个版本"
-						case "3":
-							return "最近 3 个版本"
-						}
-						return "全部版本"
-					}
-					if a.updatesRange != "all" && a.updatesRange != "5" && a.updatesRange != "3" {
-						a.updatesRange = "all"
-					}
-					sel.Trigger.Children(func() {
-						ui.Text(c, rangeLabel(a.updatesRange)).FontSize(12.5).FontWeight(540).LineHeight(1).
-							TextColor(p.text).Grow(1)
-						ui.Icon(c, iconChevronD).Size(12, 12).TextColor(p.faint)
-					})
-					sel.Popup(func(panelEl ui.Element) {
-						panelEl.Padding(4).Gap(1).Radius(12).MinWidth(168).
-							Background(p.surface).Border(1, p.borderStrong).
-							Shadow(0, 12, 32, 0, rendererShadow(p)).
-							Transition(ui.ElementTransition{Animation: &motionPopIn, Ease: ui.EaseOut,
-								Enter: &ui.Motion{Y: -5, Scale: 0.97, Opacity: 0}})
-						for _, opt := range []struct{ id, label string }{{"all", "全部版本"}, {"5", "最近 5 个版本"}, {"3", "最近 3 个版本"}} {
-							opt := opt
-							active := a.updatesRange == opt.id
-							it := sel.Item(opt.id).Height(34).Padding(0, 10).Gap(8).
-								AlignItems(ui.Center).Radius(8).Cursor(ui.CursorPointer)
-							itBg := ui.Transparent
-							if it.Highlighted() || active {
-								itBg = pickColor(active, p.accent.Alpha(0.12), p.surfaceHov)
-							}
-							it.Background(it.AnimateColor("item-bg", itBg, motionHover)).Children(func() {
-								ui.Text(c, opt.label).FontSize(12.5).FontWeight(540).LineHeight(1).
-									TextColor(pickColor(active, p.accent, p.text)).Grow(1)
-								if active {
-									ui.Icon(c, iconCheck).Size(12, 12).TextColor(p.accent)
-								}
-							})
-						}
+			ui.Column(c).FillWidth().FillHeight().Children(func() {
+				// Header
+				ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(12).Padding(22, 24, 12, 24).Children(func() {
+					ui.Column(c).Grow(1).Gap(4).Children(func() {
+						ui.Text(c, "更新日志").FontSize(22).FontWeight(700).LetterSpacing(-0.4).TextColor(p.text)
+						ui.Text(c, "DeepMac v"+Version+" · 近期改进一目了然").FontSize(12).TextColor(p.muted)
 					})
 					iconButton(c, p, iconX, 28, "关闭更新内容", func() {
 						a.updatesOpen = false
 						a.redraw()
 					})
 				})
+				// Range control
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(0, 24, 14, 24).Children(func() {
+					seg := ui.Segmented(c, &a.updatesRangeIdx, "全部版本", "最近 5 版", "最近 3 版")
+					if seg.Changed() {
+						a.updatesRange = []string{"all", "5", "3"}[a.updatesRangeIdx]
+						a.updatesScroll = ui.ScrollState{}
+						a.redraw()
+					}
+					ui.Box(c).Grow(1)
+					ui.Row(c).Height(24).Padding(0, 9).Radius(12).Background(p.accent.Alpha(0.11)).
+						AlignItems(ui.Center).Children(func() {
+						ui.Text(c, "当前 v"+Version).FontSize(11).FontWeight(600).TextColor(p.accent)
+					})
+				})
 				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+
+				// Timeline list
 				ui.Scroll(c).Key("updates-scroll").FillWidth().Grow(1).TrackScroll(&a.updatesScroll).Children(func() {
-					ui.Column(c).FillWidth().Gap(12).Padding(0, 2, 8, 4).Children(func() {
-						for _, rel := range filteredReleaseNotes(a.updatesRange) {
+					ui.Column(c).FillWidth().Padding(4, 24, 18, 24).Children(func() {
+						notes := filteredReleaseNotes(a.updatesRange)
+						for i, rel := range notes {
 							rel := rel
-							card := ui.Column(c).Key("rel:"+rel.Version).FillWidth().Background(p.bg).
-								Border(1, p.hairline).Radius(13).Padding(12, 14).Gap(7)
-							card.Children(func() {
-								ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-									ui.Row(c).Height(22).Padding(0, 8).Radius(11).Background(p.accent.Alpha(0.14)).
-										AlignItems(ui.Center).Children(func() {
-										ui.Text(c, "v"+rel.Version).FontSize(11.5).FontWeight(620).TextColor(p.accent)
-									})
-									ui.Text(c, rel.Title).FontSize(13).FontWeight(620).TextColor(p.text).Grow(1)
-									ui.Text(c, rel.Date).FontSize(11).TextColor(p.faint)
-								})
-								for _, item := range rel.Items {
-									item := item
-									ui.Row(c).AlignItems(ui.Start).Gap(7).Children(func() {
-										ui.Box(c).Size(4, 4).Radius(2).Background(p.faint).Margin(6, 0, 0, 0)
-										ui.Text(c, item).FontSize(12).LineHeight(1.55).TextColor(p.muted).Grow(1)
-									})
+							latest := i == 0
+							ui.Row(c).Key("rel:"+rel.Version).FillWidth().AlignItems(ui.Start).Gap(14).
+								Padding(14, 0).Children(func() {
+								// Version capsule aligned with the title row.
+								pillBg := p.accent.Alpha(0.12)
+								pillFg := p.accent
+								if latest {
+									pillBg = p.accent
+									pillFg = p.accentInk
 								}
+								ui.Row(c).Width(66).Height(24).Radius(12).Center().Background(pillBg).
+									Margin(0, 1, 0, 0).Children(func() {
+									ui.Text(c, "v"+rel.Version).FontSize(11.5).FontWeight(650).TextColor(pillFg)
+								})
+								ui.Column(c).Grow(1).Gap(8).Children(func() {
+									ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+										ui.Text(c, rel.Title).FontSize(14).FontWeight(640).TextColor(p.text).Grow(1)
+										ui.Text(c, rel.Date).FontSize(11).TextColor(p.faint)
+									})
+									for _, item := range rel.Items {
+										ui.Row(c).AlignItems(ui.Start).Gap(8).Children(func() {
+											ui.Box(c).Size(4, 4).Radius(2).Background(p.accent.Alpha(0.55)).Margin(7, 0, 0, 0)
+											ui.Text(c, item).FontSize(12.5).LineHeight(1.6).TextColor(p.muted).Grow(1)
+										})
+									}
+								})
 							})
+							if i < len(notes)-1 {
+								ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+							}
 						}
 					})
 				})

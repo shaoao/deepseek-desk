@@ -11,6 +11,16 @@ type releaseNote struct {
 
 var releaseNotes = []releaseNote{
 	{
+		Version: "0.6.15", Date: "2026.12.23", Title: "设置更稳、界面更干净",
+		Items: []string{
+			"设置面板固定位置，点主题色、字体下拉与更新弹窗不再抖动或移位",
+			"阅读样式合并进外观，界面字体与代码字体去掉底框，设置页更整洁",
+			"关于移到设置最后，关于页与更新日志按简洁风格重做",
+			"HTML 代码块点「运行」改回在默认浏览器打开，省心稳定",
+			"移除设置页底部多余的空白浮层",
+		},
+	},
+	{
 		Version: "0.6.14", Date: "2026.12.23", Title: "丝滑预览与外观升级",
 		Items: []string{
 			"HTML 预览改用本地隔离源，修复空白页，支持 localStorage 与联网交互",

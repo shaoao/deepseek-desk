@@ -49,9 +49,15 @@ func (a *App) openSettings() {
 	a.syncSettingsIndices(set)
 	a.toneSel = set.Tone
 	a.settingsOpen = true
+	if a.settingsTab == "reading" {
+		a.settingsTab = "appearance"
+	}
 	a.voiceMenuOpen = false
+	a.voiceMenuKey = ""
 	a.accentPopOpen = false
+	a.accentPopKey = ""
 	a.fontMenuOpen = ""
+	a.fontMenuKey = ""
 	a.updatesOpen = false
 	a.settingsScroll = ui.ScrollState{}
 	a.settingsRight = ui.ScrollState{}
@@ -70,8 +76,11 @@ func (a *App) closeSettings() {
 	a.settingsOpen = false
 	a.confirmLogout = false
 	a.voiceMenuOpen = false
+	a.voiceMenuKey = ""
 	a.accentPopOpen = false
+	a.accentPopKey = ""
 	a.fontMenuOpen = ""
+	a.fontMenuKey = ""
 	a.updatesOpen = false
 	a.closeSharedLinks()
 	a.redraw()
@@ -87,10 +96,9 @@ var settingsTabs = []settingsTabDef{
 	{"account", "账号管理", iconUser},
 	{"appearance", "外观", iconGear},
 	{"chat", "对话", iconSpark},
-	{"reading", "阅读样式", iconSliders},
 	{"voice", "朗读", iconVolume},
-	{"about", "关于", iconInfo},
 	{"data", "数据管理", iconUsage},
+	{"about", "关于", iconInfo},
 }
 
 func (a *App) settingsTabLabel() string {
@@ -100,6 +108,25 @@ func (a *App) settingsTabLabel() string {
 		}
 	}
 	return "设置"
+}
+
+// settingsPanelRect returns the fixed centered panel rectangle for the current
+// window, clamped to 94% width / 88% height so it fits smaller displays.
+func (a *App) settingsPanelRect() (float32, float32, float32, float32) {
+	winW, winH := float32(1120), float32(780)
+	if a.win != nil {
+		if w, h := a.win.ContentSize(); w > 0 && h > 0 {
+			winW, winH = float32(w), float32(h)
+		}
+	}
+	pw, ph := float32(780), float32(580)
+	if maxW := winW * 0.94; pw > maxW {
+		pw = maxW
+	}
+	if maxH := winH * 0.88; ph > maxH {
+		ph = maxH
+	}
+	return (winW - pw) / 2, (winH - ph) / 2, pw, ph
 }
 
 // settingsOverlay is a centered two-pane settings dialog over a blurred
@@ -120,7 +147,7 @@ func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 	if t <= 0.002 {
 		return
 	}
-	overlay.Modal().Center().
+	overlay.Modal().
 		Material(glass.Blur{Radius: 28}).
 		Background(ui.RGBA(0, 0, 0, p.scrimA*t)).
 		OnClick(func() {
@@ -133,13 +160,14 @@ func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 		if !p.dark {
 			shadowA = 0.18
 		}
+		// Fixed rectangle derived from the window size: opening popovers or
+		// changing tab content can never move or resize the panel.
+		px, py, pw, ph := a.settingsPanelRect()
 		panel := ui.Row(c).Key("settings-panel").
-			Width(780).MaxWidthPercent(94).Height(580).MaxHeightPercent(88).
+			Absolute().Left(px).Top(py).Width(pw).Height(ph).
 			Background(p.surface).Border(1, p.borderStrong).Radius(20).
 			Shadow(0, 24, 64, 0, ui.RGBA(0, 0, 0, shadowA*t)).
 			Opacity(clamp01((t - 0.12) / 0.88)).Clip()
-		sc := 0.96 + 0.04*t
-		panel.Scale(sc, sc)
 		// Absorb clicks inside the panel so only the scrim dismisses.
 		panel.OnClick(func() {})
 		panel.Children(func() {
@@ -186,8 +214,11 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 				a.settingsTab = tab.id
 				a.settingsRight = ui.ScrollState{}
 				a.voiceMenuOpen = false
+				a.voiceMenuKey = ""
 				a.accentPopOpen = false
+				a.accentPopKey = ""
 				a.fontMenuOpen = ""
+				a.fontMenuKey = ""
 				a.updatesOpen = false
 				if tab.id == "account" || tab.id == "data" {
 					a.loadUsageLedger()
@@ -238,7 +269,7 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 	switch a.settingsTab {
 	case "chat":
 		a.settingsTonePicker(c, p, s)
-		a.toggleRow(c, p, "内容渲染器", "开启后将 mermaid / chart / card 代码块直接渲染为图表与交互卡片；html 代码块不受此开关影响，始终显示代码并可在点击「运行」后从右侧分栏预览（可联网、可交互，可拖动分割线）。",
+		a.toggleRow(c, p, "内容渲染器", "开启后将 mermaid / chart / card 代码块直接渲染为图表与交互卡片；html 代码块不受此开关影响，始终显示代码并可在点击「运行」后于默认浏览器打开预览（可联网、可交互）。",
 			s.ContentRenderers, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) {
 					st.ContentRenderers = v
@@ -276,8 +307,6 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 			s.KeepRegenCompare, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) { st.KeepRegenCompare = v })
 			})
-	case "reading":
-		a.settingsReading(c, p, s)
 	case "voice":
 		a.settingsVoice(c, p, s)
 	case "account":
@@ -292,10 +321,10 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 }
 
 func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
-	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
-		ui.Column(c).Grow(1).Gap(3).Children(func() {
+	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 1).Children(func() {
+		ui.Column(c).Grow(1).Gap(2).Children(func() {
 			ui.Text(c, "主题模式").FontSize(13.5).FontWeight(500).TextColor(p.text)
-			ui.Text(c, "跟随系统随 macOS 外观自动切换").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+			ui.Text(c, "跟随系统随 macOS 外观自动切换").FontSize(11.5).LineHeight(1.4).TextColor(p.muted)
 		})
 		seg := ui.Segmented(c, &a.settingsTheme, "跟随系统", "浅色", "深色")
 		if seg.Changed() {
@@ -310,90 +339,68 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 		}
 	})
 	a.settingsAccentPicker(c, p, s)
-	ui.Box(c).Height(1).FillWidth().Background(p.hairline).Margin(2, 0, 2, 0)
-	ui.Column(c).FillWidth().Gap(10).Children(func() {
+	ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+
+	// Fonts: label + family/weight selectors + a live preview line, no card box.
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		a.settingsFontRow(c, p, s, false)
+		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 		a.settingsFontRow(c, p, s, true)
 	})
-	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
-		ui.Column(c).Grow(1).Gap(3).Children(func() {
-			ui.Text(c, "内容宽度").FontSize(13.5).FontWeight(500).TextColor(p.text)
-			ui.Text(c, "调整正文与输入框的最大宽度").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
-		})
-		seg := ui.Segmented(c, &a.settingsWidthIdx, "标准", "默认", "宽屏")
-		if seg.Changed() {
-			v := widthPresets[a.settingsWidthIdx]
-			a.svc.PatchSettings(func(st *model.Settings) { st.ContentWidth = v })
-			a.redraw()
-		}
-	})
-}
-
-func (a *App) settingsReading(c *ui.Context, p palette, s model.Settings) {
-	ui.Text(c, "调整消息正文、思考过程与输入框的阅读排版，改动即时生效。").
-		FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
-
-	// Font size stepper.
-	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
-		ui.Column(c).Grow(1).Gap(3).Children(func() {
-			ui.Text(c, "字体大小").FontSize(13.5).FontWeight(500).TextColor(p.text)
-			ui.Text(c, "正文基础字号（12–22）").FontSize(11.5).TextColor(p.muted)
-		})
-		cur := float64(int(math.Round(s.FontSize)))
-		a.settingsStepper(c, p, "font-size", int(cur), 12, 22, func(v int) {
-			a.svc.PatchSettings(func(st *model.Settings) { st.FontSize = float64(v) })
-		})
-	})
-	// Line height.
-	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
-		ui.Column(c).Grow(1).Gap(3).Children(func() {
-			ui.Text(c, "行间距").FontSize(13.5).FontWeight(500).TextColor(p.text)
-			ui.Text(c, "段落与行之间的留白").FontSize(11.5).TextColor(p.muted)
-		})
-		seg := ui.Segmented(c, &a.settingsLineIdx, "紧凑", "标准", "宽松")
-		if seg.Changed() {
-			v := linePresets[a.settingsLineIdx]
-			a.svc.PatchSettings(func(st *model.Settings) { st.LineHeight = v })
-		}
-	})
-	// Letter spacing.
-	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
-		ui.Column(c).Grow(1).Gap(3).Children(func() {
-			ui.Text(c, "字间距").FontSize(13.5).FontWeight(500).TextColor(p.text)
-			ui.Text(c, "调整文字之间的疏密").FontSize(11.5).TextColor(p.muted)
-		})
-		seg := ui.Segmented(c, &a.settingsSpaceIdx, "标准", "微宽", "宽松")
-		if seg.Changed() {
-			v := spacePresets[a.settingsSpaceIdx]
-			a.svc.PatchSettings(func(st *model.Settings) { st.LetterSpacing = v })
-		}
-	})
-
 	ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-	ui.Column(c).FillWidth().Background(p.bg).Border(1, p.border).Radius(12).
-		Padding(12, 14).Gap(6).Children(func() {
-		ui.Text(c, "预览：夜色沉下来，屏幕上的文字依然清晰而舒展。").
-			FontSize(float32(s.FontSize)).LineHeight(float32(s.LineHeight)).
-			LetterSpacing(float32(s.LetterSpacing)).TextColor(p.text)
-		ui.Text(c, "The quick brown fox jumps over the lazy dog.").
-			FontSize(float32(s.FontSize - 1)).LineHeight(float32(s.LineHeight)).
-			LetterSpacing(float32(s.LetterSpacing)).TextColor(p.muted)
-	})
-	ui.Row(c).AlignItems(ui.Center).Children(func() {
-		btn := ui.Row(c).Height(30).Padding(0, 12).Radius(8).Border(1, p.border).
-			Cursor(ui.CursorPointer).Label("恢复默认排版").OnClick(func() {
-			a.svc.PatchSettings(func(st *model.Settings) {
-				st.FontSize = model.DefaultFontSize
-				st.LineHeight = model.DefaultLineHeight
-				st.LetterSpacing = model.DefaultLetterSpacing
+
+	// Reading typography merged from the former 阅读样式 tab.
+	ui.Column(c).FillWidth().Gap(7).Children(func() {
+		ui.Text(c, "阅读排版").FontSize(11.5).FontWeight(600).TextColor(p.faint)
+		ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 1).Children(func() {
+			ui.Text(c, "字体大小").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
+			cur := float64(int(math.Round(s.FontSize)))
+			a.settingsStepper(c, p, "font-size", int(cur), 12, 22, func(v int) {
+				a.svc.PatchSettings(func(st *model.Settings) { st.FontSize = float64(v) })
 			})
-			a.syncSettingsIndices(a.svc.Settings())
-			a.redraw()
 		})
-		bg := btn.AnimateColor("reset-type-bg", pick(btn.Hovered(), p.surfaceHov, p.bg), motionHover)
-		btn.Background(bg)
-		btn.Children(func() {
-			ui.Text(c, "恢复默认排版").FontSize(12).TextColor(p.muted)
+		ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 1).Children(func() {
+			ui.Text(c, "行间距").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
+			seg := ui.Segmented(c, &a.settingsLineIdx, "紧凑", "标准", "宽松")
+			if seg.Changed() {
+				v := linePresets[a.settingsLineIdx]
+				a.svc.PatchSettings(func(st *model.Settings) { st.LineHeight = v })
+			}
+		})
+		ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 1).Children(func() {
+			ui.Text(c, "字间距").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
+			seg := ui.Segmented(c, &a.settingsSpaceIdx, "标准", "微宽", "宽松")
+			if seg.Changed() {
+				v := spacePresets[a.settingsSpaceIdx]
+				a.svc.PatchSettings(func(st *model.Settings) { st.LetterSpacing = v })
+			}
+		})
+		ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 1).Children(func() {
+			ui.Text(c, "内容宽度").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
+			seg := ui.Segmented(c, &a.settingsWidthIdx, "标准", "默认", "宽屏")
+			if seg.Changed() {
+				v := widthPresets[a.settingsWidthIdx]
+				a.svc.PatchSettings(func(st *model.Settings) { st.ContentWidth = v })
+				a.redraw()
+			}
+		})
+		ui.Row(c).AlignItems(ui.Center).Padding(2, 0, 0, 0).Children(func() {
+			ui.Text(c, "调整正文、思考过程与输入框的排版，改动即时生效").FontSize(11.5).TextColor(p.faint).Grow(1)
+			btn := ui.Row(c).Height(26).Padding(0, 10).Radius(8).
+				Cursor(ui.CursorPointer).Label("恢复默认排版").OnClick(func() {
+				a.svc.PatchSettings(func(st *model.Settings) {
+					st.FontSize = model.DefaultFontSize
+					st.LineHeight = model.DefaultLineHeight
+					st.LetterSpacing = model.DefaultLetterSpacing
+				})
+				a.syncSettingsIndices(a.svc.Settings())
+				a.redraw()
+			})
+			bg := btn.AnimateColor("reset-type-bg", pick(btn.Hovered(), p.surfaceHov, ui.Transparent), motionHover)
+			btn.Background(bg)
+			btn.Children(func() {
+				ui.Text(c, "恢复默认").FontSize(12).TextColor(p.muted)
+			})
 		})
 	})
 }
@@ -1269,6 +1276,7 @@ func (a *App) voicePicker(c *ui.Context, p palette) {
 			OnClick(func() {
 				a.voiceMenuOpen = !a.voiceMenuOpen
 				if a.voiceMenuOpen {
+					a.voiceMenuKey = "voice"
 					a.loadVoices()
 				}
 				a.redraw()
@@ -1301,6 +1309,9 @@ func (a *App) voicePicker(c *ui.Context, p palette) {
 // opening it never pushes the speed row below it. It animates in/out and flips
 // above the trigger when there is not enough space below.
 func (a *App) voiceMenuOverlay(c *ui.Context, p palette) {
+	if a.voiceMenuKey == "" {
+		return
+	}
 	menu := ui.Column(c).Key("voice-menu").Width(220).
 		Background(p.surface).Border(1, p.borderStrong).Radius(12).
 		Padding(4, 4, 4, 4).Gap(1).
@@ -1310,7 +1321,11 @@ func (a *App) voiceMenuOverlay(c *ui.Context, p palette) {
 		target = 1
 	}
 	v := menu.AnimateTo("voice-menu-anim", target, motionModalIn)
+	if rendererReduceMotion(c) {
+		v = target
+	}
 	if v <= 0.002 {
+		a.voiceMenuKey = ""
 		return
 	}
 	voices := a.effectiveVoices()

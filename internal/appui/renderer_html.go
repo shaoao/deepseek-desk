@@ -51,6 +51,9 @@ func (a *App) openHTMLPreviewPanel(source string) {
 	}
 	r.previewWidth = clampFloat(r.previewWidth, minW, maxW)
 	r.previewOpen = true
+	r.previewAnimW = 0
+	r.previewAnimVX = 0
+	r.previewAnimLast = time.Time{}
 	r.previewSource = source
 	r.previewHash = rendererHash("html-preview", source)
 	a.startHTMLPreviewWeb(source)
@@ -130,47 +133,83 @@ func (a *App) destroyHTMLSandbox(_ bool) {
 	}
 }
 
-// htmlPreviewOverlay draws the sliding panel, its 1:1 draggable divider and
-// the floating close control as window-level siblings so the conversation on
-// the left stays visible and usable while resizing.
-func (a *App) htmlPreviewOverlay(c *ui.Context, p palette) {
+// updatePreviewAnimWidth advances the spring that slides the split preview
+// in from the right. Dragging bypasses the spring for exact 1:1 tracking.
+func (a *App) updatePreviewAnimWidth(c *ui.Context) {
+	r := a.rend
+	if r == nil {
+		return
+	}
+	minW, maxW := r.previewBounds(float32(maxInt(1, mustContentWidth(a.win))))
+	r.previewWidth = clampFloat(r.previewWidth, minW, maxW)
+	target := r.previewWidth
+	if r.previewDrag {
+		r.previewAnimW, r.previewAnimVX = target, 0
+		r.previewAnimLast = c.Now()
+		return
+	}
+	now := c.Now()
+	dt := float32(1.0 / 60.0)
+	if !r.previewAnimLast.IsZero() {
+		dt = float32(now.Sub(r.previewAnimLast).Seconds())
+	}
+	r.previewAnimLast = now
+	if dt <= 0 || dt > 0.05 {
+		dt = 1.0 / 60.0
+	}
+	const stiffness, damping = float32(430), float32(35)
+	steps := int(dt/0.008) + 1
+	hdt := dt / float32(steps)
+	for i := 0; i < steps; i++ {
+		acc := -stiffness*(r.previewAnimW-target) - damping*r.previewAnimVX
+		r.previewAnimVX += acc * hdt
+		r.previewAnimW += r.previewAnimVX * hdt
+	}
+	if absF32(r.previewAnimW-target) < 0.3 && absF32(r.previewAnimVX) < 2 {
+		r.previewAnimW, r.previewAnimVX = target, 0
+	} else {
+		c.After(12 * time.Millisecond)
+	}
+}
+
+func absF32(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func mustContentWidth(w *mygo.Window) int {
+	if w == nil || w.IsDestroyed() {
+		return 1000
+	}
+	wi, _ := w.ContentSize()
+	return wi
+}
+
+// htmlPreviewPane is an in-flow right column next to the conversation. It
+// participates in the shell's Row layout so opening or dragging the divider
+// divides the window instead of covering the chat.
+func (a *App) htmlPreviewPane(c *ui.Context, p palette) {
 	r := a.rend
 	if r == nil || !r.previewOpen {
 		return
 	}
-	wi, _ := a.win.ContentSize()
-	winW := float32(wi)
-	if winW <= 0 {
-		return
+	winW := float32(1000)
+	if wi, _ := a.win.ContentSize(); wi > 0 {
+		winW = float32(wi)
 	}
 	minW, maxW := r.previewBounds(winW)
-	r.previewWidth = clampFloat(r.previewWidth, minW, maxW)
-	w := r.previewWidth
-	edge := winW - w
+	w := clampFloat(r.previewAnimW, 0, winW)
+	if w < 1 {
+		w = 1
+	}
+	_ = minW
+	_ = maxW
 
-	// Panel shell: flush to the right edge with a quiet hairline at the
-	// divider. The page itself sits inset in a rounded card.
-	panel := ui.Column(c).Key("html-preview-panel").Absolute().Right(0).Top(0).Bottom(0).Width(w).
-		Background(p.bg).BorderWidth(0, 0, 0, 1).BorderColor(p.hairline).Focusable().
-		Transition(func() ui.ElementTransition {
-			if rendererReduceMotion(c) {
-				return ui.ElementTransition{Duration: 90 * time.Millisecond, Ease: ui.EaseOut,
-					Enter: &ui.Motion{Opacity: 0}, Exit: &ui.Motion{Opacity: 0}, ExitDuration: 70 * time.Millisecond, Position: true}
-			}
-			return ui.ElementTransition{
-				Duration: 280 * time.Millisecond, Ease: ui.EaseOut, Position: true,
-				Enter: &ui.Motion{X: 32, Opacity: 0}, Exit: &ui.Motion{X: 32, Opacity: 0},
-				ExitDuration: 180 * time.Millisecond,
-			}
-		}())
-	panel.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape {
-			a.closeHTMLPreviewPanel()
-			return true
-		}
-		return false
-	})
-	panel.Children(func() {
+	pane := ui.Column(c).Key("html-preview-pane").Grow(0).FillHeight().Width(w).
+		Background(p.bg).BorderWidth(0, 0, 0, 1).BorderColor(p.hairline).Clip()
+	pane.Children(func() {
 		ui.Column(c).Key("html-preview-card").Fill().Padding(8, 8, 8, 8).Children(func() {
 			card := ui.Column(c).Key("html-preview-surface").Fill().Radius(18).Clip().
 				Background(ui.Hex("#ffffff")).Border(1, p.border).
@@ -183,7 +222,7 @@ func (a *App) htmlPreviewOverlay(c *ui.Context, p palette) {
 				r.htmlMu.Unlock()
 				switch {
 				case running && web != nil && !web.IsDestroyed():
-					ui.WebView(c, web).Fill()
+					ui.WebView(c, web).Key("html-preview-web").Fill()
 				case errMsg != "":
 					ui.Column(c).Fill().Center().Gap(10).Padding(24, 24, 24, 24).Children(func() {
 						ui.Icon(c, iconAlert).Size(20, 20).TextColor(p.warn)
@@ -205,10 +244,24 @@ func (a *App) htmlPreviewOverlay(c *ui.Context, p palette) {
 			})
 		})
 	})
+}
+
+// htmlPreviewOverlay draws the 1:1 draggable divider and the floating close
+// control above the split pane. The pane itself lives in the shell layout.
+func (a *App) htmlPreviewOverlay(c *ui.Context, p palette) {
+	r := a.rend
+	if r == nil || !r.previewOpen {
+		return
+	}
+	winW := float32(1000)
+	if wi, _ := a.win.ContentSize(); wi > 0 {
+		winW = float32(wi)
+	}
+	minW, maxW := r.previewBounds(winW)
+	edge := winW - clampFloat(r.previewAnimW, 0, winW)
 
 	// Divider: a hairline with a generous invisible hit target and a quiet
-	// capsule grip that reveals on hover/drag. Painted after the panel so
-	// the whole 12pt hit zone stays active.
+	// capsule grip that reveals on hover/drag.
 	handle := ui.Box(c).Key("html-preview-handle").Absolute().Left(edge - 6).Top(0).Width(12).Bottom(0).
 		Cursor(ui.CursorResizeEW)
 	handle.HandleInput(func(ev ui.InputEvent) bool {
@@ -220,6 +273,9 @@ func (a *App) htmlPreviewOverlay(c *ui.Context, p palette) {
 			}
 			r.previewDrag = true
 			r.previewDragGrab = ev.X - (winW - r.previewWidth)
+			// Stop any entrance spring and pin the pane to the pointer.
+			r.previewAnimW = r.previewWidth
+			r.previewAnimVX = 0
 			return true
 		case ui.InputPointerMove:
 			if r.previewDrag {
@@ -250,8 +306,7 @@ func (a *App) htmlPreviewOverlay(c *ui.Context, p palette) {
 			Absolute().Right(4).Top(0).Bottom(0).AlignSelf(ui.Center).Opacity(0.35 + 0.65*gripAlpha)
 	})
 
-	// Floating close control over the page, materialized with glass so it
-	// stays readable on any page background.
+	// Floating close control over the preview page.
 	closeBtn := ui.Box(c).Key("html-preview-close").Absolute().Right(18).Top(18).Size(28, 28).Radius(14).
 		Center().Cursor(ui.CursorPointer).Label("关闭 HTML 预览（Esc）").Tooltip("关闭预览（Esc）")
 	closeBtn.Material(glass.Blur{Radius: 18})

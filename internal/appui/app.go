@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.11"
+const Version = "0.6.12"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -72,8 +72,9 @@ type App struct {
 	confirmDelete    string
 	confirmLogout    bool
 	focusInput       bool
-	settingsTheme    int    // 0 system, 1 light, 2 dark
-	accentID         string // current theme accent id (also read by markdown paint callbacks)
+	inputKickAt      time.Time // last typing instant; drives the composer spring micro-bounce
+	settingsTheme    int       // 0 system, 1 light, 2 dark
+	accentID         string    // current theme accent id (also read by markdown paint callbacks)
 	redrawPending    atomic.Bool
 
 	// Live generation stats (ShowStats): smoothed animated numbers per message.

@@ -25,14 +25,18 @@ import (
 // run only while something is moving, and fall back to simple fades when the
 // system asks for reduced motion.
 var (
-	motionHover    = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
-	motionPress    = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
-	motionSend     = ui.Animation{Spring: ui.SpringOptions{Duration: 350 * time.Millisecond, Bounce: 0.15}} // response .35, damping .85
-	motionSidebar  = ui.Animation{Spring: ui.SpringOptions{Duration: 400 * time.Millisecond, Bounce: 0.10}} // response .40, damping .90
-	motionThink    = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseInOut}
-	motionSession  = ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}
-	motionModalIn  = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut}
-	motionModalOut = ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}
+	motionHover   = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
+	motionPress   = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
+	motionSend    = ui.Animation{Spring: ui.SpringOptions{Duration: 350 * time.Millisecond, Bounce: 0.15}} // response .35, damping .85
+	motionSidebar = ui.Animation{Spring: ui.SpringOptions{Duration: 400 * time.Millisecond, Bounce: 0.10}} // response .40, damping .90
+	// Composer: focusing lifts the card into place; every keystroke gives it
+	// a tiny spring kick so typing feels physical rather than static.
+	motionInputFocus = ui.Animation{Spring: ui.SpringOptions{Duration: 440 * time.Millisecond, Bounce: 0.12}}
+	motionInputKick  = ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.32}}
+	motionThink      = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseInOut}
+	motionSession    = ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}
+	motionModalIn    = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut}
+	motionModalOut   = ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}
 	// Whole-page transitions (login pane ↔ native shell, welcome ↔ transcript).
 	motionPage    = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseOut}
 	motionPageOut = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}

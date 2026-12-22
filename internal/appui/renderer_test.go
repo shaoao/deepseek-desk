@@ -20,7 +20,7 @@ func TestRendererRegistryDispatchesOnlyNativeLanguages(t *testing.T) {
 		}
 	}
 	recipe := `{"type":"recipe","title":"番茄炒蛋","ingredients":[{"name":"番茄","amount":"2 个"}],"steps":["切块"]}`
-	for _, lang := range []string{"recipe", "weather", "QUIZ", "json", ""} {
+	for _, lang := range []string{"recipe", "weather", "QUIZ", "wheel", "mortgage", "word", "tutorial", "command", "json", ""} {
 		if lang == "weather" {
 			kind, ok := rendererFenceKind(lang, `{"type":"weather","location":"北京","current":{"temperature":1},"days":[]}`, true)
 			if !ok || kind != rendererKindCard {
@@ -135,13 +135,22 @@ func TestCardParseAllTypesAndFallbacks(t *testing.T) {
 		`{"type":"weather","location":"北京","current":{"temperature":-4,"apparent":-8,"humidity":54,"wind":4,"code":0,"is_day":true,"time":"2026-12-22T23:30"},"days":[{"date":"2026-12-22","code":0,"max":2,"min":-9}],"source":"中国天气网"}`,
 		`{"type":"stats","items":[{"label":"响应","value":"168","unit":"ms"}]}`,
 		`{"type":"checklist","items":[{"text":"待办","done":false}]}`,
+		`{"type":"wheel","title":"吃什么","options":["火锅","面馆","日料"]}`,
+		`{"type":"roulette","options":["A","B"]}`,
+		`{"type":"mortgage","title":"房贷","loan":100,"years":30,"rate":3.1,"unit":"万元"}`,
+		`{"type":"word","word":"ephemeral","phonetic":"/test/","part":"adj.","meaning":"短暂的","example":"x","translation":"y"}`,
+		`{"type":"vocab","words":[{"word":"a","meaning":"甲"},{"word":"b","meaning":"乙"}]}`,
+		`{"type":"tutorial","title":"教程","steps":[{"title":"第一步","detail":"做这个","tip":"提示"},{"title":"第二步"}]}`,
+		`{"type":"tutorial","steps":["第一步","第二步"]}`,
+		`{"type":"command","title":"命令","commands":[{"label":"安装","cmd":"npm install"},{"cmd":"npm run dev"}]}`,
+		`{"type":"terminal","command":"ls -la"}`,
 	}
 	for _, src := range valid {
 		if _, err := cardParse(src); err != nil {
 			t.Fatalf("expected valid card %s: %v", src, err)
 		}
 	}
-	if spec, err := cardParse(valid[len(valid)-3]); err != nil || spec.Current == nil || len(spec.WDays) != 1 {
+	if spec, err := cardParse(valid[6]); err != nil || spec.Current == nil || len(spec.WDays) != 1 {
 		t.Fatalf("weather days/current not parsed from answer JSON: %#v %v", spec, err)
 	}
 	bad := []string{
@@ -151,6 +160,10 @@ func TestCardParseAllTypesAndFallbacks(t *testing.T) {
 		`{"type":"timer","seconds":0}`,
 		`{"type":"recipe","ingredients":[],"steps":[]}`,
 		`{"type":"weather","location":"北京"}`,
+		`{"type":"wheel","options":["只有一个"]}`,
+		`{"type":"word","word":"","meaning":""}`,
+		`{"type":"tutorial","steps":[]}`,
+		`{"type":"command","commands":[]}`,
 	}
 	for _, src := range bad {
 		if _, err := cardParse(src); err == nil {
@@ -210,7 +223,7 @@ func TestRendererDemoCoversAllTypesAndErrorStates(t *testing.T) {
 			t.Fatalf("demo missing block %q", block)
 		}
 	}
-	for _, cardType := range []string{`"type":"quiz"`, `"type":"flashcard"`, `"type":"compare"`, `"type":"recipe"`, `"type":"itinerary"`, `"type":"timer"`, `"type":"unknown-widget"`} {
+	for _, cardType := range []string{`"type":"quiz"`, `"type":"flashcard"`, `"type":"compare"`, `"type":"recipe"`, `"type":"itinerary"`, `"type":"timer"`, `"type":"weather"`, `"type":"stats"`, `"type":"checklist"`, `"type":"wheel"`, `"type":"mortgage"`, `"type":"word"`, `"type":"tutorial"`, `"type":"command"`, `"type":"unknown-widget"`} {
 		if !strings.Contains(md, cardType) {
 			t.Fatalf("demo missing card %s", cardType)
 		}

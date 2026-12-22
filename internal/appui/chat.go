@@ -82,8 +82,30 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	})
 	if a.rend != nil && a.rend.demoOpen {
 		// The offline renderer demo replaces the chat shell so background
-		// conversations never compete for WebViews or rendering budget.
-		a.rendererDemoOverlay(c, p)
+		// conversations never compete for WebViews or rendering budget. HTML
+		// preview still splits the page side by side.
+		if a.rend.previewOpen {
+			a.updatePreviewAnimWidth(c)
+			winW, winH := float32(1000), float32(700)
+			if wi, hi := a.win.ContentSize(); wi > 0 && hi > 0 {
+				winW, winH = float32(wi), float32(hi)
+			}
+			lw := winW - clampFloat(a.rend.previewAnimW, 0, winW)
+			if lw < 1 {
+				lw = 1
+			}
+			ui.Row(c).Width(winW).Height(winH).Children(func() {
+				ui.Column(c).Width(lw).FillHeight().Children(func() { a.rendererDemoOverlay(c, p) })
+				a.htmlPreviewPane(c, p)
+			})
+			a.htmlPreviewOverlay(c, p)
+		} else {
+			winW, winH := float32(1000), float32(700)
+			if wi, hi := a.win.ContentSize(); wi > 0 && hi > 0 {
+				winW, winH = float32(wi), float32(hi)
+			}
+			ui.Column(c).Width(winW).Height(winH).Children(func() { a.rendererDemoOverlay(c, p) })
+		}
 		a.toastLayer(c, p)
 		return
 	}
@@ -91,6 +113,12 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 		ui.Row(c).Grow(1).FillWidth().Children(func() {
 			a.sidebar(c, p, snap)
 			a.main(c, p, snap)
+			// The HTML preview is an in-flow right split, not an overlay: the
+			// conversation and preview share the window width side by side.
+			if a.rend != nil && a.rend.previewOpen {
+				a.updatePreviewAnimWidth(c)
+				a.htmlPreviewPane(c, p)
+			}
 		})
 	})
 	// Floating controls anchored to the window, above the panes.
@@ -840,14 +868,6 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 			card := ui.Column(c).Key("composer-card").FillWidth().
 				Border(1, p.borderStrong).Radius(22).
 				Material(glass.Blur{Radius: 24})
-			// The card's hairline brightens on hover and settles back with a
-			// soft ease, giving the input a modern, alive feel without noise.
-			hovered := card.Hovered()
-			borderTarget := p.borderStrong
-			if hovered {
-				borderTarget = p.accent.Alpha(0.42)
-			}
-			card.BorderColor(card.AnimateColor("composer-border", borderTarget, motionHover))
 			card.Children(func() {
 				tint := p.glassTint
 				if !p.dark {
@@ -869,6 +889,7 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 						Lines(1, 8).
 						Background(ui.Transparent).Border(0, p.border).
 						Padding(9, 9, 2, 9).
+						CaretWidth(2).CaretColor(p.accent).
 						OnPaste(a.handlePaste(c)).
 						OnTextKey(func(k ui.TextKey) bool {
 							if k.Key == ui.KeyEnter {
@@ -900,8 +921,39 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 									return true
 								}
 							}
+							a.inputKickAt = time.Now()
 							return false
 						})
+					// Spring lift on focus + a subtle per-keystroke kick. Both
+					// are driven by mygo's persistent spring state so they stay
+					// interruptible and never stutter while typing fast.
+					focusT := float32(0)
+					if ta.Focused() {
+						focusT = 1
+					}
+					fb := card.AnimateTo("composer-focus", focusT, motionInputFocus)
+					kickT := float32(0)
+					if !a.inputKickAt.IsZero() {
+						if age := time.Since(a.inputKickAt); age >= 0 && age < 90*time.Millisecond {
+							kickT = 1
+							c.After(100 * time.Millisecond)
+						} else {
+							a.inputKickAt = time.Time{}
+						}
+					}
+					kb := card.AnimateTo("composer-kick", kickT, motionInputKick)
+					if rendererReduceMotion(c) {
+						fb, kb = focusT, 0
+					}
+					if fb > 0.001 || kb > 0.001 {
+						card.Translate(0, -fb*1.2-kb*1.1).
+							Scale(1+fb*0.0035+kb*0.0055, 1+fb*0.0035+kb*0.0055)
+					}
+					borderTarget := p.borderStrong
+					if card.Hovered() || ta.Focused() {
+						borderTarget = p.accent.Alpha(0.34 + 0.18*fb)
+					}
+					card.BorderColor(card.AnimateColor("composer-border", borderTarget, motionHover))
 					if a.focusInput {
 						ta.AutoFocus()
 						a.focusInput = false

@@ -102,6 +102,9 @@ func main() {
 			app.OpenRendererDemoDev()
 			app.SetRendererDemoPartDev(*demoPart)
 			app.SetDemoAutoRunHTMLDev(*demoRunHTML)
+			if *demoRunHTML {
+				app.OpenRendererDemoHTMLDev()
+			}
 			if *demoScroll > 0 {
 				y := float32(*demoScroll)
 				time.AfterFunc(1800*time.Millisecond, func() { app.ScrollRendererDemoDev(y) })

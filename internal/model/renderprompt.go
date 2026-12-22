@@ -5,6 +5,9 @@ import "strings"
 const (
 	RendererPromptStart = "<!-- deepmac:renderers:start -->"
 	RendererPromptEnd   = "<!-- deepmac:renderers:end -->"
+	// RendererPromptMarker identifies the current protocol revision so older
+	// conversations receive the upgraded card schemas once.
+	RendererPromptMarker = `"type":"wheel"`
 )
 
 // DefaultRendererPrompt is the hidden protocol prompt injected once per
@@ -44,9 +47,19 @@ series 数量与 labels 长度必须一致，数值不能为字符串；只在�
   用户询问天气时，先用可用的联网搜索或可靠实时数据源拿到该地当前实况与预报，再把真实数值填入天气卡片，并在 source 写明来源、current.time 写明更新时间；不得凭常识或猜测编造温度、湿度、风速或预报。若无法获得实时数据，不要生成天气卡片，直接用文字说明暂时无法获取实时天气并建议开启联网搜索。
 - stats: {"type":"stats","title":"","items":[{"label":"指标名","value":"42","unit":"%","note":"说明"}]}
 - checklist: {"type":"checklist","title":"","items":[{"text":"待办事项","done":false}]}
+- wheel: {"type":"wheel","title":"转盘抽签","options":["火锅","烧烤","日料","面馆","轻食"]}
+  用于选择困难、随机决定、抽签；options 给 2–16 个简短选项，用户可点击转动。
+- mortgage: {"type":"mortgage","title":"房贷计算","loan":100,"years":30,"rate":3.1,"unit":"万元"}
+  loan 为贷款金额（单位：万元，默认按万元填写，支持界面切换元/万元显示），years 为年限，rate 为年利率百分比；界面提供滑块实时计算等额本息月供、总利息、还款总额。
+- word: {"type":"word","title":"单词卡片","word":"ephemeral","phonetic":"/ɪˈfemərəl/","part":"adj.","meaning":"短暂的；转瞬即逝的","example":"Fame online is often ephemeral.","translation":"网络上的名气往往转瞬即逝。","note":"记忆：epi + hemera（一天）"}
+  单个单词用顶层字段；多个单词用 "words":[{"word":"","phonetic":"","part":"","meaning":"","example":"","translation":"","note":""}]。用户问单词、英语学习、背单词、词汇辨析时优先使用。
+- tutorial: {"type":"tutorial","title":"分步教程","note":"目标或说明","steps":[{"title":"第一步标题","detail":"具体做法","tip":"可选提示"}]}
+  用于操作步骤、教程、流程指引；每步都有可见标题，用户逐步打勾，支持进度条与重置。
+- command: {"type":"command","title":"命令速查","commands":[{"label":"安装依赖","cmd":"npm install","note":"可选说明"}]}
+  用于终端命令、脚本、操作指令；每条命令带一键复制按钮。单条命令也可用 "command":"..."。
 示例数据需注明“示例”。未知 type 会回退为代码显示。
 
-4. html —— 单文件网页与交互页面（小工具、可视化、演示、小游戏、带外部 CDN/接口的页面等）。一律使用普通 html 围栏，不要使用 html-app 围栏。客户端不会自动内嵌运行 html，而是显示普通代码块，右上角提供 复制 / 下载 / 运行 按钮；用户点击 运行 后从右侧滑出预览面板，页面可正常联网、加载外部资源、执行脚本与交互操作。直接输出完整可运行的单文件 HTML 即可。示例：
+4. html —— 单文件网页与交互页面（小工具、可视化、演示、小游戏、带外部 CDN/接口的页面等）。一律使用普通 html 围栏，不要使用 html-app 围栏。客户端不会自动内嵌运行 html，而是显示普通代码块，右上角提供 复制 / 下载 / 运行 按钮；用户点击 运行 后右侧会以分栏方式弹出预览面板（与对话平分窗口宽度，可通过中间分割线拖动调整），页面可正常联网、加载外部资源、执行脚本与交互操作。直接输出完整可运行的单文件 HTML 即可。示例：
 ` + "```html" + `
 <!doctype html><html><head><meta charset="utf-8"><style>body{font-family:-apple-system;padding:16px}</style></head>
 <body><button onclick="this.textContent='已点击'">点我</button></body></html>

@@ -177,6 +177,7 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 					ui.Icon(c, iconSpark).Size(11, 11).TextColor(p.muted)
 				})
 				ui.Text(c, "DeepSeek").FontSize(12).FontWeight(600).LetterSpacing(0.1).TextColor(p.muted)
+				a.renderAssistantStatus(c, p, m, live, hasText, trace)
 				ui.Spacer(c)
 				if hasText || trace {
 					copied := a.copiedID == m.ID && m.ID != ""
@@ -221,32 +222,7 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 						md.LetterSpacing(ls)
 					}
 				}
-			} else if live {
-				ui.Row(c).Key("waiting").Transition(ui.ElementTransition{
-					Duration: 180 * time.Millisecond, Ease: ui.EaseOut,
-					Enter: &ui.Motion{Opacity: 0},
-					Exit:  &ui.Motion{Opacity: 0},
-				}).Gap(9).AlignItems(ui.Center).Children(func() {
-					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-						for i := 0; i < 3; i++ {
-							breathingDot(c, p, 5, 5, time.Duration(i)*150*time.Millisecond, p.muted)
-						}
-					})
-					label := "正在思考"
-					if trace {
-						label = "正在组织回答"
-					}
-					ui.Text(c, label).FontSize(12.5).LetterSpacing(0.1).TextColor(p.muted)
-				})
 			}
-			if live && hasText {
-				// Caret under the streaming answer; no animated size so the
-				// list never reflows back and forth while tokens arrive.
-				ui.Row(c).Height(12).AlignItems(ui.Center).Children(func() {
-					breathingDot(c, p, 2.5, 12, 0, p.text)
-				})
-			}
-
 			switch m.Status {
 			case model.StatusError:
 				if m.Error != "" {
@@ -276,6 +252,51 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 				a.renderActions(c, p, snap, m)
 			}
 		})
+	})
+}
+
+// renderAssistantStatus shows one unambiguous phase capsule in the identity
+// row: 等待 / 思考中 / 生成正文 while live, and 完成 / 已停止 / 出错 once the turn
+// settles. It lives inside the fixed-height header row so it can never cover
+// message text or cause layout jumps.
+func (a *App) renderAssistantStatus(c *ui.Context, p palette, m model.Message, live, hasText, trace bool) {
+	label := ""
+	color := p.muted
+	phase := "ok"
+	switch {
+	case live && hasText:
+		label, color, phase = "生成正文", p.accent, "write"
+	case live && trace:
+		label, color, phase = "思考中", p.accent, "think"
+	case live:
+		label, color, phase = "等待", p.muted, "wait"
+	case m.Status == model.StatusOK:
+		if hasText || trace {
+			label, color, phase = "完成", p.muted, "done"
+		}
+	case m.Status == model.StatusStopped:
+		label, color, phase = "已停止", p.muted, "stopped"
+	case m.Status == model.StatusError, m.Status == model.StatusTimeout, m.Status == model.StatusFiltered:
+		label, color, phase = "出错", p.danger, "error"
+	}
+	if label == "" {
+		return
+	}
+	pill := ui.Row(c).Key("astatus:"+m.ID).Height(18).Padding(0, 7).Radius(9).
+		Background(p.surfaceHov).AlignItems(ui.Center).Gap(5).MaxLines(1)
+	pill.Children(func() {
+		switch phase {
+		case "wait", "think", "write":
+			breathingDot(c, p, 5, 5, 0, color)
+		case "done":
+			ui.Icon(c, iconCheck).Size(10, 10).TextColor(color)
+		case "stopped":
+			ui.Icon(c, iconStop).Size(8, 8).TextColor(color)
+		default:
+			ui.Icon(c, iconAlert).Size(11, 11).TextColor(color)
+		}
+		ui.Text(c, label).FontSize(10.5).FontWeight(560).LineHeight(1).
+			TextColor(color).MaxLines(1)
 	})
 }
 

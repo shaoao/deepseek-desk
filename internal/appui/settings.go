@@ -78,7 +78,6 @@ var settingsTabs = []settingsTabDef{
 	{"chat", "对话", iconSpark},
 	{"reading", "阅读样式", iconSliders},
 	{"voice", "朗读", iconVolume},
-	{"connection", "连接", iconGlobe},
 	{"data", "数据管理", iconUsage},
 }
 
@@ -213,7 +212,7 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 	switch a.settingsTab {
 	case "chat":
 		a.settingsTonePicker(c, p, s)
-		a.toggleRow(c, p, "内容渲染器", "开启后将 mermaid / chart / card 代码块直接渲染为图表与交互卡片；html 代码块不受此开关影响，始终显示代码并可在点击「运行」后从右侧预览（可联网、可交互）。",
+		a.toggleRow(c, p, "内容渲染器", "开启后将 mermaid / chart / card 代码块直接渲染为图表与交互卡片；html 代码块不受此开关影响，始终显示代码并可在点击「运行」后从右侧分栏预览（可联网、可交互，可拖动分割线）。",
 			s.ContentRenderers, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) {
 					st.ContentRenderers = v
@@ -255,15 +254,6 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 		a.settingsReading(c, p, s)
 	case "voice":
 		a.settingsVoice(c, p, s)
-	case "connection":
-		ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
-			ui.Column(c).Grow(1).Gap(3).Children(func() {
-				ui.Text(c, "实验性直连（未启用）").FontSize(13.5).TextColor(p.text)
-				ui.Text(c, "直连会跳过页内上下文、显著提高风控概率，本版本不提供；所有请求始终通过已登录页面的 BridgeTransport 发出。").
-					FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
-			})
-			toggleSwitch(c, p, "direct", false, true, nil)
-		})
 	case "account":
 		a.settingsAccount(c, p, snap)
 	case "data":

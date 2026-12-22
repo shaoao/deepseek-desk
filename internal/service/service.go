@@ -159,7 +159,8 @@ func (s *Service) hiddenSendBlocksLocked(list []model.Message) string {
 		if text := strings.TrimSpace(s.rendererPrompt()); text != "" {
 			has := false
 			for _, m := range list {
-				if m.Role == model.RoleUser && model.HasRendererPrompt(m.Text()) {
+				if m.Role == model.RoleUser && model.HasRendererPrompt(m.Text()) &&
+					strings.Contains(m.Text(), model.RendererPromptMarker) {
 					has = true
 					break
 				}

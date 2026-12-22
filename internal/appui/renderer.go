@@ -98,6 +98,16 @@ type rendererUIState struct {
 	timerNotified bool
 	flashIndex    int
 	checks        map[int]bool
+	vals          map[string]float64 // interactive numeric values (mortgage etc.)
+	mode          string             // interactive mode/unit choice
+	wheelDone     bool
+	wheelIndex    int
+	wheelRot      float32 // final / resting rotation in degrees
+	wheelFrom     float32
+	wheelTo       float32
+	wheelStart    time.Time
+	wheelDur      time.Duration
+	wheelSpin     bool
 	cardLoaded    bool
 	cardHash      string
 	labelOn       bool
@@ -150,6 +160,9 @@ type rendererRuntime struct {
 	// Right-side HTML preview panel opened by the 运行 button on html blocks.
 	previewOpen     bool
 	previewWidth    float32
+	previewAnimW    float32
+	previewAnimVX   float32
+	previewAnimLast time.Time
 	previewDrag     bool
 	previewDragGrab float32
 	previewSource   string
@@ -353,11 +366,11 @@ func (a *App) registerRendererCode() {
 // cardFenceAliases are the per-type fence names models sometimes write
 // instead of the documented ```card fence (e.g. ```weather, ```recipe). They
 // are treated as card blocks so a small prompt slip never leaks raw JSON.
-var cardFenceAliases = []string{"weather", "quiz", "flashcard", "compare", "recipe", "itinerary", "timer", "stats", "checklist"}
+var cardFenceAliases = []string{"weather", "quiz", "flashcard", "compare", "recipe", "itinerary", "timer", "stats", "checklist", "wheel", "mortgage", "word", "tutorial", "command"}
 
 func isKnownCardType(t string) bool {
 	switch strings.ToLower(strings.TrimSpace(t)) {
-	case "weather", "quiz", "flashcard", "compare", "recipe", "itinerary", "timer", "stats", "checklist":
+	case "weather", "quiz", "flashcard", "compare", "recipe", "itinerary", "timer", "stats", "checklist", "wheel", "mortgage", "word", "tutorial", "command":
 		return true
 	}
 	return false
@@ -1163,6 +1176,14 @@ func (a *App) SetRendererDemoPartDev(part int) { a.rend.demoPart = part }
 // SetDemoAutoRunHTMLDev makes the demo automatically run its HTML sandbox
 // block (dev preview for security verification).
 func (a *App) SetDemoAutoRunHTMLDev(v bool) { a.rend.autoRunHTML = v }
+
+// OpenRendererDemoHTMLDev opens the demo's HTML block in the split preview
+// pane at launch (dev preview).
+func (a *App) OpenRendererDemoHTMLDev() {
+	if src := rendererDemoHTMLSource(); src != "" {
+		a.openHTMLPreviewPanel(src)
+	}
+}
 
 // rendererCardFallback shows the raw JSON card code when the card type is
 // unknown or required fields are missing.

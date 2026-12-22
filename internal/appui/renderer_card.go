@@ -25,6 +25,25 @@ type cardFlashcard struct {
 	Front string `json:"front"`
 	Back  string `json:"back"`
 }
+type cardWord struct {
+	Word        string `json:"word"`
+	Phonetic    string `json:"phonetic"`
+	Part        string `json:"part"`
+	Meaning     string `json:"meaning"`
+	Example     string `json:"example"`
+	Translation string `json:"translation"`
+	Note        string `json:"note"`
+}
+type cardTutorialStep struct {
+	Title  string `json:"title"`
+	Detail string `json:"detail"`
+	Tip    string `json:"tip"`
+}
+type cardCommand struct {
+	Label string `json:"label"`
+	Cmd   string `json:"cmd"`
+	Note  string `json:"note"`
+}
 type cardCompareRow struct {
 	Label  string   `json:"label"`
 	Values []string `json:"values"`
@@ -64,7 +83,8 @@ type cardSpec struct {
 	Time        string             `json:"time"`
 	Servings    string             `json:"servings"`
 	Ingredients []cardIngredient   `json:"ingredients"`
-	Steps       []string           `json:"steps"`
+	Steps       []string           `json:"-"`
+	StepsRaw    json.RawMessage    `json:"steps"`
 	Days        []cardItineraryDay `json:"-"`
 	DaysRaw     json.RawMessage    `json:"days"`
 	Seconds     int                `json:"seconds"`
@@ -72,6 +92,28 @@ type cardSpec struct {
 	Location    string             `json:"location"`
 	Region      string             `json:"region,omitempty"`
 	Unit        string             `json:"unit"`
+
+	// mortgage (loan in 万元)
+	Loan  float64 `json:"loan"`
+	Years float64 `json:"years"`
+	Rate  float64 `json:"rate"`
+
+	// word / vocab card (single word fields + optional deck)
+	Word        string     `json:"word"`
+	Phonetic    string     `json:"phonetic"`
+	Part        string     `json:"part"`
+	Meaning     string     `json:"meaning"`
+	Example     string     `json:"example"`
+	Translation string     `json:"translation"`
+	Words       []cardWord `json:"words"`
+
+	// tutorial
+	TutorialSteps []cardTutorialStep `json:"-"`
+
+	// command
+	Command     string          `json:"command"`
+	CommandsRaw json.RawMessage `json:"commands"`
+	Commands    []cardCommand   `json:"-"`
 
 	ItemsRaw  json.RawMessage     `json:"items"`
 	Stats     []cardStatItem      `json:"-"`
@@ -88,6 +130,18 @@ func cardParse(source string) (*cardSpec, error) {
 		return nil, fmt.Errorf("JSON 格式或字段类型有误：%s", simplifyJSONErr(err))
 	}
 	spec.Type = strings.ToLower(strings.TrimSpace(spec.Type))
+	switch spec.Type {
+	case "roulette", "lottery", "draw", "spin":
+		spec.Type = "wheel"
+	case "loan", "loan-calculator", "loan_calculator", "mortgage-calculator":
+		spec.Type = "mortgage"
+	case "vocab", "wordcard", "word-card", "word_card", "english":
+		spec.Type = "word"
+	case "guide", "howto", "how-to", "steps":
+		spec.Type = "tutorial"
+	case "commands", "terminal", "shell", "cli", "cmd":
+		spec.Type = "command"
+	}
 	switch spec.Type {
 	case "quiz":
 		if len(spec.Questions) == 0 {
@@ -135,6 +189,11 @@ func cardParse(source string) (*cardSpec, error) {
 			}
 		}
 	case "recipe":
+		if len(spec.StepsRaw) > 0 {
+			if err := json.Unmarshal(spec.StepsRaw, &spec.Steps); err != nil {
+				return nil, fmt.Errorf("recipe.steps 格式有误：%s", simplifyJSONErr(err))
+			}
+		}
 		if len(spec.Ingredients) == 0 || len(spec.Steps) == 0 {
 			return nil, fmt.Errorf("recipe 需要 ingredients 和 steps")
 		}
@@ -221,14 +280,134 @@ func cardParse(source string) (*cardSpec, error) {
 				return nil, fmt.Errorf("checklist.items[%d] 缺少 text", i)
 			}
 		}
+	case "wheel":
+		if len(spec.Options) == 0 && len(spec.ItemsRaw) > 0 {
+			_ = json.Unmarshal(spec.ItemsRaw, &spec.Options)
+		}
+		if len(spec.Options) < 2 || len(spec.Options) > 16 {
+			return nil, fmt.Errorf("wheel.options 需要 2–16 个选项")
+		}
+		for i := range spec.Options {
+			spec.Options[i] = strings.TrimSpace(spec.Options[i])
+			if spec.Options[i] == "" {
+				return nil, fmt.Errorf("wheel.options[%d] 不能为空", i)
+			}
+		}
+	case "mortgage":
+		if spec.Loan <= 0 {
+			spec.Loan = 100
+		}
+		if spec.Years <= 0 {
+			spec.Years = 30
+		}
+		if spec.Rate <= 0 {
+			spec.Rate = 3.1
+		}
+		if spec.Loan > 10000 {
+			spec.Loan = 10000
+		}
+		if spec.Years > 40 {
+			spec.Years = 40
+		}
+		if spec.Years < 1 {
+			spec.Years = 1
+		}
+		if spec.Rate > 15 {
+			spec.Rate = 15
+		}
+		if spec.Rate < 0.05 {
+			spec.Rate = 0.05
+		}
+		spec.Unit = strings.TrimSpace(spec.Unit)
+		if spec.Unit != "元" && spec.Unit != "万元" {
+			spec.Unit = "万元"
+		}
+	case "word":
+		if len(spec.Words) == 0 && strings.TrimSpace(spec.Word) != "" {
+			spec.Words = []cardWord{{
+				Word: spec.Word, Phonetic: spec.Phonetic, Part: spec.Part, Meaning: spec.Meaning,
+				Example: spec.Example, Translation: spec.Translation, Note: spec.Note,
+			}}
+		}
+		if len(spec.Words) == 0 {
+			return nil, fmt.Errorf("word 缺少 word 或 words")
+		}
+		if len(spec.Words) > 100 {
+			return nil, fmt.Errorf("word 单词过多（最多 100 个）")
+		}
+		for i := range spec.Words {
+			spec.Words[i].Word = strings.TrimSpace(spec.Words[i].Word)
+			spec.Words[i].Meaning = strings.TrimSpace(spec.Words[i].Meaning)
+			if spec.Words[i].Word == "" || spec.Words[i].Meaning == "" {
+				return nil, fmt.Errorf("words[%d] 需要 word 和 meaning", i)
+			}
+		}
+	case "tutorial":
+		if len(spec.StepsRaw) > 0 {
+			if err := json.Unmarshal(spec.StepsRaw, &spec.TutorialSteps); err != nil {
+				spec.TutorialSteps = nil
+				var strSteps []string
+				if err2 := json.Unmarshal(spec.StepsRaw, &strSteps); err2 != nil {
+					return nil, fmt.Errorf("tutorial.steps 格式有误：%s", simplifyJSONErr(err))
+				}
+				for _, st := range strSteps {
+					spec.TutorialSteps = append(spec.TutorialSteps, cardTutorialStep{Title: st})
+				}
+			}
+		}
+		if len(spec.TutorialSteps) == 0 {
+			return nil, fmt.Errorf("tutorial 缺少 steps")
+		}
+		if len(spec.TutorialSteps) > 30 {
+			return nil, fmt.Errorf("tutorial 步骤过多（最多 30 步）")
+		}
+		for i := range spec.TutorialSteps {
+			spec.TutorialSteps[i].Title = strings.TrimSpace(spec.TutorialSteps[i].Title)
+			if spec.TutorialSteps[i].Title == "" {
+				return nil, fmt.Errorf("steps[%d] 缺少 title", i)
+			}
+		}
+	case "command":
+		if len(spec.CommandsRaw) > 0 {
+			trim := strings.TrimSpace(string(spec.CommandsRaw))
+			if strings.HasPrefix(trim, "[") {
+				if err := json.Unmarshal(spec.CommandsRaw, &spec.Commands); err != nil {
+					spec.Commands = nil
+					var strs []string
+					if err2 := json.Unmarshal(spec.CommandsRaw, &strs); err2 != nil {
+						return nil, fmt.Errorf("command.commands 格式有误：%s", simplifyJSONErr(err))
+					}
+					for _, c := range strs {
+						spec.Commands = append(spec.Commands, cardCommand{Cmd: c})
+					}
+				}
+			}
+		}
+		if strings.TrimSpace(spec.Command) != "" {
+			spec.Commands = append([]cardCommand{{Cmd: spec.Command}}, spec.Commands...)
+		}
+		if len(spec.Commands) == 0 {
+			return nil, fmt.Errorf("command 缺少 commands 或 command")
+		}
+		if len(spec.Commands) > 30 {
+			return nil, fmt.Errorf("command 命令过多（最多 30 条）")
+		}
+		for i := range spec.Commands {
+			spec.Commands[i].Cmd = strings.TrimSpace(spec.Commands[i].Cmd)
+			if spec.Commands[i].Cmd == "" {
+				return nil, fmt.Errorf("commands[%d] 缺少 cmd", i)
+			}
+		}
 	default:
-		return nil, fmt.Errorf("未知的卡片类型 %q（支持 quiz、flashcard、compare、recipe、itinerary、timer、weather、stats、checklist）", spec.Type)
+		return nil, fmt.Errorf("未知的卡片类型 %q（支持 quiz、flashcard、compare、recipe、itinerary、timer、weather、stats、checklist、wheel、mortgage、word、tutorial、command）", spec.Type)
 	}
 	if strings.TrimSpace(spec.Title) == "" {
 		spec.Title = map[string]string{
 			"quiz": "随堂测验", "flashcard": "记忆卡片", "compare": "方案对比",
 			"recipe": "食谱", "itinerary": "行程", "timer": "计时器",
 			"weather": "天气", "stats": "数据概览", "checklist": "清单",
+			"wheel": "转盘抽签", "mortgage": "房贷计算", "word": "单词卡片",
+			"tutorial": "分步教程", "command": "命令速查",
 		}[spec.Type]
 	}
 	return &spec, nil
@@ -249,15 +428,20 @@ func (a *App) parseCardJob(key, source string) {
 // ---- persistent card state ------------------------------------------------
 
 type cardPersistState struct {
-	QuizPick      map[int]int  `json:"quiz_pick,omitempty"`
-	QuizDone      map[int]bool `json:"quiz_done,omitempty"`
-	FlashFlip     map[int]bool `json:"flash_flip,omitempty"`
-	FlashIndex    int          `json:"flash_index,omitempty"`
-	Checks        map[int]bool `json:"checks,omitempty"`
-	TimerRun      bool         `json:"timer_run,omitempty"`
-	TimerEnd      int64        `json:"timer_end,omitempty"`
-	TimerRemain   int          `json:"timer_remain,omitempty"`
-	TimerNotified bool         `json:"timer_notified,omitempty"`
+	QuizPick      map[int]int        `json:"quiz_pick,omitempty"`
+	QuizDone      map[int]bool       `json:"quiz_done,omitempty"`
+	FlashFlip     map[int]bool       `json:"flash_flip,omitempty"`
+	FlashIndex    int                `json:"flash_index,omitempty"`
+	Checks        map[int]bool       `json:"checks,omitempty"`
+	TimerRun      bool               `json:"timer_run,omitempty"`
+	TimerEnd      int64              `json:"timer_end,omitempty"`
+	TimerRemain   int                `json:"timer_remain,omitempty"`
+	TimerNotified bool               `json:"timer_notified,omitempty"`
+	Vals          map[string]float64 `json:"vals,omitempty"`
+	Mode          string             `json:"mode,omitempty"`
+	WheelDone     bool               `json:"wheel_done,omitempty"`
+	WheelIndex    int                `json:"wheel_index,omitempty"`
+	WheelRot      float32            `json:"wheel_rot,omitempty"`
 }
 
 var cardStoreMu sync.Mutex
@@ -296,6 +480,7 @@ func (a *App) cardStateSave(hash string, st *rendererUIState) {
 	all[hash] = cardPersistState{
 		QuizPick: st.quizPick, QuizDone: st.quizDone, FlashFlip: st.flashFlip, FlashIndex: st.flashIndex,
 		Checks: st.checks, TimerRun: st.timerRun, TimerEnd: st.timerEnd, TimerRemain: st.timerRemain, TimerNotified: st.timerNotified,
+		Vals: st.vals, Mode: st.mode, WheelDone: st.wheelDone, WheelIndex: st.wheelIndex, WheelRot: st.wheelRot,
 	}
 	_ = os.MkdirAll(filepath.Dir(path), 0o755)
 	if b, err := json.MarshalIndent(all, "", "  "); err == nil {
@@ -317,6 +502,12 @@ func (a *App) resetCardState(hash string) {
 	st.timerEnd = 0
 	st.timerRemain = 0
 	st.timerNotified = false
+	st.vals = nil
+	st.mode = ""
+	st.wheelDone = false
+	st.wheelIndex = 0
+	st.wheelRot = 0
+	st.wheelSpin = false
 	a.cardStateSave(hash, st)
 }
 
@@ -333,6 +524,9 @@ func (a *App) renderCardPreview(c *ui.Context, p palette, st *rendererUIState, e
 		st.quizPick, st.quizDone, st.flashFlip = ps.QuizPick, ps.QuizDone, ps.FlashFlip
 		st.flashIndex, st.checks = ps.FlashIndex, ps.Checks
 		st.timerRun, st.timerEnd, st.timerRemain, st.timerNotified = ps.TimerRun, ps.TimerEnd, ps.TimerRemain, ps.TimerNotified
+		st.vals = ps.Vals
+		st.mode = ps.Mode
+		st.wheelDone, st.wheelIndex, st.wheelRot = ps.WheelDone, ps.WheelIndex, ps.WheelRot
 		st.cardLoaded = true
 	}
 	st.cardHash = e.key
@@ -361,6 +555,16 @@ func (a *App) renderCardPreview(c *ui.Context, p palette, st *rendererUIState, e
 			a.renderCardStats(c, p, spec)
 		case "checklist":
 			a.renderCardChecklist(c, p, st, spec)
+		case "wheel":
+			a.renderCardWheel(c, p, st, spec)
+		case "mortgage":
+			a.renderCardMortgage(c, p, st, spec)
+		case "word":
+			a.renderCardWord(c, p, st, spec, expanded)
+		case "tutorial":
+			a.renderCardTutorial(c, p, st, spec)
+		case "command":
+			a.renderCardCommand(c, p, st, spec)
 		}
 	})
 }

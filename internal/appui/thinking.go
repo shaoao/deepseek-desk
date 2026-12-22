@@ -144,7 +144,7 @@ func (a *App) renderTrace(c *ui.Context, p palette, m model.Message, live, hasAn
 	liveThinking := live && !hasAnswer
 	label := "已思考"
 	if liveThinking && seconds == 0 {
-		label = "正在思考…"
+		label = "思考过程"
 	} else if seconds > 0 {
 		sec := int(math.Round(seconds))
 		if sec < 1 {

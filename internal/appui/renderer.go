@@ -30,8 +30,8 @@ const (
 	rendererKindCard    = "card"
 )
 
-const rendererCacheBudget = 48 << 20 // 48 MiB of decoded bitmaps/parsed data
-const rendererMaxEntries = 96
+const rendererCacheBudget = 24 << 20 // 24 MiB of decoded bitmaps/parsed data
+const rendererMaxEntries = 48
 const rendererHTMLHeightMax = 1400
 
 type rendererStatus int
@@ -158,15 +158,19 @@ type rendererRuntime struct {
 	htmlGen     int
 
 	// Right-side HTML preview panel opened by the 运行 button on html blocks.
-	previewOpen     bool
-	previewWidth    float32
-	previewAnimW    float32
-	previewAnimVX   float32
-	previewAnimLast time.Time
-	previewDrag     bool
-	previewDragGrab float32
-	previewSource   string
-	previewHash     string
+	previewOpen      bool
+	previewAnimating bool
+	previewWidth     float32
+	previewAnimW     float32
+	previewAnimVX    float32
+	previewAnimLast  time.Time
+	previewDrag      bool
+	previewDragGrab  float32
+	previewSource    string
+	previewHash      string
+
+	htmlSrvMu sync.Mutex
+	htmlSrv   *previewServer
 
 	// UI thread state
 	frame          uint64
@@ -1107,6 +1111,11 @@ func (r *rendererRuntime) shutdown() {
 		merm.Destroy()
 	}
 	r.previewOpen = false
+	r.previewAnimating = false
+	if r.htmlSrv != nil {
+		r.htmlSrv.stop()
+		r.htmlSrv = nil
+	}
 	r.htmlMu.Lock()
 	hw := r.htmlWeb
 	r.htmlWeb = nil

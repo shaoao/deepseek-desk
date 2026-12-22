@@ -51,12 +51,16 @@ func (a *App) view(c *ui.Context) {
 	if dark {
 		di = 1
 	}
+	a.themes[di].Font = snap.Settings.FontFamily
 	c.SetTheme(a.themes[di])
 	a.syncMarkdownThemes(dark, snap.Settings)
 	p := a.pals[di]
+	p.uiFont = snap.Settings.FontFamily
+	p.codeFont = snap.Settings.CodeFont
 	a.accentID = snap.Settings.Accent
 	p.accent = accentFor(snap.Settings.Accent, dark)
 	p.accentHover = accentHoverFor(snap.Settings.Accent, dark)
+	p.accentInk = accentInkFor(p.accent)
 	p.userBubble = p.accent.Alpha(0.16)
 	a.syncAvatar(snap.User)
 
@@ -136,6 +140,9 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 			})
 		}
 	})
+	// The split divider and close control belong to the panes, so they sit
+	// below every floating panel and modal (settings, search, confirmation).
+	a.htmlPreviewOverlay(c, p)
 	// Floating controls anchored to the window, above the panes.
 	a.sidebarRevealButton(c, p)
 	a.messageNav(c, p, snap)
@@ -146,7 +153,6 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	a.shareDeleteConfirmOverlay(c, p)
 	a.deleteConfirmOverlay(c, p)
 	a.searchOverlay(c, p, snap)
-	a.htmlPreviewOverlay(c, p)
 	a.toastLayer(c, p)
 	a.rendererOverlays(c, p)
 	a.rendererMermaidViewOverlay(c, p)
@@ -360,7 +366,7 @@ func (a *App) newChatButton(c *ui.Context, p palette) {
 		bgTarget = p.accentHover
 	}
 	bg := btn.AnimateColor("new-bg", bgTarget, motionHover)
-	fg := btn.AnimateColor("new-fg", ui.Hex("#ffffff"), motionHover)
+	fg := btn.AnimateColor("new-fg", p.accentInk, motionHover)
 	sc := btn.AnimateTo("press", pressScale(pressed), motionPress)
 	btn.Background(bg).Scale(sc, sc)
 	btn.Children(func() {
@@ -408,6 +414,7 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 					a.newChat()
 				}
 			} else if snap.CurrentID != s.ID {
+				a.closeHTMLPreviewPanel()
 				a.resetTransient()
 				a.pendingJumpMsg = ""
 				a.flashMsgID = ""
@@ -551,6 +558,7 @@ func pick(cond bool, a, b ui.Color) ui.Color {
 }
 
 func (a *App) newChat() {
+	a.closeHTMLPreviewPanel()
 	a.resetTransient()
 	a.pendingJumpMsg = ""
 	a.flashMsgID = ""
@@ -573,6 +581,13 @@ func (a *App) syncListSession(sessionID string) {
 		a.listStates[a.listSession] = a.list
 	}
 	a.listSession = sessionID
+	// Drop per-message caches belonging to the previous conversation so
+	// switching chats releases decoded previews and markdown rewrites at once.
+	a.mdSrcCache = map[string]mdSrcEntry{}
+	a.statAnim = map[string]*statAnimState{}
+	a.statStart = map[string]time.Time{}
+	a.thinkH = map[string]float32{}
+	a.readSegCache = map[string]readSegCacheEntry{}
 	if st, ok := a.listStates[sessionID]; ok {
 		a.list = st
 	} else {
@@ -723,6 +738,9 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 			ExitDuration: -1,
 		}).Fill().AlignItems(ui.Center).Children(func() {
 			listMax := float32(780)
+			if snap.Settings.ContentWidth >= 640 && snap.Settings.ContentWidth <= 1040 {
+				listMax = float32(snap.Settings.ContentWidth)
+			}
 			for i := range snap.Messages {
 				m := snap.Messages[i]
 				if m.AltAnswer != nil && m.Status != model.StatusStream && a.compareMode[m.ID] == 2 {
@@ -911,7 +929,11 @@ func pickF(cond bool, a, b float32) float32 {
 func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 	ui.Column(c).Key("composer").FillWidth().AlignItems(ui.Center).
 		Padding(0, 24, 12, 24).Children(func() {
-		ui.Column(c).Key("composer-col").WidthPercent(100).MaxWidth(780).Gap(8).Children(func() {
+		composerMax := float32(780)
+		if snap.Settings.ContentWidth >= 640 && snap.Settings.ContentWidth <= 1040 {
+			composerMax = float32(snap.Settings.ContentWidth)
+		}
+		ui.Column(c).Key("composer-col").WidthPercent(100).MaxWidth(composerMax).Gap(8).Children(func() {
 			card := ui.Column(c).Key("composer-card").FillWidth().
 				Border(1, p.borderStrong).Radius(22).
 				Material(glass.Blur{Radius: 24})
@@ -922,7 +944,7 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 				} else {
 					tint = ui.RGBA(23, 23, 26, 0.84)
 				}
-				inner := ui.Column(c).FillWidth().Background(tint).Radius(21).
+				inner := ui.Column(c).Key("composer-inner").FillWidth().Radius(21).
 					Padding(6, 6, 6, 8).Gap(2)
 				inner.Children(func() {
 					a.attachmentsRow(c, p)
@@ -981,9 +1003,9 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 					fb := card.AnimateTo("composer-focus", focusT, motionInputFocus)
 					kickT := float32(0)
 					if !a.inputKickAt.IsZero() {
-						if age := time.Since(a.inputKickAt); age >= 0 && age < 90*time.Millisecond {
+						if age := time.Since(a.inputKickAt); age >= 0 && age < 105*time.Millisecond {
 							kickT = 1
-							c.After(100 * time.Millisecond)
+							c.After(110 * time.Millisecond)
 						} else {
 							a.inputKickAt = time.Time{}
 						}
@@ -992,11 +1014,19 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 					if rendererReduceMotion(c) {
 						fb, kb = focusT, 0
 					}
+					// The tint and border are colour-only springs, so glyphs stay
+					// pixel-crisp while every focus and keystroke still lands with
+					// an immediate, physical response.
+					tintCol := tint
+					if fb > 0.001 || kb > 0.001 {
+						tintCol = tint.Mix(p.accent, clamp01(fb*0.045+kb*0.025))
+					}
+					inner.Background(inner.AnimateColor("composer-tint", tintCol, motionInputFocus))
 					borderTarget := p.borderStrong
 					if card.Hovered() || ta.Focused() {
-						borderTarget = p.accent.Alpha(0.30 + 0.12*fb)
+						borderTarget = p.accent.Alpha(clamp01(0.28 + 0.16*fb + 0.10*kb))
 					}
-					card.BorderColor(card.AnimateColor("composer-border", borderTarget, motionHover))
+					card.BorderColor(card.AnimateColor("composer-border", borderTarget, motionInputFocus))
 					ringT := clamp01(fb*0.75 + kb*0.45)
 					if ringT > 0.005 {
 						ring := ui.Box(c).Key("composer-ring").Absolute().Left(0).Top(0).Right(0).Bottom(0).
@@ -1012,7 +1042,7 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 						toggleChip(c, p, iconGlobe, "联网搜索", snap.Settings.Search, func() { a.svc.ToggleSearch() })
 						ui.Spacer(c)
 						a.attachButton(c, p)
-						a.sendControl(c, p, snap)
+						a.sendControl(c, p, snap, kb)
 					})
 				})
 			})
@@ -1097,7 +1127,7 @@ func (a *App) browseHistory(k ui.TextKey, snap service.Snapshot) bool {
 
 // sendControl is one circular button whose icon morphs between the send
 // arrow and the stop square (180 ms) as generation starts and stops.
-func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot) {
+func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot, kick float32) {
 	empty := strings.TrimSpace(a.input) == "" && len(a.attachments) == 0
 	streaming := snap.Streaming
 	// While streaming with an empty input the button is Stop. As soon as the
@@ -1138,6 +1168,11 @@ func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot) {
 	bg := btn.AnimateColor("send-bg", bgTarget, motionHover)
 	fg := btn.AnimateColor("send-fg", fgTarget, motionHover)
 	sc := btn.AnimateTo("send-sc", pressScale(pressed && enabled), motionPress)
+	if enabled {
+		// A tiny spring pop on the button only (never on the text layer) gives
+		// each keystroke a tactile landing without blurring the editor.
+		sc *= 1 + 0.055*clamp01(kick)
+	}
 	morphTarget := float32(0)
 	if stopMode {
 		morphTarget = 1

@@ -315,6 +315,7 @@ func (a *App) openSearchResult(item transport.SearchItem) {
 	}
 	snap := a.svc.Snapshot()
 	if snap.CurrentID != item.SessionID {
+		a.closeHTMLPreviewPanel()
 		a.resetTransient()
 		a.svc.SelectSession(item.SessionID)
 		a.resetInputFocus()

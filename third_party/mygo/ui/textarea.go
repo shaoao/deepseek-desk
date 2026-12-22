@@ -444,7 +444,7 @@ func (a *area) paint(e *node, p *Painter, ox, oy float32) {
 		moving := false
 		if !ed.caretAnimValid {
 			ed.caretAnimX, ed.caretAnimY, ed.caretAnimH = tx, ty, th
-			ed.caretAnimVX, ed.caretAnimVY = 0, 0
+			ed.caretAnimVX, ed.caretAnimVY, ed.caretAnimVH = 0, 0, 0
 			ed.caretTargetX, ed.caretTargetY, ed.caretTargetH = tx, ty, th
 			ed.caretAnimValid = true
 			rt.blinkStart = now
@@ -462,24 +462,28 @@ func (a *area) paint(e *node, p *Painter, ox, oy float32) {
 		}
 		// Critically-ish damped spring, integrated at 240+ Hz so it stays
 		// accurate and butter-smooth at 120 fps.
-		const stiffness, damping = float32(640), float32(44)
+		const stiffness, damping = float32(760), float32(48)
+		const hStiffness, hDamping = float32(520), float32(44)
 		steps := int(dt/0.004) + 1
 		hdt := dt / float32(steps)
 		for i := 0; i < steps; i++ {
 			ax := -stiffness*(ed.caretAnimX-ed.caretTargetX) - damping*ed.caretAnimVX
 			ay := -stiffness*(ed.caretAnimY-ed.caretTargetY) - damping*ed.caretAnimVY
+			ah := -hStiffness*(ed.caretAnimH-ed.caretTargetH) - hDamping*ed.caretAnimVH
 			ed.caretAnimVX += ax * hdt
 			ed.caretAnimVY += ay * hdt
+			ed.caretAnimVH += ah * hdt
 			ed.caretAnimX += ed.caretAnimVX * hdt
 			ed.caretAnimY += ed.caretAnimVY * hdt
+			ed.caretAnimH += ed.caretAnimVH * hdt
 		}
-		if absCaret32(ed.caretAnimX-ed.caretTargetX) < 0.05 && absCaret32(ed.caretAnimY-ed.caretTargetY) < 0.05 && absCaret32(ed.caretAnimVX) < 1 && absCaret32(ed.caretAnimVY) < 1 {
-			ed.caretAnimX, ed.caretAnimY, ed.caretAnimVX, ed.caretAnimVY = ed.caretTargetX, ed.caretTargetY, 0, 0
+		if absCaret32(ed.caretAnimX-ed.caretTargetX) < 0.05 && absCaret32(ed.caretAnimY-ed.caretTargetY) < 0.05 && absCaret32(ed.caretAnimH-ed.caretTargetH) < 0.05 && absCaret32(ed.caretAnimVX) < 1 && absCaret32(ed.caretAnimVY) < 1 && absCaret32(ed.caretAnimVH) < 2 {
+			ed.caretAnimX, ed.caretAnimY, ed.caretAnimH = ed.caretTargetX, ed.caretTargetY, ed.caretTargetH
+			ed.caretAnimVX, ed.caretAnimVY, ed.caretAnimVH = 0, 0, 0
 		} else {
 			moving = true
 			e.c.After(8 * time.Millisecond)
 		}
-		ed.caretAnimH += (ed.caretTargetH - ed.caretAnimH) * minCaret32(1, dt*30)
 		phase := now.Sub(rt.blinkStart)
 		const blink = 530 * time.Millisecond
 		if (moving || (phase/blink)%2 == 0) && ed.caretWidth > 0 {

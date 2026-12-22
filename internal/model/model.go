@@ -543,6 +543,12 @@ type Settings struct {
 	Tone                    string    `json:"tone,omitempty"`                      // composer tone preset id ("" = default, inject nothing)
 	ContentRenderers        bool      `json:"content_renderers,omitempty"`         // render mermaid/chart/html-app/card blocks natively
 	DisableRendererPrompt   bool      `json:"disable_renderer_prompt,omitempty"`   // do not inject the hidden renderer protocol prompt
+	FontFamily              string    `json:"font_family,omitempty"`               // UI / prose font family ("" = system)
+	FontWeight              int       `json:"font_weight,omitempty"`               // prose weight (0 = default 400)
+	CodeFont                string    `json:"code_font,omitempty"`                 // code font family ("" = system mono)
+	CodeWeight              int       `json:"code_weight,omitempty"`               // code weight (0 = default)
+	ContentWidth            float64   `json:"content_width,omitempty"`             // chat content max width in points
+	AccentRecent            []string  `json:"accent_recent,omitempty"`             // recently used accent colors (preset ids or #RRGGBB)
 }
 
 // Typography defaults and bounds for the reading-style settings.
@@ -552,6 +558,7 @@ const (
 	DefaultLetterSpacing = 0.0
 	DefaultReadSpeed     = 1.0
 	DefaultAccent        = "blue"
+	DefaultContentWidth  = 780.0
 )
 
 // AccentIDs lists the supported theme accent presets.
@@ -563,8 +570,41 @@ func DefaultSettings() Settings {
 		Theme: ThemeSystem, Thinking: false, Search: false, ShowThink: true,
 		FontSize: DefaultFontSize, LineHeight: DefaultLineHeight,
 		LetterSpacing: DefaultLetterSpacing, ReadSpeed: DefaultReadSpeed,
-		Accent: DefaultAccent,
+		Accent: DefaultAccent, ContentWidth: DefaultContentWidth,
 	}
+}
+
+// NormalizeAccentHex accepts #rgb / #rrggbb and returns canonical #RRGGBB.
+func NormalizeAccentHex(v string) (string, bool) {
+	v = strings.TrimSpace(v)
+	if !strings.HasPrefix(v, "#") {
+		v = "#" + v
+	}
+	h := v[1:]
+	if len(h) == 3 {
+		h = string([]byte{h[0], h[0], h[1], h[1], h[2], h[2]})
+	}
+	if len(h) != 6 {
+		return "", false
+	}
+	for i := 0; i < 6; i++ {
+		c := h[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return "", false
+		}
+	}
+	return "#" + strings.ToUpper(h), true
+}
+
+// IsAccentValue reports whether v is a supported accent preset or hex color.
+func IsAccentValue(v string) bool {
+	for _, id := range AccentIDs {
+		if v == id {
+			return true
+		}
+	}
+	_, ok := NormalizeAccentHex(v)
+	return ok
 }
 
 // Normalize fills defaults and clamps reading-style values.
@@ -607,6 +647,12 @@ func (s *Settings) Normalize() {
 	}
 	if s.Accent == "" || s.Accent == "gray" {
 		s.Accent = DefaultAccent
+	} else if len(s.Accent) > 1 && s.Accent[0] == '#' {
+		if hex, ok := NormalizeAccentHex(s.Accent); ok {
+			s.Accent = hex
+		} else {
+			s.Accent = DefaultAccent
+		}
 	} else {
 		ok := false
 		for _, id := range AccentIDs {
@@ -618,6 +664,38 @@ func (s *Settings) Normalize() {
 		if !ok {
 			s.Accent = DefaultAccent
 		}
+	}
+	if len(s.AccentRecent) > 0 {
+		seen := map[string]bool{}
+		out := make([]string, 0, 7)
+		for _, v := range s.AccentRecent {
+			if !IsAccentValue(v) {
+				continue
+			}
+			if hex, ok := NormalizeAccentHex(v); ok {
+				v = hex
+			}
+			if seen[v] {
+				continue
+			}
+			seen[v] = true
+			out = append(out, v)
+			if len(out) == 7 {
+				break
+			}
+		}
+		s.AccentRecent = out
+	}
+	if s.FontWeight != 0 && (s.FontWeight < 300 || s.FontWeight > 800) {
+		s.FontWeight = 0
+	}
+	if s.CodeWeight != 0 && (s.CodeWeight < 300 || s.CodeWeight > 800) {
+		s.CodeWeight = 0
+	}
+	if s.ContentWidth == 0 {
+		s.ContentWidth = DefaultContentWidth
+	} else {
+		s.ContentWidth = min(max(s.ContentWidth, 640), 1040)
 	}
 }
 

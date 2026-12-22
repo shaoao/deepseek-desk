@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"runtime"
+	"runtime/debug"
 	"time"
 
 	"deepmac/internal/appui"
@@ -17,6 +18,9 @@ import (
 )
 
 func main() {
+	// Soft heap cap: keep long sessions lean and return memory to macOS
+	// promptly after large previews or Mermaid diagrams are released.
+	debug.SetMemoryLimit(256 << 20)
 	version := flag.Bool("version", false, "print version and quit")
 	diag := flag.Bool("diag", false, "print local diagnostics directory and quit")
 	shot := flag.String("shot", "", "capture the main window to this PNG after -shot-delay")
@@ -26,6 +30,7 @@ func main() {
 	// Development helpers for visual previews and frame-time evidence.
 	openSettings := flag.Bool("open-settings", false, "open the settings panel at launch (dev preview)")
 	settingsTab := flag.String("settings-tab", "", "settings section to show with -open-settings (dev preview)")
+	settingsPop := flag.String("settings-pop", "", "appearance popover or updates sheet to open (dev preview)")
 	previewSession := flag.String("preview-session", "", "select this cached session at launch (dev preview)")
 	openUsage := flag.Bool("open-usage", false, "open the usage modal for the latest assistant message (dev preview)")
 	openSearch := flag.Bool("open-search", false, "open the search modal with sample results (dev preview)")
@@ -119,6 +124,9 @@ func main() {
 		}
 		if *openSettings {
 			app.OpenSettingsDev()
+		}
+		if *settingsPop != "" {
+			app.SettingsPopDev(*settingsPop)
 		}
 		if *openVoiceMenu {
 			app.OpenVoiceMenuDev()

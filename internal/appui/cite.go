@@ -348,6 +348,7 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 			pal := paletteFor(dark)
 			if current != nil {
 				pal.accent = accentFor(current.accentID, dark)
+				pal.accentInk = accentInkFor(pal.accent)
 			}
 			// The hover link underline is "solid" (drawn through descenders), so
 			// it can sit a hair below the inline object's descent box and peek
@@ -367,7 +368,7 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 			// Put the digit's visual centre (baseline - capH/2) on the badge's
 			// vertical centre, so it reads centered instead of riding high.
 			y := rr.Y + rr.H/2 + capH/2 - baseline
-			p.TextLayout(m, x, y, ui.Hex("#ffffff"))
+			p.TextLayout(m, x, y, pal.accentInk)
 		},
 	}, true
 }

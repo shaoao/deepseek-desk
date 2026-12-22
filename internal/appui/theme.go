@@ -2,7 +2,11 @@
 // composer, settings and the separate WebKit login/bridge window.
 package appui
 
-import "github.com/egoist/mygo/ui"
+import (
+	"deepmac/internal/model"
+
+	"github.com/egoist/mygo/ui"
+)
 
 // palette is the pure black/gray token set DeepMac uses. No gradients, no
 // glow, no colored borders: hierarchy comes from luminance steps, hairlines
@@ -43,9 +47,13 @@ type palette struct {
 	// active feedback, citations, highlights and navigation ticks.
 	accent      ui.Color
 	accentHover ui.Color
+	accentInk   ui.Color // readable foreground on accent fills
 
 	scrimA    float32 // modal backdrop alpha
 	glassTint ui.Color
+
+	uiFont   string // selected interface/prose font family
+	codeFont string // selected code font family
 }
 
 type accentDef struct {
@@ -66,6 +74,9 @@ var accentDefs = []accentDef{
 }
 
 func accentFor(id string, dark bool) ui.Color {
+	if hex, ok := model.NormalizeAccentHex(id); ok {
+		return ui.Hex(hex)
+	}
 	for _, d := range accentDefs {
 		if d.ID == id {
 			if dark {
@@ -81,6 +92,13 @@ func accentFor(id string, dark bool) ui.Color {
 }
 
 func accentHoverFor(id string, dark bool) ui.Color {
+	if hex, ok := model.NormalizeAccentHex(id); ok {
+		c := ui.Hex(hex)
+		if dark {
+			return c.Mix(ui.Hex("#ffffff"), 0.14)
+		}
+		return c.Mix(ui.Hex("#ffffff"), 0.10)
+	}
 	for _, d := range accentDefs {
 		if d.ID == id {
 			if dark {
@@ -93,6 +111,16 @@ func accentHoverFor(id string, dark bool) ui.Color {
 		return ui.Hex(accentDefs[0].DarkHover)
 	}
 	return ui.Hex(accentDefs[0].LightHover)
+}
+
+// accentInkFor picks dark ink for light pastel accents and white ink for
+// saturated / dark ones, so text on the accent always stays readable.
+func accentInkFor(c ui.Color) ui.Color {
+	lum := 0.299*float32(c.R) + 0.587*float32(c.G) + 0.114*float32(c.B)
+	if lum > 156 {
+		return ui.Hex("#141416")
+	}
+	return ui.Hex("#ffffff")
 }
 
 func darkPalette() palette {

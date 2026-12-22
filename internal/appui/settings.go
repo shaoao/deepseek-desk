@@ -32,10 +32,13 @@ func nearestIdx(v float64, list []float64) int {
 }
 
 // syncSettingsIndices aligns segmented controls with persisted settings.
+var widthPresets = []float64{720, 780, 920}
+
 func (a *App) syncSettingsIndices(s model.Settings) {
 	a.settingsLineIdx = nearestIdx(s.LineHeight, linePresets)
 	a.settingsSpaceIdx = nearestIdx(s.LetterSpacing, spacePresets)
 	a.settingsSpeedIdx = nearestIdx(s.ReadSpeed, speedPresets)
+	a.settingsWidthIdx = nearestIdx(s.ContentWidth, widthPresets)
 }
 
 func (a *App) openSettings() {
@@ -47,6 +50,9 @@ func (a *App) openSettings() {
 	a.toneSel = set.Tone
 	a.settingsOpen = true
 	a.voiceMenuOpen = false
+	a.accentPopOpen = false
+	a.fontMenuOpen = ""
+	a.updatesOpen = false
 	a.settingsScroll = ui.ScrollState{}
 	a.settingsRight = ui.ScrollState{}
 	a.closeSharedLinks()
@@ -64,6 +70,9 @@ func (a *App) closeSettings() {
 	a.settingsOpen = false
 	a.confirmLogout = false
 	a.voiceMenuOpen = false
+	a.accentPopOpen = false
+	a.fontMenuOpen = ""
+	a.updatesOpen = false
 	a.closeSharedLinks()
 	a.redraw()
 }
@@ -146,7 +155,18 @@ func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 				a.redraw()
 			})
 		}
+		if a.accentPopOpen || a.fontMenuOpen != "" {
+			ui.Box(c).Key("appearance-pop-scrim").Absolute().Left(0).Top(0).Right(0).Bottom(0).
+				OnClick(func() {
+					a.accentPopOpen = false
+					a.fontMenuOpen = ""
+					a.redraw()
+				})
+		}
 		a.voiceMenuOverlay(c, p)
+		a.accentPickerOverlay(c, p, snap.Settings)
+		a.fontMenuOverlay(c, p, snap.Settings)
+		a.updatesModalOverlay(c, p)
 	})
 }
 
@@ -166,6 +186,9 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 				a.settingsTab = tab.id
 				a.settingsRight = ui.ScrollState{}
 				a.voiceMenuOpen = false
+				a.accentPopOpen = false
+				a.fontMenuOpen = ""
+				a.updatesOpen = false
 				if tab.id == "account" || tab.id == "data" {
 					a.loadUsageLedger()
 				}
@@ -271,8 +294,8 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
 		ui.Column(c).Grow(1).Gap(3).Children(func() {
-			ui.Text(c, "主题").FontSize(13.5).FontWeight(500).TextColor(p.text)
-			ui.Text(c, "跟随系统会随 macOS 外观自动切换浅色与深色").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+			ui.Text(c, "主题模式").FontSize(13.5).FontWeight(500).TextColor(p.text)
+			ui.Text(c, "跟随系统随 macOS 外观自动切换").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 		})
 		seg := ui.Segmented(c, &a.settingsTheme, "跟随系统", "浅色", "深色")
 		if seg.Changed() {
@@ -286,36 +309,23 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 			a.svc.PatchSettings(func(st *model.Settings) { st.Theme = mode })
 		}
 	})
-	// Theme accent color: five swatches with an animated ring on the active one.
+	a.settingsAccentPicker(c, p, s)
+	ui.Box(c).Height(1).FillWidth().Background(p.hairline).Margin(2, 0, 2, 0)
+	ui.Column(c).FillWidth().Gap(10).Children(func() {
+		a.settingsFontRow(c, p, s, false)
+		a.settingsFontRow(c, p, s, true)
+	})
 	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
 		ui.Column(c).Grow(1).Gap(3).Children(func() {
-			ui.Text(c, "主题色").FontSize(13.5).FontWeight(500).TextColor(p.text)
-			ui.Text(c, "用于发送按钮、喜欢状态、引用与搜索高亮").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+			ui.Text(c, "内容宽度").FontSize(13.5).FontWeight(500).TextColor(p.text)
+			ui.Text(c, "调整正文与输入框的最大宽度").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 		})
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			for _, d := range accentDefs {
-				d := d
-				active := s.Accent == d.ID || (s.Accent == "" && d.ID == model.DefaultAccent)
-				col := accentFor(d.ID, p.dark)
-				sw := ui.Box(c).Key("accent:"+d.ID).Size(24, 24).Radius(12).Center().
-					Background(col).Cursor(ui.CursorPointer).Label("主题色：" + d.Label).
-					OnClick(func() {
-						a.svc.PatchSettings(func(st *model.Settings) {
-							st.Accent = d.ID
-							st.AccentChosen = true
-						})
-						a.redraw()
-					})
-				hovered := sw.Hovered()
-				sc := sw.AnimateTo("sc", pickF(hovered, 1.1, 1), motionHover)
-				sw.Scale(sc, sc)
-				sw.Children(func() {
-					if active {
-						ui.Icon(c, iconCheck).Size(13, 13).TextColor(ui.Hex("#ffffff"))
-					}
-				})
-			}
-		})
+		seg := ui.Segmented(c, &a.settingsWidthIdx, "标准", "默认", "宽屏")
+		if seg.Changed() {
+			v := widthPresets[a.settingsWidthIdx]
+			a.svc.PatchSettings(func(st *model.Settings) { st.ContentWidth = v })
+			a.redraw()
+		}
 	})
 }
 

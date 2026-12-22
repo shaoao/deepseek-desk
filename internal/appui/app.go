@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.13"
+const Version = "0.6.14"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -63,6 +63,7 @@ type App struct {
 	settingsLineIdx  int    // line-height preset index
 	settingsSpaceIdx int    // letter-spacing preset index
 	settingsSpeedIdx int    // read-aloud speed preset index
+	settingsWidthIdx int    // content width preset index
 	sidebarOpen      bool
 	sessScroll       ui.ScrollState // sidebar session list scroll position
 	sessMoreAt       time.Time      // last lazy-load request (throttles retries)
@@ -78,7 +79,25 @@ type App struct {
 	toneSel          string    // live dropdown value for Settings → 回答语气
 	settingsTheme    int       // 0 system, 1 light, 2 dark
 	accentID         string    // current theme accent id (also read by markdown paint callbacks)
-	redrawPending    atomic.Bool
+
+	// Settings → Appearance popovers, local font catalogue and About updates.
+	accentPopOpen bool
+	accentPopRect ui.Rect
+	accentHex     string
+	accentHexErr  bool
+	accentScroll  ui.ScrollState
+	fontMenuOpen  string // "", "ui", "ui-weight", "code", "code-weight"
+	fontMenuKey   string // stays set through the close animation
+	fontMenuRect  ui.Rect
+	fontQuery     string
+	fontScroll    ui.ScrollState
+	fontFocus     bool
+	fontsLoaded   bool
+	fonts         []ui.FontFamily
+	updatesOpen   bool
+	updatesRange  string // "all", "5", "3"
+	updatesScroll ui.ScrollState
+	redrawPending atomic.Bool
 
 	// Live generation stats (ShowStats): smoothed animated numbers per message.
 	statAnim    map[string]*statAnimState
@@ -608,6 +627,31 @@ func (a *App) SetPerfModeDev(v bool) {
 // OpenSettingsDev opens the settings panel at launch (dev preview flag).
 func (a *App) OpenSettingsDev() {
 	a.openSettings()
+	a.redraw()
+}
+
+// SettingsPopDev opens one of the appearance popovers or the updates sheet
+// at launch (dev preview flag).
+func (a *App) SettingsPopDev(kind string) {
+	switch kind {
+	case "accent":
+		a.accentPopOpen = true
+		if hex, ok := model.NormalizeAccentHex(a.svc.Settings().Accent); ok {
+			a.accentHex = hex
+		} else {
+			a.accentHex = uiColorHex(accentFor(a.svc.Settings().Accent, false))
+		}
+	case "font":
+		a.fontMenuOpen, a.fontMenuKey = "ui", "ui"
+		a.fontFocus = true
+	case "weight":
+		a.fontMenuOpen, a.fontMenuKey = "ui-weight", "ui-weight"
+	case "codeweight":
+		a.fontMenuOpen, a.fontMenuKey = "code-weight", "code-weight"
+	case "updates":
+		a.updatesOpen = true
+		a.updatesRange = "all"
+	}
 	a.redraw()
 }
 

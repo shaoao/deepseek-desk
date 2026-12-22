@@ -31,8 +31,8 @@ var (
 	motionSidebar = ui.Animation{Spring: ui.SpringOptions{Duration: 400 * time.Millisecond, Bounce: 0.10}} // response .40, damping .90
 	// Composer: focusing lifts the card into place; every keystroke gives it
 	// a tiny spring kick so typing feels physical rather than static.
-	motionInputFocus = ui.Animation{Spring: ui.SpringOptions{Duration: 440 * time.Millisecond, Bounce: 0.12}}
-	motionInputKick  = ui.Animation{Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.32}}
+	motionInputFocus = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.16}}
+	motionInputKick  = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.36}}
 	motionThink      = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseInOut}
 	motionSession    = ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}
 	motionModalIn    = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut}

@@ -568,6 +568,13 @@ func (a *App) renderCardTutorial(c *ui.Context, p palette, st *rendererUIState, 
 
 // ---- command (命令一键复制) --------------------------------------------------
 
+func cardCodeFont(p palette) string {
+	if p.codeFont != "" {
+		return p.codeFont
+	}
+	return "Menlo"
+}
+
 func (a *App) renderCardCommand(c *ui.Context, p palette, st *rendererUIState, spec *cardSpec) {
 	cardTitleRow(c, p, spec.Title, fmt.Sprintf("%d 条命令", len(spec.Commands)))
 	// Theme-aware terminal surface: a quiet charcoal sheet in dark mode and a
@@ -605,7 +612,7 @@ func (a *App) renderCardCommand(c *ui.Context, p palette, st *rendererUIState, s
 							ui.Text(c, it.Label).FontSize(11).FontWeight(560).LetterSpacing(0.2).
 								TextColor(shellMuted).MaxLines(1).Selectable().Cursor(ui.CursorText)
 						}
-						ui.Text(c, it.Cmd).Font("Menlo").FontSize(13).FontWeight(520).LineHeight(1.5).
+						ui.Text(c, it.Cmd).Font(cardCodeFont(p)).FontSize(13).FontWeight(520).LineHeight(1.5).
 							TextColor(shellText).Selectable().Cursor(ui.CursorText)
 						if strings.TrimSpace(it.Note) != "" {
 							ui.Text(c, it.Note).FontSize(11.5).LineHeight(1.5).TextColor(shellMuted).

@@ -61,14 +61,17 @@ func mdTheme(dark bool) *markdown.Theme {
 // syncMarkdownThemes rebuilds the answer and thinking markdown themes only
 // when appearance or reading typography changes, so view caches stay warm.
 func (a *App) syncMarkdownThemes(dark bool, s model.Settings) {
-	key := fmt.Sprintf("%v|%.2f|%.2f", dark, s.FontSize, s.LineHeight)
+	key := fmt.Sprintf("%v|%.2f|%.2f|%s|%d|%s|%d", dark, s.FontSize, s.LineHeight,
+		s.FontFamily, s.FontWeight, s.CodeFont, s.CodeWeight)
 	if key == a.mdTypeKey {
 		return
 	}
 	a.mdTypeKey = key
 	answer := buildMDThemeWith(dark, float32(s.FontSize), float32(s.LineHeight))
+	applyMDFonts(answer, s)
 	thinkSize := float32(math.Max(12, s.FontSize-1.5))
 	think := buildThinkMDTheme(dark, thinkSize, float32(s.LineHeight))
+	applyMDFonts(think, s)
 	if dark {
 		a.mdDark, a.mdThinkDark = answer, think
 	} else {
@@ -76,6 +79,23 @@ func (a *App) syncMarkdownThemes(dark bool, s model.Settings) {
 	}
 	a.md.Theme = answer
 	a.mdThink.Theme = think
+}
+
+// applyMDFonts layers the user's font family / weight choices over a
+// generated markdown theme.
+func applyMDFonts(th *markdown.Theme, s model.Settings) {
+	if s.FontFamily != "" {
+		th.Font = s.FontFamily
+	}
+	if s.CodeFont != "" {
+		th.CodeFont = s.CodeFont
+	}
+	if s.FontWeight != 0 {
+		th.Weight = s.FontWeight
+	}
+	if s.CodeWeight != 0 {
+		th.CodeWeight = s.CodeWeight
+	}
 }
 
 // buildMDTheme derives the default markdown typography from the product's

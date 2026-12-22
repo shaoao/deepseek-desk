@@ -29,8 +29,8 @@ func (a *App) settingsTonePicker(c *ui.Context, p palette, s model.Settings) {
 		sel.Popup(func(panel ui.Element) {
 			panel.Padding(4).Gap(1).Radius(12).MinWidth(144).
 				Background(p.surface).Border(1, p.borderStrong).Shadow(0, 12, 32, 0, rendererShadow(p)).
-				Transition(ui.ElementTransition{Duration: motionFade.Duration, Ease: ui.EaseOut,
-					Enter: &ui.Motion{Y: -4, Opacity: 0}})
+				Transition(ui.ElementTransition{Animation: &motionPopIn, Ease: ui.EaseOut,
+					Enter: &ui.Motion{Y: -5, Scale: 0.97, Opacity: 0}})
 			for _, opt := range model.ToneOptions {
 				opt := opt
 				active := opt.ID == a.toneSel

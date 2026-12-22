@@ -6,109 +6,141 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// settingsAbout is the About tab: a compact, human-written overview of what
-// makes the app pleasant to use, plus a short quick-start guide. Blocks key
-// in with a small staggered rise and respond to hover without moving text,
-// so everything stays crisp.
-func (a *App) settingsAbout(c *ui.Context, p palette) {
-	reveal := func(key string, delayMs int, fn func()) {
-		ui.Column(c).Key(key).FillWidth().Transition(ui.ElementTransition{
-			Animation: &ui.Animation{
-				Duration: 240 * time.Millisecond,
-				Ease:     ui.EaseOut,
-				Delay:    time.Duration(delayMs) * time.Millisecond,
-			},
-			Enter:        &ui.Motion{Y: 8, Opacity: 0},
-			ExitDuration: -1,
-		}).Children(fn)
-	}
-
-	// Hero: app mark, name, one-line pitch, version pill.
-	reveal("about-hero", 0, func() {
-		hero := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(13, 14, 13, 14).
-			Radius(15).Border(1, p.accent.Alpha(0.16)).Background(p.accent.Alpha(0.07))
-		hero.LinearGradient(ui.LinearGradient{Angle: 150, Stops: []ui.GradientStop{
-			{Color: p.accent.Alpha(0.13), At: 0},
-			{Color: ui.Transparent, At: 0.78},
-		}})
-		hero.Children(func() {
-			mark := ui.Box(c).Size(40, 40).Radius(11).Center().Background(p.accent).
-				Shadow(0, 4, 14, 0, p.accent.Alpha(0.28))
-			mark.Children(func() {
-				ui.Icon(c, iconSpark).Size(20, 20).TextColor(ui.Hex("#ffffff"))
-			})
-			ui.Column(c).Grow(1).Gap(3).Children(func() {
-				ui.Text(c, "DeepMac").FontSize(17).FontWeight(680).LetterSpacing(-0.2).TextColor(p.text)
-				ui.Text(c, "为 macOS 打造的 DeepSeek 原生客户端").FontSize(11.5).LineHeight(1.4).TextColor(p.muted)
-			})
-			ui.Row(c).Height(24).Padding(0, 9).Radius(12).Background(p.surface).
-				Border(1, p.hairline).AlignItems(ui.Center).Gap(6).Children(func() {
-				breathingDot(c, p, 5, 5, 0, p.ok)
-				ui.Text(c, "v"+Version).FontSize(11).FontWeight(560).TextColor(p.muted)
-			})
-		})
-	})
-
-	section := func(key string, delay int, title string, rows []aboutRow, numbered bool) {
-		reveal(key, delay, func() {
-			ui.Text(c, title).FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.muted).
-				Margin(2, 2, 0, 0)
-			box := ui.Column(c).FillWidth().Radius(14).Border(1, p.hairline).Background(p.surface).
-				Padding(3, 3, 3, 3).Gap(1)
-			box.Children(func() {
-				for i, it := range rows {
-					i, it := i, it
-					row := ui.Row(c).Key(key+":"+string(rune('0'+i))).FillWidth().
-						AlignItems(ui.Center).Gap(10).Padding(7, 9, 7, 9).Radius(10).Cursor(ui.CursorPointer)
-					t := row.AnimateTo("hover", pickF(row.Hovered(), 1, 0), motionHover)
-					row.Background(row.AnimateColor("bg", pickColor(t > 0.01, p.surfaceHov, ui.Transparent), motionHover))
-					row.Children(func() {
-						if numbered {
-							num := ui.Box(c).Size(24, 24).Radius(7).Center().
-								Background(row.AnimateColor("num-bg", pickColor(t > 0.01, p.accent.Alpha(0.16), p.accent.Alpha(0.09)), motionHover))
-							num.Children(func() {
-								ui.Text(c, string(rune('1'+i))).FontSize(11.5).FontWeight(650).
-									LineHeight(1).TextColor(row.AnimateColor("num-fg", pickColor(t > 0.01, p.accent, p.accent.Alpha(0.9)), motionHover))
-							})
-						} else {
-							tile := ui.Box(c).Size(26, 26).Radius(8).Center().
-								Background(row.AnimateColor("tile", pickColor(t > 0.01, p.accent.Alpha(0.15), p.surfaceHov), motionHover))
-							tile.Children(func() {
-								ui.Icon(c, it.icon).Size(14, 14).
-									TextColor(row.AnimateColor("fg", pickColor(t > 0.01, p.accent, p.muted), motionHover))
-							})
-						}
-						ui.Text(c, it.title).FontSize(12.5).FontWeight(590).TextColor(p.text).
-							Width(78).MaxLines(1)
-						ui.Text(c, it.desc).FontSize(11.5).LineHeight(1.45).TextColor(p.muted).Grow(1)
-					})
-				}
-			})
-		})
-	}
-
-	section("about-why", 40, "好用在哪", []aboutRow{
-		{iconSpark, "原生手感", "滚动、输入、窗口切换都按 macOS 手感重做，不是套壳网页。"},
-		{iconPanel, "内容直接呈现", "图表、卡片、Mermaid 直接显示；HTML 点「运行」右侧分栏预览。"},
-		{iconClock, "长文也不乱", "长文本粘贴自动收成附件；每个对话存草稿，按 ↑ 找回上一句。"},
-		{iconUser, "数据留在本机", "登录态、缓存和偏好都存在本机，预览页拿不到应用接口。"},
-	}, false)
-
-	section("about-start", 80, "快速上手", []aboutRow{
-		{title: "直接开聊", desc: "Enter 发送，Shift+Enter 换行。"},
-		{title: "改上一句", desc: "输入框空时按 ↑ 调出上一条提问，改完回车重发。"},
-		{title: "看渲染结果", desc: "HTML 代码点「运行」，右侧滑出分栏预览，拖动中间线调宽。"},
-		{title: "按习惯调整", desc: "主题、字号、语气、朗读在设置里；生成中可直接输入打断。"},
-	}, true)
-
-	reveal("about-foot", 120, func() {
-		ui.Text(c, "DeepMac "+Version+" · 本地原生客户端 · 内容由 AI 生成，重要信息请自行核实").
-			FontSize(11).LineHeight(1.5).TextColor(p.faint).AlignSelf(ui.Center).Margin(2, 0, 4, 0)
-	})
-}
-
-type aboutRow struct {
+type aboutCapability struct {
 	icon  *ui.SVG
 	title string
 	desc  string
+}
+
+var aboutCapabilities = []aboutCapability{
+	{iconSpark, "原生渲染引擎", "mygo 直接绘制界面与组件，不套 Electron；启动快、滚动跟手、动画满帧。"},
+	{iconPanel, "独立 HTML 沙箱", "随机端口本地隔离运行，可联网、可交互、支持本地存储，关闭即回收。"},
+	{iconCode, "原生内容组件", "图表、Mermaid 与十余种交互卡片直接成图，流式输出边到边显。"},
+	{iconUsage, "本地优先与低内存", "会话、草稿与字体偏好只存本机；缓存限额，空闲资源自动释放。"},
+}
+
+// settingsAbout is the About tab: what the app is and what it does well,
+// without filler. A staggered rise and hover tints carry the motion; text
+// never scales so it stays sharp.
+func (a *App) settingsAbout(c *ui.Context, p palette) {
+	enter := func(delay int) *ui.ElementTransition {
+		return &ui.ElementTransition{
+			Animation:    &ui.Animation{Duration: 260 * time.Millisecond, Ease: ui.EaseOut, Delay: time.Duration(delay) * time.Millisecond},
+			Enter:        &ui.Motion{Y: 8, Opacity: 0},
+			ExitDuration: -1,
+		}
+	}
+
+	// Hero ────────────────────────────────────────────────────────────────
+	ui.Column(c).Key("about-hero").FillWidth().Transition(*enter(0)).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(13).Padding(14, 16, 14, 16).Radius(16).
+			Border(1, p.accent.Alpha(0.18)).Children(func() {
+			ui.Column(c).FillWidth().Grow(1).Gap(7).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(9).Children(func() {
+					ui.Box(c).Size(42, 42).Radius(12).Center().Background(p.accent).
+						Shadow(0, 5, 16, 0, p.accent.Alpha(0.28)).Children(func() {
+						ui.Icon(c, iconSpark).Size(22, 22).TextColor(p.accentInk)
+					})
+					ui.Column(c).Gap(2).Children(func() {
+						ui.Text(c, "DeepMac").FontSize(18).FontWeight(700).LetterSpacing(-0.2).TextColor(p.text)
+						ui.Text(c, "原生 mygo 渲染 · 本地优先的 DeepSeek 桌面客户端").
+							FontSize(11.5).LineHeight(1.4).TextColor(p.muted)
+					})
+				})
+			})
+			ui.Column(c).AlignItems(ui.End).Gap(7).Children(func() {
+				ui.Row(c).Height(20).Padding(0, 8).Radius(10).Background(p.accent.Alpha(0.11)).
+					AlignItems(ui.Center).Children(func() {
+					ui.Text(c, "v"+Version).FontSize(10.5).FontWeight(620).TextColor(p.accent)
+				})
+				btn := ui.Row(c).Height(30).Padding(0, 12).Radius(9).AlignItems(ui.Center).Gap(5).
+					Cursor(ui.CursorPointer).Label("查看更新")
+				bgT := p.accent
+				if btn.Hovered() {
+					bgT = p.accentHover
+				}
+				btn.Background(btn.AnimateColor("upd-bg", bgT, motionHover))
+				sc := btn.AnimateTo("upd-sc", pressScale(btn.Pressed()), motionPress)
+				btn.Scale(sc, sc)
+				btn.OnClick(func() {
+					a.updatesOpen = true
+					a.updatesRange = "all"
+					a.updatesScroll = ui.ScrollState{}
+					a.accentPopOpen = false
+					a.fontMenuOpen = ""
+					a.voiceMenuOpen = false
+					a.redraw()
+				})
+				btn.Children(func() {
+					ui.Icon(c, iconRefresh).Size(12, 12).TextColor(p.accentInk)
+					ui.Text(c, "查看更新").FontSize(12).FontWeight(600).TextColor(p.accentInk)
+				})
+			})
+		})
+	})
+
+	// Core capabilities ───────────────────────────────────────────────────
+	ui.Text(c, "核心能力").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.muted).
+		Margin(2, 2, 0, 0)
+	for row := 0; row < 2; row++ {
+		row := row
+		ui.Row(c).Key("about-cap-row:" + string(rune('0'+row))).FillWidth().Gap(10).
+			Transition(*enter(45 + row*35)).Children(func() {
+			for col := 0; col < 2; col++ {
+				cp := aboutCapabilities[row*2+col]
+				idx := row*2 + col
+				card := ui.Column(c).Key("about-cap:"+string(rune('0'+idx))).
+					Basis(0).Grow(1).Height(86).Background(p.bg).Border(1, p.hairline).Radius(13).
+					Padding(11, 12).Gap(6)
+				hoverT := card.AnimateTo("hov", pickF(card.Hovered(), 1, 0), motionHover)
+				if rendererReduceMotion(c) {
+					hoverT = pickF(card.Hovered(), 1, 0)
+				}
+				card.Background(card.AnimateColor("cap-bg", p.bg.Mix(p.accent, 0.055*hoverT), motionHover))
+				card.BorderColor(card.AnimateColor("cap-bd", p.hairline.Mix(p.accent, 0.30*hoverT), motionHover))
+				card.Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+						tile := ui.Box(c).Size(26, 26).Radius(8).Center().
+							Background(card.AnimateColor("cap-tile", p.accent.Alpha(0.10+0.10*hoverT), motionHover))
+						tile.Children(func() {
+							ui.Icon(c, cp.icon).Size(14, 14).
+								TextColor(card.AnimateColor("cap-fg", p.accent.Alpha(0.82+0.18*hoverT), motionHover))
+						})
+						ui.Text(c, cp.title).FontSize(12.5).FontWeight(620).TextColor(p.text).Grow(1)
+					})
+					ui.Text(c, cp.desc).FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
+				})
+			}
+		})
+	}
+
+	// Quick start ─────────────────────────────────────────────────────────
+	ui.Text(c, "快速上手").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.muted).
+		Margin(4, 2, 0, 0)
+	steps := []struct{ title, desc string }{
+		{"直接开聊", "Enter 发送，Shift+Enter 换行；输入框空时按 ↑ 改上一条提问。"},
+		{"看渲染结果", "HTML 代码点「运行」从右侧分栏预览，拖中间线可调宽度。"},
+		{"按习惯调整", "主题、字体、语气与朗读都在设置里，改完即时生效。"},
+	}
+	for i, st := range steps {
+		row := ui.Row(c).Key("about-step:"+string(rune('0'+i))).FillWidth().Height(30).
+			AlignItems(ui.Center).Gap(9).Padding(0, 10).Radius(9).
+			Transition(*enter(115 + i*25))
+		ht := row.AnimateTo("hov", pickF(row.Hovered(), 1, 0), motionHover)
+		if rendererReduceMotion(c) {
+			ht = pickF(row.Hovered(), 1, 0)
+		}
+		row.Background(row.AnimateColor("step-bg", p.bg.Mix(p.accent, 0.045*ht), motionHover))
+		row.Children(func() {
+			num := ui.Box(c).Size(20, 20).Radius(6).Center().
+				Background(row.AnimateColor("num-bg", p.accent.Alpha(0.10+0.08*ht), motionHover))
+			num.Children(func() {
+				ui.Text(c, string(rune('1'+i))).FontSize(10.5).FontWeight(650).LineHeight(1).
+					TextColor(row.AnimateColor("num-fg", p.accent, motionHover))
+			})
+			ui.Text(c, st.title).FontSize(12).FontWeight(590).TextColor(p.text).Width(66).MaxLines(1)
+			ui.Text(c, st.desc).FontSize(11.5).LineHeight(1.4).TextColor(p.muted).Grow(1).MaxLines(1)
+		})
+	}
+
 }

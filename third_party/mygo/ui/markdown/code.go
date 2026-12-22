@@ -167,6 +167,9 @@ func (b *CodeBlockView) Body(c *ui.Context) ui.Element {
 	// Code reads left to right in a right-to-left interface too, as in
 	// editors.
 	outer.Direction(ui.LeftToRight).AlignSelf(ui.Stretch).Font(th.CodeFont).FontSize(th.em(th.CodeSize)).LineHeight(th.CodeLineHeight)
+	if th.CodeWeight != 0 {
+		outer.FontWeight(th.CodeWeight)
+	}
 	return outer.Children(func() {
 		col := ui.Column(c).Padding(th.em(0.25), pad, pad, pad)
 		if !st.o.WrapCode {

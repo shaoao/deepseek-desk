@@ -210,7 +210,14 @@ func entityAt(source string, i int, text string) int {
 
 func (sb *spanBuilder) addSpan(text string, src, end int, exact bool, s spanStyle, link int, alpha float32) {
 	th := sb.th
-	sp := ui.Span{Text: text, Font: th.Font, Size: th.FontSize, Weight: s.weight, Italic: s.italic, Strikethrough: s.strike, Underline: s.underline}
+	w := s.weight
+	if w == 0 {
+		w = th.Weight
+	}
+	if w == 0 {
+		w = 400
+	}
+	sp := ui.Span{Text: text, Font: th.Font, Size: th.FontSize, Weight: w, Italic: s.italic, Strikethrough: s.strike, Underline: s.underline}
 	if s.size != 0 {
 		sp.Size = s.size
 	}
@@ -219,6 +226,9 @@ func (sb *spanBuilder) addSpan(text string, src, end int, exact bool, s spanStyl
 	}
 	if s.code {
 		sp.Font = th.CodeFont
+		if th.CodeWeight != 0 {
+			sp.Weight = th.CodeWeight
+		}
 		sp.Size = th.em(th.CodeSize)
 		if s.size != 0 {
 			sp.Size = s.size * th.CodeSize

@@ -20,6 +20,9 @@ type Theme struct {
 	// Font is the family of text, the window theme's when empty, and
 	// CodeFont that of code, the system's monospaced font when empty.
 	Font, CodeFont string
+	// Weight is the base text weight (400 when zero); CodeWeight that of
+	// code text (0 keeps the default weight).
+	Weight, CodeWeight int
 	// LineHeight is how many times its font's line height a line of text
 	// is: 1.5 by default, and CodeLineHeight that of code, 1.4.
 	LineHeight, CodeLineHeight float32
@@ -108,7 +111,9 @@ func DefaultTheme(t *ui.Theme) *Theme {
 	th := &Theme{
 		FontSize:            t.FontSize,
 		Font:                t.Font,
+		Weight:              400,
 		CodeFont:            "monospace",
+		CodeWeight:          400,
 		LineHeight:          1.5,
 		CodeLineHeight:      1.4,
 		Text:                t.Text,
@@ -175,6 +180,12 @@ func resolve(th *Theme, def *Theme) Theme {
 	f(&out.FontSize, def.FontSize)
 	s(&out.Font, def.Font)
 	s(&out.CodeFont, def.CodeFont)
+	if out.Weight == 0 {
+		out.Weight = def.Weight
+	}
+	if out.CodeWeight == 0 {
+		out.CodeWeight = def.CodeWeight
+	}
 	f(&out.LineHeight, def.LineHeight)
 	f(&out.CodeLineHeight, def.CodeLineHeight)
 	c(&out.Text, def.Text)

@@ -42,11 +42,14 @@ var (
 	motionStream  = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
 	motionReveal  = 160 * time.Millisecond
 
-	motionFollow   = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseOut}
-	motionPanelIn  = ui.Animation{Duration: 260 * time.Millisecond, Ease: ui.EaseOut}
-	motionPanelOut = ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}
-	motionSpin     = ui.Animation{Duration: 900 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
-	motionToast    = ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}
+	motionFollow = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseOut}
+	// Scroll-to-bottom is deliberately quick: a short glide that lands in
+	// one brisk motion rather than a long, sluggish travel.
+	motionScrollDown = ui.Animation{Duration: 320 * time.Millisecond, Ease: ui.EaseOut}
+	motionPanelIn    = ui.Animation{Duration: 260 * time.Millisecond, Ease: ui.EaseOut}
+	motionPanelOut   = ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}
+	motionSpin       = ui.Animation{Duration: 900 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
+	motionToast      = ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}
 
 	// Equalizer frames for the read-aloud button: bars swell and settle in a
 	// 760 ms loop.

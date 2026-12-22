@@ -392,10 +392,19 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 				st.rateWindow = append(st.rateWindow[:0], st.rateWindow[drop:]...)
 			}
 		}
+		// Primary: output speed over a short recent window, which reflects
+		// the current generation rate instead of a lifetime average that
+		// decays as the answer grows.
 		targetSpeed = measureTokenRate(st.rateWindow, now)
+		if targetSpeed <= 0 && targetElapsed > 0.2 && targetTokens > 0 {
+			// Fallback until the window has two differing samples: use the
+			// cumulative output tokens / elapsed time so a real number is on
+			// screen from the first moments of streaming, never a placeholder.
+			targetSpeed = targetTokens / targetElapsed
+		}
 		if targetSpeed > 0 {
-			// Smooth the 2s sliding-window measurement so the live number is
-			// both precise and stable, then keep it after generation ends.
+			// Smooth the measurement so the live number is both precise and
+			// stable, then keep it after generation ends.
 			if st.rateEMA <= 0 {
 				st.rateEMA = targetSpeed
 			} else {
@@ -403,8 +412,8 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 			}
 			targetSpeed = st.rateEMA
 			st.finalSpeed = targetSpeed
+			st.hasRate = true
 		}
-		st.hasRate = true
 		st.live = true
 	} else {
 		// Preserve the last measured rate once generation ends: the number
@@ -481,13 +490,22 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 			}
 			first = false
 		}
-		if st.hasRate && st.speed > 0.05 {
+		// Speed is on screen from the first streamed tokens: the fallback
+		// average guarantees a measurement even before the sliding window
+		// has two differing samples, so no "measuring" placeholder is ever
+		// shown. Keep one decimal extra of precision while live.
+		if live && targetElapsed > 0.2 && targetTokens > 0 {
+			sep()
+			speed := targetSpeed
+			if speed <= 0 {
+				speed = targetTokens / targetElapsed
+			}
+			ui.Text(c, strconv.FormatFloat(speed, 'f', 1, 64)+" tok/s").
+				FontSize(11.5).FontWeight(560).TextColor(p.muted)
+		} else if st.hasRate && st.speed > 0.05 {
 			sep()
 			ui.Text(c, strconv.FormatFloat(float64(st.speed), 'f', 2, 64)+" tok/s").
 				FontSize(11.5).FontWeight(560).TextColor(p.muted)
-		} else if live {
-			sep()
-			ui.Text(c, "测速中…").FontSize(11.5).TextColor(p.faint)
 		}
 		// The total is shown only once generation finishes; during streaming
 		// an estimate would jump around and read as a final number.

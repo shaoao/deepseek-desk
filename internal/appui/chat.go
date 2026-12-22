@@ -3,6 +3,7 @@ package appui
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -12,6 +13,10 @@ import (
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
+
+// sidebarWidth is the open sidebar's width in DIPs. A touch wider than the
+// original 258 gives session titles more room and reads better.
+const sidebarWidth = float32(292)
 
 var suggestions = []string{
 	"用一句话解释递归",
@@ -108,7 +113,7 @@ func statusInfo(snap service.Snapshot) (label string, dot func(p palette) ui.Col
 func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 	target := float32(0)
 	if a.sidebarOpen {
-		target = 258
+		target = sidebarWidth
 	}
 	col := ui.Column(c).Key("sidebar").FillHeight().Clip()
 	w := col.AnimateTo("width", target, motionSidebar)
@@ -120,7 +125,7 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 	// floating layers and the composer use glass.
 	col.Material(glass.Blur{Radius: 26})
 	col.Children(func() {
-		inner := ui.Column(c).Width(258).FillHeight().Background(p.sidebar).
+		inner := ui.Column(c).Width(sidebarWidth).FillHeight().Background(p.sidebar).
 			BorderWidth(0, 1, 0, 0).BorderColor(p.border)
 		inner.Children(func() {
 			// Native traffic lights sit over the left part of this strip.
@@ -572,14 +577,17 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 	wrap.Children(func() {
 		ui.Column(c).Key("view:" + snap.CurrentID).Transition(ui.ElementTransition{
 			Duration: motionSession.Duration, Ease: motionSession.Ease,
-			Enter:        &ui.Motion{Y: 8, Opacity: 0},
-			Exit:         &ui.Motion{Opacity: 0},
-			ExitDuration: 120 * time.Millisecond,
-			Position:     true,
+			Enter: &ui.Motion{Y: 6, Opacity: 0},
+			// No Exit copy: keeping the whole old message list mounted while
+			// the new one is built doubled the render work on every switch and
+			// was the source of the stutter. A negative ExitDuration drops the
+			// old view at once; the short entrance still reads as a soft fade.
+			ExitDuration: -1,
 		}).Fill().AlignItems(ui.Center).Children(func() {
 			ui.List(c, &a.list, len(snap.Messages), func(i int) {
 				a.renderMessage(c, p, snap, snap.Messages[i], i)
-			}).Grow(1).WidthPercent(100).MaxWidth(780).Padding(6, 28, 22, 28).Gap(28)
+			}).Grow(1).WidthPercent(100).MaxWidth(780).Padding(6, 28, 22, 28).Gap(28).
+				TrackScroll(&a.listScroll)
 		})
 		// Top blur fade where scrolled content meets the window chrome.
 		first, _ := a.list.Visible()
@@ -897,7 +905,10 @@ func (a *App) scrollToEndButton(c *ui.Context, p palette, snap service.Snapshot)
 		Radius(17).Center().Cursor(ui.CursorPointer).Label("回到底部").
 		OnClick(func() {
 			if show {
-				a.list.ScrollToEnd()
+				// Animate the scroll to the bottom instead of jumping there.
+				// math.MaxFloat32 is mygo's sentinel for "the end"; the glide
+				// drives the tracked ScrollState over a short, brisk motion.
+				a.listScroll.ScrollTo(0, math.MaxFloat32, motionScrollDown)
 				a.redraw()
 			}
 		})

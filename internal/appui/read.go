@@ -659,30 +659,37 @@ func (a *App) renderReadingAnswer(c *ui.Context, p palette, m model.Message, ls 
 					if i == activeSeg && activeTok >= 0 {
 						spans = make([]ui.Span, len(base))
 						copy(spans, base)
-						// Read words turn accent-colored; the active word gets a
-						// clearly visible accent block and white text. Progress
-						// eases with a smoothstep so the block follows the voice
-						// continuously rather than flipping word by word.
+						// Watercolor-marker wash. Every already-read token gets the
+						// same soft translucent tint with Radius 0 and PaddingX 0,
+						// so mygo draws each glyph run edge to edge and they tile
+						// into ONE continuous stroke. Rounded rects were widened by
+						// the renderer and overlapped their neighbours, whose alphas
+						// stacked into the dark seams that looked like stacked blocks.
+						// PaddingY only lifts the wash above and below the glyphs,
+						// giving the soft, slightly uneven edge of a marker stroke.
 						f := clamp01(activeFrac)
-						f = f * f * (3 - 2*f)
+						f = f * f * (3 - 2*f) // smoothstep: the tip follows the voice
+						wash := p.accent.Alpha(0.20)
 						for j := range spans {
 							if j > activeTok || spans[j].Text == "\n" {
 								continue
 							}
 							spans[j].Color = p.accent
-							spans[j].Background = p.accent.Alpha(0.12)
-							spans[j].Radius = 3
+							spans[j].Background = wash
+							spans[j].Radius = 0
+							spans[j].PaddingY = 2.5
 						}
+						// The wet tip: a deeper pool of colour on the word being
+						// spoken, easing back into the wash as the voice moves on.
+						// No radius or horizontal padding, so it stays within the
+						// same continuous band instead of forming a raised block.
 						if activeTok < len(spans) && spans[activeTok].Text != "\n" {
 							cur := &spans[activeTok]
-							cur.Background = p.accent.Alpha(0.34 + 0.14*f)
+							cur.Background = p.accent.Alpha(0.20 + 0.26*(1-f))
 							cur.Color = ui.Hex("#ffffff")
 							cur.Weight = 620
-							cur.Radius = 4
-						}
-						if activeTok > 0 && spans[activeTok-1].Text != "\n" {
-							prev := &spans[activeTok-1]
-							prev.Background = p.accent.Alpha(0.12 + 0.22*(1-f))
+							cur.Radius = 0
+							cur.PaddingY = 2.5
 						}
 					}
 					rt := ui.RichText(c, spans...)

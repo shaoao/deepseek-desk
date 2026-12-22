@@ -298,26 +298,49 @@ func cleanCopyText(m model.Message) string {
 	return stripCitationRefs(m.Text())
 }
 
+// refTextWidth estimates the rendered width of a short numeral label. It
+// avoids needing a Painter at object-construction time while staying tight
+// enough to keep the badge compact.
+func refTextWidth(label string, size float32) float32 {
+	w := float32(0)
+	for _, r := range label {
+		if r >= '0' && r <= '9' {
+			w += size * 0.56 // tabular digits
+		} else {
+			w += size * 0.5
+		}
+	}
+	return w
+}
+
 // refLinkIcon draws the inline citation chip in place of the marker text.
-// It is a compact solid accent badge with a white numeral: small enough to
-// sit on the text baseline, with a short accent tick below it so the source
-// marker reads as a deliberate citation rather than a floating square.
+// It is a plain rounded box the same height as the surrounding text, holding
+// a centered numeral. There is deliberately no underline in either the resting
+// or hovered state: the markdown link is built with a zero-width label, and
+// the icon paints over the whole line box so no decoration can show through.
 func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 	_, n, ok := parseRefDest(dest)
 	if !ok {
 		return markdown.InlineObject{}, false
 	}
 	label := strconv.Itoa(n + 1)
-	// Height = cap space above the baseline + descent; Depth matches the
-	// 15pt body text descent, so the badge aligns with the surrounding text.
+	// Height spans the cap height above the baseline; Depth is the descent
+	// under it. Together they match one line of body text, so the box sits
+	// exactly on the text height rather than taller or lower.
+	fontSz := size * 0.72
+	if fontSz < 9 {
+		fontSz = 9
+	}
 	const (
-		boxW   = float32(18)
-		boxH   = float32(15)
-		boxD   = float32(3.5)
-		fontSz = float32(10)
-		fontW  = 700
-		glyphH = fontSz * 0.74
+		boxH  = float32(15)
+		boxD  = float32(3.5)
+		fontW = 700
 	)
+	tw := refTextWidth(label, fontSz)
+	boxW := tw + 9
+	if boxW < 17 {
+		boxW = 17
+	}
 	return markdown.InlineObject{
 		Width: boxW, Height: boxH, Depth: boxD,
 		Draw: func(p *ui.Painter, r ui.Rect) {
@@ -326,21 +349,15 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 			if current != nil {
 				pal.accent = accentFor(current.accentID, dark)
 			}
-			tw, _ := p.MeasureText(0, ui.Span{Text: label, Size: fontSz, Weight: fontW})
-			w := tw + 8
-			if w < 16 {
-				w = 16
-			}
-			x := r.X + (boxW-w)/2
-			y := r.Y + 0.5
-			p.Fill(ui.Rect{X: x, Y: y, W: w, H: boxH}, pal.accent, 5)
+			// Cover the full height of the line box, including the baseline
+			// region where a link underline would be painted on hover.
+			y := r.Y - boxD
+			p.Fill(ui.Rect{X: r.X, Y: y, W: boxW, H: boxH + boxD}, pal.accent, 5)
 			layout := ui.ShapeRichText(
 				[]ui.Span{{Text: label, Size: fontSz, Weight: fontW, Color: ui.Hex("#ffffff")}},
 				ui.Font{Size: fontSz, Weight: fontW}, 0)
-			p.TextLayout(layout, x+(w-tw)/2, y+(boxH-glyphH)/2-0.4, ui.Hex("#ffffff"))
-			// Underline tick: a 2pt bar in the accent color makes the chip
-			// visibly a source marker without adding height to the line.
-			p.Fill(ui.Rect{X: x + 2, Y: y + boxH + 1, W: w - 4, H: 1.2}, pal.accent.Alpha(0.55), 0.6)
+			glyphH := fontSz * 0.8
+			p.TextLayout(layout, r.X+(boxW-tw)/2, y+(boxH+boxD-glyphH)/2-0.8, ui.Hex("#ffffff"))
 		},
 	}, true
 }

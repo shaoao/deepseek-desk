@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.1"
+const Version = "0.6.2"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -38,6 +38,7 @@ type App struct {
 	// OnTextKey handlers on the main thread).
 	input            string
 	list             ui.ListState
+	listScroll       ui.ScrollState // drives animated scroll-to-bottom on the transcript
 	listSession      string
 	md               markdown.Options
 	mdThink          markdown.Options

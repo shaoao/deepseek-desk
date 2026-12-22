@@ -65,10 +65,12 @@ type cardSpec struct {
 	Servings    string             `json:"servings"`
 	Ingredients []cardIngredient   `json:"ingredients"`
 	Steps       []string           `json:"steps"`
-	Days        []cardItineraryDay `json:"days"`
+	Days        []cardItineraryDay `json:"-"`
+	DaysRaw     json.RawMessage    `json:"days"`
 	Seconds     int                `json:"seconds"`
 	Note        string             `json:"note"`
 	Location    string             `json:"location"`
+	Region      string             `json:"region,omitempty"`
 	Unit        string             `json:"unit"`
 
 	ItemsRaw  json.RawMessage     `json:"items"`
@@ -140,6 +142,12 @@ func cardParse(source string) (*cardSpec, error) {
 			return nil, fmt.Errorf("recipe 内容过多")
 		}
 	case "itinerary":
+		if len(spec.DaysRaw) == 0 {
+			return nil, fmt.Errorf("itinerary 缺少 days")
+		}
+		if err := json.Unmarshal(spec.DaysRaw, &spec.Days); err != nil {
+			return nil, fmt.Errorf("itinerary.days 格式有误：%s", simplifyJSONErr(err))
+		}
 		if len(spec.Days) == 0 {
 			return nil, fmt.Errorf("itinerary 缺少 days")
 		}
@@ -168,6 +176,17 @@ func cardParse(source string) (*cardSpec, error) {
 		}
 		if spec.Unit != "celsius" && spec.Unit != "fahrenheit" && spec.Unit != "c" && spec.Unit != "f" {
 			return nil, fmt.Errorf("weather.unit 仅支持 celsius 或 fahrenheit")
+		}
+		if spec.Current == nil {
+			return nil, fmt.Errorf("weather 缺少 current（当前天气数据）")
+		}
+		if len(spec.DaysRaw) > 0 {
+			if err := json.Unmarshal(spec.DaysRaw, &spec.WDays); err != nil {
+				return nil, fmt.Errorf("weather.days 格式有误：%s", simplifyJSONErr(err))
+			}
+		}
+		if len(spec.WDays) > 10 {
+			return nil, fmt.Errorf("weather.days 最多 10 天")
 		}
 	case "stats":
 		if len(spec.ItemsRaw) == 0 {

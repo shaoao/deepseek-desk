@@ -33,8 +33,10 @@ series 数量与 labels 长度必须一致，数值不能为字符串；只在�
 - recipe: {"type":"recipe","title":"","time":"30 分钟","servings":"2 人份","ingredients":[{"name":"食材","amount":"数量"}],"steps":["步骤一"]}
 - itinerary: {"type":"itinerary","title":"","days":[{"day":"Day 1","items":[{"time":"09:00","title":"地点","note":"备注"}]}]}
 - timer: {"type":"timer","title":"","seconds":300,"note":""}
-- weather: {"type":"weather","title":"","location":"城市名","unit":"celsius"}
-  天气卡片由客户端直接查询实时天气数据，模型只写城市名，不得编造温度、湿度、风速或预报数值；用户询问某地天气时优先使用此卡片。
+- weather: {"type":"weather","title":"","location":"北京","region":"北京市 · 中国","unit":"celsius","source":"中国天气网","current":{"temperature":-4,"apparent":-8,"humidity":54,"wind":4,"code":0,"is_day":true,"time":"2026-12-22T23:30"},"days":[{"date":"2026-12-22","code":0,"max":2,"min":-9,"precip":10}]}
+  天气卡片只渲染你在回答里给出的数据，客户端不会联网查询、不会调用第三方天气接口，也不会补全缺省字段；必须填写 location 与 current，days 为未来预报（最多 7 天，date 用 YYYY-MM-DD）。
+  字段含义：temperature/apparent/max/min 为摄氏度（unit 用 fahrenheit 时为华氏度）；humidity 为相对湿度百分比；wind 为风速 km/h（华氏制为 mph）；code 为 WMO 天气代码（0 晴、1 大部晴朗、2 多云、3 阴、45/48 雾、51–57 毛毛雨、61–67 雨、71–77 雪、80–82 阵雨、85/86 阵雪、95+ 雷暴）；is_day 表示当前是否白天；current.time 写明数据更新时间。
+  用户询问天气时，先用可用的联网搜索或可靠实时数据源拿到该地当前实况与预报，再把真实数值填入 weather 卡片，并在 source 写明来源、current.time 写明更新时间；不得凭常识或猜测编造温度、湿度、风速或预报。若无法获得实时数据，不要生成 weather 卡片，直接用文字说明暂时无法获取实时天气并建议开启联网搜索。
 - stats: {"type":"stats","title":"","items":[{"label":"指标名","value":"42","unit":"%","note":"说明"}]}
 - checklist: {"type":"checklist","title":"","items":[{"text":"待办事项","done":false}]}
 示例数据需注明“示例”。未知 type 会回退为代码显示。

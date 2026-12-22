@@ -162,11 +162,6 @@ type rendererRuntime struct {
 	previewSource   string
 	previewHash     string
 
-	// Live weather cache for weather cards (keyed by location + unit).
-	weatherMu   sync.Mutex
-	weather     map[string]*weatherCacheEntry
-	weatherBusy map[string]bool
-
 	// UI thread state
 	frame          uint64
 	ui             map[string]*rendererUIState
@@ -199,8 +194,6 @@ func newRendererRuntime(dataDir string) *rendererRuntime {
 		queued:      map[string]bool{},
 		ui:          map[string]*rendererUIState{},
 		copiedAt:    map[string]time.Time{},
-		weather:     map[string]*weatherCacheEntry{},
-		weatherBusy: map[string]bool{},
 		canvasWidth: 440,
 		mermQ:       make(chan rendererJob, 32),
 		promptPath:  filepath.Join(dataDir, "renderer-prompt.md"),

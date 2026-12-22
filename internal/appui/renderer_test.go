@@ -101,11 +101,17 @@ func TestCardParseAllTypesAndFallbacks(t *testing.T) {
 		`{"type":"recipe","time":"5 分钟","servings":"1 人","ingredients":[{"name":"蛋","amount":"1 个"}],"steps":["煮"]}`,
 		`{"type":"itinerary","days":[{"day":"D1","items":[{"time":"09:00","title":"出发"}]}]}`,
 		`{"type":"timer","seconds":60}`,
+		`{"type":"weather","location":"北京","current":{"temperature":-4,"apparent":-8,"humidity":54,"wind":4,"code":0,"is_day":true,"time":"2026-12-22T23:30"},"days":[{"date":"2026-12-22","code":0,"max":2,"min":-9}],"source":"中国天气网"}`,
+		`{"type":"stats","items":[{"label":"响应","value":"168","unit":"ms"}]}`,
+		`{"type":"checklist","items":[{"text":"待办","done":false}]}`,
 	}
 	for _, src := range valid {
 		if _, err := cardParse(src); err != nil {
 			t.Fatalf("expected valid card %s: %v", src, err)
 		}
+	}
+	if spec, err := cardParse(valid[len(valid)-3]); err != nil || spec.Current == nil || len(spec.WDays) != 1 {
+		t.Fatalf("weather days/current not parsed from answer JSON: %#v %v", spec, err)
 	}
 	bad := []string{
 		`{"type":"unknown","title":"x"}`,
@@ -113,6 +119,7 @@ func TestCardParseAllTypesAndFallbacks(t *testing.T) {
 		`{"type":"compare","options":["A"],"rows":[]}`,
 		`{"type":"timer","seconds":0}`,
 		`{"type":"recipe","ingredients":[],"steps":[]}`,
+		`{"type":"weather","location":"北京"}`,
 	}
 	for _, src := range bad {
 		if _, err := cardParse(src); err == nil {

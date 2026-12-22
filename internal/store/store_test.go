@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"deepmac/internal/model"
 
@@ -178,5 +179,43 @@ func TestUsageLedgerUpsertAndLoad(t *testing.T) {
 	}
 	if len(days[0].Records[1].Details) != 1 {
 		t.Fatalf("details = %+v", days[0].Records[1].Details)
+	}
+}
+
+func TestGenerationStatsRetentionAndSharedLinks(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	now := time.Now()
+	fresh := model.GenerationStat{MessageID: "fresh", SessionID: "s1", CreatedAt: now.AddDate(0, 0, -3).UnixMilli(), Speed: 88.5, Tokens: 900, Elapsed: 10.2}
+	stale := model.GenerationStat{MessageID: "stale", CreatedAt: now.AddDate(0, 0, -16).UnixMilli(), Speed: 12, Tokens: 100, Elapsed: 2}
+	if err := st.UpsertGenerationStat(fresh); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.UpsertGenerationStat(stale); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := st.LoadGenerationStats()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stats) != 1 || stats["fresh"].Speed != 88.5 || stats["fresh"].Tokens != 900 {
+		t.Fatalf("generation stats = %+v, want only the unexpired row", stats)
+	}
+	if err := st.UpsertSharedLink(model.SharedLink{ID: "abc", Title: "分享标题", CreatedAt: now.UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	links, err := st.LoadSharedLinks()
+	if err != nil || len(links) != 1 || links[0].Title != "分享标题" {
+		t.Fatalf("shared links = %+v, %v", links, err)
+	}
+	if err := st.DeleteSharedLink("abc"); err != nil {
+		t.Fatal(err)
+	}
+	links, _ = st.LoadSharedLinks()
+	if len(links) != 0 {
+		t.Fatalf("shared links after delete = %+v", links)
 	}
 }

@@ -192,7 +192,7 @@ func TestShareUploadVoicesAndSpeakDelegate(t *testing.T) {
 		voices:        []transport.VoiceInfo{{ID: "mira", Name: "贝壳", IsDefault: true}},
 		voiceCur:      "mira",
 	}
-	svc, _ := newActionsService(t, ft)
+	svc, st := newActionsService(t, ft)
 	ctx := context.Background()
 
 	id, err := svc.ShareMessage(ctx, "s1", "a0")
@@ -204,6 +204,13 @@ func TestShareUploadVoicesAndSpeakDelegate(t *testing.T) {
 		t.Fatalf("share ids = %v, want paired user+assistant", ft.shareIDs)
 	}
 	ft.mu.Unlock()
+	links, err := st.LoadSharedLinks()
+	if err != nil || len(links) != 1 || links[0].ID != "abc123" || links[0].Title != "旧问题" {
+		t.Fatalf("recorded share links = %+v, %v", links, err)
+	}
+	if err := st.DeleteSharedLink("abc123"); err != nil {
+		t.Fatal(err)
+	}
 
 	fid, err := svc.UploadAttachment(ctx, "a.txt", "text/plain", []byte("hello"))
 	if err != nil || fid != "file-1" {

@@ -131,8 +131,14 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 				iconButton(c, p, iconSidebar, 26, "收起侧边栏", func() { a.toggleSidebar() })
 			})
 
-			ui.Column(c).Grow(1).Padding(0, 10, 6, 10).Gap(8).Children(func() {
-				a.newChatButton(c, p)
+			// The list column itself has no horizontal inset: the scroll view
+			// spans the full sidebar width so its overlay thumb sits on the
+			// sidebar's right edge, as in the reference. Row content keeps its
+			// own inset instead.
+			ui.Column(c).Grow(1).Padding(0, 0, 6, 0).Gap(8).Children(func() {
+				ui.Column(c).Padding(0, 10, 0, 10).Children(func() {
+					a.newChatButton(c, p)
+				})
 
 				// Session list: dated sections, infinite lazy loading (no button),
 				// and a soft frosted fade where rows meet the footer.
@@ -140,7 +146,7 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 				listWrap.Children(func() {
 					scroll := ui.Scroll(c).Key("sess-scroll").Fill().TrackScroll(&a.sessScroll).
 						ScrollbarStyle(ui.ScrollbarStyle{
-							ThumbWidth: 4, TrackWidth: 10, MinLength: 30,
+							ThumbWidth: 5, TrackWidth: 9, MinLength: 30,
 							Flush: true,
 							// The thumb is invisible at rest and fades in only while
 							// the pointer is over the list or dragging it.
@@ -149,9 +155,9 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 							Active: p.scrollThumbActive,
 						})
 					scroll.Children(func() {
-						// Equal left/right padding keeps rows optically centered;
-						// the 12 DIP right gutter is reserved for the overlay bar.
-						ui.Column(c).Gap(1).Padding(0, 12, 30, 12).Children(func() {
+						// Left inset matches the sidebar controls; the right
+						// inset leaves room for the edge-mounted scrollbar.
+						ui.Column(c).Gap(1).Padding(0, 22, 30, 10).Children(func() {
 							for i := range snap.Sessions {
 								if snap.Sessions[i].Draft {
 									a.sessionRow(c, p, snap, snap.Sessions[i])
@@ -405,6 +411,7 @@ func (a *App) sessionMoreButton(c *ui.Context, p palette, s model.Session) {
 		Cursor(ui.CursorPointer).Label("对话操作")
 	btn.OnClick(func() {
 		a.menuSession = s.ID
+		a.menuAnimSession = s.ID
 		a.menuRect = btn.Bounds()
 		a.renameID = ""
 		a.confirmDelete = ""

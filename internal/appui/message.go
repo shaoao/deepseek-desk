@@ -271,7 +271,9 @@ type statAnimState struct {
 	// (finalSpeed) makes the number stay put once generation completes.
 	rateWindow []statSample
 	finalSpeed float64
+	rateEMA    float64
 	live       bool
+	saved      bool // final numbers already written to the 15-day local store
 }
 
 type statSample struct {
@@ -392,7 +394,14 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 		}
 		targetSpeed = measureTokenRate(st.rateWindow, now)
 		if targetSpeed > 0 {
-			// Keep the most recent measured rate so it survives completion.
+			// Smooth the 2s sliding-window measurement so the live number is
+			// both precise and stable, then keep it after generation ends.
+			if st.rateEMA <= 0 {
+				st.rateEMA = targetSpeed
+			} else {
+				st.rateEMA = st.rateEMA*0.55 + targetSpeed*0.45
+			}
+			targetSpeed = st.rateEMA
 			st.finalSpeed = targetSpeed
 		}
 		st.hasRate = true
@@ -411,6 +420,22 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 		if st.finalSpeed > 0 {
 			targetSpeed = st.finalSpeed
 			st.hasRate = true
+		}
+		if start := a.statStart[m.ID]; !start.IsZero() {
+			targetElapsed = now.Sub(start).Seconds()
+		}
+		// Persist the final three numbers once. They survive restarts for
+		// 15 days and are pruned by the store on every open.
+		if !st.saved && !a.statStart[m.ID].IsZero() && m.ID != "" && !isLocalMessage(m.ID) && a.store != nil {
+			created := m.CreatedAt
+			if created <= 0 {
+				created = model.NowMillis()
+			}
+			_ = a.store.UpsertGenerationStat(model.GenerationStat{
+				MessageID: m.ID, SessionID: snap.CurrentID, CreatedAt: created,
+				Speed: st.finalSpeed, Tokens: int64(math.Round(targetTokens)), Elapsed: targetElapsed,
+			})
+			st.saved = true
 		}
 	}
 	dt := 0.016
@@ -437,9 +462,9 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 		st.elapsed = approach(st.elapsed, targetElapsed)
 	}
 	animating := st.tokens != prevTokens || st.speed != prevSpeed || st.elapsed != prevElapsed
-	if live && time.Since(a.statsTickAt) > 50*time.Millisecond {
+	if live && time.Since(a.statsTickAt) > 32*time.Millisecond {
 		a.statsTickAt = now
-		time.AfterFunc(60*time.Millisecond, a.redraw)
+		time.AfterFunc(40*time.Millisecond, a.redraw)
 	} else if animating && !live {
 		time.AfterFunc(40*time.Millisecond, a.redraw)
 	}
@@ -460,13 +485,18 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 			sep()
 			ui.Text(c, strconv.FormatFloat(float64(st.speed), 'f', 2, 64)+" tok/s").
 				FontSize(11.5).FontWeight(560).TextColor(p.muted)
-		}
-		if st.tokens > 0.5 || live {
+		} else if live {
 			sep()
-			ui.Text(c, formatUsageThousands(int64(math.Round(float64(st.tokens))))+".00 tokens").
+			ui.Text(c, "测速中…").FontSize(11.5).TextColor(p.faint)
+		}
+		// The total is shown only once generation finishes; during streaming
+		// an estimate would jump around and read as a final number.
+		if !live && targetTokens > 0 {
+			sep()
+			ui.Text(c, formatUsageThousands(int64(math.Round(targetTokens)))+".00 tokens").
 				FontSize(11.5).TextColor(p.muted)
 		}
-		if st.hasRate && st.elapsed > 0.05 {
+		if (st.hasRate || live) && (st.elapsed > 0.05 || live) {
 			sep()
 			ui.Text(c, strconv.FormatFloat(float64(st.elapsed), 'f', 2, 64)+" 秒").
 				FontSize(11.5).TextColor(p.muted)

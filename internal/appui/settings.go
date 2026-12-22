@@ -1,12 +1,16 @@
 package appui
 
 import (
+	"encoding/json"
 	"math"
+	"os"
 	"strings"
+	"time"
 
 	"deepmac/internal/model"
 	"deepmac/internal/service"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
@@ -68,7 +72,8 @@ var settingsTabs = []settingsTabDef{
 	{"reading", "阅读样式", iconSliders},
 	{"voice", "朗读", iconVolume},
 	{"connection", "连接", iconGlobe},
-	{"account", "账号与缓存", iconUser},
+	{"account", "账号管理", iconUser},
+	{"data", "数据管理", iconUsage},
 }
 
 func (a *App) settingsTabLabel() string {
@@ -133,6 +138,7 @@ func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 			})
 		}
 		a.voiceMenuOverlay(c, p)
+		a.sharedLinksPage(c, p)
 	})
 }
 
@@ -152,7 +158,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 				a.settingsTab = tab.id
 				a.settingsRight = ui.ScrollState{}
 				a.voiceMenuOpen = false
-				if tab.id == "account" {
+				if tab.id == "account" || tab.id == "data" {
 					a.loadUsageLedger()
 				}
 				a.redraw()
@@ -228,6 +234,8 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 		})
 	case "account":
 		a.settingsAccount(c, p, snap)
+	case "data":
+		a.settingsData(c, p, snap)
 	default:
 		a.settingsAppearance(c, p, s)
 	}
@@ -463,28 +471,6 @@ func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
 			})
 		})
 
-		// Local daily usage ledger (today + expandable history).
-		a.renderUsageLedger(c, p)
-
-		// Local cache summary.
-		cachedSessions := len(snap.Sessions)
-		if cachedSessions > 0 {
-			cachedSessions-- // the draft row is not a cached conversation
-		}
-		ui.Column(c).FillWidth().Background(p.surface).Border(1, p.border).Radius(14).
-			Padding(13, 16).Gap(8).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Icon(c, iconUsage).Size(14, 14).TextColor(p.accent)
-				ui.Text(c, "本地缓存").FontSize(12.5).FontWeight(620).TextColor(p.text).Grow(1)
-				ui.Text(c, "仅存本机").FontSize(10).TextColor(p.faint)
-			})
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				a.cacheStat(c, p, strconvItoa(cachedSessions), "对话")
-				a.cacheStat(c, p, strconvItoa(len(snap.Messages)), "消息")
-				a.cacheStat(c, p, "已同步", "设置")
-			})
-		})
-
 		label := "退出登录并清除本地缓存"
 		if a.confirmLogout {
 			label = "再次点击确认退出登录并清除缓存"
@@ -511,7 +497,225 @@ func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
 	})
 }
 
-// cacheStat renders one compact local-cache metric in the account panel.
+// settingsData groups every local-data control in one place: the official
+// privacy/share/export options, the daily usage ledger and cache summary.
+func (a *App) settingsData(c *ui.Context, p palette, snap service.Snapshot) {
+	ui.Column(c).Gap(12).Padding(0, 2).Children(func() {
+		ui.Text(c, "隐私与分享").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
+		a.toggleRow(c, p, "数据用于优化体验",
+			"允许我们将你的对话内容用于优化 DeepSeek 的使用体验。我们保障你的数据隐私安全。",
+			!snap.Settings.DisableDataOptimization, func(v bool) {
+				a.svc.PatchSettings(func(st *model.Settings) { st.DisableDataOptimization = !v })
+			})
+		a.dataActionRow(c, p, "我共享的链接", "查看并管理已从本机生成的分享链接。", "管理", func() {
+			a.openSharedLinks()
+		})
+		a.dataActionRow(c, p, "导出所有历史对话",
+			"导出内容中将包含你的账号信息和所有历史对话。导出可能需要一段时间，下载链接的有效期为 7 天。",
+			"导出", func() { a.exportHistory() })
+
+		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+		ui.Text(c, "本地数据").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
+		a.renderUsageLedger(c, p)
+
+		cachedSessions := len(snap.Sessions)
+		if cachedSessions > 0 {
+			cachedSessions-- // the draft row is not a cached conversation
+		}
+		ui.Column(c).FillWidth().Background(p.surface).Border(1, p.border).Radius(14).
+			Padding(13, 16).Gap(8).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Icon(c, iconUsage).Size(14, 14).TextColor(p.accent)
+				ui.Text(c, "本地缓存").FontSize(12.5).FontWeight(620).TextColor(p.text).Grow(1)
+				ui.Text(c, "仅存本机").FontSize(10).TextColor(p.faint)
+			})
+			ui.Row(c).FillWidth().Gap(8).Children(func() {
+				a.cacheStat(c, p, strconvItoa(cachedSessions), "对话")
+				a.cacheStat(c, p, strconvItoa(len(snap.Messages)), "消息")
+				a.cacheStat(c, p, "已同步", "设置")
+			})
+		})
+		ui.Text(c, "生成速度、Token 用量与用时在本机保留 15 天，到期后自动清除；重启应用仍可查看未过期数据。").
+			FontSize(11).LineHeight(1.5).TextColor(p.faint)
+	})
+}
+
+func (a *App) dataActionRow(c *ui.Context, p palette, title, desc, action string, onClick func()) {
+	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
+		ui.Column(c).Grow(1).Gap(3).Children(func() {
+			ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.text)
+			ui.Text(c, desc).FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+		})
+		btn := ui.Row(c).Height(32).Padding(0, 14).Radius(16).Border(1, p.borderStrong).
+			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(action).OnClick(onClick)
+		fg := btn.AnimateColor("data-act-fg", pick(btn.Hovered(), p.text, p.muted), motionHover)
+		bg := btn.AnimateColor("data-act-bg", pick(btn.Hovered(), p.surfaceHov, ui.Transparent), motionHover)
+		btn.Background(bg)
+		btn.Children(func() {
+			ui.Text(c, action).FontSize(12.5).FontWeight(560).TextColor(fg)
+		})
+	})
+}
+
+// openSharedLinks loads the locally recorded shares and slides the manager
+// page over the settings content.
+func (a *App) openSharedLinks() {
+	a.sharesOpen = true
+	a.shareListScroll = ui.ScrollState{}
+	if a.store != nil {
+		if links, err := a.store.LoadSharedLinks(); err == nil {
+			a.sharedLinks = links
+		} else {
+			a.sharedLinks = nil
+		}
+	}
+	a.redraw()
+}
+
+func (a *App) closeSharedLinks() {
+	a.sharesOpen = false
+	a.redraw()
+}
+
+// sharedLinksPage renders "我共享的链接" as a sub-page of the settings panel.
+func (a *App) sharedLinksPage(c *ui.Context, p palette) {
+	page := ui.Column(c).Key("shares-page").Absolute().Left(188).Top(0).Right(0).Bottom(0).Clip()
+	target := float32(0)
+	anim := motionModalOut
+	if a.sharesOpen {
+		target = 1
+		anim = motionModalIn
+	}
+	t := page.AnimateTo("shares-open", target, anim)
+	page.IgnoreInput(!a.sharesOpen || t < 0.5)
+	if t <= 0.002 {
+		return
+	}
+	page.Background(p.surface).Opacity(t).Translate((1-t)*14, 0)
+	page.Children(func() {
+		ui.Row(c).FillWidth().Padding(14, 16, 12, 16).AlignItems(ui.Center).Gap(10).Children(func() {
+			back := ui.Box(c).Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
+				Label("返回数据管理").OnClick(func() { a.closeSharedLinks() })
+			back.Children(func() {
+				ui.Icon(c, iconChevron).Size(15, 15).TextColor(p.muted).Rotate(180)
+			})
+			ui.Text(c, "我共享的链接").FontSize(15).FontWeight(640).TextColor(p.text).Grow(1)
+			ui.Box(c).Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
+				Label("关闭").OnClick(func() {
+				a.closeSharedLinks()
+				a.closeSettings()
+			}).Children(func() {
+				ui.Icon(c, iconX).Size(14, 14).TextColor(p.muted)
+			})
+		})
+		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+		if len(a.sharedLinks) == 0 {
+			ui.Column(c).Grow(1).Center().Gap(8).Children(func() {
+				ui.Icon(c, iconShare).Size(26, 26).TextColor(p.faint)
+				ui.Text(c, "暂无共享链接").FontSize(13).TextColor(p.muted)
+				ui.Text(c, "从会话菜单或消息操作栏分享后，链接会显示在这里。").
+					FontSize(11.5).TextColor(p.faint)
+			})
+			return
+		}
+		ui.Scroll(c).FillWidth().Grow(1).TrackScroll(&a.shareListScroll).Children(func() {
+			ui.Column(c).FillWidth().Padding(4, 16, 16, 16).Children(func() {
+				for _, link := range a.sharedLinks {
+					a.sharedLinkRow(c, p, link)
+				}
+			})
+		})
+	})
+}
+
+func (a *App) sharedLinkRow(c *ui.Context, p palette, link model.SharedLink) {
+	row := ui.Row(c).Key("share:" + link.ID).FillWidth().Height(56).AlignItems(ui.Center).Gap(10).Children(func() {
+		ui.Icon(c, iconShare).Size(16, 16).TextColor(p.muted)
+		ui.Column(c).Grow(1).Gap(3).Clip().Children(func() {
+			ui.Text(c, link.Title).FontSize(12.5).FontWeight(540).TextColor(p.text).MaxLines(1)
+			when := "共享于 " + time.UnixMilli(link.CreatedAt).Format("2006年01月02日")
+			ui.Text(c, when).FontSize(11).TextColor(p.faint)
+		})
+		iconButton(c, p, iconCopy, 26, "复制分享链接", func() {
+			c.WriteClipboard("https://chat.deepseek.com/share/" + link.ID)
+			a.showToast("分享链接已复制")
+		})
+		iconButton(c, p, iconTrash, 26, "删除本机记录", func() {
+			if a.store != nil {
+				_ = a.store.DeleteSharedLink(link.ID)
+			}
+			links, _ := a.store.LoadSharedLinks()
+			a.sharedLinks = links
+			a.showToast("已从本机移除，服务端链接仍有效")
+			a.redraw()
+		})
+	})
+	row.OnClick(func() {})
+}
+
+// exportHistory writes all cached conversations to a JSON file chosen by the
+// user. It never sends data to the network.
+func (a *App) exportHistory() {
+	if a.shareExporting {
+		return
+	}
+	a.shareExporting = true
+	a.redraw()
+	go func() {
+		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
+			Parent: a.win, Title: "导出所有历史对话", DefaultPath: "deepmac-history.json",
+			ButtonLabel: "导出", Filters: []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
+		})
+		if err == nil && path != "" && a.store != nil {
+			snap := a.svc.Snapshot()
+			type exportedSession struct {
+				ID        string          `json:"id"`
+				Title     string          `json:"title"`
+				UpdatedAt int64           `json:"updated_at"`
+				Messages  []model.Message `json:"messages"`
+			}
+			type exported struct {
+				ExportedAt string            `json:"exported_at"`
+				AccountID  string            `json:"account_id,omitempty"`
+				Sessions   []exportedSession `json:"sessions"`
+			}
+			sessions, lerr := a.store.LoadSessions()
+			out := exported{ExportedAt: time.Now().Format(time.RFC3339), AccountID: snap.User.ID}
+			for _, s := range sessions {
+				msgs, merr := a.store.LoadMessages(s.ID)
+				if merr != nil {
+					continue
+				}
+				out.Sessions = append(out.Sessions, exportedSession{
+					ID: s.ID, Title: s.DisplayTitle(), UpdatedAt: s.UpdatedAt, Messages: msgs,
+				})
+			}
+			var data []byte
+			if lerr == nil {
+				data, err = json.MarshalIndent(out, "", "  ")
+			} else {
+				err = lerr
+			}
+			if err == nil {
+				err = os.WriteFile(path, data, 0o600)
+			}
+		}
+		win := a.win
+		if win != nil && !win.IsDestroyed() {
+			win.Update(func() {
+				a.shareExporting = false
+				if err != nil {
+					a.showToast("导出失败：" + shortErr(err))
+				} else if path != "" {
+					a.showToast("历史对话已导出")
+				}
+				a.redraw()
+			})
+		}
+	}()
+}
+
+// cacheStat renders one compact local-cache metric in the data panel.
 func (a *App) cacheStat(c *ui.Context, p palette, value, label string) {
 	ui.Column(c).Grow(1).Basis(0).Gap(2).Padding(8, 10).Radius(9).
 		Background(p.surfaceHov).Children(func() {

@@ -507,7 +507,20 @@ func (a *App) readingPosition(msgID string, cache readSegCacheEntry) (seg, tok i
 	if float32(f) > a.readMonotonic {
 		a.readMonotonic = float32(f)
 	}
-	f = float64(a.readMonotonic)
+	// Player position arrives in coarse chunks; ease toward the monotonic
+	// target so the karaoke highlight glides with the voice instead of
+	// jumping on each poll. A large gap (seek/new message) snaps directly.
+	targetP := float32(f)
+	sm := a.readSmooth
+	if a.readSmoothAt.IsZero() || time.Since(a.readSmoothAt) > 400*time.Millisecond ||
+		targetP < sm || targetP-sm > 0.12 {
+		sm = targetP
+	} else {
+		sm += (targetP - sm) * 0.34
+	}
+	a.readSmooth = sm
+	a.readSmoothAt = time.Now()
+	f = float64(sm)
 	target := f * cache.totalWeight
 	var cum float64
 	for i, s := range cache.segs {
@@ -646,20 +659,30 @@ func (a *App) renderReadingAnswer(c *ui.Context, p palette, m model.Message, ls 
 					if i == activeSeg && activeTok >= 0 {
 						spans = make([]ui.Span, len(base))
 						copy(spans, base)
-						// Only a soft background block marks progress; the text
-						// keeps its base color so reading stays calm and legible.
-						// The block fades in on the current word and fades out on
-						// the previous one, giving a continuous cross-fade.
+						// Read words turn accent-colored; the active word gets a
+						// clearly visible accent block and white text. Progress
+						// eases with a smoothstep so the block follows the voice
+						// continuously rather than flipping word by word.
 						f := clamp01(activeFrac)
+						f = f * f * (3 - 2*f)
+						for j := range spans {
+							if j > activeTok || spans[j].Text == "\n" {
+								continue
+							}
+							spans[j].Color = p.accent
+							spans[j].Background = p.accent.Alpha(0.12)
+							spans[j].Radius = 3
+						}
 						if activeTok < len(spans) && spans[activeTok].Text != "\n" {
 							cur := &spans[activeTok]
-							cur.Background = p.accent.Alpha(0.18 * (0.45 + 0.55*f))
+							cur.Background = p.accent.Alpha(0.34 + 0.14*f)
+							cur.Color = ui.Hex("#ffffff")
+							cur.Weight = 620
 							cur.Radius = 4
 						}
 						if activeTok > 0 && spans[activeTok-1].Text != "\n" {
 							prev := &spans[activeTok-1]
-							prev.Background = p.accent.Alpha(0.18 * (1 - f) * 0.6)
-							prev.Radius = 4
+							prev.Background = p.accent.Alpha(0.12 + 0.22*(1-f))
 						}
 					}
 					rt := ui.RichText(c, spans...)

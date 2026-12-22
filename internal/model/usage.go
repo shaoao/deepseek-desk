@@ -160,3 +160,25 @@ func LocalUsageEstimate(tokens int64, when time.Time) (float64, []UsageDetail) {
 		Cost:     strconv.FormatFloat(cost, 'f', -1, 64) + " 元",
 	}}
 }
+
+// GenerationStat is a locally persisted generation-speed sample for one
+// assistant turn. It survives restarts and expires after 15 days.
+type GenerationStat struct {
+	MessageID string  `json:"message_id"`
+	SessionID string  `json:"session_id,omitempty"`
+	CreatedAt int64   `json:"created_at"` // Unix milliseconds
+	Speed     float64 `json:"speed"`      // tokens per second
+	Tokens    int64   `json:"tokens"`     // completed turn's total tokens
+	Elapsed   float64 `json:"elapsed"`    // generation seconds
+}
+
+// GenerationStatDays is how long speed/token/elapsed samples stay on disk.
+const GenerationStatDays = 15
+
+// SharedLink is a locally recorded share created from this app. The server
+// share page is opened in the browser; this record powers the settings list.
+type SharedLink struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	CreatedAt int64  `json:"created_at"` // Unix milliseconds
+}

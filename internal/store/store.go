@@ -83,6 +83,20 @@ func migrate(db *sql.DB) error {
 			details TEXT NOT NULL DEFAULT ''
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_usage_day ON usage_ledger(day, created_at)`,
+		`CREATE TABLE IF NOT EXISTS generation_stats (
+			message_id TEXT PRIMARY KEY,
+			session_id TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL,
+			speed REAL NOT NULL DEFAULT 0,
+			tokens INTEGER NOT NULL DEFAULT 0,
+			elapsed REAL NOT NULL DEFAULT 0
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_genstat_created ON generation_stats(created_at)`,
+		`CREATE TABLE IF NOT EXISTS shared_links (
+			id TEXT PRIMARY KEY,
+			title TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL
+		)`,
 	}
 	for _, s := range stmts {
 		if _, err := db.Exec(s); err != nil {
@@ -92,6 +106,10 @@ func migrate(db *sql.DB) error {
 	// Older caches predate the meta column; add it in place (ignore the
 	// duplicate-column error when it already exists).
 	_, _ = db.Exec(`ALTER TABLE messages ADD COLUMN meta TEXT NOT NULL DEFAULT ''`)
+	// Generation samples are kept for 15 days; expired rows are removed on
+	// every open so a restart never carries stale statistics forward.
+	_, _ = db.Exec(`DELETE FROM generation_stats WHERE created_at < ?`,
+		time.Now().AddDate(0, 0, -model.GenerationStatDays).UnixMilli())
 	return nil
 }
 
@@ -420,6 +438,83 @@ func (s *Store) LoadUsageDays(limitDays int) ([]model.UsageDay, error) {
 		out = out[:limitDays]
 	}
 	return out, nil
+}
+
+// UpsertGenerationStat saves the final live-generation numbers of one turn.
+func (s *Store) UpsertGenerationStat(g model.GenerationStat) error {
+	if g.MessageID == "" || g.CreatedAt <= 0 {
+		return nil
+	}
+	_, err := s.db.Exec(`INSERT INTO generation_stats(message_id, session_id, created_at, speed, tokens, elapsed)
+		VALUES(?,?,?,?,?,?)
+		ON CONFLICT(message_id) DO UPDATE SET
+			session_id=excluded.session_id,
+			created_at=excluded.created_at,
+			speed=excluded.speed,
+			tokens=excluded.tokens,
+			elapsed=excluded.elapsed`,
+		g.MessageID, g.SessionID, g.CreatedAt, g.Speed, g.Tokens, g.Elapsed)
+	return err
+}
+
+// LoadGenerationStats returns non-expired generation samples keyed by message
+// id. Rows older than the retention window are deleted on load, so the local
+// cache never grows without bound.
+func (s *Store) LoadGenerationStats() (map[string]model.GenerationStat, error) {
+	cutoff := time.Now().AddDate(0, 0, -model.GenerationStatDays).UnixMilli()
+	if _, err := s.db.Exec(`DELETE FROM generation_stats WHERE created_at < ?`, cutoff); err != nil {
+		return nil, err
+	}
+	rows, err := s.db.Query(`SELECT message_id, session_id, created_at, speed, tokens, elapsed FROM generation_stats`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]model.GenerationStat{}
+	for rows.Next() {
+		var g model.GenerationStat
+		if err := rows.Scan(&g.MessageID, &g.SessionID, &g.CreatedAt, &g.Speed, &g.Tokens, &g.Elapsed); err != nil {
+			return nil, err
+		}
+		out[g.MessageID] = g
+	}
+	return out, rows.Err()
+}
+
+// UpsertSharedLink records a share created from the app for the settings list.
+func (s *Store) UpsertSharedLink(l model.SharedLink) error {
+	if l.ID == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`INSERT INTO shared_links(id, title, created_at) VALUES(?,?,?)
+		ON CONFLICT(id) DO UPDATE SET title=excluded.title, created_at=excluded.created_at`,
+		l.ID, l.Title, l.CreatedAt)
+	return err
+}
+
+// LoadSharedLinks returns locally recorded shares, newest first.
+func (s *Store) LoadSharedLinks() ([]model.SharedLink, error) {
+	rows, err := s.db.Query(`SELECT id, title, created_at FROM shared_links ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []model.SharedLink
+	for rows.Next() {
+		var l model.SharedLink
+		if err := rows.Scan(&l.ID, &l.Title, &l.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
+}
+
+// DeleteSharedLink removes one local share record. It does not revoke the
+// server-side link.
+func (s *Store) DeleteSharedLink(id string) error {
+	_, err := s.db.Exec(`DELETE FROM shared_links WHERE id=?`, id)
+	return err
 }
 
 func boolInt(b bool) int {

@@ -299,40 +299,48 @@ func cleanCopyText(m model.Message) string {
 }
 
 // refLinkIcon draws the inline citation chip in place of the marker text.
+// It is a compact solid accent badge with a white numeral: small enough to
+// sit on the text baseline, with a short accent tick below it so the source
+// marker reads as a deliberate citation rather than a floating square.
 func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 	_, n, ok := parseRefDest(dest)
 	if !ok {
 		return markdown.InlineObject{}, false
 	}
 	label := strconv.Itoa(n + 1)
-	// The pill is drawn as an inline object so it can cover the markdown
-	// link's hover underline completely; the number is centered on the pill's
-	// true glyph box rather than the line's tall ascent/descent box, which is
-	// what made it look a few pixels high.
-	const h = float32(17)
+	// Height = cap space above the baseline + descent; Depth matches the
+	// 15pt body text descent, so the badge aligns with the surrounding text.
+	const (
+		boxW   = float32(18)
+		boxH   = float32(15)
+		boxD   = float32(3.5)
+		fontSz = float32(10)
+		fontW  = 700
+		glyphH = fontSz * 0.74
+	)
 	return markdown.InlineObject{
-		Width: 22, Height: h, Depth: 5,
+		Width: boxW, Height: boxH, Depth: boxD,
 		Draw: func(p *ui.Painter, r ui.Rect) {
 			dark := p.Theme() != nil && p.Theme().Dark
 			pal := paletteFor(dark)
 			if current != nil {
 				pal.accent = accentFor(current.accentID, dark)
 			}
-			tw, _ := p.MeasureText(0, ui.Span{Text: label, Size: 10.5, Weight: 600})
-			w := tw + 10
-			if w < 18 {
-				w = 18
+			tw, _ := p.MeasureText(0, ui.Span{Text: label, Size: fontSz, Weight: fontW})
+			w := tw + 8
+			if w < 16 {
+				w = 16
 			}
-			x := r.X + (22-w)/2
-			// Cover the whole object box, including the area under the
-			// baseline where the link underline is painted.
-			y := r.Y
-			boxH := h + 5
-			p.Fill(ui.Rect{X: x, Y: y, W: w, H: boxH}, pal.accent.Alpha(0.12), 5)
-			p.Stroke(ui.Rect{X: x, Y: y, W: w, H: boxH}, pal.accent.Alpha(0.32), 5, 1)
-			// Center the 10.5pt digits (~0.72em cap height) in the pill.
-			glyphH := float32(10.5 * 0.72)
-			p.Text(x+(w-tw)/2, y+(boxH-glyphH)/2-1, label, 10.5, pal.accent)
+			x := r.X + (boxW-w)/2
+			y := r.Y + 0.5
+			p.Fill(ui.Rect{X: x, Y: y, W: w, H: boxH}, pal.accent, 5)
+			layout := ui.ShapeRichText(
+				[]ui.Span{{Text: label, Size: fontSz, Weight: fontW, Color: ui.Hex("#ffffff")}},
+				ui.Font{Size: fontSz, Weight: fontW}, 0)
+			p.TextLayout(layout, x+(w-tw)/2, y+(boxH-glyphH)/2-0.4, ui.Hex("#ffffff"))
+			// Underline tick: a 2pt bar in the accent color makes the chip
+			// visibly a source marker without adding height to the line.
+			p.Fill(ui.Rect{X: x + 2, Y: y + boxH + 1, W: w - 4, H: 1.2}, pal.accent.Alpha(0.55), 0.6)
 		},
 	}, true
 }

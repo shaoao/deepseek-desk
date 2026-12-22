@@ -25,25 +25,32 @@ func (a *App) closeSessionMenu() {
 }
 
 func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot) {
-	if a.menuSession == "" {
+	// The layer stays mounted while the menu animates out, so its rows keep
+	// their layout instead of vanishing on the frame the menu is dismissed.
+	if a.menuAnimSession == "" {
 		return
 	}
 	var sess *model.Session
 	for i := range snap.Sessions {
-		if snap.Sessions[i].ID == a.menuSession && !snap.Sessions[i].Draft {
+		if snap.Sessions[i].ID == a.menuAnimSession && !snap.Sessions[i].Draft {
 			s := snap.Sessions[i]
 			sess = &s
 			break
 		}
 	}
-	if sess == nil {
-		a.menuSession = ""
-		return
+	open := a.menuSession != ""
+	target := float32(0)
+	anim := motionModalOut
+	if open && sess != nil {
+		target = 1
+		anim = motionModalIn
 	}
 	layer := ui.Box(c).Key("sess-menu-layer").Absolute().Left(0).Top(0).Right(0).Bottom(0)
-	layer.OnClick(func() { a.closeSessionMenu() })
+	layer.IgnoreInput(!open)
+	if open {
+		layer.OnClick(func() { a.closeSessionMenu() })
+	}
 	layer.Children(func() {
-		// Open downward from the "..." button, aligned to its right edge.
 		top := a.menuRect.Y + a.menuRect.H + 6
 		if a.win != nil {
 			if _, wh := a.win.Size(); wh > 0 && top+150 > float32(wh) {
@@ -60,19 +67,21 @@ func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot
 		menu := ui.Column(c).Key("sess-menu").Absolute().Left(left).Top(top).
 			Width(172).Background(p.surface).Border(1, p.borderStrong).Radius(12).
 			Padding(4, 4, 4, 4).Gap(1).
-			Shadow(0, 16, 40, 0, shadowColor(p, 0.45)).
-			Transition(ui.ElementTransition{
-				Duration:     180 * time.Millisecond,
-				Ease:         ui.EaseOut,
-				Enter:        &ui.Motion{Y: -8, Opacity: 0},
-				Exit:         &ui.Motion{Y: -4, Opacity: 0},
-				ExitDuration: 120 * time.Millisecond,
-				Position:     true,
-			})
+			Shadow(0, 16, 40, 0, shadowColor(p, 0.45))
+		t := menu.AnimateTo("sess-menu-open", target, anim)
+		menu.Opacity(clamp01(t)).Scale(0.93+0.07*t, 0.93+0.07*t).
+			Translate(0, (1-t)*-7).IgnoreInput(t < 0.5)
+		if t <= 0.002 {
+			a.menuAnimSession = ""
+			return
+		}
 		menu.OnClick(func() {})
+		if sess == nil {
+			return
+		}
 		menu.Children(func() {
-			a.menuRow(c, p, "rename", iconPencil, "重命名", false, func() {
-				a.menuSession = ""
+			a.menuRow(c, p, "rename", iconPencil, "重命名", false, 0, func() {
+				a.closeSessionMenu()
 				a.renameID = sess.ID
 				a.renameText = sess.Title
 				a.renameFocus = true
@@ -83,10 +92,9 @@ func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot
 			if sess.Pinned {
 				pinLabel = "取消置顶"
 			}
-			a.menuRow(c, p, "pin", iconPin, pinLabel, false, func() {
+			a.menuRow(c, p, "pin", iconPin, pinLabel, false, 1, func() {
 				id, pinned := sess.ID, !sess.Pinned
-				a.menuSession = ""
-				a.redraw()
+				a.closeSessionMenu()
 				go func() {
 					ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 					defer cancel()
@@ -106,14 +114,13 @@ func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot
 					})
 				}()
 			})
-			a.menuRow(c, p, "share", iconShare, "分享", false, func() {
+			a.menuRow(c, p, "share", iconShare, "分享", false, 2, func() {
 				id := sess.ID
-				a.menuSession = ""
-				a.redraw()
+				a.closeSessionMenu()
 				a.shareSession(id)
 			})
-			a.menuRow(c, p, "delete", iconTrash, "删除", true, func() {
-				a.menuSession = ""
+			a.menuRow(c, p, "delete", iconTrash, "删除", true, 3, func() {
+				a.closeSessionMenu()
 				a.deleteTarget = sess.ID
 				a.deleteTitle = sess.DisplayTitle()
 				a.redraw()
@@ -122,10 +129,15 @@ func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot
 	})
 }
 
-func (a *App) menuRow(c *ui.Context, p palette, key string, icon *ui.SVG, label string, danger bool, onClick func()) {
+func (a *App) menuRow(c *ui.Context, p palette, key string, icon *ui.SVG, label string, danger bool, delay int, onClick func()) {
 	row := ui.Row(c).Key("sess-menu-"+key).Height(34).FillWidth().Radius(8).
 		AlignItems(ui.Center).Gap(9).Padding(0, 10).
 		Cursor(ui.CursorPointer).Label(label).OnClick(onClick)
+	row.Transition(ui.ElementTransition{
+		Animation: &ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut, Delay: time.Duration(delay) * 22 * time.Millisecond},
+		Enter:     &ui.Motion{Y: -5, Opacity: 0},
+		Exit:      &ui.Motion{Y: -3, Opacity: 0},
+	})
 	hovered := row.Hovered()
 	bgTarget := ui.Transparent
 	if hovered {

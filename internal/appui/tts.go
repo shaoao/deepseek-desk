@@ -77,6 +77,8 @@ func (a *App) toggleRead(sessionID string, m model.Message) {
 	a.readSegCache = map[string]readSegCacheEntry{}
 	a.readScroll = ui.ScrollState{}
 	a.readMonotonic = 0
+	a.readSmooth = 0
+	a.readSmoothAt = time.Time{}
 	a.readLastAudio = 0
 	snap := a.svc.Snapshot()
 	for i := range snap.Messages {

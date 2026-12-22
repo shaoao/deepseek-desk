@@ -514,20 +514,21 @@ const (
 
 // Settings are non-sensitive local preferences stored in the local cache DB.
 type Settings struct {
-	Theme         ThemeMode `json:"theme"`
-	Thinking      bool      `json:"thinking"`        // DeepThink toggle default
-	Search        bool      `json:"search"`          // web search toggle default
-	ShowThink     bool      `json:"show_think"`      // expand thinking blocks while streaming
-	BridgeDebug   bool      `json:"bridge_debug"`    // local metadata only (no values)
-	DirectMode    bool      `json:"direct_mode"`     // experimental, off by default
-	Voice         string    `json:"voice,omitempty"` // preferred read-aloud voice id/name
-	FontSize      float64   `json:"font_size,omitempty"`
-	LineHeight    float64   `json:"line_height,omitempty"`
-	LetterSpacing float64   `json:"letter_spacing,omitempty"`
-	ReadSpeed     float64   `json:"read_speed,omitempty"`
-	ShowStats     bool      `json:"show_stats,omitempty"`    // live token speed / usage stats under answers
-	Accent        string    `json:"accent,omitempty"`        // theme accent preset id
-	AccentChosen  bool      `json:"accent_chosen,omitempty"` // true once the user picked a theme color
+	Theme                   ThemeMode `json:"theme"`
+	Thinking                bool      `json:"thinking"`        // DeepThink toggle default
+	Search                  bool      `json:"search"`          // web search toggle default
+	ShowThink               bool      `json:"show_think"`      // expand thinking blocks while streaming
+	BridgeDebug             bool      `json:"bridge_debug"`    // local metadata only (no values)
+	DirectMode              bool      `json:"direct_mode"`     // experimental, off by default
+	Voice                   string    `json:"voice,omitempty"` // preferred read-aloud voice id/name
+	FontSize                float64   `json:"font_size,omitempty"`
+	LineHeight              float64   `json:"line_height,omitempty"`
+	LetterSpacing           float64   `json:"letter_spacing,omitempty"`
+	ReadSpeed               float64   `json:"read_speed,omitempty"`
+	ShowStats               bool      `json:"show_stats,omitempty"`                // live token speed / usage stats under answers
+	Accent                  string    `json:"accent,omitempty"`                    // theme accent preset id
+	AccentChosen            bool      `json:"accent_chosen,omitempty"`             // true once the user picked a theme color
+	DisableDataOptimization bool      `json:"disable_data_optimization,omitempty"` // local privacy preference
 }
 
 // Typography defaults and bounds for the reading-style settings.

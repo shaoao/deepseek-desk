@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.0"
+const Version = "0.6.1"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -73,14 +73,21 @@ type App struct {
 	statStart   map[string]time.Time
 	statsTickAt time.Time
 
+	// Shared-link manager in Settings → Data management.
+	sharedLinks     []model.SharedLink
+	sharesOpen      bool
+	shareListScroll ui.ScrollState
+	shareExporting  bool
+
 	// Session row "..." menu, inline rename and delete confirmation.
-	menuSession  string
-	menuRect     ui.Rect
-	renameID     string
-	renameText   string
-	renameFocus  bool
-	deleteTarget string
-	deleteTitle  string
+	menuSession     string
+	menuAnimSession string // keeps menu contents mounted through the exit animation
+	menuRect        ui.Rect
+	renameID        string
+	renameText      string
+	renameFocus     bool
+	deleteTarget    string
+	deleteTitle     string
 
 	// Full-text conversation search modal.
 	searchOpen     bool
@@ -120,6 +127,8 @@ type App struct {
 	readTickAt     time.Time
 	readSegCache   map[string]readSegCacheEntry
 	readMonotonic  float32 // ever-increasing progress within one read, immune to total-length shifts
+	readSmooth     float32 // eased progress so highlights glide between coarse audio position updates
+	readSmoothAt   time.Time
 	readLastAudio  float64 // last observed audio position in seconds
 	readSpeed      float64 // playback rate used for the active read
 	readThinkID    string
@@ -277,6 +286,14 @@ func NewApp() (*App, error) {
 		drafts:        map[string]*draftState{},
 		usageOpenDays: map[string]bool{},
 		siteIcons:     map[string]*siteIconEntry{},
+	}
+	if stats, err := st.LoadGenerationStats(); err == nil {
+		for id, g := range stats {
+			a.statAnim[id] = &statAnimState{
+				tokens: float32(g.Tokens), speed: float32(g.Speed), elapsed: float32(g.Elapsed),
+				hasRate: true, finalSpeed: g.Speed, rateEMA: g.Speed, saved: true,
+			}
+		}
 	}
 	a.themes[0] = makeTheme(false)
 	a.themes[1] = makeTheme(true)

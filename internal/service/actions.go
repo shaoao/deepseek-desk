@@ -318,7 +318,30 @@ func (s *Service) ShareSession(ctx context.Context, sessionID string) (string, e
 	if len(ids) == 0 {
 		return "", &transport.Error{Kind: transport.ErrProtocol, Op: "share", Detail: "no messages to share"}
 	}
-	return sh.Share(ctx, sessionID, ids)
+	id, err := sh.Share(ctx, sessionID, ids)
+	if err != nil {
+		return "", err
+	}
+	title := ""
+	s.mu.RLock()
+	for _, item := range s.sessions {
+		if item.ID == sessionID {
+			title = item.DisplayTitle()
+			break
+		}
+	}
+	s.mu.RUnlock()
+	if title == "" {
+		title = "分享的对话"
+	}
+	runes := []rune(title)
+	if len(runes) > 80 {
+		title = string(runes[:80]) + "…"
+	}
+	if st != nil {
+		_ = st.UpsertSharedLink(model.SharedLink{ID: id, Title: title, CreatedAt: model.NowMillis()})
+	}
+	return id, nil
 }
 
 // Search runs DeepSeek's full-text conversation search.
@@ -344,6 +367,7 @@ func (s *Service) ShareMessage(ctx context.Context, sessionID, messageID string)
 		return "", &transport.Error{Kind: transport.ErrProtocol, Op: "share", Detail: "not supported"}
 	}
 	ids := []string{messageID}
+	title := ""
 	s.mu.RLock()
 	for _, m := range s.msgs[sessionID] {
 		if m.ID != messageID {
@@ -352,10 +376,30 @@ func (s *Service) ShareMessage(ctx context.Context, sessionID, messageID string)
 		if m.Role == model.RoleAssistant && m.ParentID != "" {
 			ids = []string{m.ParentID, m.ID}
 		}
+		for _, cand := range s.msgs[sessionID] {
+			if cand.ID == ids[0] {
+				title = strings.TrimSpace(cand.Text())
+				break
+			}
+		}
 		break
 	}
 	s.mu.RUnlock()
-	return sh.Share(ctx, sessionID, ids)
+	id, err := sh.Share(ctx, sessionID, ids)
+	if err != nil {
+		return "", err
+	}
+	if title == "" {
+		title = "分享的对话"
+	}
+	runes := []rune(title)
+	if len(runes) > 80 {
+		title = string(runes[:80]) + "…"
+	}
+	if s.st != nil {
+		_ = s.st.UpsertSharedLink(model.SharedLink{ID: id, Title: title, CreatedAt: model.NowMillis()})
+	}
+	return id, nil
 }
 
 // UploadAttachment uploads one file through the logged-in page.

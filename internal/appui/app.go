@@ -119,6 +119,9 @@ type App struct {
 	readSegMsg     string
 	readTickAt     time.Time
 	readSegCache   map[string]readSegCacheEntry
+	readMonotonic  float32 // ever-increasing progress within one read, immune to total-length shifts
+	readLastAudio  float64 // last observed audio position in seconds
+	readSpeed      float64 // playback rate used for the active read
 	readThinkID    string
 	readThinkWasOp bool
 	readDemoMsg    string
@@ -463,6 +466,15 @@ func (a *App) Shutdown() {
 	a.loginWeb = nil
 	a.lmu.Unlock()
 	a.stopRead()
+	// Release per-message UI caches so a long session does not retain
+	// token samples, highlight segments and markdown rewrites at exit.
+	a.statAnim = map[string]*statAnimState{}
+	a.statStart = map[string]time.Time{}
+	a.readSegCache = map[string]readSegCacheEntry{}
+	a.mdSrcCache = map[string]mdSrcEntry{}
+	a.thinkH = map[string]float32{}
+	a.previews = map[string]ui.ImageSource{}
+	a.editPreviews = map[string]ui.ImageSource{}
 	if web != nil && !web.IsDestroyed() {
 		web.Destroy()
 	}

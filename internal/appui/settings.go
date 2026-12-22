@@ -1,7 +1,6 @@
 package appui
 
 import (
-	"fmt"
 	"math"
 	"strings"
 
@@ -410,7 +409,7 @@ func (a *App) settingsVoice(c *ui.Context, p palette, s model.Settings) {
 		seg := ui.Segmented(c, &a.settingsSpeedIdx, "0.75x", "1x", "1.25x", "1.5x", "2x")
 		if seg.Changed() {
 			v := speedPresets[a.settingsSpeedIdx]
-			a.stopRead()
+			a.setReadSpeed(v)
 			a.svc.PatchSettings(func(st *model.Settings) { st.ReadSpeed = v })
 		}
 	})
@@ -472,11 +471,18 @@ func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
 		if cachedSessions > 0 {
 			cachedSessions-- // the draft row is not a cached conversation
 		}
-		ui.Column(c).FillWidth().Background(p.bg).Border(1, p.border).Radius(14).
-			Padding(12, 16).Gap(6).Children(func() {
-			ui.Text(c, "本地缓存").FontSize(12.5).FontWeight(560).TextColor(p.text)
-			ui.Text(c, fmt.Sprintf("已缓存 %d 个对话 · 当前对话 %d 条消息 · 设置与阅读排版", cachedSessions, len(snap.Messages))).
-				FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
+		ui.Column(c).FillWidth().Background(p.surface).Border(1, p.border).Radius(14).
+			Padding(13, 16).Gap(8).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Icon(c, iconUsage).Size(14, 14).TextColor(p.accent)
+				ui.Text(c, "本地缓存").FontSize(12.5).FontWeight(620).TextColor(p.text).Grow(1)
+				ui.Text(c, "仅存本机").FontSize(10).TextColor(p.faint)
+			})
+			ui.Row(c).FillWidth().Gap(8).Children(func() {
+				a.cacheStat(c, p, strconvItoa(cachedSessions), "对话")
+				a.cacheStat(c, p, strconvItoa(len(snap.Messages)), "消息")
+				a.cacheStat(c, p, "已同步", "设置")
+			})
 		})
 
 		label := "退出登录并清除本地缓存"
@@ -502,6 +508,15 @@ func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
 		})
 		ui.Text(c, "DeepMac "+Version+" · 登录凭证保存在系统 WebKit 会话中；Keychain 默认不创建任何项，本地缓存只含会话标题、消息与设置。").
 			FontSize(11).LineHeight(1.6).TextColor(p.faint)
+	})
+}
+
+// cacheStat renders one compact local-cache metric in the account panel.
+func (a *App) cacheStat(c *ui.Context, p palette, value, label string) {
+	ui.Column(c).Grow(1).Basis(0).Gap(2).Padding(8, 10).Radius(9).
+		Background(p.surfaceHov).Children(func() {
+		ui.Text(c, value).FontSize(14).FontWeight(640).TextColor(p.text).MaxLines(1)
+		ui.Text(c, label).FontSize(10).TextColor(p.faint)
 	})
 }
 

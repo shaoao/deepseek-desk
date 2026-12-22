@@ -15,12 +15,29 @@ func (a *App) pruneMemory(snap service.Snapshot) {
 		return
 	}
 	a.lastPruneAt = time.Now()
-	if len(a.statAnim) > 192 {
-		a.statAnim = map[string]*statAnimState{}
-		a.statStart = map[string]time.Time{}
+	if len(a.statAnim) > 128 {
+		// Keep only stats for messages still in the current transcript instead
+		// of dropping all of them; cached final speeds stay available while a
+		// conversation is open and are freed once it leaves memory.
+		keep := map[string]bool{}
+		for _, m := range snap.Messages {
+			keep[m.ID] = true
+		}
+		for id, st := range a.statAnim {
+			if !keep[id] || (!st.live && st.rateWindow == nil && len(a.statAnim) > 96) {
+				delete(a.statAnim, id)
+				delete(a.statStart, id)
+			}
+		}
 	}
-	if len(a.thinkH) > 400 {
+	if len(a.thinkH) > 240 {
 		a.thinkH = map[string]float32{}
+	}
+	if len(a.readSegCache) > 10 {
+		a.readSegCache = map[string]readSegCacheEntry{}
+	}
+	if len(a.mdSrcCache) > 56 {
+		a.mdSrcCache = map[string]mdSrcEntry{}
 	}
 	if len(a.thinkOpen) > 600 {
 		keep := map[string]bool{}

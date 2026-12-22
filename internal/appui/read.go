@@ -483,15 +483,20 @@ func (a *App) readingPosition(msgID string, cache readSegCacheEntry) (seg, tok i
 		if synthesized && receivedDur > 0 {
 			totalDur = receivedDur
 		} else {
+			// While PCM is still arriving the received duration keeps growing,
+			// which would shrink pos/totalDur and drag the highlight backwards.
+			// Use the text-derived estimate until synthesis completes.
 			totalDur = cache.totalWeight / 4.3
-			if receivedDur > totalDur {
-				totalDur = receivedDur
-			}
 		}
 	}
 	if totalDur <= 0.05 {
 		return 0, 0, 0
 	}
+	// Position() is already in heard audio time (speed-independent), so it
+	// tracks the voice through rate changes. Advance a monotonic progress value
+	// so a late-arriving, longer total duration can never move the highlight
+	// backwards. A small lead makes the block arrive with the word instead of
+	// trailing it.
 	f := pos / totalDur
 	if f < 0 {
 		f = 0
@@ -499,6 +504,10 @@ func (a *App) readingPosition(msgID string, cache readSegCacheEntry) (seg, tok i
 	if f > 1 {
 		f = 1
 	}
+	if float32(f) > a.readMonotonic {
+		a.readMonotonic = float32(f)
+	}
+	f = float64(a.readMonotonic)
 	target := f * cache.totalWeight
 	var cum float64
 	for i, s := range cache.segs {
@@ -637,19 +646,20 @@ func (a *App) renderReadingAnswer(c *ui.Context, p palette, m model.Message, ls 
 					if i == activeSeg && activeTok >= 0 {
 						spans = make([]ui.Span, len(base))
 						copy(spans, base)
-						for j := 0; j < activeTok && j < len(spans); j++ {
-							if spans[j].Text != "\n" {
-								spans[j].Color = p.text.Mix(p.accent, 0.55)
-							}
-						}
-						if activeTok < len(spans) {
+						// Only a soft background block marks progress; the text
+						// keeps its base color so reading stays calm and legible.
+						// The block fades in on the current word and fades out on
+						// the previous one, giving a continuous cross-fade.
+						f := clamp01(activeFrac)
+						if activeTok < len(spans) && spans[activeTok].Text != "\n" {
 							cur := &spans[activeTok]
-							if cur.Text != "\n" {
-								f := clamp01(activeFrac)
-								cur.Color = p.text.Mix(p.accent, 0.55+0.45*f)
-								cur.Background = p.accent.Alpha(0.07 + 0.15*f)
-								cur.Radius = 4
-							}
+							cur.Background = p.accent.Alpha(0.18 * (0.45 + 0.55*f))
+							cur.Radius = 4
+						}
+						if activeTok > 0 && spans[activeTok-1].Text != "\n" {
+							prev := &spans[activeTok-1]
+							prev.Background = p.accent.Alpha(0.18 * (1 - f) * 0.6)
+							prev.Radius = 4
 						}
 					}
 					rt := ui.RichText(c, spans...)
@@ -664,33 +674,51 @@ func (a *App) renderReadingAnswer(c *ui.Context, p palette, m model.Message, ls 
 		})
 	})
 
-	if sb := scrollEl.Bounds(); sb.H > 0 {
+	sb := scrollEl.Bounds()
+	if sb.H > 0 {
 		for i, el := range segEls {
 			if b := el.Bounds(); b.H > 0 {
 				a.readSegY[i] = b.Y - sb.Y + a.readScroll.Y
 			}
 		}
 	}
-	if activeSeg >= 0 && (activeSeg != a.readActiveSeg || a.readSegMsg != m.ID) {
-		if y, ok := a.readSegY[activeSeg]; ok {
-			a.readActiveSeg = activeSeg
-			a.readActiveTok = activeTok
-			a.readSegMsg = m.ID
-			targetY := y - 70
+	if activeSeg >= 0 {
+		a.readActiveSeg = activeSeg
+		a.readActiveTok = activeTok
+		a.readSegMsg = m.ID
+		if y, ok := a.readSegY[activeSeg]; ok && sb.H > 0 {
+			// Keep the active block inside a comfortable band using a steady
+			// glide. Scrolling only when the block leaves the band avoids the
+			// repeated up/down jump that centering on every segment causes,
+			// and the motion stays smooth even when playback speed changes.
+			viewTop := a.readScroll.Y
+			leading := sb.H * 0.22
+			trailing := sb.H * 0.72
+			blockH := float32(0)
+			if b := segEls[activeSeg].Bounds(); b.H > 0 {
+				blockH = b.H
+			}
+			targetY := viewTop
+			if y < viewTop+leading {
+				targetY = y - leading
+			} else if y+blockH > viewTop+trailing {
+				targetY = y + blockH - trailing
+			}
 			if targetY < 0 {
 				targetY = 0
 			}
 			if a.readScroll.MaxY > 0 && targetY > a.readScroll.MaxY {
 				targetY = a.readScroll.MaxY
 			}
-			if diff := targetY - a.readScroll.Y; diff > 4 || diff < -4 {
-				a.readScroll.ScrollTo(0, targetY, ui.Smooth)
+			if diff := targetY - a.readScroll.Y; diff > 2 || diff < -2 {
+				a.readScroll.ScrollTo(0, targetY, ui.Animation{Duration: 260 * time.Millisecond, Ease: ui.EaseOut})
 			}
 		}
 	}
-	// Redraw at ~30fps while playing so word highlights cross-fade smoothly.
-	if time.Since(a.readTickAt) > 28*time.Millisecond {
+	// Redraw at ~60fps while playing so word highlights cross-fade smoothly
+	// and stay locked to the audio position.
+	if time.Since(a.readTickAt) > 15*time.Millisecond {
 		a.readTickAt = time.Now()
-		time.AfterFunc(38*time.Millisecond, a.redraw)
+		time.AfterFunc(16*time.Millisecond, a.redraw)
 	}
 }

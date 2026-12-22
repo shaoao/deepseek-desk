@@ -305,29 +305,34 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 		return markdown.InlineObject{}, false
 	}
 	label := strconv.Itoa(n + 1)
-	// Measure the digit at paint time so the chip stays optically centered.
-	const h = float32(16)
+	// The pill is drawn as an inline object so it can cover the markdown
+	// link's hover underline completely; the number is centered on the pill's
+	// true glyph box rather than the line's tall ascent/descent box, which is
+	// what made it look a few pixels high.
+	const h = float32(17)
 	return markdown.InlineObject{
-		Width: 22, Height: h + 1, Depth: 4,
+		Width: 22, Height: h, Depth: 5,
 		Draw: func(p *ui.Painter, r ui.Rect) {
 			dark := p.Theme() != nil && p.Theme().Dark
 			pal := paletteFor(dark)
 			if current != nil {
 				pal.accent = accentFor(current.accentID, dark)
 			}
-			tw, th := p.MeasureText(0, ui.Span{Text: label, Size: 10.5, Weight: 600})
+			tw, _ := p.MeasureText(0, ui.Span{Text: label, Size: 10.5, Weight: 600})
 			w := tw + 10
 			if w < 18 {
 				w = 18
 			}
-			x := r.X + 1
-			// Extend below the baseline so the chip covers the link's hover
-			// underline, keeping the citation pill clean with no underline.
-			y := r.Y + 1
-			boxH := h + 3
+			x := r.X + (22-w)/2
+			// Cover the whole object box, including the area under the
+			// baseline where the link underline is painted.
+			y := r.Y
+			boxH := h + 5
 			p.Fill(ui.Rect{X: x, Y: y, W: w, H: boxH}, pal.accent.Alpha(0.12), 5)
 			p.Stroke(ui.Rect{X: x, Y: y, W: w, H: boxH}, pal.accent.Alpha(0.32), 5, 1)
-			p.Text(x+(w-tw)/2, y+(boxH-th)/2, label, 10.5, pal.accent)
+			// Center the 10.5pt digits (~0.72em cap height) in the pill.
+			glyphH := float32(10.5 * 0.72)
+			p.Text(x+(w-tw)/2, y+(boxH-glyphH)/2-1, label, 10.5, pal.accent)
 		},
 	}, true
 }

@@ -76,14 +76,35 @@ func (a *App) toggleRead(sessionID string, m model.Message) {
 	a.readSegY = map[int]float32{}
 	a.readSegCache = map[string]readSegCacheEntry{}
 	a.readScroll = ui.ScrollState{}
+	a.readMonotonic = 0
+	a.readLastAudio = 0
 	snap := a.svc.Snapshot()
 	for i := range snap.Messages {
 		if snap.Messages[i].ID == m.ID {
-			a.list.ScrollTo(i, ui.Center)
+			// ScrollIntoView moves only as far as needed to show the reply,
+			// then the reading view's own band keeps it in place. Centering
+			// here produced a visible up/down jolt when starting a read.
+			a.list.ScrollIntoView(i)
 			break
 		}
 	}
 	a.startRead(sessionID, m.ID)
+}
+
+// setReadSpeed applies a playback-rate change to the active read without
+// restarting it. mygo's Position() is expressed in heard audio time, so the
+// text highlight stays locked to the voice across the change.
+func (a *App) setReadSpeed(v float64) {
+	if v <= 0 {
+		v = 1
+	}
+	a.readSpeed = v
+	a.ttsMu.Lock()
+	st := a.tts
+	a.ttsMu.Unlock()
+	if st.cancel != nil && st.player != nil {
+		st.player.SetSpeed(v)
+	}
 }
 
 // endReadUI restores the pre-read layout (thinking open state, scroll state).
@@ -115,6 +136,7 @@ func (a *App) startRead(sessionID, msgID string) {
 		speed = 1
 	}
 	player.SetPreservesPitch(true).SetSpeed(speed)
+	a.readSpeed = speed
 	ctx, cancel := context.WithCancel(context.Background())
 	received := &atomic.Int64{}
 	synthesized := &atomic.Bool{}

@@ -264,6 +264,50 @@ type statAnimState struct {
 	elapsed float32
 	hasRate bool
 	last    time.Time
+
+	// rateWindow holds recent (time, token) samples so output speed is the
+	// measured token delta over a short, recent window instead of a lifetime
+	// average that decays as a reply grows. Keeping the final measured rate
+	// (finalSpeed) makes the number stay put once generation completes.
+	rateWindow []statSample
+	finalSpeed float64
+	live       bool
+}
+
+type statSample struct {
+	at     time.Time
+	tokens float64
+}
+
+const statRateWindow = 2 * time.Second
+
+// measureTokenRate returns tokens per second over the last statRateWindow,
+// using the newest sample so brief server stalls do not create spikes.
+func measureTokenRate(samples []statSample, now time.Time) float64 {
+	if len(samples) < 2 {
+		return 0
+	}
+	cutoff := now.Add(-statRateWindow)
+	first := samples[0]
+	for i, s := range samples {
+		if s.at.After(cutoff) {
+			first = s
+			break
+		}
+		if i == len(samples)-1 {
+			first = s
+		}
+	}
+	last := samples[len(samples)-1]
+	dt := last.at.Sub(first.at).Seconds()
+	if dt <= 0.15 {
+		return 0
+	}
+	delta := last.tokens - first.tokens
+	if delta <= 0 {
+		return 0
+	}
+	return delta / dt
 }
 
 // approxTokens estimates the token count of streamed text when the server has
@@ -331,9 +375,43 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 			if targetElapsed < 0.1 {
 				targetElapsed = 0.1
 			}
-			targetSpeed = targetTokens / targetElapsed
+		}
+		// Record a token sample only when the count actually changes, plus a
+		// trailing sample so a stall ages old samples out of the window.
+		n := len(st.rateWindow)
+		if n == 0 || targetTokens > st.rateWindow[n-1].tokens || now.Sub(st.rateWindow[n-1].at) > 250*time.Millisecond {
+			st.rateWindow = append(st.rateWindow, statSample{at: now, tokens: targetTokens})
+			cutoff := now.Add(-statRateWindow - 500*time.Millisecond)
+			drop := 0
+			for drop < len(st.rateWindow)-2 && st.rateWindow[drop].at.Before(cutoff) {
+				drop++
+			}
+			if drop > 0 {
+				st.rateWindow = append(st.rateWindow[:0], st.rateWindow[drop:]...)
+			}
+		}
+		targetSpeed = measureTokenRate(st.rateWindow, now)
+		if targetSpeed > 0 {
+			// Keep the most recent measured rate so it survives completion.
+			st.finalSpeed = targetSpeed
 		}
 		st.hasRate = true
+		st.live = true
+	} else {
+		// Preserve the last measured rate once generation ends: the number
+		// stays cached with the message instead of recomputing from a total
+		// that keeps growing as usage details arrive.
+		if st.live {
+			st.live = false
+			st.rateWindow = nil
+			if st.finalSpeed > 0 {
+				st.speed = float32(st.finalSpeed)
+			}
+		}
+		if st.finalSpeed > 0 {
+			targetSpeed = st.finalSpeed
+			st.hasRate = true
+		}
 	}
 	dt := 0.016
 	if !st.last.IsZero() {

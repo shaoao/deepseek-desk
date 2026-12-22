@@ -33,8 +33,8 @@ func initMarkdownOptions(opts *markdown.Options) {
 	opts.Theme = mdLight
 	opts.Reveal = &markdown.Reveal{
 		Unit:    markdown.ByWord,
-		CatchUp: 250 * time.Millisecond,
-		Fade:    motionReveal,
+		CatchUp: 90 * time.Millisecond,
+		Fade:    110 * time.Millisecond,
 	}
 	opts.CodeBlock = deepmacCodeBlock
 	// Citation chips, hover source cards and link handling. These read the
@@ -374,31 +374,56 @@ func streamingSafeSource(src string) string {
 		pos = end + 1
 	}
 
+	// A partial formula or code block is shown as escaped literal source that
+	// grows with every token. Rendering therefore keeps flowing instead of
+	// freezing at a fixed "生成中" placeholder until the closing delimiter
+	// arrives; once it closes, the real renderer takes over in place.
 	if inFence && fenceStart >= 0 {
 		prefix := strings.TrimRight(src[:fenceStart], "\n")
-		if prefix == "" {
-			return "*代码块生成中…*"
+		// Skip the opening fence line (delimiters plus any language label).
+		openEnd := strings.IndexByte(src[fenceStart:], '\n')
+		bodyStart := len(src)
+		if openEnd >= 0 {
+			bodyStart = fenceStart + openEnd + 1
 		}
-		return prefix + "\n\n*代码块生成中…*"
+		body := strings.TrimLeft(streamingLiteral(src[bodyStart:]), "\n")
+		if prefix == "" {
+			return "```\n" + body + "\n```"
+		}
+		return prefix + "\n\n```\n" + body + "\n```"
 	}
 	if (displayOpen || inlineOpen) && mathStart >= 0 {
 		prefix := strings.TrimRight(src[:mathStart], " \t")
+		skip := 1
 		if displayOpen {
-			// Display math owns its own block; keep the placeholder a
+			skip = 2 // opening $$ delimiter
+		}
+		body := streamingLiteral(src[mathStart+skip:])
+		if displayOpen {
+			body = strings.TrimLeft(body, "\n")
+			// Display math owns its own block; keep the literal preview a
 			// separate paragraph so it never glues onto neighbouring text.
 			prefix = strings.TrimRight(prefix, "\n")
 			if prefix == "" {
-				return "*公式生成中…*"
+				return "```tex\n" + body + "\n```"
 			}
-			return prefix + "\n\n*公式生成中…*"
+			return prefix + "\n\n```tex\n" + body + "\n```"
 		}
-		// Inline math: keep the placeholder inline at the exact spot, so the
-		// sentence before it stays part of the same paragraph. Plain text is
-		// used because emphasis right before CJK text is not reliably parsed.
+		// Inline math stays inline at the exact spot so the surrounding
+		// sentence remains one paragraph and keeps advancing.
+		preview := "`" + body + "`"
 		if prefix == "" {
-			return "（公式生成中…）"
+			return preview
 		}
-		return prefix + " （公式生成中…）"
+		return prefix + " " + preview
 	}
 	return src
+}
+
+// streamingLiteral escapes characters that would otherwise be re-parsed as
+// Markdown or math while a fenced block/formula is still being written.
+func streamingLiteral(s string) string {
+	s = strings.ReplaceAll(s, "`", "ˋ")
+	s = strings.ReplaceAll(s, "\r", "")
+	return s
 }

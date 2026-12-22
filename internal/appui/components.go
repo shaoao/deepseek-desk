@@ -70,6 +70,13 @@ func toggleChip(c *ui.Context, p palette, icon *ui.SVG, label string, on bool, o
 	bg := row.AnimateColor("chip-bg", bgTarget, motionHover)
 	fg := row.AnimateColor("chip-fg", fgTarget, motionHover)
 	sc := row.AnimateTo("press", pressScale(pressed), motionPress)
+	// Active chips get a whisper of the accent as a hairline ring so the
+	// enabled state reads at a glance without a heavy filled block.
+	ring := ui.Transparent
+	if on {
+		ring = p.accent.Alpha(0.35)
+	}
+	row.BorderColor(row.AnimateColor("chip-ring", ring, motionHover)).Border(1, ring)
 	row.Background(bg).Scale(sc, sc)
 	row.Children(func() {
 		ui.Icon(c, icon).Size(13, 13).TextColor(fg)

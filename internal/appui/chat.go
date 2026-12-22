@@ -138,9 +138,20 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 				// and a soft frosted fade where rows meet the footer.
 				listWrap := ui.Box(c).Key("sess-list").Grow(1).FillWidth().Clip()
 				listWrap.Children(func() {
-					scroll := ui.Scroll(c).Key("sess-scroll").Fill().TrackScroll(&a.sessScroll)
+					scroll := ui.Scroll(c).Key("sess-scroll").Fill().TrackScroll(&a.sessScroll).
+						ScrollbarStyle(ui.ScrollbarStyle{
+							ThumbWidth: 4, TrackWidth: 10, MinLength: 30,
+							Flush: true,
+							// The thumb is invisible at rest and fades in only while
+							// the pointer is over the list or dragging it.
+							Thumb:  ui.Transparent,
+							Hover:  p.scrollThumb,
+							Active: p.scrollThumbActive,
+						})
 					scroll.Children(func() {
-						ui.Column(c).Gap(1).Padding(0, 12, 30, 0).Children(func() {
+						// Equal left/right padding keeps rows optically centered;
+						// the 12 DIP right gutter is reserved for the overlay bar.
+						ui.Column(c).Gap(1).Padding(0, 12, 30, 12).Children(func() {
 							for i := range snap.Sessions {
 								if snap.Sessions[i].Draft {
 									a.sessionRow(c, p, snap, snap.Sessions[i])
@@ -728,6 +739,14 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 			card := ui.Column(c).Key("composer-card").FillWidth().
 				Border(1, p.borderStrong).Radius(22).
 				Material(glass.Blur{Radius: 24})
+			// The card's hairline brightens on hover and settles back with a
+			// soft ease, giving the input a modern, alive feel without noise.
+			hovered := card.Hovered()
+			borderTarget := p.borderStrong
+			if hovered {
+				borderTarget = p.accent.Alpha(0.42)
+			}
+			card.BorderColor(card.AnimateColor("composer-border", borderTarget, motionHover))
 			card.Children(func() {
 				tint := p.glassTint
 				if !p.dark {

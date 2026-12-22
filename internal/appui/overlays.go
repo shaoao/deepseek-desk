@@ -525,8 +525,8 @@ func (a *App) searchResultRow(c *ui.Context, p palette, snap service.Snapshot, i
 	}
 	row := ui.Column(c).Key(fmt.Sprintf("search-row-%d-%s", idx, item.ID)).FillWidth().
 		Transition(ui.ElementTransition{
-			Animation: &ui.Animation{Duration: 240 * time.Millisecond, Ease: ui.EaseOut, Delay: delay},
-			Enter:     &ui.Motion{Y: 8, Opacity: 0},
+			Animation: &ui.Animation{Duration: 300 * time.Millisecond, Ease: ui.EaseOut, Delay: delay},
+			Enter:     &ui.Motion{Y: 10, Opacity: 0, Scale: 0.985},
 			Position:  true,
 		}).
 		Padding(10, 10, 10, 10).Radius(12).Gap(3).

@@ -1005,8 +1005,8 @@ const bridgeHelperJS = `(function () {
       }
       const bytes = new Uint8Array(ev.data, 4);
       let bin = "";
-      for (let i = 0; i < bytes.length; i += 0x8000) {
-        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      for (let i = 0; i < bytes.length; i += 0x2000) {
+        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x2000));
       }
       pushTTS(st, { t: "pcm", seq: seq, b64: btoa(bin) });
     };
@@ -1029,8 +1029,9 @@ const bridgeHelperJS = `(function () {
   dm.ttsPoll = function (id) {
     const st = tts;
     if (!st || (id && st.id !== id)) return jstr({ events: [], done: true, missing: true });
-    const events = st.queue.splice(0);
-    return jstr({ events: events, done: st.done });
+    // Bound each reply: one huge base64 blob per poll churned the JS heap.
+    const events = st.queue.splice(0, Math.min(st.queue.length, 8));
+    return jstr({ events: events, done: st.done && st.queue.length === 0 });
   };
 
   dm.ttsStop = function (id) {

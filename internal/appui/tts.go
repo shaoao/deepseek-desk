@@ -160,13 +160,20 @@ func (a *App) startRead(sessionID, msgID string) {
 	a.redraw()
 
 	go func() {
-		err := a.svc.Speak(ctx, sessionID, msgID, func(pcm []byte) error {
-			_, werr := pw.Write(pcm)
-			if werr == nil {
-				received.Add(int64(len(pcm)))
-			}
-			return werr
-		})
+		var err error
+		// A recycled WebView needs a moment to load the signed-in page again.
+		// Waiting here keeps a read from firing into a page that is not ready.
+		if werr := a.waitBridgeReady(ctx); werr != nil {
+			err = werr
+		} else {
+			err = a.svc.Speak(ctx, sessionID, msgID, func(pcm []byte) error {
+				_, werr := pw.Write(pcm)
+				if werr == nil {
+					received.Add(int64(len(pcm)))
+				}
+				return werr
+			})
+		}
 		if err == nil {
 			synthesized.Store(true)
 			_ = pw.Close()
@@ -195,6 +202,7 @@ func (a *App) startRead(sessionID, msgID string) {
 			a.endReadUI()
 			a.showToast(readErrorText(err))
 		})
+		time.AfterFunc(2*time.Second, a.maybeRecycleAfterRead)
 	}()
 }
 
@@ -217,6 +225,7 @@ func (a *App) finishRead(gen int) {
 	}
 	a.endReadUI()
 	a.redraw()
+	time.AfterFunc(2*time.Second, a.maybeRecycleAfterRead)
 }
 
 // stopRead cancels the active read and releases its audio player.
@@ -240,6 +249,7 @@ func (a *App) stopRead() {
 	}
 	a.endReadUI()
 	a.redraw()
+	time.AfterFunc(2*time.Second, a.maybeRecycleAfterRead)
 }
 
 func readErrorText(err error) string {

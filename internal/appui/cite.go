@@ -324,22 +324,26 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 		return markdown.InlineObject{}, false
 	}
 	label := strconv.Itoa(n + 1)
-	// Height spans the cap height above the baseline; Depth is the descent
-	// under it. Together they match one line of body text, so the box sits
-	// exactly on the text height rather than taller or lower.
+	// The box is exactly one line of body text tall: Height above the
+	// baseline plus Depth below it sum to the current font size. Deriving it
+	// from size (instead of a fixed 18.5pt) keeps it level with the glyphs at
+	// every reading size, and painting inside r avoids the old double-height
+	// overhang that came from offsetting an already baseline-relative rect.
 	fontSz := size * 0.72
 	if fontSz < 9 {
 		fontSz = 9
 	}
-	const (
-		boxH  = float32(15)
-		boxD  = float32(3.5)
-		fontW = 700
-	)
+	boxH := size * 0.78
+	boxD := size * 0.22
+	const fontW = 700
 	tw := refTextWidth(label, fontSz)
-	boxW := tw + 9
-	if boxW < 17 {
-		boxW = 17
+	boxW := tw + 8
+	if boxW < 16 {
+		boxW = 16
+	}
+	radius := boxH / 3
+	if radius > 5 {
+		radius = 5
 	}
 	return markdown.InlineObject{
 		Width: boxW, Height: boxH, Depth: boxD,
@@ -349,15 +353,14 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 			if current != nil {
 				pal.accent = accentFor(current.accentID, dark)
 			}
-			// Cover the full height of the line box, including the baseline
-			// region where a link underline would be painted on hover.
-			y := r.Y - boxD
-			p.Fill(ui.Rect{X: r.X, Y: y, W: boxW, H: boxH + boxD}, pal.accent, 5)
+			// r already spans the whole object box, descent included. Filling
+			// it exactly also masks the link decoration at rest and on hover.
+			p.Fill(r, pal.accent, radius)
 			layout := ui.ShapeRichText(
 				[]ui.Span{{Text: label, Size: fontSz, Weight: fontW, Color: ui.Hex("#ffffff")}},
 				ui.Font{Size: fontSz, Weight: fontW}, 0)
 			glyphH := fontSz * 0.8
-			p.TextLayout(layout, r.X+(boxW-tw)/2, y+(boxH+boxD-glyphH)/2-0.8, ui.Hex("#ffffff"))
+			p.TextLayout(layout, r.X+(r.W-tw)/2, r.Y+(r.H-glyphH)/2-0.6, ui.Hex("#ffffff"))
 		},
 	}, true
 }

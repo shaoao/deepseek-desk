@@ -116,7 +116,11 @@ func (a *App) loginPane(c *ui.Context, p palette, snap service.Snapshot) {
 func (a *App) ensureBridgeView() {
 	a.createMu.Lock()
 	defer a.createMu.Unlock()
+	a.ensureBridgeViewLocked()
+}
 
+// ensureBridgeViewLocked is the creation body; callers must hold createMu.
+func (a *App) ensureBridgeViewLocked() {
 	a.lmu.Lock()
 	existing := a.loginWeb
 	a.lmu.Unlock()
@@ -492,13 +496,12 @@ func (a *App) onAuthNetwork(gen int) {
 	a.redraw()
 }
 
-// monitorDestroyed checks web view liveness locally and recycles the hidden
-// DeepSeek SPA after it has been idle for a while. The page's JavaScript heap
+// monitorDestroyed checks web view liveness locally and rebuilds the hidden
+// DeepSeek view after it has been idle for a while. The page's JavaScript heap
 // grows during long sessions and WebKit's JSC collector can eventually trap;
-// a quiet reload while no request or read-aloud is active releases that heap
-// while cookies/localStorage keep the user signed in.
+// a quiet recreation while no request or read-aloud is active releases that
+// heap while the named session keeps the user signed in.
 func (a *App) monitorDestroyed(web *mygo.WebView, gen int) {
-	page := web.Page()
 	for {
 		time.Sleep(900 * time.Millisecond)
 		if web.IsDestroyed() {
@@ -513,8 +516,8 @@ func (a *App) monitorDestroyed(web *mygo.WebView, gen int) {
 		if cur != gen {
 			return
 		}
-		if !requested && authed && page != nil && a.shouldRecycleBridge() {
-			a.recycleBridgePage(page)
+		if !requested && authed && a.shouldRecycleBridge() {
+			a.recycleBridgeView(web)
 		}
 	}
 }
@@ -533,34 +536,98 @@ func (a *App) shouldRecycleBridge() bool {
 	if a.ttsBusy() {
 		return false
 	}
-	born := a.loginAt
-	if !a.bridgeLastRecycle.IsZero() && a.bridgeLastRecycle.After(born) {
-		born = a.bridgeLastRecycle
+	a.lmu.Lock()
+	born, lastRecycle := a.loginAt, a.bridgeLastRecycle
+	a.lmu.Unlock()
+	if !lastRecycle.IsZero() && lastRecycle.After(born) {
+		born = lastRecycle
 	}
-	if born.IsZero() || time.Since(born) < 4*time.Minute {
+	if born.IsZero() || time.Since(born) < 2*time.Minute {
 		return false
 	}
 	lastCall := a.bridge.Metrics.LastCallMs.Load()
 	if lastCall > 0 {
-		if time.Since(time.UnixMilli(lastCall)) < 35*time.Second {
+		if time.Since(time.UnixMilli(lastCall)) < 20*time.Second {
 			return false
 		}
 	}
 	return true
 }
 
-func (a *App) recycleBridgePage(page *mygo.Page) {
+// recycleBridgeView replaces the hidden WebView with a fresh one on the same
+// persistent "deepseek" session. A page reload is not enough: WebKit keeps the
+// old JavaScript heap alive, and its collector can trap during a TTS stream.
+// Destroying the view releases that heap; the named session keeps cookies and
+// localStorage, so the user stays signed in without a second login.
+func (a *App) recycleBridgeView(web *mygo.WebView) {
+	a.createMu.Lock()
+	defer a.createMu.Unlock()
+	a.lmu.Lock()
+	cur := a.loginWeb
+	requested := a.loginRequested
+	a.lmu.Unlock()
+	if web == nil || web.IsDestroyed() || cur != web || requested {
+		return
+	}
+	a.bridge.Detach()
+	a.lmu.Lock()
+	a.loginWeb = nil
+	a.watcherGen++
 	a.bridgeLastRecycle = time.Now()
-	a.diag("bridge", "idle recycle hidden page")
-	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
-	defer cancel()
-	_, _ = page.EvalContext(ctx, "try { location.replace('https://chat.deepseek.com/'); } catch (e) {}; 'ok'")
+	a.lmu.Unlock()
+	web.Destroy()
+	a.diag("bridge", "recycle hidden web view to release JS heap")
+	a.ensureBridgeViewLocked()
+}
+
+// maybeRecycleAfterRead releases the JS heap grown by a long TTS stream once
+// playback has ended. It is rate-limited so consecutive reads do not churn
+// WebViews, and it never runs while another request or read is active.
+func (a *App) maybeRecycleAfterRead() {
+	if a.ttsBusy() || a.svc.Streaming() || a.searchLoading {
+		return
+	}
+	a.lmu.Lock()
+	lastRecycle := a.bridgeLastRecycle
+	a.lmu.Unlock()
+	if lastRecycle.IsZero() || time.Since(lastRecycle) < 3*time.Minute {
+		return
+	}
+	a.lmu.Lock()
+	web := a.loginWeb
+	a.lmu.Unlock()
+	if web != nil && !web.IsDestroyed() {
+		a.recycleBridgeView(web)
+	}
 }
 
 func (a *App) ttsBusy() bool {
 	a.ttsMu.Lock()
 	defer a.ttsMu.Unlock()
 	return a.tts.cancel != nil
+}
+
+// waitBridgeReady waits until the hidden WebView has finished loading the
+// signed-in page after a recycle. It bounds the wait so a failed page cannot
+// leave a read hanging forever.
+func (a *App) waitBridgeReady(ctx context.Context) error {
+	waitCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(150 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		a.lmu.Lock()
+		ready := a.bridgeReady && a.loginWeb != nil && !a.loginWeb.IsDestroyed()
+		a.lmu.Unlock()
+		if ready {
+			return nil
+		}
+		select {
+		case <-waitCtx.Done():
+			return waitCtx.Err()
+		case <-ticker.C:
+		}
+	}
 }
 
 // onLoginWindowGone handles losing the embedded web view.

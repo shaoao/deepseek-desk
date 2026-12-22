@@ -10,6 +10,20 @@ import (
 	"time"
 )
 
+// TestBridgeHelperBoundsTTSHeap guards the JS-side heap controls that keep a
+// long TTS stream from trapping WebKit's JSC collector.
+func TestBridgeHelperBoundsTTSHeap(t *testing.T) {
+	for _, want := range []string{
+		"Math.min(st.queue.length, 8)",
+		"st.done && st.queue.length === 0",
+		"i += 0x2000",
+	} {
+		if !strings.Contains(bridgeHelperJS, want) {
+			t.Fatalf("bridge helper missing %q", want)
+		}
+	}
+}
+
 func TestTTSVoicesParsesServerList(t *testing.T) {
 	tr := NewBridge()
 	tr.Attach(func(ctx context.Context, code string) (any, error) {

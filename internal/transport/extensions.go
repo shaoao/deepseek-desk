@@ -421,7 +421,9 @@ func (b *BridgeTransport) Speak(ctx context.Context, sessionID, messageID string
 		_, _ = b.evalString(stopCtx, "tts_stop", "return window.__deepmac.ttsStop("+jsStringLit(start.ID)+")")
 	}()
 
-	ticker := time.NewTicker(80 * time.Millisecond)
+	// Poll at a calmer cadence: each reply carries base64 PCM, and a tight
+	// 80 ms loop made WebKit's JS heap churn during long read-aloud sessions.
+	ticker := time.NewTicker(140 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		raw, err := b.evalString(ctx, "tts_poll", "return window.__deepmac.ttsPoll("+jsStringLit(start.ID)+")")

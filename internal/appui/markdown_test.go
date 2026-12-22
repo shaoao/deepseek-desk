@@ -1,6 +1,7 @@
 package appui
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -48,6 +49,23 @@ func TestInitMarkdownOptionsKeepsGFM(t *testing.T) {
 	}
 	if opts.InlineMath == nil || opts.Math == nil {
 		t.Fatalf("math callbacks not installed")
+	}
+}
+
+// TestRefBadgeMatchesTextHeight guards the visual regression where a fixed
+// badge height made the citation chip taller than the surrounding glyphs.
+func TestRefBadgeMatchesTextHeight(t *testing.T) {
+	for _, size := range []float32{12, 15, 18, 22} {
+		o, ok := refLinkIcon(refDestFor("m1", 2), size)
+		if !ok {
+			t.Fatalf("no inline object at size %v", size)
+		}
+		if got := float64(o.Height + o.Depth); math.Abs(got-float64(size)) > 0.01 {
+			t.Fatalf("size %v: badge height = %v, want %v", size, got, size)
+		}
+		if o.Width < 16 || o.Width > size*2 {
+			t.Fatalf("size %v: badge width = %v", size, o.Width)
+		}
 	}
 }
 

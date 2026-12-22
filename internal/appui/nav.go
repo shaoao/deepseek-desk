@@ -23,7 +23,7 @@ type navUser struct {
 // non-empty line, or a file/attachment marker when the turn only carried
 // files.
 func navUserSummary(m model.Message) string {
-	text := strings.TrimSpace(m.Text())
+	text := strings.TrimSpace(model.StripToneBlocks(m.Text()))
 	if text == "" {
 		if len(messageFiles(m)) > 0 {
 			return "附件"
@@ -138,11 +138,30 @@ func (a *App) messageNav(c *ui.Context, p palette, snap service.Snapshot) {
 	if ticksHovered || a.navHover {
 		target = 1
 	}
-	cardH := float32(16) + float32(len(items))*35
-	if cardH > 360 {
-		cardH = 360
+	const navRowPitch = float32(35)
+	const navScrollMaxH = float32(344)
+	contentH := float32(len(items)) * navRowPitch
+	scrollH := contentH
+	if scrollH > navScrollMaxH {
+		scrollH = navScrollMaxH
 	}
+	cardH := 16 + scrollH
 	cardTop := winH/2 - cardH/2
+	// Every time the card is summoned, open it centered on the question the
+	// reader is currently at instead of at the very first message.
+	if target == 0 {
+		a.navWasOpen = false
+	} else if !a.navWasOpen {
+		y := float32(cur)*navRowPitch + navRowPitch/2 - scrollH/2
+		if maxY := contentH - scrollH; y > maxY {
+			y = maxY
+		}
+		if y < 0 {
+			y = 0
+		}
+		a.navScroll.X, a.navScroll.Y = 0, y
+		a.navWasOpen = true
+	}
 	card := ui.Box(c).Key("nav-card").Absolute().Right(24).Top(cardTop).
 		Width(308).AlignItems(ui.End).IgnoreInput(true)
 	anim := motionPanelIn
@@ -171,12 +190,16 @@ func (a *App) messageNav(c *ui.Context, p palette, snap service.Snapshot) {
 	card.Scale(sc, sc)
 	card.Children(func() {
 		panel := ui.Column(c).FillWidth().Background(p.surface).Border(1, p.borderStrong).
-			Radius(16).Padding(8, 8, 8, 8).Gap(1).
+			Radius(16).Padding(8, 2, 8, 8).Gap(1).Clip().
 			Shadow(0, 18, 48, 0, shadowColor(p, 0.45*t))
 		panel.OnClick(func() {})
 		panel.Children(func() {
-			ui.Scroll(c).Key("nav-scroll").FillWidth().MaxHeight(360).
-				TrackScroll(&a.navScroll).Children(func() {
+			ui.Scroll(c).Key("nav-scroll").FillWidth().MaxHeight(navScrollMaxH).
+				TrackScroll(&a.navScroll).
+				ScrollbarStyle(ui.ScrollbarStyle{
+					ThumbWidth: 5, TrackWidth: 9, MinLength: 30, Flush: true,
+					Thumb: p.scrollThumb, Hover: p.scrollThumbActive, Active: p.scrollThumbActive,
+				}).Children(func() {
 				ui.Column(c).FillWidth().Gap(1).Children(func() {
 					for i, it := range items {
 						a.navRow(c, p, i, it, i == cur)
@@ -189,7 +212,7 @@ func (a *App) messageNav(c *ui.Context, p palette, snap service.Snapshot) {
 
 func (a *App) navRow(c *ui.Context, p palette, idx int, it navUser, active bool) {
 	row := ui.Row(c).Key(fmt.Sprintf("nav-row:%d", idx)).FillWidth().Height(34).
-		AlignItems(ui.Center).Gap(10).Padding(0, 8).Radius(9).
+		AlignItems(ui.Center).Gap(10).Padding(0, 14, 0, 8).Radius(9).
 		Cursor(ui.CursorPointer).Label(it.label).
 		OnClick(func() {
 			a.closeUsage()

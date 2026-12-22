@@ -39,6 +39,27 @@ func (s *Service) Regenerate(sessionID, assistantID string) bool {
 		return false
 	}
 	m := &list[idx]
+	// Regenerating the first answer must keep the hidden tone setting. If the
+	// first user message predates the tone feature (or came from web) and has
+	// no tone block yet, re-send it through edit_message with the current tone
+	// so the server regenerates from the complete prompt.
+	if tone := s.settings.Tone; tone != "" {
+		pIdx := -1
+		for i := idx - 1; i >= 0; i-- {
+			if list[i].Role == model.RoleUser {
+				pIdx = i
+				break
+			}
+		}
+		if pIdx >= 0 && isFirstUserMessageLocked(list, pIdx) && !model.HasToneBlock(list[pIdx].Text()) {
+			if _, ok := s.tr.(transport.Editor); ok {
+				uid := list[pIdx].ID
+				visible := model.StripToneBlocks(list[pIdx].Text())
+				s.mu.Unlock()
+				return s.editMessageInternal(sessionID, uid, visible, nil, true, true)
+			}
+		}
+	}
 	if s.settings.KeepRegenCompare && len(m.Fragments) > 0 {
 		// Preserve the previous answer read-only for the comparison UI while
 		// the regenerated answer streams into m.
@@ -88,10 +109,28 @@ func (s *Service) Regenerate(sessionID, assistantID string) bool {
 // optimistically so the UI reacts immediately.
 func (s *Service) EditMessage(sessionID, userMsgID, newText string, atts []OutAttachment) bool {
 	newText = strings.TrimSpace(newText)
+	if newText == "" && len(atts) == 0 {
+		return false
+	}
+	return s.editMessageInternal(sessionID, userMsgID, newText, atts, false, false)
+}
+
+// isFirstUserMessageLocked reports whether idx is the first user turn.
+func isFirstUserMessageLocked(list []model.Message, idx int) bool {
+	for i := 0; i < idx && i < len(list); i++ {
+		if list[i].Role == model.RoleUser {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *Service) editMessageInternal(sessionID, userMsgID, newText string, atts []OutAttachment, keepCompare, allowEmpty bool) bool {
+	newText = strings.TrimSpace(newText)
 	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(userMsgID) == "" {
 		return false
 	}
-	if newText == "" && len(atts) == 0 {
+	if !allowEmpty && newText == "" && len(atts) == 0 {
 		return false
 	}
 	ed, ok := s.tr.(transport.Editor)
@@ -127,6 +166,18 @@ func (s *Service) EditMessage(sessionID, userMsgID, newText string, atts []OutAt
 		})
 	}
 	user := &list[idx]
+	// Preserve the hidden tone instruction attached to this message; editing
+	// works on visible text only. Editing the first message when it predates
+	// the tone feature re-attaches the currently selected tone.
+	oldRaw := user.Text()
+	hidden := model.ExtractToneBlocks(oldRaw)
+	visibleNew := model.StripToneBlocks(newText)
+	if hidden == "" && isFirstUserMessageLocked(list, idx) {
+		if tone := s.settings.Tone; tone != "" {
+			hidden = model.ToneBlock(tone, false)
+		}
+	}
+	fullText := model.WithToneBlock(hidden, visibleNew)
 	frags := make([]model.Fragment, 0, 2)
 	// Keep non-request fragments that are not FILE (e.g. older attachments
 	// are replaced when new ones are supplied, otherwise preserved).
@@ -136,8 +187,12 @@ func (s *Service) EditMessage(sessionID, userMsgID, newText string, atts []OutAt
 			oldFiles = append(oldFiles, f)
 		}
 	}
-	if newText != "" {
-		frags = append(frags, model.Fragment{Type: model.FragRequest, Content: newText})
+	if fullText == "" && len(atts) == 0 && len(oldFiles) == 0 {
+		s.mu.Unlock()
+		return false
+	}
+	if fullText != "" {
+		frags = append(frags, model.Fragment{Type: model.FragRequest, Content: fullText})
 	}
 	if len(files) > 0 {
 		frags = append(frags, model.Fragment{Type: "FILE", Files: files})
@@ -164,6 +219,14 @@ func (s *Service) EditMessage(sessionID, userMsgID, newText string, atts []OutAt
 		s.msgs[sessionID] = list
 	} else {
 		am := &list[aIdx]
+		if keepCompare && s.settings.KeepRegenCompare && len(am.Fragments) > 0 {
+			old := am.Clone()
+			old.AltAnswer = nil
+			if old.ID == am.ID {
+				old.ID = am.ID + ":old"
+			}
+			am.AltAnswer = &old
+		}
 		am.ParentID = userMsgID
 		am.Fragments = []model.Fragment{}
 		am.Status = model.StatusStream
@@ -190,7 +253,7 @@ func (s *Service) EditMessage(sessionID, userMsgID, newText string, atts []OutAt
 		stream, err := ed.EditMessage(ctx, transport.EditRequest{
 			SessionID:  sessionID,
 			MessageID:  userMsgID,
-			Prompt:     newText,
+			Prompt:     fullText,
 			RefFileIDs: refIDs,
 			Thinking:   thinking,
 			Search:     search,
@@ -388,7 +451,7 @@ func (s *Service) ShareMessage(ctx context.Context, sessionID, messageID string)
 		}
 		for _, cand := range s.msgs[sessionID] {
 			if cand.ID == ids[0] {
-				title = strings.TrimSpace(cand.Text())
+				title = strings.TrimSpace(model.StripToneBlocks(cand.Text()))
 				break
 			}
 		}

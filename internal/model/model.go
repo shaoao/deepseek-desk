@@ -540,6 +540,7 @@ type Settings struct {
 	AccentChosen            bool      `json:"accent_chosen,omitempty"`             // true once the user picked a theme color
 	DisableDataOptimization bool      `json:"disable_data_optimization,omitempty"` // local privacy preference
 	KeepRegenCompare        bool      `json:"keep_regen_compare,omitempty"`        // keep the old answer when regenerating
+	Tone                    string    `json:"tone,omitempty"`                      // composer tone preset id ("" = default, inject nothing)
 }
 
 // Typography defaults and bounds for the reading-style settings.
@@ -591,6 +592,9 @@ func (s *Settings) Normalize() {
 		} else {
 			s.LetterSpacing = 2
 		}
+	}
+	if !IsValidTone(s.Tone) {
+		s.Tone = ""
 	}
 	if s.ReadSpeed <= 0 || s.ReadSpeed > 2.5 {
 		if s.ReadSpeed == 0 {

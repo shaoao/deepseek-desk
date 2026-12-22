@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.5"
+const Version = "0.6.6"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -202,8 +202,14 @@ type App struct {
 	editPreviews map[string]ui.ImageSource
 
 	// Right-side message navigator.
-	navHover  bool
-	navScroll ui.ScrollState
+	navHover   bool
+	navWasOpen bool
+	navScroll  ui.ScrollState
+
+	// Composer tone preset dropdown.
+	toneMenuOpen bool
+	toneMenuVis  bool
+	toneMenuRect ui.Rect
 
 	// mdRefMsg is the message whose citations the markdown callbacks resolve;
 	// mdCtx is the view context of the current frame for opening links.

@@ -793,6 +793,33 @@ func (s *Service) Send(text string) bool {
 	return s.SendWithAttachments(text, nil)
 }
 
+// toneSendBlockLocked returns the hidden tone instruction to prepend to the
+// next outgoing message, or "" when nothing should be injected. Must be called
+// with s.mu held.
+func toneSendBlockLocked(list []model.Message, selected string) string {
+	if selected == "" {
+		return ""
+	}
+	hasUser := false
+	active := ""
+	for _, m := range list {
+		if m.Role != model.RoleUser {
+			continue
+		}
+		hasUser = true
+		if id := model.ToneIDFromMessage(m.Text()); id != "" {
+			active = id
+		}
+	}
+	if !hasUser {
+		return model.ToneBlock(selected, false)
+	}
+	if selected == active {
+		return ""
+	}
+	return model.ToneBlock(selected, true)
+}
+
 // SendWithAttachments appends the user's prompt (plus optional uploaded
 // attachment descriptors) and an assistant placeholder, then streams the
 // completion in the background.
@@ -839,6 +866,14 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 			break
 		}
 	}
+	// Tone preset: the first message of a new conversation carries the full
+	// setting; a mid-conversation change injects the new setting (marked as a
+	// replacement) before the next message; repeating the active tone or
+	// choosing 默认 injects nothing.
+	prompt := text
+	if block := toneSendBlockLocked(list, s.settings.Tone); block != "" {
+		prompt = model.WithToneBlock(block, text)
+	}
 	modelType := ""
 	if sessionID != "" {
 		for _, x := range s.sessions {
@@ -852,7 +887,7 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 	uID := fmt.Sprintf("local-u-%d", s.localSeq)
 	aID := fmt.Sprintf("local-a-%d", s.localSeq)
 	now := model.NowMillis()
-	userFrags := []model.Fragment{{Type: model.FragRequest, Content: text}}
+	userFrags := []model.Fragment{{Type: model.FragRequest, Content: prompt}}
 	refIDs := make([]string, 0, len(atts))
 	if len(atts) > 0 {
 		files := make([]model.FileInfo, 0, len(atts))
@@ -898,7 +933,7 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 		}(preemptStop)
 	}
 	s.changed()
-	go s.runSend(ctx, active, text, parentID, modelType, thinking, search, refIDs, preempted)
+	go s.runSend(ctx, active, prompt, parentID, modelType, thinking, search, refIDs, preempted)
 	return true
 }
 
@@ -1508,7 +1543,7 @@ func (s *Service) usageRecordLocked(sessionID string, m *model.Message) *model.U
 		list := s.msgs[sessionID]
 		for i := range list {
 			if list[i].ID == m.ParentID || (list[i].Role == model.RoleUser && i == indexOfMessage(list, m.ID)-1) {
-				p := strings.TrimSpace(list[i].Text())
+				p := strings.TrimSpace(model.StripToneBlocks(list[i].Text()))
 				r := []rune(p)
 				if len(r) > 36 {
 					p = string(r[:36]) + "…"

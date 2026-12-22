@@ -32,7 +32,7 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 		a.renderUserEditor(c, p, snap, m, rowKey)
 		return
 	}
-	text := m.Text()
+	text := model.StripToneBlocks(m.Text())
 	files := messageFiles(m)
 	if text == "" && len(files) == 0 {
 		return
@@ -283,18 +283,21 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 // regenerated answer when "重新生成时保留对比" preserved the previous answer.
 func (a *App) renderCompareBar(c *ui.Context, p palette, snap service.Snapshot, m model.Message) {
 	mode := a.compareMode[m.ID]
-	ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+	ui.Row(c).Key("cmp-bar:" + m.ID).AlignItems(ui.Center).Gap(8).Height(26).Children(func() {
 		ui.Row(c).Height(24).Padding(0, 8).Radius(7).Background(p.surfaceHov).
-			AlignItems(ui.Center).Gap(4).Children(func() {
+			AlignItems(ui.Center).Justify(ui.Center).Gap(4).Children(func() {
 			ui.Icon(c, iconSpark).Size(11, 11).TextColor(p.accent)
-			ui.Text(c, "重新生成对比").FontSize(11.5).FontWeight(560).TextColor(p.muted)
+			ui.Text(c, "重新生成对比").FontSize(11.5).FontWeight(560).
+				LineHeight(1).TextColor(p.muted).MaxLines(1)
 		})
 		labels := []string{"新回答", "旧回答", "并排"}
 		for i, label := range labels {
 			idx := i
 			active := mode == idx
-			btn := ui.Box(c).Key(fmt.Sprintf("cmp-%s-%d", m.ID, idx)).Height(24).
-				Padding(0, 10).Radius(7).AlignItems(ui.Center).
+			// Row (not Box) keeps the label on one line, vertically centered
+			// inside the 24pt pill and clipped to the same height as 并排.
+			btn := ui.Row(c).Key(fmt.Sprintf("cmp-%s-%d", m.ID, idx)).Height(24).
+				Padding(0, 10).Radius(7).AlignItems(ui.Center).Justify(ui.Center).
 				Cursor(ui.CursorPointer).Label(label).OnClick(func() {
 				if a.compareMode == nil {
 					a.compareMode = map[string]int{}
@@ -314,11 +317,13 @@ func (a *App) renderCompareBar(c *ui.Context, p palette, snap service.Snapshot, 
 			btn.Background(btn.AnimateColor("cmp-bg", bgT, motionHover))
 			fg := btn.AnimateColor("cmp-fg", fgT, motionHover)
 			btn.Children(func() {
-				ui.Text(c, label).FontSize(11.5).FontWeight(540).TextColor(fg)
+				ui.Text(c, label).FontSize(11.5).FontWeight(540).LineHeight(1).
+					TextColor(fg).MaxLines(1)
 			})
 		}
 		ui.Spacer(c)
-		ui.Text(c, "旧回答为只读快照，可随时切回新回答继续操作").FontSize(10.5).TextColor(p.faint)
+		ui.Text(c, "旧回答为只读快照，可随时切回新回答继续操作").FontSize(10.5).
+			LineHeight(1).TextColor(p.faint).MaxLines(1)
 	})
 }
 
@@ -362,10 +367,10 @@ func (a *App) renderComparePane(c *ui.Context, p palette, snap service.Snapshot,
 			key = m.ID + ":old"
 			source = m.AltAnswer.Text()
 		}
-		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			dot := ui.Box(c).Size(6, 6).Radius(3).Background(pick(old, p.faint, p.accent))
-			_ = dot
-			ui.Text(c, tag).FontSize(12).FontWeight(620).TextColor(pick(old, p.muted, p.text))
+		ui.Row(c).AlignItems(ui.Center).Height(18).Gap(6).Children(func() {
+			ui.Box(c).Size(6, 6).Radius(3).Background(pick(old, p.faint, p.accent))
+			ui.Text(c, tag).FontSize(12).FontWeight(620).LineHeight(1).
+				TextColor(pick(old, p.muted, p.text)).MaxLines(1)
 			ui.Spacer(c)
 		})
 		box := ui.Column(c).FillWidth().Background(p.bg).Border(1, p.hairline).Radius(12).
@@ -500,23 +505,50 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 		st = &statAnimState{}
 		a.statAnim[m.ID] = st
 	}
-	// Speed and its token count are OUTPUT tokens only. The server's
+	// Speed is measured from OUTPUT tokens only: the server's
 	// accumulated_token_usage and usage total include the prompt (tens of
 	// thousands of tokens), which previously produced absurd speeds like
 	// 10,000 tok/s. While streaming we estimate output tokens from the text
 	// that has actually arrived; the final usage breakdown's 输出 line is
 	// exact and replaces the estimate when it lands.
-	est := approxTokens(m.Text() + m.Thinking())
+	//
+	// The token count shown in the stats row, however, is the SAME total as
+	// "本轮消耗额度" (all sections summed) and the local usage ledger, so the
+	// three places always agree.
+	estOut := approxTokens(m.Text() + m.Thinking())
+	// The displayed total must use the exact same source as the usage modal
+	// (server breakdown, or its local fallback when the server sent none).
+	exactTotal := usageTokenTotal(usageBreakdownFor(m, snap))
+	// Speed still needs the server's exact OUTPUT count; a local fallback's
+	// accumulated count is not used as an exact output measurement.
 	exactOut := int64(0)
-	if u := model.ParseUsageBreakdown(m.UsageBreakdown); u != nil {
-		exactOut = usageOutputTokens(u)
+	if su := model.ParseUsageBreakdown(m.UsageBreakdown); su != nil {
+		exactOut = usageOutputTokens(su)
 	}
-	targetTokens := est
+	outTokens := estOut
 	if exactOut > 0 {
-		targetTokens = float64(exactOut)
+		outTokens = float64(exactOut)
 	}
-	if targetTokens <= 0 && !live {
+	totalTokens := outTokens
+	if exactTotal > 0 {
+		totalTokens = float64(exactTotal)
+	}
+	targetTokens := totalTokens
+	if totalTokens <= 0 && !live {
 		return
+	}
+	saveStat := func(tokens int64) {
+		if m.ID == "" || isLocalMessage(m.ID) || a.store == nil {
+			return
+		}
+		created := m.CreatedAt
+		if created <= 0 {
+			created = model.NowMillis()
+		}
+		_ = a.store.UpsertGenerationStat(model.GenerationStat{
+			MessageID: m.ID, SessionID: snap.CurrentID, CreatedAt: created,
+			Speed: st.finalSpeed, Tokens: tokens, Elapsed: st.finalElapsed,
+		})
 	}
 	targetElapsed := float64(0)
 	targetSpeed := float64(0)
@@ -530,8 +562,8 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 		// Record a token sample only when the count actually changes, plus a
 		// trailing sample so a stall ages old samples out of the window.
 		n := len(st.rateWindow)
-		if n == 0 || targetTokens > st.rateWindow[n-1].tokens || now.Sub(st.rateWindow[n-1].at) > 250*time.Millisecond {
-			st.rateWindow = append(st.rateWindow, statSample{at: now, tokens: targetTokens})
+		if n == 0 || outTokens > st.rateWindow[n-1].tokens || now.Sub(st.rateWindow[n-1].at) > 250*time.Millisecond {
+			st.rateWindow = append(st.rateWindow, statSample{at: now, tokens: outTokens})
 			cutoff := now.Add(-statRateWindow - 500*time.Millisecond)
 			drop := 0
 			for drop < len(st.rateWindow)-2 && st.rateWindow[drop].at.Before(cutoff) {
@@ -542,8 +574,8 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 			}
 		}
 		targetSpeed = measureTokenRate(st.rateWindow, now)
-		if targetSpeed <= 0 && targetElapsed > 0.2 && targetTokens > 0 {
-			targetSpeed = targetTokens / targetElapsed
+		if targetSpeed <= 0 && targetElapsed > 0.2 && outTokens > 0 {
+			targetSpeed = outTokens / targetElapsed
 		}
 		if targetSpeed > 0 {
 			if st.rateEMA <= 0 {
@@ -567,8 +599,8 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 			} else if st.elapsed > 0 {
 				st.finalElapsed = float64(st.elapsed)
 			}
-			if st.finalElapsed > 0.15 && targetTokens > 0 {
-				st.finalSpeed = targetTokens / st.finalElapsed
+			if st.finalElapsed > 0.15 && outTokens > 0 {
+				st.finalSpeed = outTokens / st.finalElapsed
 				st.finalExact = exactOut > 0
 			}
 		}
@@ -578,15 +610,8 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 		if exactOut > 0 && st.finalElapsed > 0.15 && !st.finalExact {
 			st.finalSpeed = float64(exactOut) / st.finalElapsed
 			st.finalExact = true
-			if st.saved && m.ID != "" && !isLocalMessage(m.ID) && a.store != nil {
-				created := m.CreatedAt
-				if created <= 0 {
-					created = model.NowMillis()
-				}
-				_ = a.store.UpsertGenerationStat(model.GenerationStat{
-					MessageID: m.ID, SessionID: snap.CurrentID, CreatedAt: created,
-					Speed: st.finalSpeed, Tokens: exactOut, Elapsed: st.finalElapsed,
-				})
+			if st.saved {
+				saveStat(int64(math.Round(targetTokens)))
 			}
 		}
 		if st.finalSpeed > 0 {
@@ -595,15 +620,17 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 		}
 		targetElapsed = st.finalElapsed
 		if !st.saved && !a.statStart[m.ID].IsZero() && m.ID != "" && !isLocalMessage(m.ID) && a.store != nil {
-			created := m.CreatedAt
-			if created <= 0 {
-				created = model.NowMillis()
-			}
-			_ = a.store.UpsertGenerationStat(model.GenerationStat{
-				MessageID: m.ID, SessionID: snap.CurrentID, CreatedAt: created,
-				Speed: st.finalSpeed, Tokens: int64(math.Round(targetTokens)), Elapsed: targetElapsed,
-			})
+			saveStat(int64(math.Round(targetTokens)))
 			st.saved = true
+		}
+		// Older builds persisted only the output token count; migrate loaded
+		// samples once so this row matches the usage modal and ledger.
+		if st.saved && a.statStart[m.ID].IsZero() && totalTokens > 0 &&
+			math.Abs(float64(st.tokens)-totalTokens) > 0.5 {
+			st.tokens = float32(totalTokens)
+			if st.finalElapsed > 0 {
+				saveStat(int64(math.Round(totalTokens)))
+			}
 		}
 	}
 	dt := 0.016
@@ -638,7 +665,7 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 	} else if animating && !live {
 		time.AfterFunc(40*time.Millisecond, a.redraw)
 	}
-	if !live && !st.hasRate && m.AccumulatedTokenUsage <= 0 {
+	if !live && !st.hasRate && totalTokens <= 0 {
 		return
 	}
 
@@ -655,11 +682,11 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 		// average guarantees a measurement even before the sliding window
 		// has two differing samples, so no "measuring" placeholder is ever
 		// shown. Keep one decimal extra of precision while live.
-		if live && targetElapsed > 0.2 && targetTokens > 0 {
+		if live && targetElapsed > 0.2 && outTokens > 0 {
 			sep()
 			speed := targetSpeed
 			if speed <= 0 {
-				speed = targetTokens / targetElapsed
+				speed = outTokens / targetElapsed
 			}
 			ui.Text(c, strconv.FormatFloat(speed, 'f', 1, 64)+" tok/s").
 				FontSize(11.5).FontWeight(560).TextColor(p.muted)
@@ -670,9 +697,9 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 		}
 		// The total is shown only once generation finishes; during streaming
 		// an estimate would jump around and read as a final number.
-		if !live && targetTokens > 0 {
+		if !live && totalTokens > 0 {
 			sep()
-			ui.Text(c, formatUsageThousands(int64(math.Round(targetTokens)))+".00 tokens").
+			ui.Text(c, formatUsageThousands(int64(math.Round(totalTokens)))+".00 tokens").
 				FontSize(11.5).TextColor(p.muted)
 		}
 		if (st.hasRate || live) && (st.elapsed > 0.05 || live) {

@@ -539,7 +539,7 @@ func (a *App) fileChip(c *ui.Context, p palette, f model.FileInfo) {
 
 func (a *App) startEdit(m model.Message) {
 	a.editID = m.ID
-	a.editText = m.Text()
+	a.editText = model.StripToneBlocks(m.Text())
 	a.editFocus = true
 	a.editPreviews = map[string]ui.ImageSource{}
 	for k, v := range a.previews {
@@ -582,5 +582,7 @@ func (a *App) resetTransient() {
 	a.usageOpenID = ""
 	a.panelOpen = false
 	a.voiceMenuOpen = false
+	a.toneMenuOpen = false
+	a.toneMenuVis = false
 	a.stopRead()
 }

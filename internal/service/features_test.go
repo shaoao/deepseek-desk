@@ -15,6 +15,8 @@ type featureTransport struct {
 	streams      []*fakeStream
 	lastContinue transport.ContinueRequest
 	lastRegen    transport.RegenerateRequest
+	lastEdit     transport.EditRequest
+	edits        int
 	continueErr  error
 	regenErr     error
 }
@@ -49,6 +51,17 @@ func (f *featureTransport) Regenerate(ctx context.Context, req transport.Regener
 	if f.regenErr != nil {
 		return nil, f.regenErr
 	}
+	st := newFakeStream()
+	f.streams = append(f.streams, st)
+	f.lastStream = st
+	return st, nil
+}
+
+func (f *featureTransport) EditMessage(ctx context.Context, req transport.EditRequest) (transport.Stream, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastEdit = req
+	f.edits++
 	st := newFakeStream()
 	f.streams = append(f.streams, st)
 	f.lastStream = st

@@ -88,6 +88,7 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	a.messageNav(c, p, snap)
 	a.searchPanel(c, p)
 	a.sessionMenuOverlay(c, p, snap)
+	a.toneMenuOverlay(c, p, snap)
 	a.usageOverlay(c, p, snap)
 	a.settingsOverlay(c, p, snap)
 	a.shareDeleteConfirmOverlay(c, p)
@@ -857,6 +858,7 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(0, 4, 0, 4).Children(func() {
 						toggleChip(c, p, iconSpark, "深度思考", snap.Settings.Thinking, func() { a.svc.ToggleThinking() })
 						toggleChip(c, p, iconGlobe, "联网搜索", snap.Settings.Search, func() { a.svc.ToggleSearch() })
+						a.toneChip(c, p, snap)
 						ui.Spacer(c)
 						a.attachButton(c, p)
 						a.sendControl(c, p, snap)

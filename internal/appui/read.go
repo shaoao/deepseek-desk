@@ -460,8 +460,11 @@ func (a *App) readingSegments(msgID, src string) readSegCacheEntry {
 // voice at 1× and 2× alike instead of trailing behind.
 func advanceReadSmooth(prev, pos, speed, dt float64, fresh bool, totalDur float64) float64 {
 	const (
-		leadSeconds = 0.045 // real-time lead ≈ visual reaction + render latency
-		tau         = 0.035 // correction time constant, seconds
+		// Lead the spoken position a little so the background always arrives
+		// at the next sentence slightly before the voice does; measured in
+		// real-time seconds and scaled by speed below so 2x stays in sync.
+		leadSeconds = 0.22
+		tau         = 0.020 // correction time constant, seconds
 	)
 	if speed <= 0 {
 		speed = 1
@@ -756,11 +759,6 @@ func readingHighlightSpans(base []ui.Span, tokens []readingToken, activeTok int,
 	if local > 1 {
 		local = 1
 	}
-	const fadePortion = 0.10
-	ramp := 1.0
-	if local < fadePortion {
-		ramp = smoothStep01(local / fadePortion)
-	}
 	alphas := make([]float32, len(base))
 	apply := func(r [2]int, a float64) {
 		if a <= 0.004 {
@@ -775,10 +773,17 @@ func readingHighlightSpans(base []ui.Span, tokens []readingToken, activeTok int,
 			}
 		}
 	}
-	apply(cur, ramp)
-	if ci > 0 && local < fadePortion {
-		prev := ranges[ci-1]
-		apply(prev, 1-ramp)
+	// Hold the current sentence fully lit, then hand the background over to
+	// the next sentence during the final stretch of this one. When the next
+	// sentence becomes active it is already fully highlighted, so the band
+	// never trails behind the voice or pops at word boundaries.
+	const leadPortion = 0.14
+	if ci+1 < len(ranges) && local > 1-leadPortion {
+		k := smoothStep01((local - (1 - leadPortion)) / leadPortion)
+		apply(cur, 1-k)
+		apply(ranges[ci+1], k)
+	} else {
+		apply(cur, 1)
 	}
 
 	out := make([]ui.Span, 0, len(base))

@@ -39,6 +39,8 @@ func (a *App) syncSettingsIndices(s model.Settings) {
 }
 
 func (a *App) openSettings() {
+	a.toneMenuOpen = false
+	a.toneMenuVis = false
 	a.confirmLogout = false
 	a.closeUsage()
 	a.closeSearchPanel()

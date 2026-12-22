@@ -30,7 +30,7 @@ func TestAdvanceReadSmoothTracksAtPlaybackSpeed(t *testing.T) {
 				t.Fatalf("speed %.1f tick %d: highlight trailed the voice by %.3fs", speed, tick, -lead)
 			}
 		}
-		wantLead := 0.045 * speed
+		wantLead := 0.22 * speed
 		if got := prev - pos; math.Abs(got-wantLead) > 0.02*speed {
 			t.Fatalf("speed %.1f: settled lead %.3fs, want ≈%.3fs", speed, got, wantLead)
 		}
@@ -38,11 +38,11 @@ func TestAdvanceReadSmoothTracksAtPlaybackSpeed(t *testing.T) {
 }
 
 func TestAdvanceReadSmoothSnapsOnSeek(t *testing.T) {
-	if got := advanceReadSmooth(10, 2, 1, 0.016, false, 60); math.Abs(got-2.045) > 1e-6 {
-		t.Fatalf("backward jump = %v, want snap to 2.045", got)
+	if got := advanceReadSmooth(10, 2, 1, 0.016, false, 60); math.Abs(got-2.22) > 1e-6 {
+		t.Fatalf("backward jump = %v, want snap to 2.22", got)
 	}
-	if got := advanceReadSmooth(0, 5, 1, 0.016, true, 60); math.Abs(got-5.045) > 1e-6 {
-		t.Fatalf("fresh = %v, want 5.045", got)
+	if got := advanceReadSmooth(0, 5, 1, 0.016, true, 60); math.Abs(got-5.22) > 1e-6 {
+		t.Fatalf("fresh = %v, want 5.22", got)
 	}
 	if got := advanceReadSmooth(59.99, 60, 1, 0.016, false, 60); got != 60 {
 		t.Fatalf("clamped = %v, want 60", got)
@@ -160,6 +160,24 @@ func TestReadingHighlightUsesOnlySoftBackground(t *testing.T) {
 	for _, sp := range spansA {
 		if sp.Color != p.text {
 			t.Fatalf("glyph color changed while moving within sentence: %v", sp.Color)
+		}
+	}
+	// Near the end of a sentence the next one starts lighting up early so the
+	// band is already in place by the time the voice arrives.
+	mid := readingHighlightSpans(base, tokens, 1, 0.5, p)
+	lead := readingHighlightSpans(base, tokens, 2, 0.9, p)
+	if mid[len(mid)-1].Background != (ui.Color{}) {
+		t.Fatalf("next sentence lit too early")
+	}
+	if lead[len(lead)-1].Background == (ui.Color{}) {
+		t.Fatalf("next sentence not anticipated before sentence end")
+	}
+	if lead[0].Background == mid[0].Background {
+		t.Fatalf("current sentence did not yield while handing over")
+	}
+	for _, sp := range lead {
+		if sp.Color != p.text {
+			t.Fatalf("glyph color changed during hand-over: %v", sp.Color)
 		}
 	}
 }

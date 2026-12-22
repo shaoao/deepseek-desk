@@ -207,7 +207,7 @@ func (a *App) htmlPreviewPane(c *ui.Context, p palette) {
 	_ = minW
 	_ = maxW
 
-	pane := ui.Column(c).Key("html-preview-pane").Grow(0).FillHeight().Width(w).
+	pane := ui.Column(c).Key("html-preview-pane").Grow(0).Shrink(0).FillHeight().Width(w).
 		Background(p.bg).BorderWidth(0, 0, 0, 1).BorderColor(p.hairline).Clip()
 	pane.Children(func() {
 		ui.Column(c).Key("html-preview-card").Fill().Padding(8, 8, 8, 8).Children(func() {

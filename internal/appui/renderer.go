@@ -1185,6 +1185,13 @@ func (a *App) OpenRendererDemoHTMLDev() {
 	}
 }
 
+// OpenPreviewDemoDev opens the sample preview in the normal chat shell (dev preview).
+func (a *App) OpenPreviewDemoDev() {
+	if src := rendererDemoHTMLSource(); src != "" {
+		a.openHTMLPreviewPanel(src)
+	}
+}
+
 // rendererCardFallback shows the raw JSON card code when the card type is
 // unknown or required fields are missing.
 func (a *App) rendererCardFallback(c *ui.Context, p palette, source, errMsg string) {

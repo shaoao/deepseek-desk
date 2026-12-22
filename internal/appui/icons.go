@@ -50,4 +50,5 @@ var (
 	iconPencil        = iconSVG(`<path d="M13.2 3.8a1.8 1.8 0 0 1 2.5 2.5l-8.3 8.3-3.4.9.9-3.4 8.3-8.3Z"/><path d="M11.6 5.4l2.5 2.5"/>`)
 	iconMore          = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"><circle cx="4.6" cy="10" r="1.45"/><circle cx="10" cy="10" r="1.45"/><circle cx="15.4" cy="10" r="1.45"/></svg>`))
 	iconChat          = iconSVG(`<path d="M4 5.4A2.4 2.4 0 0 1 6.4 3h7.2A2.4 2.4 0 0 1 16 5.4v5.2a2.4 2.4 0 0 1-2.4 2.4H9.2L5.6 16v-3.2A2.4 2.4 0 0 1 4 10.6V5.4Z"/>`)
+	iconInfo          = iconSVG(`<circle cx="10" cy="10" r="6.8"/><path d="M10 9.2v4.6"/><circle cx="10" cy="6.6" r=".55" fill="currentColor" stroke="none"/>`)
 )

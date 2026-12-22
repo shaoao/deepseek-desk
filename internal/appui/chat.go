@@ -110,16 +110,31 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 		return
 	}
 	root.Children(func() {
-		ui.Row(c).Grow(1).FillWidth().Children(func() {
-			a.sidebar(c, p, snap)
-			a.main(c, p, snap)
-			// The HTML preview is an in-flow right split, not an overlay: the
-			// conversation and preview share the window width side by side.
-			if a.rend != nil && a.rend.previewOpen {
-				a.updatePreviewAnimWidth(c)
-				a.htmlPreviewPane(c, p)
+		if a.rend != nil && a.rend.previewOpen {
+			// Size all three columns explicitly while the split preview is open:
+			// the message pane otherwise keeps its full intrinsic width and pushes
+			// the preview pane past the window edge.
+			a.updatePreviewAnimWidth(c)
+			winW, winH := float32(1000), float32(700)
+			if wi, hi := a.win.ContentSize(); wi > 0 && hi > 0 {
+				winW, winH = float32(wi), float32(hi)
 			}
-		})
+			pw := clampFloat(a.rend.previewAnimW, 0, winW)
+			ui.Row(c).Width(winW).Height(winH).Children(func() {
+				a.sidebar(c, p, snap)
+				mw := winW - clampFloat(a.sidebarAnimW, 0, sidebarWidth) - pw
+				if mw < 1 {
+					mw = 1
+				}
+				a.mainSized(c, p, snap, mw)
+				a.htmlPreviewPane(c, p)
+			})
+		} else {
+			ui.Row(c).Grow(1).FillWidth().Children(func() {
+				a.sidebar(c, p, snap)
+				a.main(c, p, snap)
+			})
+		}
 	})
 	// Floating controls anchored to the window, above the panes.
 	a.sidebarRevealButton(c, p)
@@ -162,6 +177,7 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 	}
 	col := ui.Column(c).Key("sidebar").FillHeight().Clip()
 	w := col.AnimateTo("width", target, motionSidebar)
+	a.sidebarAnimW = w
 	col.Width(w)
 	if w < 1.5 {
 		return
@@ -644,6 +660,37 @@ func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 	})
 }
 
+// mainSized is main constrained to an exact width (used beside the split
+// HTML preview so flex layout can never push the preview off-window).
+func (a *App) mainSized(c *ui.Context, p palette, snap service.Snapshot, width float32) {
+	a.syncDraftSession(snap.CurrentID)
+	a.pruneMemory(snap)
+	ui.Column(c).Width(width).FillHeight().Background(p.bg).Children(func() {
+		ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
+			Justify(ui.Center).Padding(0, 72, 0, 16).Children(func() {
+			title := "新对话"
+			for _, s := range snap.Sessions {
+				if s.ID == snap.CurrentID && !s.Draft && strings.TrimSpace(s.Title) != "" {
+					title = s.DisplayTitle()
+					break
+				}
+			}
+			ui.Text(c, title).FontSize(13).FontWeight(560).TextColor(p.text).
+				MaxLines(1).MaxWidthPercent(72)
+		})
+		if kind, text, action := a.bannerFor(snap); text != "" {
+			a.banner(c, p, kind, text, action)
+		}
+		if len(snap.Messages) == 0 {
+			a.welcome(c, p, snap)
+		} else {
+			a.transcript(c, p, snap)
+		}
+		a.composer(c, p, snap)
+		a.scrollToEndButton(c, p, snap)
+	})
+}
+
 func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 	a.syncListSession(snap.CurrentID)
 	if a.pendingJumpMsg != "" && a.listSession == snap.CurrentID {
@@ -924,9 +971,9 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 							a.inputKickAt = time.Now()
 							return false
 						})
-					// Spring lift on focus + a subtle per-keystroke kick. Both
-					// are driven by mygo's persistent spring state so they stay
-					// interruptible and never stutter while typing fast.
+					// Focus and keystroke springs drive a border-only glow, never
+					// a scale/translate transform on the text layer (transforms
+					// re-rasterize glyphs and make the whole editor look blurry).
 					focusT := float32(0)
 					if ta.Focused() {
 						focusT = 1
@@ -945,15 +992,17 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 					if rendererReduceMotion(c) {
 						fb, kb = focusT, 0
 					}
-					if fb > 0.001 || kb > 0.001 {
-						card.Translate(0, -fb*1.2-kb*1.1).
-							Scale(1+fb*0.0035+kb*0.0055, 1+fb*0.0035+kb*0.0055)
-					}
 					borderTarget := p.borderStrong
 					if card.Hovered() || ta.Focused() {
-						borderTarget = p.accent.Alpha(0.34 + 0.18*fb)
+						borderTarget = p.accent.Alpha(0.30 + 0.12*fb)
 					}
 					card.BorderColor(card.AnimateColor("composer-border", borderTarget, motionHover))
+					ringT := clamp01(fb*0.75 + kb*0.45)
+					if ringT > 0.005 {
+						ring := ui.Box(c).Key("composer-ring").Absolute().Left(0).Top(0).Right(0).Bottom(0).
+							Radius(21).Border(1.5, p.accent.Alpha(0.24*ringT)).IgnoreInput(true)
+						ring.Opacity(ringT)
+					}
 					if a.focusInput {
 						ta.AutoFocus()
 						a.focusInput = false
@@ -1135,6 +1184,8 @@ func (a *App) scrollToEndButton(c *ui.Context, p palette, snap service.Snapshot)
 				// Animate the scroll to the bottom instead of jumping there.
 				// math.MaxFloat32 is mygo's sentinel for "the end"; the glide
 				// drives the tracked ScrollState over a short, brisk motion.
+				a.list.FollowEnd = true
+				a.list.ScrollToEnd()
 				a.listScroll.ScrollTo(0, math.MaxFloat32, motionScrollDown)
 				a.redraw()
 			}

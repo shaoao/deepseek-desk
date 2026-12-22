@@ -3,6 +3,7 @@ package appui
 import (
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.12"
+const Version = "0.6.13"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -73,6 +74,8 @@ type App struct {
 	confirmLogout    bool
 	focusInput       bool
 	inputKickAt      time.Time // last typing instant; drives the composer spring micro-bounce
+	sidebarAnimW     float32   // sidebar width measured during the last shell build
+	toneSel          string    // live dropdown value for Settings → 回答语气
 	settingsTheme    int       // 0 system, 1 light, 2 dark
 	accentID         string    // current theme accent id (also read by markdown paint callbacks)
 	redrawPending    atomic.Bool
@@ -507,6 +510,11 @@ func (a *App) submit(text string) bool {
 		a.histDraft = ""
 		a.histSession = ""
 		a.saveDraft(a.draftSession)
+		// Sending always brings the newest message into view: restart the list
+		// follow state and glide to the bottom even if the user had scrolled up.
+		a.list.FollowEnd = true
+		a.list.ScrollToEnd()
+		a.listScroll.ScrollTo(0, math.MaxFloat32, motionScrollDown)
 		return true
 	}
 	return false

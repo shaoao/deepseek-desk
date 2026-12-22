@@ -31,6 +31,7 @@ func main() {
 	openSearch := flag.Bool("open-search", false, "open the search modal with sample results (dev preview)")
 	openPanel := flag.Bool("open-panel", false, "open the web-search results panel (dev preview)")
 	openVoiceMenu := flag.Bool("open-voice-menu", false, "open Settings → Voice with the voice menu expanded (dev preview)")
+	realPreview := flag.Bool("real-preview", false, "open the HTML preview in the normal chat shell (dev preview)")
 	readDemo := flag.Bool("read-demo", false, "simulate read-aloud progress for word-highlight preview (dev preview)")
 	rendererDemo := flag.Bool("renderer-demo", false, "open the offline renderer demo page at launch (dev preview)")
 	demoScroll := flag.Float64("demo-scroll", 0, "scroll position for -renderer-demo (dev preview)")
@@ -121,6 +122,9 @@ func main() {
 		}
 		if *openVoiceMenu {
 			app.OpenVoiceMenuDev()
+		}
+		if *realPreview {
+			app.OpenPreviewDemoDev()
 		}
 		if *readDemo {
 			time.AfterFunc(800*time.Millisecond, app.StartReadDemoDev)

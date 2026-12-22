@@ -42,7 +42,9 @@ func (a *App) openSettings() {
 	a.confirmLogout = false
 	a.closeUsage()
 	a.closeSearchPanel()
-	a.syncSettingsIndices(a.svc.Settings())
+	set := a.svc.Settings()
+	a.syncSettingsIndices(set)
+	a.toneSel = set.Tone
 	a.settingsOpen = true
 	a.voiceMenuOpen = false
 	a.settingsScroll = ui.ScrollState{}
@@ -78,6 +80,7 @@ var settingsTabs = []settingsTabDef{
 	{"chat", "对话", iconSpark},
 	{"reading", "阅读样式", iconSliders},
 	{"voice", "朗读", iconVolume},
+	{"about", "关于", iconInfo},
 	{"data", "数据管理", iconUsage},
 }
 
@@ -256,6 +259,8 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 		a.settingsVoice(c, p, s)
 	case "account":
 		a.settingsAccount(c, p, snap)
+	case "about":
+		a.settingsAbout(c, p)
 	case "data":
 		a.settingsData(c, p, snap)
 	default:

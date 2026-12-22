@@ -426,27 +426,44 @@ func (a *area) paint(e *node, p *Painter, ox, oy float32) {
 		rt := e.c.rt
 		now := e.c.now
 		x, y, h := a.caretAt(ed, ed.caret, ed.composeCaret)
-		tx, ty, th := ox+x, oy+float32(y-a.scroll), h
-		moving := false
-		if !ed.caretAnimValid || absCaret32(tx-ed.caretTargetX) > 0.01 || absCaret32(ty-ed.caretTargetY) > 0.01 {
-			dx, dy := absCaret32(tx-ed.caretAnimX), absCaret32(ty-ed.caretAnimY)
-			if !ed.caretAnimValid || dx > 140 || dy > 180 {
-				ed.caretAnimX, ed.caretAnimY, ed.caretAnimH = tx, ty, th
-				ed.caretAnimVX, ed.caretAnimVY = 0, 0
-				ed.caretAnimValid = true
+		originX, originY := ox, oy-float32(a.scroll)
+		// Scrolling, window moves or layout origin shifts move the text and its
+		// caret together; carry the animated caret along instead of chasing the
+		// origin with a spring.
+		if ed.caretOriginValid {
+			dxo, dyo := originX-ed.caretOriginX, originY-ed.caretOriginY
+			if dxo != 0 || dyo != 0 {
+				ed.caretAnimX += dxo
+				ed.caretTargetX += dxo
+				ed.caretAnimY += dyo
+				ed.caretTargetY += dyo
 			}
+		}
+		ed.caretOriginX, ed.caretOriginY, ed.caretOriginValid = originX, originY, true
+		tx, ty, th := originX+x, originY+float32(y), h
+		moving := false
+		if !ed.caretAnimValid {
+			ed.caretAnimX, ed.caretAnimY, ed.caretAnimH = tx, ty, th
+			ed.caretAnimVX, ed.caretAnimVY = 0, 0
+			ed.caretTargetX, ed.caretTargetY, ed.caretTargetH = tx, ty, th
+			ed.caretAnimValid = true
+			rt.blinkStart = now
+		}
+		if absCaret32(tx-ed.caretTargetX) > 0.01 || absCaret32(ty-ed.caretTargetY) > 0.01 {
+			// Always glide from the current on-screen position — clicks,
+			// arrows, wraps and history jumps all animate, however far.
 			ed.caretTargetX, ed.caretTargetY, ed.caretTargetH = tx, ty, th
 			rt.blinkStart = now
 		}
 		dt := float32(now.Sub(ed.caretAnimLast).Seconds())
 		ed.caretAnimLast = now
 		if dt <= 0 || dt > 0.05 {
-			dt = 1.0 / 60.0
+			dt = 1.0 / 120.0
 		}
-		// Damped spring (about 0.18 bounce): quickly follows the text with a
-		// tiny, Apple-like settle instead of teleporting.
-		const stiffness, damping = float32(620), float32(40)
-		steps := int(dt/0.008) + 1
+		// Critically-ish damped spring, integrated at 240+ Hz so it stays
+		// accurate and butter-smooth at 120 fps.
+		const stiffness, damping = float32(640), float32(44)
+		steps := int(dt/0.004) + 1
 		hdt := dt / float32(steps)
 		for i := 0; i < steps; i++ {
 			ax := -stiffness*(ed.caretAnimX-ed.caretTargetX) - damping*ed.caretAnimVX
@@ -456,13 +473,13 @@ func (a *area) paint(e *node, p *Painter, ox, oy float32) {
 			ed.caretAnimX += ed.caretAnimVX * hdt
 			ed.caretAnimY += ed.caretAnimVY * hdt
 		}
-		if absCaret32(ed.caretAnimX-ed.caretTargetX) < 0.06 && absCaret32(ed.caretAnimY-ed.caretTargetY) < 0.06 && absCaret32(ed.caretAnimVX) < 1.2 && absCaret32(ed.caretAnimVY) < 1.2 {
+		if absCaret32(ed.caretAnimX-ed.caretTargetX) < 0.05 && absCaret32(ed.caretAnimY-ed.caretTargetY) < 0.05 && absCaret32(ed.caretAnimVX) < 1 && absCaret32(ed.caretAnimVY) < 1 {
 			ed.caretAnimX, ed.caretAnimY, ed.caretAnimVX, ed.caretAnimVY = ed.caretTargetX, ed.caretTargetY, 0, 0
 		} else {
 			moving = true
-			e.c.After(12 * time.Millisecond)
+			e.c.After(8 * time.Millisecond)
 		}
-		ed.caretAnimH += (ed.caretTargetH - ed.caretAnimH) * minCaret32(1, dt*26)
+		ed.caretAnimH += (ed.caretTargetH - ed.caretAnimH) * minCaret32(1, dt*30)
 		phase := now.Sub(rt.blinkStart)
 		const blink = 530 * time.Millisecond
 		if (moving || (phase/blink)%2 == 0) && ed.caretWidth > 0 {
@@ -476,7 +493,6 @@ func (a *area) paint(e *node, p *Painter, ox, oy float32) {
 		}
 	}
 }
-
 func absCaret32(v float32) float32 {
 	if v < 0 {
 		return -v

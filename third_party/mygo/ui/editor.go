@@ -118,11 +118,13 @@ type editor struct {
 	// caretAnim fields smooth the painted caret between positions so typing
 	// and clicking move it like a spring instead of a hard jump.
 	caretAnimX, caretAnimY, caretAnimH float32
-	caretAnimVX, caretAnimVY            float32
-	caretAnimValid                      bool
-	caretAnimLast                       time.Time
-	caretTargetX, caretTargetY          float32
-	caretTargetH                        float32
+	caretAnimVX, caretAnimVY           float32
+	caretAnimValid                     bool
+	caretAnimLast                      time.Time
+	caretTargetX, caretTargetY         float32
+	caretTargetH                       float32
+	caretOriginX, caretOriginY         float32
+	caretOriginValid                   bool
 }
 
 func newEditor(now func() time.Time, sys *text.System) *editor {

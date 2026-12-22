@@ -445,7 +445,9 @@ func (a *App) renderCardWord(c *ui.Context, p palette, st *rendererUIState, spec
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 		cardCircleButton(c, p, iconChevron, "上一个单词", 180, idx > 0, func() {
 			if st.flashIndex > 0 {
+				wasRevealed := st.flashFlip[st.flashIndex]
 				st.flashIndex--
+				st.flashFlip[st.flashIndex] = wasRevealed
 				a.cardStateSave(st.cardHash, st)
 				a.redraw()
 			}
@@ -463,7 +465,9 @@ func (a *App) renderCardWord(c *ui.Context, p palette, st *rendererUIState, spec
 		ui.Spacer(c)
 		cardCircleButton(c, p, iconChevron, "下一个单词", 0, idx < len(words)-1, func() {
 			if st.flashIndex < len(words)-1 {
+				wasRevealed := st.flashFlip[st.flashIndex]
 				st.flashIndex++
+				st.flashFlip[st.flashIndex] = wasRevealed
 				a.cardStateSave(st.cardHash, st)
 				a.redraw()
 			}
@@ -566,10 +570,24 @@ func (a *App) renderCardTutorial(c *ui.Context, p palette, st *rendererUIState, 
 
 func (a *App) renderCardCommand(c *ui.Context, p palette, st *rendererUIState, spec *cardSpec) {
 	cardTitleRow(c, p, spec.Title, fmt.Sprintf("%d 条命令", len(spec.Commands)))
+	// Theme-aware terminal surface: a quiet charcoal sheet in dark mode and a
+	// soft gray sheet in light mode, so text selection keeps good contrast.
 	shellBg := ui.Hex("#0f1014")
 	shellText := ui.Hex("#f5f5f7")
 	shellMuted := ui.Hex("#9898a3")
 	shellLine := ui.RGBA(255, 255, 255, 0.08)
+	rowHover := ui.RGBA(255, 255, 255, 0.055)
+	btnBg := ui.RGBA(255, 255, 255, 0.07)
+	btnHover := ui.RGBA(255, 255, 255, 0.14)
+	if !p.dark {
+		shellBg = ui.Hex("#f5f6f8")
+		shellText = ui.Hex("#1d1d1f")
+		shellMuted = ui.Hex("#6e6e73")
+		shellLine = p.border
+		rowHover = ui.RGBA(0, 0, 0, 0.045)
+		btnBg = ui.RGBA(0, 0, 0, 0.04)
+		btnHover = ui.RGBA(0, 0, 0, 0.085)
+	}
 	ui.Column(c).FillWidth().Radius(16).Background(shellBg).Border(1, shellLine).
 		Padding(6, 6, 6, 6).Gap(1).Children(func() {
 		for i, it := range spec.Commands {
@@ -578,31 +596,32 @@ func (a *App) renderCardCommand(c *ui.Context, p palette, st *rendererUIState, s
 			copied := a.copiedID == copyKey
 			row := ui.Column(c).Key("cmd-row:"+strconv.Itoa(i)).FillWidth().Padding(9, 11, 9, 9).Radius(11)
 			if row.Hovered() {
-				row.Background(ui.RGBA(255, 255, 255, 0.055))
+				row.Background(rowHover)
 			}
 			row.Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 					ui.Column(c).Grow(1).Gap(3).Children(func() {
 						if strings.TrimSpace(it.Label) != "" {
 							ui.Text(c, it.Label).FontSize(11).FontWeight(560).LetterSpacing(0.2).
-								TextColor(shellMuted).MaxLines(1)
+								TextColor(shellMuted).MaxLines(1).Selectable().Cursor(ui.CursorText)
 						}
 						ui.Text(c, it.Cmd).Font("Menlo").FontSize(13).FontWeight(520).LineHeight(1.5).
-							TextColor(shellText).Selectable()
+							TextColor(shellText).Selectable().Cursor(ui.CursorText)
 						if strings.TrimSpace(it.Note) != "" {
-							ui.Text(c, it.Note).FontSize(11.5).LineHeight(1.5).TextColor(shellMuted).Selectable()
+							ui.Text(c, it.Note).FontSize(11.5).LineHeight(1.5).TextColor(shellMuted).
+								Selectable().Cursor(ui.CursorText)
 						}
 					})
 					btn := ui.Box(c).Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
 						Label("复制命令").Tooltip(pickText(copied, "已复制", "复制命令")).
 						Border(1, shellLine)
-					btnBg := ui.RGBA(255, 255, 255, 0.07)
+					b := btnBg
 					if copied {
-						btnBg = p.ok.Alpha(0.24)
+						b = p.ok.Alpha(0.24)
 					} else if btn.Hovered() {
-						btnBg = ui.RGBA(255, 255, 255, 0.14)
+						b = btnHover
 					}
-					btn.Background(btn.AnimateColor("cmd-copy-bg", btnBg, rendererHoverDur(c)))
+					btn.Background(btn.AnimateColor("cmd-copy-bg", b, rendererHoverDur(c)))
 					btn.OnClick(func() {
 						c.WriteClipboard(it.Cmd)
 						a.copiedID = copyKey

@@ -1,0 +1,122 @@
+package appui
+
+import (
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+)
+
+const rendererDemoMarkdown = "## 一、Mermaid（离线打包渲染）\n\n" +
+	"```mermaid\nflowchart LR\n  A[提出问题] --> B{需要图表?}\n  B -->|是| C[生成图表代码块]\n  B -->|否| D[直接文字回答]\n  C --> E[原生显示位图]\n```\n\n" +
+	"```mermaid\nsequenceDiagram\n  用户->>客户端: 发送消息\n  客户端->>接口: 流式请求\n  接口-->>客户端: 逐段返回\n  客户端-->>用户: 边收边显示\n```\n\n" +
+	"```mermaid\nmindmap\n  root((DeepMac))\n    渲染器\n      Mermaid\n      图表\n      原生卡片\n      HTML 沙盒\n    体验\n      原生控件\n      深浅色\n```\n\n" +
+	"```mermaid\ntimeline\n  title 版本节奏\n  0.6.6 : 语气选项\n  0.6.7 : 设置整理\n  0.6.8 : 内容渲染器\n```\n\n" +
+	"```mermaid\ngantt\n  title 渲染器计划\n  dateFormat YYYY-MM-DD\n  section 阶段\n  架构 :a1, 2026-12-18, 2d\n  Mermaid :a2, after a1, 3d\n  图表 :a3, after a1, 2d\n  卡片 :a4, after a3, 2d\n  沙盒 :a5, after a2, 2d\n```\n\n" +
+	"```mermaid\nclassDiagram\n  class Renderer {\n    +kind string\n    +render()\n  }\n  class Mermaid\n  class Chart\n  Renderer <|-- Mermaid\n  Renderer <|-- Chart\n```\n\n" +
+	"## 二、图表（纯原生绘制）\n\n" +
+	"```chart\n{\"type\":\"bar\",\"title\":\"各渠道月度请求量\",\"unit\":\"次\",\"labels\":[\"一月\",\"二月\",\"三月\",\"四月\",\"五月\"],\"series\":[{\"name\":\"网页版\",\"data\":[1200,1680,1450,2100,2360]},{\"name\":\"桌面端\",\"data\":[820,930,1100,1240,1580]}]}\n```\n\n" +
+	"```chart\n{\"type\":\"line\",\"title\":\"平均响应时间（示例数据）\",\"unit\":\"ms\",\"labels\":[\"1\",\"2\",\"3\",\"4\",\"5\",\"6\"],\"series\":[{\"name\":\"P50\",\"data\":[210,190,175,182,160,150]},{\"name\":\"P95\",\"data\":[540,510,470,455,430,400]}]}\n```\n\n" +
+	"```chart\n{\"type\":\"pie\",\"title\":\"内容类型占比（示例数据）\",\"unit\":\"%\",\"labels\":[\"文字\",\"代码\",\"图表\",\"图片\"],\"series\":[{\"name\":\"占比\",\"data\":[46,24,18,12]}]}\n```\n\n" +
+	"```chart\n{\"type\":\"radar\",\"title\":\"能力评分（示例数据）\",\"unit\":\"分\",\"labels\":[\"安全\",\"内存\",\"流畅\",\"美观\",\"功能\"],\"series\":[{\"name\":\"DeepMac\",\"data\":[92,85,88,90,82]}]}\n```\n\n" +
+	"```chart\n{\"type\":\"sankey\",\"title\":\"流量去向（示例数据）\",\"unit\":\"GB\",\"nodes\":[\"入口\",\"缓存\",\"渲染\",\"释放\"],\"links\":[{\"source\":\"入口\",\"target\":\"缓存\",\"value\":64},{\"source\":\"入口\",\"target\":\"渲染\",\"value\":36},{\"source\":\"缓存\",\"target\":\"释放\",\"value\":28},{\"source\":\"渲染\",\"target\":\"释放\",\"value\":22}]}\n```\n\n" +
+	"## 三、原生卡片\n\n" +
+	"```card\n{\"type\":\"quiz\",\"title\":\"小测：渲染器\",\"questions\":[{\"q\":\"HTML 沙盒默认禁止下列哪一项？\",\"options\":[\"内联样式\",\"联网请求\",\"文字排版\"],\"answer\":1,\"explain\":\"默认禁止网络、本地文件、弹窗、跳转和下载。\"}]}\n```\n\n" +
+	"```card\n{\"type\":\"flashcard\",\"title\":\"抽认卡\",\"cards\":[{\"front\":\"什么是 LRU 缓存？\",\"back\":\"按最近使用淘汰的缓存策略，超出上限时先移除最久未用的内容。\"}]}\n```\n\n" +
+	"```card\n{\"type\":\"compare\",\"title\":\"两种方案对比\",\"options\":[\"方案 A\",\"方案 B\"],\"rows\":[{\"label\":\"内存\",\"values\":[\"更低\",\"较高\"]},{\"label\":\"实现\",\"values\":[\"简单\",\"复杂\"]}]}\n```\n\n" +
+	"```card\n{\"type\":\"recipe\",\"title\":\"番茄炒蛋（示例）\",\"time\":\"15 分钟\",\"servings\":\"2 人份\",\"ingredients\":[{\"name\":\"番茄\",\"amount\":\"2 个\"},{\"name\":\"鸡蛋\",\"amount\":\"3 个\"},{\"name\":\"盐\",\"amount\":\"适量\"}],\"steps\":[\"鸡蛋打散炒熟盛出\",\"番茄炒出汁\",\"倒回鸡蛋调味出锅\"]}\n```\n\n" +
+	"```card\n{\"type\":\"itinerary\",\"title\":\"周末行程（示例）\",\"days\":[{\"day\":\"周六\",\"items\":[{\"time\":\"09:00\",\"title\":\"出发\",\"note\":\"地铁 1 号线\"},{\"time\":\"11:00\",\"title\":\"博物馆\"}]}]}\n```\n\n" +
+	"```card\n{\"type\":\"timer\",\"title\":\"专注 5 分钟\",\"seconds\":300,\"note\":\"计时结束会发送系统通知\"}\n```\n\n" +
+	"## 四、HTML 沙盒\n\n" +
+	"```html-app\n<!doctype html><html><body style=\"margin:0;padding:16px;font-family:-apple-system;background:linear-gradient(135deg,#eef2ff,#fdf2f8);border-radius:12px\">\n<h3 style=\"margin:0 0 8px\">离线 HTML 示例</h3>\n<p style=\"margin:0;color:#555\">默认不会运行。点击「运行」后在隔离 WebView 中显示；这里没有网络、没有本地文件访问。</p>\n<button onclick=\"this.textContent='已点击 '+new Date().toLocaleTimeString()\">点我</button>\n</body></html>\n```\n\n" +
+	"## 五、异常与边界状态\n\n" +
+	"### 1. Mermaid 语法错误\n\n" +
+	"```mermaid\nflowchart LR\n  A[开始 --> --> ???\n  B{{{\n```\n\n" +
+	"### 2. 图表字段错误\n\n" +
+	"```chart\n{\"type\":\"pie\",\"title\":\"缺少数据\",\"labels\":[\"A\",\"B\"],\"series\":[]}\n```\n\n" +
+	"### 3. 未知卡片类型（回退为代码显示）\n\n" +
+	"```card\n{\"type\":\"unknown-widget\",\"title\":\"未知类型\"}\n```\n\n" +
+	"### 4. 普通 html / json 仍按代码显示\n\n" +
+	"```html\n<div>普通 html 代码块仍按代码显示</div>\n```\n\n" +
+	"```json\n{\"type\":\"bar\",\"title\":\"普通 json 不渲染\"}\n```\n\n" +
+	"### 5. 流式中断：未闭合代码块显示固定高度骨架\n\n"
+
+func (a *App) openRendererDemo() {
+	a.rend.demoOpen = true
+	a.rend.demoForce = true
+	a.rend.autoRanHTML = false
+	a.rend.demoScroll = ui.ScrollState{}
+	a.redraw()
+}
+
+func (a *App) closeRendererDemo() {
+	a.rend.demoOpen = false
+	a.rend.demoForce = false
+	a.redraw()
+}
+
+func (a *App) rendererDemoOverlay(c *ui.Context, p palette) {
+	r := a.rend
+	if !r.demoOpen {
+		return
+	}
+	layer := ui.Column(c).Key("renderer-demo").Absolute().Left(0).Top(0).Right(0).Bottom(0).
+		Background(p.bg).Focusable().AutoFocus()
+	layer.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape {
+			a.closeRendererDemo()
+			return true
+		}
+		return false
+	})
+	layer.Children(func() {
+		ui.Row(c).FillWidth().Height(52).AlignItems(ui.Center).Gap(10).Padding(0, 16, 0, 16).
+			Background(p.surface).Children(func() {
+			ui.Icon(c, iconSpark).Size(16, 16).TextColor(p.accent)
+			ui.Text(c, "渲染器演示（离线）").FontSize(14).FontWeight(640).TextColor(p.text)
+			ui.Text(c, "不消耗对话请求 · 展示全部类型与异常状态").FontSize(11.5).TextColor(p.faint)
+			ui.Spacer(c)
+			softButton(c, p, "关闭", false, func() { a.closeRendererDemo() })
+		})
+		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+		ui.Scroll(c).Key("renderer-demo-scroll").Grow(1).FillWidth().TrackScroll(&r.demoScroll).Children(func() {
+			ui.Column(c).FillWidth().Padding(18, 24, 40, 24).Gap(12).Children(func() {
+				ui.Column(c).FillWidth().MaxWidth(820).AlignSelf(ui.Center).Children(func() {
+					// Inline demo sections use the same markdown pipeline as chat,
+					// with the renderer registry force-enabled for this page.
+					demoMD := rendererDemoMarkdownPart(r.demoPart)
+					if r.demoOverride != "" {
+						demoMD = r.demoOverride
+					}
+					md := markdown.View(c, demoMD, &a.md)
+					_ = md
+				})
+				ui.Column(c).FillWidth().MaxWidth(820).AlignSelf(ui.Center).Gap(10).Children(func() {
+					ui.Text(c, "四种渲染器的流式占位骨架（模拟未闭合代码块）").FontSize(12).FontWeight(560).TextColor(p.muted)
+					for _, k := range []string{rendererKindMermaid, rendererKindChart, rendererKindCard, rendererKindHTMLApp} {
+						ui.Column(c).Key("demo-sk:" + k).FillWidth().Children(func() {
+							a.rendererSkeleton(c, k, 132)
+						})
+					}
+					ui.Text(c, "超长内容：Mermaid 与图表在内容过大时会限制位图尺寸并保持可滚动/可平移。").FontSize(11.5).TextColor(p.faint)
+					_ = strings.TrimSpace
+				})
+			})
+		})
+	})
+}
+
+func rendererDemoMarkdownPart(part int) string {
+	if part <= 0 {
+		return rendererDemoMarkdown
+	}
+	s := rendererDemoMarkdown
+	for i := 0; i < part; i++ {
+		idx := strings.Index(s, "\n## ")
+		if idx < 0 {
+			return s
+		}
+		s = s[idx+1:]
+	}
+	return s
+}

@@ -541,6 +541,8 @@ type Settings struct {
 	DisableDataOptimization bool      `json:"disable_data_optimization,omitempty"` // local privacy preference
 	KeepRegenCompare        bool      `json:"keep_regen_compare,omitempty"`        // keep the old answer when regenerating
 	Tone                    string    `json:"tone,omitempty"`                      // composer tone preset id ("" = default, inject nothing)
+	ContentRenderers        bool      `json:"content_renderers,omitempty"`         // render mermaid/chart/html-app/card blocks natively
+	DisableRendererPrompt   bool      `json:"disable_renderer_prompt,omitempty"`   // do not inject the hidden renderer protocol prompt
 }
 
 // Typography defaults and bounds for the reading-style settings.

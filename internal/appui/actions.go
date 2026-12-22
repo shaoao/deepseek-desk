@@ -747,20 +747,15 @@ func usageTokenTotal(u *model.UsageBreakdown) int64 {
 	if u == nil {
 		return 0
 	}
-	var total int64
-	for _, sec := range u.Sections {
-		for _, it := range sec.Items {
-			total += parseUsageTokens(it.Quantity)
-		}
-	}
+	total, _, _ := model.UsageSummary(u)
 	return total
 }
 
 func localUsageBreakdown(m model.Message, snap service.Snapshot) *model.UsageBreakdown {
-	outTokens := m.AccumulatedTokenUsage
-	var parent model.Message
+	var parent *model.Message
 	found := false
-	for _, x := range snap.Messages {
+	for i := range snap.Messages {
+		x := &snap.Messages[i]
 		if x.ID == m.ParentID && x.Role == model.RoleUser {
 			parent, found = x, true
 			break
@@ -771,7 +766,7 @@ func localUsageBreakdown(m model.Message, snap service.Snapshot) *model.UsageBre
 			if snap.Messages[i].ID == m.ID {
 				for j := i - 1; j >= 0; j-- {
 					if snap.Messages[j].Role == model.RoleUser {
-						parent, found = snap.Messages[j], true
+						parent, found = &snap.Messages[j], true
 						break
 					}
 				}
@@ -779,13 +774,7 @@ func localUsageBreakdown(m model.Message, snap service.Snapshot) *model.UsageBre
 			}
 		}
 	}
-	inTokens := int64(0)
-	if found {
-		inTokens = parent.AccumulatedTokenUsage
-		if inTokens == 0 {
-			inTokens = int64(approxTokens(parent.Text()) + 0.5)
-		}
-	}
+	inTokens, outTokens := model.TurnTokenCounts(&m, parent)
 	if inTokens == 0 && outTokens == 0 {
 		return nil
 	}

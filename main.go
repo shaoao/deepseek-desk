@@ -32,6 +32,12 @@ func main() {
 	openPanel := flag.Bool("open-panel", false, "open the web-search results panel (dev preview)")
 	openVoiceMenu := flag.Bool("open-voice-menu", false, "open Settings → Voice with the voice menu expanded (dev preview)")
 	readDemo := flag.Bool("read-demo", false, "simulate read-aloud progress for word-highlight preview (dev preview)")
+	rendererDemo := flag.Bool("renderer-demo", false, "open the offline renderer demo page at launch (dev preview)")
+	demoScroll := flag.Float64("demo-scroll", 0, "scroll position for -renderer-demo (dev preview)")
+	demoPart := flag.Int("demo-part", 0, "start section for -renderer-demo (dev preview)")
+	demoRunHTML := flag.Bool("demo-run-html", false, "auto-run the HTML sandbox block in -renderer-demo (dev preview)")
+	demoStopHTMLMs := flag.Int("demo-stop-html-ms", 0, "stop the HTML sandbox after N ms for memory measurement (dev preview)")
+	rendererBench := flag.Int("renderer-bench", 0, "open N unique Mermaid diagrams for memory measurement (dev preview)")
 	collapsed := flag.Bool("collapsed", false, "start with the sidebar collapsed (dev preview)")
 	skipLogin := flag.Bool("skip-login", false, "start directly on the native chat UI without the embedded login pane (dev preview)")
 	demoStream := flag.Bool("demo-stream", false, "start a synthetic local streaming answer at launch (offline preview)")
@@ -91,6 +97,21 @@ func main() {
 		}
 		if *collapsed {
 			app.SetSidebarOpenDev(false)
+		}
+		if *rendererDemo {
+			app.OpenRendererDemoDev()
+			app.SetRendererDemoPartDev(*demoPart)
+			app.SetDemoAutoRunHTMLDev(*demoRunHTML)
+			if *demoScroll > 0 {
+				y := float32(*demoScroll)
+				time.AfterFunc(1800*time.Millisecond, func() { app.ScrollRendererDemoDev(y) })
+			}
+		}
+		if *rendererBench > 0 {
+			app.OpenRendererBenchDev(*rendererBench)
+		}
+		if *demoStopHTMLMs > 0 {
+			time.AfterFunc(time.Duration(*demoStopHTMLMs)*time.Millisecond, app.StopHTMLSandboxDev)
 		}
 		if *openSettings {
 			app.OpenSettingsDev()

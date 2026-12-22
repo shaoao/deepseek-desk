@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.7"
+const Version = "0.6.8"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -39,6 +39,8 @@ type App struct {
 	list             ui.ListState
 	listScroll       ui.ScrollState // drives animated scroll-to-bottom on the transcript
 	listSession      string
+	rend             *rendererRuntime
+	promptDraft      string
 	md               markdown.Options
 	mdThink          markdown.Options
 	mdTypeKey        string
@@ -310,6 +312,7 @@ func NewApp() (*App, error) {
 		panelRefs:     map[string]int{},
 		mdSrcCache:    map[string]mdSrcEntry{},
 		settingsTab:   "account",
+		rend:          newRendererRuntime(dir),
 		drafts:        map[string]*draftState{},
 		usageOpenDays: map[string]bool{},
 		siteIcons:     map[string]*siteIconEntry{},
@@ -327,6 +330,8 @@ func NewApp() (*App, error) {
 			}
 		}
 	}
+	a.rend.app = a
+	go a.rend.mermaidWorker()
 	a.themes[0] = makeTheme(false)
 	a.themes[1] = makeTheme(true)
 	a.pals[0] = lightPalette()
@@ -335,6 +340,8 @@ func NewApp() (*App, error) {
 	initMarkdownOptions(&a.mdThink)
 	a.md.CodeBlock = func(c *ui.Context, b *markdown.CodeBlockView) { deepmacCodeBlock(c, b, true) }
 	a.mdThink.CodeBlock = func(c *ui.Context, b *markdown.CodeBlockView) { deepmacCodeBlock(c, b, false) }
+	a.registerRendererCode()
+	a.svc.SetRendererPromptProvider(a.currentRendererPrompt)
 	// Rebuild typography-derived markdown themes on first frame.
 	a.mdTypeKey = "\x00"
 	a.syncSettingsIndices(svc.Settings())
@@ -518,6 +525,9 @@ func (a *App) Shutdown() {
 	a.loginWeb = nil
 	a.lmu.Unlock()
 	a.stopRead()
+	if a.rend != nil {
+		a.rend.shutdown()
+	}
 	// Release per-message UI caches so a long session does not retain
 	// token samples, highlight segments and markdown rewrites at exit.
 	a.statAnim = map[string]*statAnimState{}

@@ -103,6 +103,8 @@ type Service struct {
 	localSeq     int
 
 	onChange func()
+	// rendererPrompt supplies the user-editable renderer protocol prompt.
+	rendererPrompt func() string
 	// retryArmed prevents overlapping background auth retry timers.
 	retryArmed bool
 }
@@ -133,8 +135,48 @@ func New(st *store.Store, tr transport.Transport) *Service {
 				s.msgs[s.current] = normalizeMessages(list)
 			}
 		}
+		s.backfillUsageFromMessages(s.current)
 	}
 	return s
+}
+
+// SetRendererPromptProvider installs the provider for the editable renderer
+// protocol prompt (usually a file loaded from the data directory).
+func (s *Service) SetRendererPromptProvider(fn func() string) {
+	s.mu.Lock()
+	s.rendererPrompt = fn
+	s.mu.Unlock()
+}
+
+// hiddenSendBlocksLocked returns the hidden protocol/tone blocks to prepend
+// to the next outgoing message. Renderer protocol is injected once per
+// conversation when content renderers are on and the prompt switch is on;
+// it is merged with the tone block so existing conversations upgrade cleanly.
+// Must be called with s.mu held.
+func (s *Service) hiddenSendBlocksLocked(list []model.Message) string {
+	blocks := ""
+	if s.settings.ContentRenderers && !s.settings.DisableRendererPrompt && s.rendererPrompt != nil {
+		if text := strings.TrimSpace(s.rendererPrompt()); text != "" {
+			has := false
+			for _, m := range list {
+				if m.Role == model.RoleUser && model.HasRendererPrompt(m.Text()) {
+					has = true
+					break
+				}
+			}
+			if !has {
+				blocks = model.RendererPromptBlock(text)
+			}
+		}
+	}
+	if tb := toneSendBlockLocked(list, s.settings.Tone); tb != "" {
+		if blocks != "" {
+			blocks = blocks + "\n\n" + tb
+		} else {
+			blocks = tb
+		}
+	}
+	return blocks
 }
 
 // SetOnChange registers the callback invoked after state changes. It may be
@@ -632,15 +674,20 @@ func (s *Service) SelectSession(id string) {
 		return
 	}
 	s.current = id
+	loadedCached := false
 	if id != "" {
 		if _, ok := s.msgs[id]; !ok && s.st != nil {
 			if list, err := s.st.LoadMessages(id); err == nil {
 				s.msgs[id] = normalizeMessages(list)
+				loadedCached = true
 			}
 		}
 	}
 	last := s.lastHistory[id]
 	s.mu.Unlock()
+	if loadedCached {
+		s.backfillUsageFromMessages(id)
+	}
 	s.changed()
 	if id != "" && time.Since(last) > 20*time.Second {
 		go func() {
@@ -712,11 +759,15 @@ func (s *Service) RefreshHistory(ctx context.Context, id string, manual bool) {
 	s.msgs[id] = list
 	s.lastHistory[id] = time.Now()
 	s.mergeSessionLocked(h.Session, id)
+	recs := s.usageRecordsForListLocked(id, list)
 	s.mu.Unlock()
 	if s.st != nil {
 		_ = s.st.ReplaceMessages(id, list)
 		if h.Session.Title != "" {
 			_ = s.st.UpsertSessions([]model.Session{h.Session})
+		}
+		for _, rec := range recs {
+			_ = s.st.EnsureUsageRecord(rec)
 		}
 	}
 	s.changed()
@@ -871,8 +922,8 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 	// replacement) before the next message; repeating the active tone or
 	// choosing 默认 injects nothing.
 	prompt := text
-	if block := toneSendBlockLocked(list, s.settings.Tone); block != "" {
-		prompt = model.WithToneBlock(block, text)
+	if block := s.hiddenSendBlocksLocked(list); block != "" {
+		prompt = model.WithHiddenBlocks(block, text)
 	}
 	modelType := ""
 	if sessionID != "" {
@@ -1501,7 +1552,7 @@ func (s *Service) usageRecordLocked(sessionID string, m *model.Message) *model.U
 	if m == nil || m.Role != model.RoleAssistant {
 		return nil
 	}
-	tokens := m.AccumulatedTokenUsage
+	tokens := int64(0)
 	cost := 0.0
 	var details []model.UsageDetail
 	if u := model.ParseUsageBreakdown(m.UsageBreakdown); u != nil {
@@ -1521,15 +1572,43 @@ func (s *Service) usageRecordLocked(sessionID string, m *model.Message) *model.U
 		created = model.NowMillis()
 	}
 	when := time.UnixMilli(created)
-	if cost <= 0 && tokens > 0 {
+	if tokens <= 0 {
+		// No server breakdown: mirror the native modal's local estimate using
+		// the paired user prompt and the assistant answer.
+		var parent *model.Message
+		list := s.msgs[sessionID]
+		for i := range list {
+			if list[i].ID == m.ParentID && list[i].Role == model.RoleUser {
+				parent = &list[i]
+				break
+			}
+		}
+		if parent == nil {
+			for i := range list {
+				if list[i].ID == m.ID {
+					for j := i - 1; j >= 0; j-- {
+						if list[j].Role == model.RoleUser {
+							parent = &list[j]
+							break
+						}
+					}
+					break
+				}
+			}
+		}
+		inT, outT := model.TurnTokenCounts(m, parent)
+		tokens, cost, details = model.LocalTurnTotals(inT, outT, when)
+		if tokens <= 0 && strings.TrimSpace(m.Text()) == "" && m.Status != model.StatusOK {
+			// Interrupted/empty turn: still keep a zero record so the turn is
+			// counted exactly once.
+			tokens, cost, details = 0, 0, nil
+		}
+	} else if cost <= 0 {
 		c, d := model.LocalUsageEstimate(tokens, when)
 		cost = c
 		if len(details) == 0 {
 			details = d
 		}
-	}
-	if tokens <= 0 && cost <= 0 {
-		return nil
 	}
 	title := ""
 	for i := range s.sessions {
@@ -1567,6 +1646,46 @@ func (s *Service) usageRecordLocked(sessionID string, m *model.Message) *model.U
 		Tokens:    tokens,
 		CostCNY:   cost,
 		Details:   details,
+	}
+}
+
+// usageRecordsForListLocked builds ledger records for every assistant turn
+// in list. Must be called with s.mu held.
+func (s *Service) usageRecordsForListLocked(sessionID string, list []model.Message) []model.UsageRecord {
+	var out []model.UsageRecord
+	for i := range list {
+		m := &list[i]
+		if m.Role != model.RoleAssistant || isLocalID(m.ID) {
+			continue
+		}
+		if len(m.UsageBreakdown) == 0 && m.AccumulatedTokenUsage <= 0 && strings.TrimSpace(m.Text()) == "" {
+			continue
+		}
+		if rec := s.usageRecordLocked(sessionID, m); rec != nil {
+			out = append(out, *rec)
+		}
+	}
+	return out
+}
+
+// backfillUsageFromMessages stores ledger rows for historical/cached turns
+// that are missing, without overwriting turns already recorded live.
+func (s *Service) backfillUsageFromMessages(sessionID string) {
+	if s.st == nil || sessionID == "" {
+		return
+	}
+	s.mu.RLock()
+	list := append([]model.Message(nil), s.msgs[sessionID]...)
+	s.mu.RUnlock()
+	if len(list) == 0 {
+		return
+	}
+	// Rebuild titles for old sessions from the same list.
+	s.mu.Lock()
+	recs := s.usageRecordsForListLocked(sessionID, list)
+	s.mu.Unlock()
+	for _, rec := range recs {
+		_ = s.st.EnsureUsageRecord(rec)
 	}
 }
 

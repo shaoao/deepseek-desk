@@ -1,0 +1,617 @@
+package appui
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"html"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/transfer"
+	"github.com/egoist/mygo/ui"
+)
+
+const mermaidCacheName = "deepmac-mermaid-cache"
+
+func mermaidHarnessHTML() string {
+	js := string(mermaidJS)
+	// The embedded bundle is trusted local code; the diagram source is passed
+	// as a quoted JS string, never interpolated into HTML.
+	return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:">` +
+		`<style>html,body{margin:0;padding:0;background:transparent;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif}#out{display:inline-block}</style></head><body><div id="out"></div><script>` + js + `</script><script>` +
+		`
+window.__dmReady = true;
+window.__dmRender = async function(code, dark, boost) {
+  try {
+    mermaid.initialize({
+      startOnLoad: false, securityLevel: 'strict',
+      theme: dark ? 'dark' : 'default',
+      htmlLabels: false, flowchart: { htmlLabels: false, useMaxWidth: false },
+      sequence: { useMaxWidth: false }, gantt: { useMaxWidth: false },
+      class: { htmlLabels: false }, mindmap: { htmlLabels: false },
+      themeVariables: dark ? { background: '#17171a', primaryColor: '#24242a', primaryTextColor: '#f4f4f5', lineColor: '#a1a1aa', tertiaryColor: '#1d1d22', fontSize: '15px' } : { background: '#ffffff', primaryColor: '#eef0ff', primaryTextColor: '#18181b', lineColor: '#71717a', tertiaryColor: '#f4f4f5', fontSize: '15px' }
+    });
+    const id = 'dm' + (++window.__dmSeq || (window.__dmSeq = 1));
+    const res = await mermaid.render(id, code);
+    const svg = res.svg || '';
+    const holder = document.createElement('div');
+    holder.innerHTML = svg;
+    document.body.appendChild(holder);
+    const svgEl = holder.querySelector('svg');
+    if (!svgEl) { holder.remove(); return JSON.stringify({ok:false, error:'Mermaid 没有生成 SVG'}); }
+    svgEl.style.maxWidth = 'none';
+    svgEl.style.height = 'auto';
+    let w = 0, h = 0;
+    try {
+      const bb = svgEl.getBBox();
+      w = bb.width; h = bb.height;
+    } catch (e) {}
+    const vb = svgEl.viewBox && svgEl.viewBox.baseVal;
+    if ((!w || !h) && vb && vb.width && vb.height) { w = vb.width; h = vb.height; }
+    if (!w || !h) { w = parseFloat(svgEl.getAttribute('width')) || 720; h = parseFloat(svgEl.getAttribute('height')) || 420; }
+    // Drop any hardcoded pixel dimensions so our bitmap scales cleanly.
+    svgEl.removeAttribute('style');
+    svgEl.setAttribute('width', w);
+    svgEl.setAttribute('height', h);
+    const ratio = Math.min(Math.max((window.devicePixelRatio || 1) * (boost || 1), 1), 4);
+    let rw = Math.ceil(w * ratio), rh = Math.ceil(h * ratio);
+    const maxPix = 12e6;
+    const f = Math.min(1, Math.sqrt(maxPix / Math.max(1, rw * rh)));
+    rw = Math.max(1, Math.floor(rw * f)); rh = Math.max(1, Math.floor(rh * f));
+    const canvas = document.createElement('canvas');
+    canvas.width = rw; canvas.height = rh;
+    const ctx = canvas.getContext('2d');
+    const blob = new Blob([svg], {type: 'image/svg+xml;charset=utf-8'});
+    const url = URL.createObjectURL(blob);
+    let rasterOk = false;
+    try {
+      await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => { try { ctx.drawImage(img, 0, 0, rw, rh); rasterOk = true; resolve(); } catch (e) { reject(e); } };
+        img.onerror = () => reject(new Error('位图转换失败'));
+        img.src = url;
+      });
+    } catch (e) {
+      rasterOk = false;
+    }
+    URL.revokeObjectURL(url);
+    holder.remove();
+    const finalSvg = svgEl.outerHTML;
+    return JSON.stringify({ok:true, svg: finalSvg, png: rasterOk ? canvas.toDataURL('image/png') : '', width: w, height: h, ratio: ratio, rasterOk: rasterOk});
+  } catch (e) {
+    return JSON.stringify({ok:false, error: String((e && e.message) || e || '渲染失败')});
+  }
+};
+` + `</script></body></html>`
+}
+
+type mermaidAPIResult struct {
+	OK       bool    `json:"ok"`
+	Err      string  `json:"error"`
+	SVG      string  `json:"svg"`
+	PNG      string  `json:"png"`
+	Width    float64 `json:"width"`
+	Height   float64 `json:"height"`
+	Ratio    float64 `json:"ratio"`
+	RasterOK bool    `json:"rasterOk"`
+}
+
+func jsString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+func (a *App) scheduleMermaid(key, source string, dark bool) {
+	r := a.rend
+	if a.win == nil || a.win.IsDestroyed() {
+		return
+	}
+	boost := float32(1)
+	if st := r.uiState(key); st.zoomAsked >= 2 {
+		boost = 2
+	}
+	qkey := fmt.Sprintf("%s|%v|%.0f", key, dark, boost)
+	r.jobMu.Lock()
+	if r.queued[qkey] {
+		r.jobMu.Unlock()
+		return
+	}
+	r.queued[qkey] = true
+	r.mermGen++
+	if r.mermIdle != nil {
+		r.mermIdle.Stop()
+		r.mermIdle = nil
+	}
+	r.jobMu.Unlock()
+	job := rendererJob{key: key, kind: rendererKindMermaid, source: source, dark: dark, boost: boost}
+	select {
+	case r.mermQ <- job:
+	default:
+		go func() { r.mermQ <- job }()
+	}
+}
+
+func (a *App) ensureMermaidWeb() (*mygo.WebView, error) {
+	r := a.rend
+	r.jobMu.Lock()
+	web := r.mermWeb
+	r.jobMu.Unlock()
+	if web != nil && !web.IsDestroyed() {
+		return web, nil
+	}
+	rules, _ := mygo.CompileContentRules("deepmac-mermaid", `[{"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^file://"},"action":{"type":"block"}},{"trigger":{"url-filter":"^ftp://"},"action":{"type":"block"}}]`)
+	web, err := a.win.NewWebView(mygo.WebViewOptions{
+		URL:             "about:blank",
+		BackgroundColor: "transparent",
+		Page: mygo.PageOptions{
+			Session:      mygo.NewEphemeralSession(),
+			Untrusted:    true,
+			ContentRules: []*mygo.ContentRules{rules},
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	r.jobMu.Lock()
+	r.mermWeb = web
+	r.mermHarnessLoaded = false
+	r.jobMu.Unlock()
+	return web, nil
+}
+
+func (a *App) loadMermaidHarness(web *mygo.WebView) error {
+	r := a.rend
+	r.jobMu.Lock()
+	if r.mermHarnessLoaded {
+		r.jobMu.Unlock()
+		return nil
+	}
+	r.jobMu.Unlock()
+	web.Page().LoadHTML(mermaidHarnessHTML(), "about:blank")
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		time.Sleep(80 * time.Millisecond)
+		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+		res, err := web.Page().EvalContext(ctx, "typeof window.__dmRender === 'function' ? 'ready' : 'wait'")
+		cancel()
+		if err == nil && fmt.Sprint(res) == "ready" {
+			r.jobMu.Lock()
+			r.mermHarnessLoaded = true
+			r.jobMu.Unlock()
+			return nil
+		}
+	}
+	return fmt.Errorf("渲染引擎加载失败")
+}
+
+func (r *rendererRuntime) mermaidWorker() {
+	a := r.app
+	for job := range r.mermQ {
+		r.jobMu.Lock()
+		delete(r.queued, fmt.Sprintf("%s|%v|%.0f", job.key, job.dark, job.boost))
+		viewing := r.mermViewOpen
+		r.jobMu.Unlock()
+		if viewing {
+			// Keep the job queued until the interactive viewer closes.
+			time.Sleep(150 * time.Millisecond)
+			r.jobMu.Lock()
+			r.queued[fmt.Sprintf("%s|%v|%.0f", job.key, job.dark, job.boost)] = true
+			r.jobMu.Unlock()
+			go func(j rendererJob) { r.mermQ <- j }(job)
+			continue
+		}
+		a.processMermaidJob(job)
+		r.jobMu.Lock()
+		if len(r.mermQ) == 0 && !r.mermViewOpen {
+			r.mermGen++
+			gen := r.mermGen
+			r.mermIdle = time.AfterFunc(30*time.Second, func() {
+				r.jobMu.Lock()
+				if gen != r.mermGen || len(r.mermQ) > 0 || r.mermViewOpen {
+					r.jobMu.Unlock()
+					return
+				}
+				web := r.mermWeb
+				r.mermWeb = nil
+				r.mermHarnessLoaded = false
+				r.jobMu.Unlock()
+				if web != nil && !web.IsDestroyed() {
+					web.Destroy()
+				}
+			})
+		}
+		r.jobMu.Unlock()
+	}
+}
+
+func (a *App) processMermaidJob(job rendererJob) {
+	web, err := a.ensureMermaidWeb()
+	if err != nil {
+		a.rendererSetStatus(job.key, rendererErr, "无法创建离线渲染引擎："+err.Error())
+		return
+	}
+	if err := a.loadMermaidHarness(web); err != nil {
+		a.rendererSetStatus(job.key, rendererErr, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	js := fmt.Sprintf("window.__dmRender(%s, %v, %v)", jsString(job.source), job.dark, job.boost)
+	res, err := web.Page().EvalContext(ctx, js)
+	cancel()
+	if err != nil {
+		a.rendererSetStatus(job.key, rendererErr, "渲染超时或失败，可点「让模型修复」重试")
+		return
+	}
+	raw := fmt.Sprint(res)
+	if s, ok := res.(string); ok {
+		raw = s
+	}
+	var out mermaidAPIResult
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		a.rendererSetStatus(job.key, rendererErr, "渲染结果无法解析")
+		return
+	}
+	if !out.OK {
+		msg := strings.TrimSpace(out.Err)
+		if msg == "" {
+			msg = "Mermaid 语法有误"
+		}
+		a.rendererSetStatus(job.key, rendererErr, truncateText(msg, 180))
+		return
+	}
+	if out.Width <= 0 || out.Height <= 0 {
+		out.Width, out.Height = 720, 420
+	}
+	if out.Width > 4000 || out.Height > 4000 {
+		f := 4000 / maxFloat64(out.Width, out.Height)
+		out.Width *= f
+		out.Height *= f
+	}
+	var img *mermaidImage
+	if out.RasterOK && strings.TrimSpace(out.PNG) != "" {
+		png, derr := decodeBase64PNG(out.PNG)
+		if derr == nil {
+			bm, berr := ui.DecodeBitmap(png)
+			if berr == nil {
+				img = &mermaidImage{bitmap: bm, png: png, scale: float32(out.Ratio), w: float32(out.Width), h: float32(out.Height)}
+			}
+		}
+	}
+	a.rendererSetResult(job.key, func(e *rendererEntry) {
+		if e.merm == nil {
+			e.merm = &mermaidResult{images: map[bool]*mermaidImage{}}
+		}
+		m := e.merm
+		m.svg = out.SVG
+		m.kind = mermaidGraphKind(job.source)
+		before := e.bytes
+		if img != nil {
+			if old := m.images[job.dark]; old != nil && old.bitmap != nil {
+				old.bitmap.ReleasePixels()
+			}
+			m.images[job.dark] = img
+			m.viewWeb = false
+			e.bytes = 0
+			for _, im := range m.images {
+				if im != nil && im.bitmap != nil {
+					e.bytes += int(im.w*im.h) * 16
+				}
+			}
+			if e.bytes < 0 {
+				e.bytes = 0
+			}
+		} else {
+			m.viewWeb = true
+		}
+		_ = before
+		e.status = rendererOK
+		e.err = ""
+	})
+}
+
+func mermaidGraphKind(source string) string {
+	s := strings.ToLower(strings.TrimSpace(source))
+	if i := strings.IndexAny(s, "\r\n"); i > 0 {
+		s = strings.TrimSpace(s[:i])
+	}
+	switch {
+	case strings.HasPrefix(s, "mindmap"):
+		return "mindmap"
+	case strings.HasPrefix(s, "timeline"):
+		return "timeline"
+	case strings.HasPrefix(s, "gantt"):
+		return "gantt"
+	case strings.HasPrefix(s, "sequencediagram"):
+		return "sequence"
+	case strings.HasPrefix(s, "classdiagram"):
+		return "class"
+	}
+	return "flow"
+}
+
+func maxFloat64(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState, e *rendererEntry, expanded bool, uiKey string) {
+	if e.merm == nil {
+		a.rendererLoading(c, p, "正在渲染 Mermaid…", 168)
+		return
+	}
+	dark := p.dark
+	im := e.merm.images[dark]
+	if im == nil || im.bitmap == nil {
+		if e.merm.viewWeb {
+			ui.Column(c).FillWidth().Padding(14, 14, 14, 14).Gap(9).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Icon(c, iconAlert).Size(15, 15).TextColor(p.warn)
+					ui.Text(c, "这张图无法可靠转换为位图显示，可改用交互 WebView 查看。").FontSize(12.5).LineHeight(1.5).TextColor(p.muted)
+				})
+				ui.Row(c).Gap(8).Children(func() {
+					softButton(c, p, "用 WebView 查看", true, func() {
+						a.mermaidOpenWebView(e.key, e.source, dark)
+					})
+					softButton(c, p, "复制源码", false, func() {
+						c.WriteClipboard(e.source)
+						a.showToast("已复制源码")
+					})
+				})
+			})
+			return
+		}
+		// Light/dark switch: ask the worker for the other palette on demand.
+		a.scheduleMermaid(e.key, e.source, dark)
+		a.rendererLoading(c, p, "正在切换深浅色并重绘…", 168)
+		return
+	}
+
+	// Ask for a sharper bitmap once the user zooms far enough in.
+	if st.zoom >= 2.2 && st.zoomAsked < 2 && im.scale < 1.9 {
+		st.zoomAsked = 2
+		a.scheduleMermaid(e.key, e.source, dark)
+	}
+	// Draw in logical DIPs; fit to the width/height of the viewport.
+	viewportH := float32(300)
+	if expanded {
+		viewportH = 460
+	}
+	if im.w > 0 && im.h > 0 {
+		h := im.h * minFloat32(1, 760/im.w)
+		viewportH = clampFloat(h+24, 150, viewportH)
+		if expanded {
+			viewportH = clampFloat(h+24, 180, 640)
+		}
+	}
+
+	// Controls row.
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(0, 12, 0, 8).Children(func() {
+		ui.Text(c, fmt.Sprintf("%d%%", int(st.zoom*100+0.5))).FontSize(11).TextColor(p.faint).Width(40)
+		a.mermaidZoomButton(c, p, "−", "缩小", func() {
+			st.zoom = clampFloat(st.zoom/1.25, 0.5, 6)
+			a.redraw()
+		})
+		a.mermaidZoomButton(c, p, "+", "放大", func() {
+			st.zoom = clampFloat(st.zoom*1.25, 0.5, 6)
+			a.redraw()
+		})
+		a.mermaidZoomButton(c, p, "复位", "复位缩放（双击图表）", func() {
+			st.zoom, st.panX, st.panY = 1, 0, 0
+			a.redraw()
+		})
+		ui.Text(c, "双指缩放 · 拖动平移 · 双击复位").FontSize(10.5).TextColor(p.faint)
+		ui.Spacer(c)
+		a.mermaidZoomButton(c, p, "SVG", "导出 SVG", func() {
+			a.rendererExportMermaidFormat(rendererKindMermaid, e.source, dark, "svg")
+		})
+		a.mermaidZoomButton(c, p, "PNG", "导出 PNG", func() {
+			a.rendererExportMermaidFormat(rendererKindMermaid, e.source, dark, "png")
+		})
+	})
+
+	dragState := [3]float32{}
+	box := ui.Box(c).Key("mermaid-view:"+e.key+":"+uiKey).FillWidth().Height(viewportH).
+		Background(p.codeBg).Border(1, p.hairline).Radius(12).Clip()
+	box.HandleInput(func(ev ui.InputEvent) bool {
+		switch ev.Kind {
+		case ui.InputZoom:
+			old := st.zoom
+			nz := clampFloat(st.zoom*ev.Scale, 0.5, 6)
+			if old > 0 {
+				r := nz / old
+				st.panX = ev.X - (ev.X-st.panX)*r
+				st.panY = ev.Y - (ev.Y-st.panY)*r
+			}
+			st.zoom = nz
+			return true
+		case ui.InputScroll:
+			if ev.Mods == ui.Cmd {
+				old := st.zoom
+				nz := clampFloat(st.zoom*(1-ev.DY*0.01), 0.5, 6)
+				if old > 0 {
+					r := nz / old
+					st.panX = ev.X - (ev.X-st.panX)*r
+					st.panY = ev.Y - (ev.Y-st.panY)*r
+				}
+				st.zoom = nz
+			} else {
+				st.panX += ev.DX
+				st.panY += ev.DY
+			}
+			return true
+		case ui.InputPointerDown:
+			if ev.Clicks >= 2 {
+				st.zoom, st.panX, st.panY = 1, 0, 0
+				return true
+			}
+			dragState[0], dragState[1], dragState[2] = ev.X, ev.Y, 1
+			return true
+		case ui.InputPointerMove:
+			if dragState[2] == 1 && ev.Button == 0 {
+				st.panX += ev.X - dragState[0]
+				st.panY += ev.Y - dragState[1]
+				dragState[0], dragState[1] = ev.X, ev.Y
+				return true
+			}
+		case ui.InputPointerUp:
+			dragState[2] = 0
+		}
+		return false
+	})
+	box.DragDataFrom(func() transfer.Data {
+		path, err := a.mermaidTempPNG(e.key, im.png)
+		if err != nil {
+			return transfer.Data{}
+		}
+		d, err := transfer.FileData(path)
+		if err != nil {
+			return transfer.Data{}
+		}
+		return d
+	})
+	box.Draw(func(pt *ui.Painter, r ui.Rect) {
+		bw, bh := im.w, im.h
+		if bw <= 0 || bh <= 0 {
+			bw, bh = 720, 420
+		}
+		fit := minFloat32((r.W-24)/bw, (r.H-24)/bh)
+		if fit > 1 {
+			fit = 1
+		}
+		if fit <= 0 {
+			fit = 0.2
+		}
+		sc := fit * st.zoom
+		dw, dh := bw*sc, bh*sc
+		dx := r.X + (r.W-dw)/2 + st.panX
+		dy := r.Y + (r.H-dh)/2 + st.panY
+		pt.Image(im.bitmap, ui.Rect{X: dx, Y: dy, W: dw, H: dh}, ui.Contain)
+	})
+	ui.Box(c).Height(10)
+}
+
+func minFloat32(a, b float32) float32 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func (a *App) mermaidZoomButton(c *ui.Context, p palette, label, tip string, onClick func()) {
+	btn := ui.Row(c).Key("mz:"+label).Height(24).Padding(0, 8).Radius(7).AlignItems(ui.Center).
+		Cursor(ui.CursorPointer).Tooltip(tip).Label(tip).OnClick(onClick)
+	bgT := ui.Transparent
+	if btn.Hovered() {
+		bgT = p.surfaceHov
+	}
+	btn.Background(btn.AnimateColor("mz-bg", bgT, rendererHoverDur(c))).Children(func() {
+		ui.Text(c, label).FontSize(11).FontWeight(540).TextColor(p.muted)
+	})
+}
+
+func (a *App) mermaidTempPNG(hash string, png []byte) (string, error) {
+	dir := filepath.Join(os.TempDir(), mermaidCacheName)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "mermaid-"+hash+".png")
+	if _, err := os.Stat(path); err == nil {
+		return path, nil
+	}
+	if err := os.WriteFile(path, png, 0o644); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+// ---- interactive WebView fallback (uses the same single Mermaid WebView) ----
+
+func (a *App) mermaidOpenWebView(key, source string, dark bool) {
+	r := a.rend
+	if a.win == nil || a.win.IsDestroyed() {
+		a.showToast("窗口不可用")
+		return
+	}
+	web, err := a.ensureMermaidWeb()
+	if err != nil {
+		a.showToast("无法创建 WebView")
+		return
+	}
+	page := `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:">` +
+		`<style>html,body{margin:0;height:100%;overflow:auto;background:` + map[bool]string{true: "#17171a", false: "#ffffff"}[dark] + `;font-family:-apple-system,'PingFang SC',sans-serif}#out{padding:20px;display:flex;justify-content:center}#out svg{max-width:100%;height:auto}</style></head><body><div id="out"></div><script>` + string(mermaidJS) + `</script><script>` +
+		`mermaid.initialize({startOnLoad:false,securityLevel:'strict',htmlLabels:false,theme:` + map[bool]string{true: "'dark'", false: "'default'"}[dark] + `});mermaid.render('dmview',` + jsString(source) + `).then(r=>{document.getElementById('out').innerHTML=r.svg;}).catch(e=>{document.getElementById('out').textContent='渲染失败：'+e.message;});</script></body></html>`
+	web.Page().LoadHTML(page, "about:blank")
+	r.jobMu.Lock()
+	r.mermViewOpen = true
+	r.mermHarnessLoaded = false
+	r.mermViewTitle = "Mermaid 交互查看"
+	r.jobMu.Unlock()
+	a.redraw()
+}
+
+func (a *App) mermaidCloseWebView() {
+	r := a.rend
+	r.jobMu.Lock()
+	r.mermViewOpen = false
+	r.mermHarnessLoaded = false
+	web := r.mermWeb
+	r.jobMu.Unlock()
+	if web != nil && !web.IsDestroyed() {
+		// Reset the shared renderer page for the next queued raster job.
+		web.Page().LoadHTML(mermaidHarnessHTML(), "about:blank")
+		r.jobMu.Lock()
+		r.mermHarnessLoaded = true
+		r.jobMu.Unlock()
+	}
+	a.redraw()
+}
+
+// rendererMermaidViewOverlay shows the single shared Mermaid WebView when a
+// diagram could not be rasterized reliably.
+func (a *App) rendererMermaidViewOverlay(c *ui.Context, p palette) {
+	r := a.rend
+	r.jobMu.Lock()
+	open := r.mermViewOpen
+	web := r.mermWeb
+	r.jobMu.Unlock()
+	if !open {
+		return
+	}
+	layer := ui.Column(c).Key("mermaid-web-layer").Absolute().Left(0).Top(0).Right(0).Bottom(0).
+		Background(p.bg.Alpha(0.72)).Focusable().AutoFocus()
+	layer.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape {
+			a.mermaidCloseWebView()
+			return true
+		}
+		return false
+	})
+	layer.Children(func() {
+		ui.Column(c).Absolute().Left(24).Right(24).Top(24).Bottom(24).Background(p.bg).
+			Border(1, p.borderStrong).Radius(16).Clip().Children(func() {
+			ui.Row(c).FillWidth().Height(44).AlignItems(ui.Center).Padding(0, 12, 0, 12).Gap(8).Children(func() {
+				ui.Icon(c, rendererKindIcon(rendererKindMermaid)).Size(15, 15).TextColor(p.accent)
+				ui.Text(c, "Mermaid 交互查看").FontSize(13).FontWeight(620).TextColor(p.text)
+				ui.Text(c, "离线沙盒 · 无网络").FontSize(11).TextColor(p.faint)
+				ui.Spacer(c)
+				softButton(c, p, "关闭", false, func() { a.mermaidCloseWebView() })
+			})
+			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			if web != nil && !web.IsDestroyed() {
+				ui.WebView(c, web).Grow(1).FillWidth()
+			}
+		})
+	})
+}
+
+func htmlEscape(s string) string { return html.EscapeString(s) }
+func runeLen(s string) int       { return utf8.RuneCountInString(s) }
+func itoa(n int) string          { return strconv.Itoa(n) }

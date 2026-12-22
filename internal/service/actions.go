@@ -39,22 +39,19 @@ func (s *Service) Regenerate(sessionID, assistantID string) bool {
 		return false
 	}
 	m := &list[idx]
-	// Regenerating the first answer must keep the hidden tone setting. If the
-	// first user message predates the tone feature (or came from web) and has
-	// no tone block yet, re-send it through edit_message with the current tone
-	// so the server regenerates from the complete prompt.
-	if tone := s.settings.Tone; tone != "" {
-		pIdx := -1
-		for i := idx - 1; i >= 0; i-- {
-			if list[i].Role == model.RoleUser {
-				pIdx = i
-				break
-			}
-		}
-		if pIdx >= 0 && isFirstUserMessageLocked(list, pIdx) && !model.HasToneBlock(list[pIdx].Text()) {
+	// Regenerating the first answer must keep both hidden tone and renderer
+	// protocol settings. If the first user message predates either feature (or
+	// came from web) and lacks a block that should be present now, re-send it
+	// through edit_message so the server regenerates from the complete prompt.
+	if pIdx := firstUserIndexBefore(list, idx); pIdx >= 0 && isFirstUserMessageLocked(list, pIdx) {
+		raw := list[pIdx].Text()
+		needTone := s.settings.Tone != "" && !model.HasToneBlock(raw)
+		needRenderer := s.settings.ContentRenderers && !s.settings.DisableRendererPrompt &&
+			s.rendererPrompt != nil && !model.HasRendererPrompt(raw)
+		if needTone || needRenderer {
 			if _, ok := s.tr.(transport.Editor); ok {
 				uid := list[pIdx].ID
-				visible := model.StripToneBlocks(list[pIdx].Text())
+				visible := model.StripToneBlocks(raw)
 				s.mu.Unlock()
 				return s.editMessageInternal(sessionID, uid, visible, nil, true, true)
 			}
@@ -116,6 +113,15 @@ func (s *Service) EditMessage(sessionID, userMsgID, newText string, atts []OutAt
 }
 
 // isFirstUserMessageLocked reports whether idx is the first user turn.
+func firstUserIndexBefore(list []model.Message, before int) int {
+	for i := before - 1; i >= 0; i-- {
+		if list[i].Role == model.RoleUser {
+			return i
+		}
+	}
+	return -1
+}
+
 func isFirstUserMessageLocked(list []model.Message, idx int) bool {
 	for i := 0; i < idx && i < len(list); i++ {
 		if list[i].Role == model.RoleUser {
@@ -170,14 +176,29 @@ func (s *Service) editMessageInternal(sessionID, userMsgID, newText string, atts
 	// works on visible text only. Editing the first message when it predates
 	// the tone feature re-attaches the currently selected tone.
 	oldRaw := user.Text()
-	hidden := model.ExtractToneBlocks(oldRaw)
+	hidden := model.ExtractHiddenBlocks(oldRaw)
 	visibleNew := model.StripToneBlocks(newText)
-	if hidden == "" && isFirstUserMessageLocked(list, idx) {
-		if tone := s.settings.Tone; tone != "" {
-			hidden = model.ToneBlock(tone, false)
+	if isFirstUserMessageLocked(list, idx) {
+		if !model.HasToneBlock(hidden) && s.settings.Tone != "" {
+			tb := model.ToneBlock(s.settings.Tone, false)
+			if hidden != "" {
+				hidden = hidden + "\n\n" + tb
+			} else {
+				hidden = tb
+			}
+		}
+		if s.settings.ContentRenderers && !s.settings.DisableRendererPrompt && s.rendererPrompt != nil && !model.HasRendererPrompt(hidden) {
+			if txt := strings.TrimSpace(s.rendererPrompt()); txt != "" {
+				rb := model.RendererPromptBlock(txt)
+				if hidden != "" {
+					hidden = rb + "\n\n" + hidden
+				} else {
+					hidden = rb
+				}
+			}
 		}
 	}
-	fullText := model.WithToneBlock(hidden, visibleNew)
+	fullText := model.WithHiddenBlocks(hidden, visibleNew)
 	frags := make([]model.Fragment, 0, 2)
 	// Keep non-request fragments that are not FILE (e.g. older attachments
 	// are replaced when new ones are supplied, otherwise preserved).

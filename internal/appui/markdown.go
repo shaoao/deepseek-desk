@@ -319,6 +319,7 @@ func streamingSafeSource(src string) string {
 	var fenceChar byte
 	fenceLen := 0
 	fenceStart := -1
+	fenceLang := ""
 
 	displayOpen := false
 	inlineOpen := false
@@ -344,6 +345,7 @@ func streamingSafeSource(src string) string {
 			fenceChar = ch
 			fenceLen = n
 			fenceStart = pos
+			fenceLang = strings.TrimSpace(trimmed[n:])
 			pos = end + 1
 			continue
 		}
@@ -405,6 +407,12 @@ func streamingSafeSource(src string) string {
 	// freezing at a fixed "生成中" placeholder until the closing delimiter
 	// arrives; once it closes, the real renderer takes over in place.
 	if inFence && fenceStart >= 0 {
+		// Content renderers need the real unclosed fence so the markdown
+		// engine reports Open=true and they can show their skeleton.
+		fenceFields := strings.Fields(fenceLang)
+		if len(fenceFields) > 0 && isRendererKind(strings.ToLower(fenceFields[0])) {
+			return src
+		}
 		prefix := strings.TrimRight(src[:fenceStart], "\n")
 		// Skip the opening fence line (delimiters plus any language label).
 		openEnd := strings.IndexByte(src[fenceStart:], '\n')

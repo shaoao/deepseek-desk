@@ -1,0 +1,1132 @@
+package appui
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"deepmac/internal/model"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
+)
+
+// Content renderer kinds dispatched from fenced code blocks. Ordinary html and
+// json blocks are intentionally not in this list and stay normal code.
+const (
+	rendererKindMermaid = "mermaid"
+	rendererKindChart   = "chart"
+	rendererKindHTMLApp = "html-app"
+	rendererKindCard    = "card"
+)
+
+const rendererCacheBudget = 48 << 20 // 48 MiB of decoded bitmaps/parsed data
+const rendererMaxEntries = 96
+const rendererHTMLHeightMax = 1400
+
+type rendererStatus int
+
+const (
+	rendererPending rendererStatus = iota
+	rendererOK
+	rendererErr
+)
+
+type mermaidImage struct {
+	bitmap *ui.Bitmap
+	png    []byte
+	scale  float32 // raster multiplier relative to logical size
+	w, h   float32 // logical size in DIPs
+}
+
+type mermaidResult struct {
+	svg     string
+	images  map[bool]*mermaidImage // keyed by dark
+	err     string
+	viewWeb bool // graph type needs interactive WebView fallback
+	kind    string
+}
+
+type rendererEntry struct {
+	key       string
+	kind      string
+	source    string
+	status    rendererStatus
+	err       string
+	createdAt time.Time
+	lastFrame uint64
+	lastUsed  time.Time
+	bytes     int
+
+	// Parsed/render payload (valid when status == rendererOK).
+	chart *chartSpec
+	card  *cardSpec
+	merm  *mermaidResult
+}
+
+type rendererUIState struct {
+	showSource bool
+	// mermaid zoom/pan (logical viewport transform)
+	zoom       float32
+	panX, panY float32
+	zoomAsked  float32
+	// chart controls
+	chartType      string
+	chartW, chartH float32
+	legendOff      map[int]bool
+	hoverIndex     int
+	hoverX         float32
+	hoverY         float32
+	hoverValid     bool
+	// card interactions
+	quizPick      map[int]int // question -> option picked
+	quizDone      map[int]bool
+	flashFlip     map[int]bool
+	timerRun      bool
+	timerEnd      int64 // unix ms
+	timerRemain   int
+	timerNotified bool
+	flashIndex    int
+	checks        map[int]bool
+	cardLoaded    bool
+	cardHash      string
+	labelOn       bool
+}
+
+type rendererCanvasVersion struct {
+	hash   string
+	kind   string
+	source string
+	label  string
+}
+
+type rendererJob struct {
+	key    string
+	kind   string
+	source string
+	dark   bool
+	boost  float32
+}
+
+// rendererRuntime holds caches and UI state for content renderers. Cache and
+// job fields are guarded by mu; UI-only fields are touched on the UI thread.
+type rendererRuntime struct {
+	mu sync.Mutex
+
+	cache    map[string]*rendererEntry
+	lruOrder []string
+	bytes    int
+
+	jobMu             sync.Mutex
+	queued            map[string]bool
+	mermQ             chan rendererJob
+	mermWeb           *mygo.WebView
+	mermAt            time.Time
+	mermGen           int
+	mermIdle          *time.Timer
+	mermHarnessLoaded bool
+	mermViewOpen      bool
+	mermViewTitle     string
+
+	// HTML sandbox (single instance, created on demand, destroyed when idle
+	// or when the block scrolls far away).
+	htmlMu       sync.Mutex
+	htmlWeb      *mygo.WebView
+	htmlHash     string
+	htmlSource   string
+	htmlRunning  bool
+	htmlSecure   bool
+	htmlHeight   float32
+	htmlErr      string
+	htmlPaused   bool
+	htmlKilled   bool
+	htmlLastSeen time.Time
+	htmlGen      int
+
+	// UI thread state
+	frame          uint64
+	ui             map[string]*rendererUIState
+	copiedAt       map[string]time.Time
+	canvasOpen     bool
+	canvasWidth    float32
+	canvasScroll   ui.ScrollState
+	canvasVersions []rendererCanvasVersion
+	canvasIdx      int
+	canvasDrag     bool
+	canvasDragW    float32
+	fullscreen     bool
+	fullscreenVer  rendererCanvasVersion
+	demoOpen       bool
+	demoPart       int
+	demoOverride   string
+	autoRunHTML    bool
+	autoRanHTML    bool
+	demoScroll     ui.ScrollState
+	demoForce      bool
+
+	promptPath string
+	lastDark   bool
+	app        *App
+}
+
+func newRendererRuntime(dataDir string) *rendererRuntime {
+	r := &rendererRuntime{
+		cache:       map[string]*rendererEntry{},
+		queued:      map[string]bool{},
+		ui:          map[string]*rendererUIState{},
+		copiedAt:    map[string]time.Time{},
+		canvasWidth: 440,
+		mermQ:       make(chan rendererJob, 32),
+		promptPath:  filepath.Join(dataDir, "renderer-prompt.md"),
+	}
+	return r
+}
+
+func (r *rendererRuntime) uiState(key string) *rendererUIState {
+	st := r.ui[key]
+	if st == nil {
+		st = &rendererUIState{zoom: 1, zoomAsked: 1, chartType: "", hoverIndex: -1}
+		r.ui[key] = st
+	}
+	if st.zoom <= 0 {
+		st.zoom = 1
+	}
+	return st
+}
+
+func rendererHash(kind, source string) string {
+	h := sha256.New()
+	_, _ = h.Write([]byte(kind))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write([]byte(source))
+	return hex.EncodeToString(h.Sum(nil))[:20]
+}
+
+// copyRendererEntry returns a UI-safe snapshot; parsed payloads are immutable
+// once published, so pointers are safe to share.
+func (r *rendererRuntime) get(key string) *rendererEntry {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	e := r.cache[key]
+	if e == nil {
+		return nil
+	}
+	e.lastUsed = time.Now()
+	return &rendererEntry{
+		key: e.key, kind: e.kind, source: e.source, status: e.status, err: e.err,
+		createdAt: e.createdAt, lastFrame: e.lastFrame, chart: e.chart, card: e.card, merm: e.merm,
+	}
+}
+
+// ensure returns the cached entry, creating a pending one and scheduling the
+// background work if needed.
+func (a *App) rendererEnsure(kind, source string, dark bool) *rendererEntry {
+	r := a.rend
+	key := rendererHash(kind, source)
+	r.mu.Lock()
+	if e := r.cache[key]; e != nil {
+		e.lastFrame = r.frame
+		e.lastUsed = time.Now()
+		out := *e
+		r.mu.Unlock()
+		return &out
+	}
+	e := &rendererEntry{key: key, kind: kind, source: source, status: rendererPending, createdAt: time.Now(), lastFrame: r.frame, lastUsed: time.Now()}
+	r.cache[key] = e
+	r.lruOrder = append(r.lruOrder, key)
+	r.mu.Unlock()
+	switch kind {
+	case rendererKindChart:
+		go a.parseChartJob(key, source)
+	case rendererKindCard:
+		go a.parseCardJob(key, source)
+	case rendererKindHTMLApp:
+		a.rendererSetStatus(key, rendererOK, "")
+	case rendererKindMermaid:
+		a.scheduleMermaid(key, source, dark)
+	}
+	return r.get(key)
+}
+
+func (a *App) rendererSetResult(key string, fn func(e *rendererEntry)) {
+	r := a.rend
+	r.mu.Lock()
+	e := r.cache[key]
+	if e != nil {
+		before := e.bytes
+		fn(e)
+		e.lastUsed = time.Now()
+		r.bytes += e.bytes - before
+		if r.bytes < 0 {
+			r.bytes = 0
+		}
+	}
+	r.mu.Unlock()
+	a.evictRendererCache()
+	a.redraw()
+}
+
+func (a *App) rendererSetStatus(key string, status rendererStatus, err string) {
+	a.rendererSetResult(key, func(e *rendererEntry) {
+		e.status = status
+		e.err = err
+	})
+}
+
+func (a *App) evictRendererCache() {
+	r := a.rend
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.cache) <= rendererMaxEntries && r.bytes <= rendererCacheBudget {
+		return
+	}
+	// Oldest first, never evict entries touched this frame.
+	idx := 0
+	for len(r.cache) > 1 && idx < len(r.lruOrder) && (r.bytes > rendererCacheBudget || len(r.cache) > rendererMaxEntries) {
+		key := r.lruOrder[idx]
+		idx++
+		e := r.cache[key]
+		if e == nil {
+			continue
+		}
+		if e.lastFrame+1 >= r.frame {
+			// keep entries in active frame; move to end
+			r.lruOrder = append(r.lruOrder, key)
+			if len(r.lruOrder) > 4*len(r.cache)+200 {
+				break
+			}
+			continue
+		}
+		r.bytes -= e.bytes
+		if e.merm != nil {
+			for _, im := range e.merm.images {
+				if im != nil && im.bitmap != nil {
+					im.bitmap.ReleasePixels()
+					im.bitmap = nil
+				}
+			}
+		}
+		delete(r.cache, key)
+	}
+	if idx > 0 && idx <= len(r.lruOrder) {
+		r.lruOrder = r.lruOrder[idx:]
+	}
+}
+
+// ---- block rendering -------------------------------------------------------
+
+// registerRendererCode installs language dispatch on the answer markdown
+// options. Thinking blocks keep the old code renderer.
+func (a *App) registerRendererCode() {
+	a.md.Code = map[string]func(c *ui.Context, b *markdown.CodeBlockView){
+		rendererKindMermaid: func(c *ui.Context, b *markdown.CodeBlockView) {
+			a.rendererBlock(c, b, rendererKindMermaid)
+		},
+		rendererKindChart: func(c *ui.Context, b *markdown.CodeBlockView) {
+			a.rendererBlock(c, b, rendererKindChart)
+		},
+		rendererKindHTMLApp: func(c *ui.Context, b *markdown.CodeBlockView) {
+			a.rendererBlock(c, b, rendererKindHTMLApp)
+		},
+		rendererKindCard: func(c *ui.Context, b *markdown.CodeBlockView) {
+			a.rendererBlock(c, b, rendererKindCard)
+		},
+	}
+}
+
+func (a *App) rendererEnabled() bool {
+	if a.rend != nil && a.rend.demoForce {
+		return true
+	}
+	return a.svc != nil && a.svc.Settings().ContentRenderers
+}
+
+func isRendererKind(kind string) bool {
+	switch kind {
+	case rendererKindMermaid, rendererKindChart, rendererKindHTMLApp, rendererKindCard:
+		return true
+	}
+	return false
+}
+
+type rendererDarkKey struct{}
+
+func rendererReduceMotion(c *ui.Context) bool {
+	return c != nil && c.Preferences().ReduceMotion
+}
+
+func rendererHoverDur(c *ui.Context) ui.Animation {
+	if rendererReduceMotion(c) {
+		return ui.Animation{}
+	}
+	return motionHover
+}
+
+func rendererIsDark(c *ui.Context) bool {
+	if c.Theme() != nil && c.Theme().Dark {
+		return true
+	}
+	return false
+}
+
+func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind string) {
+	if !a.rendererEnabled() {
+		deepmacCodeBlock(c, b, true)
+		return
+	}
+	dark := rendererIsDark(c)
+	a.rend.lastDark = dark
+	source := b.Code()
+	hash := rendererHash(kind, source)
+	st := a.rend.uiState(hash)
+
+	// Unclosed fence while streaming: fixed-height skeleton; no parsing yet.
+	if b.Open {
+		a.rendererSkeleton(c, kind, 168)
+		return
+	}
+
+	entry := a.rendererEnsure(kind, source, dark)
+	card := ui.Column(c).Key("renderer:"+hash).FillWidth().Background(paletteFor(dark).surface).
+		Border(1, paletteFor(dark).border).Radius(16).Clip()
+	card.Role(ui.RoleGroup)
+	p := paletteFor(dark)
+	hovered := card.Hovered()
+	card.ContextMenu(func(m *ui.Menu) {
+		if m.Item("复制源码").Chosen() {
+			c.WriteClipboard(source)
+			a.rendererMarkCopied(hash)
+		}
+		if m.Item("导出…").Chosen() {
+			a.rendererExport(kind, source, entry)
+		}
+		if m.Item("在右侧画布打开").Chosen() {
+			a.openRendererCanvas(kind, source, hash, rendererLabel(kind))
+		}
+		if m.Item("全屏查看").Chosen() {
+			a.openRendererFullscreen(kind, source, hash)
+		}
+		if m.Item("切换预览 / 源码").Chosen() {
+			st.showSource = !st.showSource
+			a.redraw()
+		}
+		if kind == rendererKindCard {
+			m.Separator()
+			if m.Item("重置卡片进度").Chosen() {
+				a.resetCardState(hash)
+				a.redraw()
+			}
+		}
+		m.Separator()
+		m.EditItems()
+	})
+	card.Children(func() {
+		// Header row: language glyph + label; hover-revealed toolbar.
+		head := ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(8, 10, 8, 10).Gap(8)
+		head.Children(func() {
+			badge := ui.Row(c).Height(22).Padding(0, 8).Radius(11).AlignItems(ui.Center).Gap(5).
+				Background(p.surfaceHov)
+			badge.Children(func() {
+				ui.Icon(c, rendererKindIcon(kind)).Size(11, 11).TextColor(p.accent)
+				ui.Text(c, rendererKindLabel(kind)).FontSize(11).FontWeight(600).LetterSpacing(0.2).TextColor(p.muted)
+			})
+			ui.Spacer(c)
+		})
+		toolbar := ui.Row(c).AlignItems(ui.Center).Gap(2)
+		tOpacity := float32(0)
+		if hovered {
+			tOpacity = 1
+		}
+		toolbar.Opacity(tOpacity).Children(func() {
+			label := "源码"
+			if st.showSource {
+				label = "预览"
+			}
+			a.rendererToolButton(c, p, iconCode, label, "切换预览 / 源码", func() {
+				st.showSource = !st.showSource
+				a.redraw()
+			})
+			a.rendererToolButton(c, p, iconCopy, "复制", "复制源码", func() {
+				c.WriteClipboard(source)
+				a.rendererMarkCopied(hash)
+			})
+			a.rendererToolButton(c, p, iconDownload, "导出", "导出", func() {
+				a.rendererExport(kind, source, entry)
+			})
+			a.rendererToolButton(c, p, iconExpand, "全屏", "全屏查看", func() {
+				a.openRendererFullscreen(kind, source, hash)
+			})
+			a.rendererToolButton(c, p, iconPanel, "画布", "在右侧画布打开", func() {
+				a.openRendererCanvas(kind, source, hash, rendererLabel(kind))
+			})
+		})
+		if st.showSource && entry != nil && entry.status == rendererOK {
+			ui.Column(c).Key("render-source:"+hash).FillWidth().Padding(0, 10, 10, 10).Children(func() {
+				b.Body(c)
+			})
+		} else {
+			ui.Column(c).Key("render-body:" + hash).FillWidth().Children(func() {
+				a.rendererPreview(c, p, st, entry, false, hash)
+			})
+		}
+	})
+}
+
+func (a *App) rendererToolButton(c *ui.Context, p palette, icon *ui.SVG, label, tip string, onClick func()) {
+	btn := ui.Row(c).Key("rtool:"+label).Height(26).Padding(0, 7).Radius(8).Gap(4).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip).Label(tip).OnClick(onClick)
+	bg := btn.AnimateColor("rt-bg", copyHoverColor(btn.Hovered(), p), rendererHoverDur(c))
+	btn.Background(bg).Children(func() {
+		ui.Icon(c, icon).Size(12, 12).TextColor(p.muted)
+		ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(p.muted)
+	})
+}
+
+func rendererKindLabel(kind string) string {
+	switch kind {
+	case rendererKindMermaid:
+		return "Mermaid 图"
+	case rendererKindChart:
+		return "数据图表"
+	case rendererKindHTMLApp:
+		return "HTML 沙盒"
+	case rendererKindCard:
+		return "原生卡片"
+	}
+	return kind
+}
+
+func rendererLabel(kind string) string { return rendererKindLabel(kind) }
+
+func rendererKindIcon(kind string) *ui.SVG {
+	switch kind {
+	case rendererKindMermaid:
+		return iconShare
+	case rendererKindChart:
+		return iconUsage
+	case rendererKindHTMLApp:
+		return iconPlay
+	case rendererKindCard:
+		return iconPage
+	}
+	return iconCode
+}
+
+func (a *App) rendererMarkCopied(hash string) {
+	a.rend.copiedAt[hash] = time.Now()
+	a.showToast("已复制源码")
+	a.redraw()
+}
+
+func (a *App) rendererSkeleton(c *ui.Context, kind string, height float32) {
+	p := paletteFor(rendererIsDark(c))
+	ui.Column(c).Key("renderer-skeleton:"+kind).FillWidth().Height(height).Background(p.surface).
+		Border(1, p.border).Radius(16).Padding(14).Gap(10).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Icon(c, rendererKindIcon(kind)).Size(13, 13).TextColor(p.muted)
+			ui.Text(c, rendererKindLabel(kind)).FontSize(11.5).FontWeight(600).TextColor(p.muted)
+			ui.Spacer(c)
+			ui.Text(c, "正在生成…").FontSize(11).TextColor(p.faint)
+		})
+		// Shimmer skeleton bars at fixed height so layout does not jump.
+		for i := 0; i < 3; i++ {
+			w := float32(0.86)
+			if i == 1 {
+				w = 0.62
+			} else if i == 2 {
+				w = 0.74
+			}
+			bar := ui.Box(c).Key("sk" + strconv.Itoa(i)).FillWidth().Height(14).Radius(7).Background(p.surfaceHov)
+			bar.WidthPercent(w * 100).Opacity(0.7)
+		}
+		ui.Spacer(c)
+	})
+}
+
+func (a *App) rendererErrorCard(c *ui.Context, p palette, kind, source, msg string, height float32) {
+	ui.Column(c).FillWidth().Padding(14, 14, 14, 14).Gap(9).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Icon(c, iconAlert).Size(15, 15).TextColor(p.warn)
+			ui.Column(c).Grow(1).Gap(2).Children(func() {
+				ui.Text(c, "这个内容块暂时无法渲染").FontSize(12.5).FontWeight(600).TextColor(p.text)
+				ui.Text(c, msg).FontSize(11.5).LineHeight(1.5).TextColor(p.muted).MaxLines(3)
+			})
+		})
+		ui.Column(c).FillWidth().Background(p.codeBg).Border(1, p.border).Radius(10).
+			Padding(10, 12, 10, 12).Children(func() {
+			ui.Text(c, truncateRendererSource(source, 1400)).FontSize(11.5).LineHeight(1.55).
+				TextColor(p.muted)
+		})
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			softButton(c, p, "复制源码", false, func() { c.WriteClipboard(source); a.showToast("已复制源码") })
+			softButton(c, p, "让模型修复", true, func() { a.requestRendererFix(kind, source, msg) })
+		})
+	})
+}
+
+func (a *App) requestRendererFix(kind, source, errMsg string) {
+	text := fmt.Sprintf("下面这个 %s 内容块无法渲染：%s\n请输出修正后的完整代码块，保持同样内容目的，只返回一个代码块：\n```%s\n%s\n```", kind, errMsg, kind, strings.TrimSpace(source))
+	if a.svc != nil && a.svc.SendWithAttachments(text, nil) {
+		a.showToast("已发送修复请求")
+		a.redraw()
+	}
+}
+
+func truncateRendererSource(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "\n…"
+}
+
+func (a *App) rendererLoading(c *ui.Context, p palette, label string, height float32) {
+	ui.Column(c).FillWidth().Height(height).Center().Gap(9).Children(func() {
+		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
+			for i := 0; i < 3; i++ {
+				breathingDot(c, p, 5, 5, time.Duration(i)*150*time.Millisecond, p.muted)
+			}
+		})
+		ui.Text(c, label).FontSize(11.5).TextColor(p.muted)
+	})
+}
+
+// ---- export ----------------------------------------------------------------
+
+func saveRendererFile(name string, data []byte) (string, error) {
+	dir, err := mygo.App.Path(mygo.PathDownloads)
+	if err != nil || strings.TrimSpace(dir) == "" {
+		home, herr := os.UserHomeDir()
+		if herr != nil {
+			return "", herr
+		}
+		dir = filepath.Join(home, "Downloads")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	ext := filepath.Ext(name)
+	base := strings.TrimSuffix(name, ext)
+	full := filepath.Join(dir, name)
+	for i := 2; ; i++ {
+		if _, statErr := os.Stat(full); os.IsNotExist(statErr) {
+			break
+		}
+		full = filepath.Join(dir, fmt.Sprintf("%s-%d%s", base, i, ext))
+	}
+	if err := os.WriteFile(full, data, 0o644); err != nil {
+		return "", err
+	}
+	return filepath.Base(full), nil
+}
+
+func (a *App) rendererExport(kind, source string, entry *rendererEntry) {
+	ts := time.Now().Format("20060102-150405")
+	var name string
+	var data []byte
+	var err error
+	switch kind {
+	case rendererKindMermaid:
+		if entry == nil || entry.merm == nil || entry.merm.svg == "" {
+			a.showToast("图还没渲染完成")
+			return
+		}
+		if im := entry.merm.images[a.rend.lastDark]; im != nil && len(im.png) > 0 {
+			name, data = "deepmac-mermaid-"+ts+".png", im.png
+		} else {
+			name, data = "deepmac-mermaid-"+ts+".svg", []byte(entry.merm.svg)
+		}
+	case rendererKindChart:
+		if entry == nil || entry.chart == nil {
+			a.showToast("图表还没解析完成")
+			return
+		}
+		name, data, err = "deepmac-chart-"+ts+".csv", []byte(chartCSV(entry.chart)), nil
+	case rendererKindHTMLApp:
+		name, data = "deepmac-html-app-"+ts+".html", []byte(source)
+	default:
+		name, data = "deepmac-card-"+ts+".json", []byte(source)
+	}
+	if err != nil {
+		a.showToast("导出失败")
+		return
+	}
+	saved, err := saveRendererFile(name, data)
+	if err != nil {
+		a.showToast("导出失败，请检查「下载」文件夹权限")
+		return
+	}
+	a.showToast("已导出到下载文件夹：" + saved)
+}
+
+func (a *App) rendererExportMermaidFormat(kind, source string, dark bool, format string) {
+	entry := a.rend.get(rendererHash(kind, source))
+	if entry == nil || entry.merm == nil {
+		a.showToast("图还没渲染完成")
+		return
+	}
+	ts := time.Now().Format("20060102-150405")
+	if format == "svg" {
+		if saved, err := saveRendererFile("deepmac-mermaid-"+ts+".svg", []byte(entry.merm.svg)); err == nil {
+			a.showToast("已导出到下载文件夹：" + saved)
+		} else {
+			a.showToast("导出失败")
+		}
+		return
+	}
+	im := entry.merm.images[dark]
+	if im == nil || len(im.png) == 0 {
+		im = entry.merm.images[!dark]
+	}
+	if im == nil || len(im.png) == 0 {
+		a.showToast("PNG 还在生成")
+		return
+	}
+	if saved, err := saveRendererFile("deepmac-mermaid-"+ts+".png", im.png); err == nil {
+		a.showToast("已导出到下载文件夹：" + saved)
+	} else {
+		a.showToast("导出失败")
+	}
+}
+
+// ---- canvas / fullscreen overlays -----------------------------------------
+
+func (a *App) openRendererCanvas(kind, source, hash, label string) {
+	r := a.rend
+	// Reuse existing version entry for identical content.
+	found := -1
+	for i, v := range r.canvasVersions {
+		if v.hash == hash {
+			found = i
+			break
+		}
+	}
+	if found >= 0 {
+		r.canvasIdx = found
+	} else {
+		r.canvasVersions = append(r.canvasVersions, rendererCanvasVersion{hash: hash, kind: kind, source: source, label: label})
+		if len(r.canvasVersions) > 8 {
+			r.canvasVersions = r.canvasVersions[len(r.canvasVersions)-8:]
+		}
+		r.canvasIdx = len(r.canvasVersions) - 1
+	}
+	r.canvasOpen = true
+	a.redraw()
+}
+
+func (a *App) openRendererFullscreen(kind, source, hash string) {
+	a.rend.fullscreen = true
+	a.rend.fullscreenVer = rendererCanvasVersion{hash: hash, kind: kind, source: source, label: rendererKindLabel(kind)}
+	a.redraw()
+}
+
+func (a *App) rendererOverlays(c *ui.Context, p palette) {
+	r := a.rend
+	if r.canvasOpen {
+		a.rendererCanvasOverlay(c, p)
+	}
+	if r.fullscreen {
+		a.rendererFullscreenOverlay(c, p)
+	}
+	if r.demoOpen {
+		a.rendererDemoOverlay(c, p)
+	}
+}
+
+func (a *App) rendererCanvasOverlay(c *ui.Context, p palette) {
+	r := a.rend
+	if len(r.canvasVersions) == 0 {
+		r.canvasOpen = false
+		return
+	}
+	if r.canvasIdx < 0 || r.canvasIdx >= len(r.canvasVersions) {
+		r.canvasIdx = len(r.canvasVersions) - 1
+	}
+	ver := r.canvasVersions[r.canvasIdx]
+	wi, hi := a.win.ContentSize()
+	winW, winH := float32(wi), float32(hi)
+	_ = winH
+	w := clampFloat(r.canvasWidth, 320, winW*0.68)
+	// Left drag handle to resize the canvas.
+	handle := ui.Box(c).Key("canvas-handle").Absolute().Left(winW - w - 3).Top(0).Width(7).Bottom(0).
+		Cursor(ui.CursorResizeEW).HandleInput(func(ev ui.InputEvent) bool {
+		switch ev.Kind {
+		case ui.InputPointerDown:
+			r.canvasDrag = true
+			r.canvasDragW = w
+			return true
+		case ui.InputPointerMove:
+			if r.canvasDrag {
+				r.canvasWidth = clampFloat(r.canvasDragW-ev.X, 320, winW*0.68)
+				return true
+			}
+		case ui.InputPointerUp:
+			if r.canvasDrag {
+				r.canvasDrag = false
+				return true
+			}
+		}
+		return false
+	})
+	handle.Children(func() {
+		ui.Box(c).Width(1).FillHeight().Background(p.hairline).AlignSelf(ui.Center)
+	})
+	panel := ui.Column(c).Key("renderer-canvas").Absolute().Right(0).Top(0).Bottom(0).Width(w).
+		Background(p.bg).BorderWidth(0, 0, 0, 1).BorderColor(p.borderStrong).
+		Transition(func() ui.ElementTransition {
+			t := ui.ElementTransition{
+				Duration: 200 * time.Millisecond, Ease: ui.EaseOut, Position: true, Size: true,
+				Enter: &ui.Motion{X: 18, Opacity: 0},
+				Exit:  &ui.Motion{X: 14, Opacity: 0}, ExitDuration: 150 * time.Millisecond,
+			}
+			if rendererReduceMotion(c) {
+				t.Duration = 0
+				t.ExitDuration = 0
+			}
+			return t
+		}())
+	panel.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape {
+			r.canvasOpen = false
+			a.redraw()
+			return true
+		}
+		return false
+	})
+	panel.Children(func() {
+		// Header.
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(12, 14, 12, 14).Children(func() {
+			ui.Icon(c, rendererKindIcon(ver.kind)).Size(15, 15).TextColor(p.accent)
+			ui.Text(c, ver.label).FontSize(13.5).FontWeight(620).TextColor(p.text)
+			if len(r.canvasVersions) > 1 {
+				for i := range r.canvasVersions {
+					i := i
+					active := i == r.canvasIdx
+					btn := ui.Row(c).Key("canvas-ver:"+strconv.Itoa(i)).Height(24).Padding(0, 8).Radius(7).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(fmt.Sprintf("版本 %d", i+1)).
+						OnClick(func() {
+							r.canvasIdx = i
+							a.redraw()
+						})
+					bgT := ui.Transparent
+					fgT := p.muted
+					if active {
+						bgT = p.accent.Alpha(0.16)
+						fgT = p.accent
+					} else if btn.Hovered() {
+						bgT = p.surfaceHov
+						fgT = p.text
+					}
+					btn.Background(btn.AnimateColor("cv-vbg", bgT, rendererHoverDur(c))).
+						Children(func() {
+							ui.Text(c, strconv.Itoa(i+1)).FontSize(11.5).FontWeight(560).TextColor(fgT)
+						})
+				}
+			}
+			ui.Spacer(c)
+			a.rendererToolButton(c, p, iconCopy, "复制", "复制源码", func() {
+				c.WriteClipboard(ver.source)
+				a.showToast("已复制源码")
+			})
+			a.rendererToolButton(c, p, iconX, "关闭", "关闭画布（Esc）", func() {
+				r.canvasOpen = false
+				a.redraw()
+			})
+		})
+		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+		ui.Scroll(c).Key("canvas-scroll").Grow(1).FillWidth().TrackScroll(&r.canvasScroll).Children(func() {
+			ui.Column(c).FillWidth().Padding(14, 14, 18, 14).Gap(10).Children(func() {
+				entry := a.rendererEnsure(ver.kind, ver.source, rendererIsDark(c))
+				st := r.uiState(ver.hash)
+				ui.Column(c).Key("canvas-body:" + ver.hash).FillWidth().Children(func() {
+					a.rendererPreview(c, p, st, entry, true, ver.hash)
+				})
+			})
+		})
+	})
+}
+
+func (a *App) rendererFullscreenOverlay(c *ui.Context, p palette) {
+	r := a.rend
+	ver := r.fullscreenVer
+	entry := a.rendererEnsure(ver.kind, ver.source, rendererIsDark(c))
+	st := r.uiState(ver.hash)
+	layer := ui.Column(c).Key("renderer-fullscreen").Absolute().Left(0).Top(0).Right(0).Bottom(0).
+		Background(p.bg.Alpha(0.72)).Focusable().AutoFocus()
+	layer.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind == ui.InputKeyDown {
+			if ev.Key == ui.KeyEscape {
+				r.fullscreen = false
+				a.redraw()
+				return true
+			}
+			if ev.Mods == ui.Cmd && (ev.Key == ui.KeyS) {
+				a.rendererExport(ver.kind, ver.source, entry)
+				return true
+			}
+			if ev.Mods == ui.Cmd && (ev.Key == ui.KeyC) {
+				c.WriteClipboard(ver.source)
+				a.showToast("已复制源码")
+				return true
+			}
+		}
+		return false
+	})
+	layer.OnClick(func() {
+		r.fullscreen = false
+		a.redraw()
+	})
+	layer.Children(func() {
+		ui.Column(c).Key("fs-card").Absolute().Left(24).Right(24).Top(24).Bottom(24).
+			Background(p.bg).Border(1, p.borderStrong).Radius(18).Clip().Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(10, 12, 10, 12).Children(func() {
+				ui.Icon(c, rendererKindIcon(ver.kind)).Size(15, 15).TextColor(p.accent)
+				ui.Text(c, rendererKindLabel(ver.kind)).FontSize(13.5).FontWeight(620).TextColor(p.text)
+				ui.Spacer(c)
+				ui.Text(c, "Esc 关闭 · ⌘C 复制 · ⌘S 导出").FontSize(11).TextColor(p.faint)
+				a.rendererToolButton(c, p, iconX, "关闭", "关闭全屏", func() {
+					r.fullscreen = false
+					a.redraw()
+				})
+			})
+			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			ui.Scroll(c).Key("fs-scroll").Grow(1).FillWidth().Children(func() {
+				ui.Column(c).FillWidth().Padding(14, 16, 20, 16).Children(func() {
+					ui.Column(c).Key("fs-body:" + ver.hash).FillWidth().Children(func() {
+						a.rendererPreview(c, p, st, entry, true, ver.hash)
+					})
+				})
+			})
+		})
+	})
+}
+
+// rendererPreview renders a block's current preview/source/loading/error
+// state. placement is the body instance key; inline=false is used inside
+// fullscreen and canvas.
+func (a *App) rendererPreview(c *ui.Context, p palette, st *rendererUIState, e *rendererEntry, expanded bool, uiKey string) {
+	if e == nil || e.status == rendererPending {
+		a.rendererPreviewPending(c, p, st, uiKey)
+		return
+	}
+	if e.status == rendererErr {
+		if e.kind == rendererKindCard {
+			a.rendererCardFallback(c, p, e.source, e.err)
+			return
+		}
+		a.rendererErrorCard(c, p, e.kind, e.source, e.err, 0)
+		return
+	}
+	switch e.kind {
+	case rendererKindMermaid:
+		a.renderMermaidPreview(c, p, st, e, expanded, uiKey)
+	case rendererKindChart:
+		a.renderChartPreview(c, p, st, e, expanded, uiKey)
+	case rendererKindHTMLApp:
+		a.renderHTMLPreview(c, p, st, e, expanded, uiKey)
+	case rendererKindCard:
+		a.renderCardPreview(c, p, st, e, expanded, uiKey)
+	default:
+		a.rendererErrorCard(c, p, e.kind, e.source, "未知的内容类型", 0)
+	}
+}
+
+func (a *App) rendererPreviewPending(c *ui.Context, p palette, st *rendererUIState, uiKey string) {
+	a.rendererLoading(c, p, "正在准备渲染…", 168)
+}
+
+func clampFloat(v, lo, hi float32) float32 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+// ---- helpers for image drag out and base64 --------------------------------
+
+func decodeBase64PNG(s string) ([]byte, error) {
+	if i := strings.Index(s, ","); i >= 0 {
+		s = s[i+1:]
+	}
+	return base64.StdEncoding.DecodeString(s)
+}
+
+func sortedKeys(m map[int]bool) []int {
+	out := make([]int, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Ints(out)
+	return out
+}
+
+// promptFilePath returns the editable renderer protocol prompt path.
+func (a *App) rendererPromptFile() string {
+	if a.rend == nil {
+		return ""
+	}
+	return a.rend.promptPath
+}
+
+// loadRendererPrompt ensures the editable prompt file exists and returns the
+// active prompt text (file contents, falling back to the built-in default).
+func loadRendererPromptFile(path string) string {
+	if strings.TrimSpace(path) == "" {
+		return model.DefaultRendererPrompt
+	}
+	if b, err := os.ReadFile(path); err == nil {
+		if s := strings.TrimSpace(string(b)); s != "" {
+			return s
+		}
+	}
+	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	_ = os.WriteFile(path, []byte(model.DefaultRendererPrompt+"\n"), 0o644)
+	return model.DefaultRendererPrompt
+}
+
+func (a *App) currentRendererPrompt() string {
+	return loadRendererPromptFile(a.rendererPromptFile())
+}
+
+// shutdown releases all WebViews and caches owned by the renderer runtime.
+func (r *rendererRuntime) shutdown() {
+	if r == nil {
+		return
+	}
+	r.jobMu.Lock()
+	if r.mermIdle != nil {
+		r.mermIdle.Stop()
+		r.mermIdle = nil
+	}
+	merm := r.mermWeb
+	r.mermWeb = nil
+	r.mermViewOpen = false
+	r.jobMu.Unlock()
+	if merm != nil && !merm.IsDestroyed() {
+		merm.Destroy()
+	}
+	r.htmlMu.Lock()
+	hw := r.htmlWeb
+	r.htmlWeb = nil
+	r.htmlRunning = false
+	r.htmlGen++
+	r.htmlMu.Unlock()
+	if hw != nil && !hw.IsDestroyed() {
+		hw.Destroy()
+	}
+	r.mu.Lock()
+	for _, e := range r.cache {
+		if e.merm != nil {
+			for _, im := range e.merm.images {
+				if im != nil && im.bitmap != nil {
+					im.bitmap.ReleasePixels()
+					im.bitmap = nil
+				}
+			}
+		}
+	}
+	r.cache = map[string]*rendererEntry{}
+	r.bytes = 0
+	r.mu.Unlock()
+}
+
+// rendererDemoOverlay is provided in renderer_demo.go.
+
+func (a *App) readRendererPromptDraft() string {
+	path := a.rendererPromptFile()
+	_ = loadRendererPromptFile(path)
+	if b, err := os.ReadFile(path); err == nil {
+		return string(b)
+	}
+	return model.DefaultRendererPrompt
+}
+
+func (a *App) saveRendererPromptDraft(draft string) error {
+	path := a.rendererPromptFile()
+	if strings.TrimSpace(path) == "" {
+		return fmt.Errorf("no prompt path")
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	if strings.TrimSpace(draft) == "" {
+		draft = model.DefaultRendererPrompt
+	}
+	if err := os.WriteFile(path, []byte(strings.TrimRight(draft, "\n")+"\n"), 0o644); err != nil {
+		return err
+	}
+	a.promptDraft = strings.TrimRight(draft, "\n") + "\n"
+	return nil
+}
+
+// OpenRendererDemoDev opens the offline renderer demo page (dev preview).
+func (a *App) OpenRendererDemoDev() { a.openRendererDemo() }
+
+// ScrollRendererDemoDev positions the offline demo scroll (dev preview).
+func (a *App) ScrollRendererDemoDev(y float32) {
+	a.rend.demoScroll.ScrollTo(0, y, ui.Animation{})
+	a.redraw()
+}
+
+// SetRendererDemoPartDev starts the demo at section 0..4 (dev preview).
+func (a *App) SetRendererDemoPartDev(part int) { a.rend.demoPart = part }
+
+// SetDemoAutoRunHTMLDev makes the demo automatically run its HTML sandbox
+// block (dev preview for security verification).
+func (a *App) SetDemoAutoRunHTMLDev(v bool) { a.rend.autoRunHTML = v }
+
+// rendererCardFallback shows the raw JSON card code when the card type is
+// unknown or required fields are missing.
+func (a *App) rendererCardFallback(c *ui.Context, p palette, source, errMsg string) {
+	ui.Column(c).FillWidth().Padding(12, 14, 12, 14).Gap(8).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
+			ui.Icon(c, iconAlert).Size(13, 13).TextColor(p.warn)
+			ui.Text(c, "无法识别为已支持的卡片，已按代码显示").FontSize(11.5).FontWeight(540).TextColor(p.muted)
+			ui.Spacer(c)
+			softButton(c, p, "复制", false, func() { c.WriteClipboard(source); a.showToast("已复制源码") })
+		})
+		if errMsg != "" {
+			ui.Text(c, errMsg).FontSize(11).LineHeight(1.5).TextColor(p.faint)
+		}
+		ui.Column(c).FillWidth().Background(p.codeBg).Border(1, p.border).Radius(10).
+			Padding(10, 12, 10, 12).Children(func() {
+			ui.Text(c, truncateRendererSource(source, 2400)).FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
+		})
+	})
+}
+
+// OpenRendererBenchDev opens an offline page with n unique Mermaid diagrams
+// for memory measurement (dev preview).
+func (a *App) OpenRendererBenchDev(n int) {
+	if n <= 0 {
+		n = 10
+	}
+	var b strings.Builder
+	b.WriteString("## Mermaid 图 × " + strconv.Itoa(n) + "（内存测量）\n\n")
+	for i := 0; i < n; i++ {
+		id := strconv.Itoa(i + 1)
+		b.WriteString("```mermaid\nflowchart LR\n  A" + id + "[用户提问 " + id + "] --> B" + id + "{需要图表?}\n  B" + id + " -->|是| C" + id + "[生成图表 " + id + "]\n  B" + id + " -->|否| D" + id + "[文字回答 " + id + "]\n  C" + id + " --> E" + id + "[原生显示 " + id + "]\n```\n\n")
+	}
+	a.rend.demoOpen = true
+	a.rend.demoForce = true
+	a.rend.demoOverride = b.String()
+	a.redraw()
+}
+
+// StopHTMLSandboxDev stops and destroys the running sandbox (dev preview).
+func (a *App) StopHTMLSandboxDev() {
+	a.destroyHTMLSandbox(false)
+	a.redraw()
+}

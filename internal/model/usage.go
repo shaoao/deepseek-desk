@@ -1,9 +1,12 @@
 package model
 
 import (
+	"math"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // UsageDetail is one line of a recorded usage turn, kept for the local daily
@@ -181,4 +184,86 @@ type SharedLink struct {
 	ID        string `json:"id"`
 	Title     string `json:"title"`
 	CreatedAt int64  `json:"created_at"` // Unix milliseconds
+}
+
+// ApproxTokens is a conservative local token estimate used only when the
+// server did not provide exact usage for a turn.
+func ApproxTokens(s string) float64 {
+	var total float64
+	ascii := 0
+	flush := func() {
+		if ascii > 0 {
+			total += math.Ceil(float64(ascii) / 4)
+			ascii = 0
+		}
+	}
+	for _, r := range s {
+		if r < utf8.RuneSelf {
+			if unicode.IsSpace(r) {
+				flush()
+			} else {
+				ascii++
+			}
+		} else {
+			flush()
+			total += 0.7
+		}
+	}
+	flush()
+	return total
+}
+
+// TurnTokenCounts returns the input/output token counts for one assistant
+// turn, preferring server numbers and falling back to a local estimate so a
+// turn without usage data still has a stable, visible total.
+func TurnTokenCounts(assistant *Message, user *Message) (inTokens, outTokens int64) {
+	if assistant != nil {
+		outTokens = assistant.AccumulatedTokenUsage
+		if outTokens <= 0 {
+			outTokens = int64(math.Ceil(ApproxTokens(assistant.Text() + assistant.Thinking())))
+		}
+	}
+	if user != nil {
+		inTokens = user.AccumulatedTokenUsage
+		if inTokens <= 0 {
+			inTokens = int64(math.Ceil(ApproxTokens(user.Text())))
+		}
+	}
+	return inTokens, outTokens
+}
+
+// LocalTurnTotals returns tokens, estimated CNY cost and detail lines for a
+// turn that has no server usage breakdown. The service ledger and the native
+// usage modal both call this so their numbers always match.
+func LocalTurnTotals(inTokens, outTokens int64, when time.Time) (int64, float64, []UsageDetail) {
+	tokens := inTokens + outTokens
+	if tokens <= 0 {
+		return 0, 0, nil
+	}
+	inPrice, outPrice := 2.0, 8.0
+	period := "标准时段"
+	if IsOffPeak(when) {
+		inPrice, outPrice = 1.0, 4.0
+		period = "空闲时段"
+	}
+	cost := float64(inTokens)*inPrice/1e6 + float64(outTokens)*outPrice/1e6
+	var details []UsageDetail
+	if inTokens > 0 {
+		details = append(details, UsageDetail{
+			Title:    "输入（本地估算）",
+			Quantity: FormatTokens(inTokens) + " tokens",
+			Cost:     strconv.FormatFloat(float64(inTokens)*inPrice/1e6, 'f', -1, 64) + " 元",
+		})
+	}
+	if outTokens > 0 {
+		details = append(details, UsageDetail{
+			Title:    "输出（本地估算）",
+			Quantity: FormatTokens(outTokens) + " tokens",
+			Cost:     strconv.FormatFloat(float64(outTokens)*outPrice/1e6, 'f', -1, 64) + " 元",
+		})
+	}
+	if len(details) > 0 {
+		details[0].Title = period + " · " + details[0].Title
+	}
+	return tokens, cost, details
 }

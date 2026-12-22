@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"deepmac/internal/model"
@@ -401,6 +402,40 @@ func (s *Store) UpsertUsageRecord(r model.UsageRecord) error {
 			details=excluded.details`,
 		r.MessageID, r.SessionID, r.Title, r.Day, r.CreatedAt, r.Tokens, r.CostCNY, raw)
 	return err
+}
+
+// EnsureUsageRecord inserts a ledger record when that assistant message has
+// no record yet. If an existing record was only a local estimate (or empty)
+// and the incoming one carries real server usage, it upgrades that record.
+// Accurate live-recorded turns are never overwritten.
+func (s *Store) EnsureUsageRecord(r model.UsageRecord) error {
+	if r.MessageID == "" || r.Day == "" {
+		return nil
+	}
+	raw := ""
+	if len(r.Details) > 0 {
+		if b, err := json.Marshal(r.Details); err == nil {
+			raw = string(b)
+		}
+	}
+	var oldDetails string
+	var oldTokens int64
+	err := s.db.QueryRow(`SELECT details, tokens FROM usage_ledger WHERE message_id = ?`, r.MessageID).Scan(&oldDetails, &oldTokens)
+	if err != nil {
+		_, err = s.db.Exec(`INSERT INTO usage_ledger(message_id, session_id, title, day, created_at, tokens, cost_cny, details)
+			VALUES(?,?,?,?,?,?,?,?)
+			ON CONFLICT(message_id) DO NOTHING`,
+			r.MessageID, r.SessionID, r.Title, r.Day, r.CreatedAt, r.Tokens, r.CostCNY, raw)
+		return err
+	}
+	oldEstimated := strings.Contains(oldDetails, "本地估算") || oldTokens <= 0
+	newEstimated := strings.Contains(raw, "本地估算") || r.Tokens <= 0
+	if oldEstimated && !newEstimated {
+		_, err = s.db.Exec(`UPDATE usage_ledger SET session_id=?, title=?, day=?, created_at=?, tokens=?, cost_cny=?, details=? WHERE message_id=?`,
+			r.SessionID, r.Title, r.Day, r.CreatedAt, r.Tokens, r.CostCNY, raw, r.MessageID)
+		return err
+	}
+	return nil
 }
 
 // LoadUsageDays returns the local usage ledger grouped by day, newest first.

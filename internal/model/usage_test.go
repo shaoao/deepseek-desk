@@ -1,0 +1,60 @@
+package model
+
+import (
+	"math"
+	"testing"
+	"time"
+)
+
+func TestTurnTokenCountsFallsBackWithoutServerUsage(t *testing.T) {
+	user := &Message{Role: RoleUser, Fragments: []Fragment{{Type: FragRequest, Content: "请解释一下内容渲染器的缓存策略"}}}
+	asst := &Message{Role: RoleAssistant, Status: StatusOK, Fragments: []Fragment{{Type: FragResponse, Content: "使用有上限的 LRU 缓存，离屏释放位图。"}}}
+	in, out := TurnTokenCounts(asst, user)
+	if in <= 0 || out <= 0 {
+		t.Fatalf("fallback counts must be positive: in=%d out=%d", in, out)
+	}
+	tokens, cost, details := LocalTurnTotals(in, out, time.Date(2026, 12, 22, 14, 0, 0, 0, time.Local))
+	if tokens != in+out {
+		t.Fatalf("total tokens = %d, want %d", tokens, in+out)
+	}
+	if cost <= 0 || len(details) != 2 {
+		t.Fatalf("local totals should include cost and two sections: cost=%v details=%d", cost, len(details))
+	}
+	want := float64(in)*2.0/1e6 + float64(out)*8.0/1e6
+	if math.Abs(cost-want) > 1e-12 {
+		t.Fatalf("cost = %v, want %v", cost, want)
+	}
+}
+
+func TestTurnTokenCountsPrefersServerNumbers(t *testing.T) {
+	user := &Message{Role: RoleUser, Fragments: []Fragment{{Type: FragRequest, Content: "x"}}, AccumulatedTokenUsage: 1200}
+	asst := &Message{Role: RoleAssistant, Status: StatusOK, Fragments: []Fragment{{Type: FragResponse, Content: "y"}}, AccumulatedTokenUsage: 345}
+	in, out := TurnTokenCounts(asst, user)
+	if in != 1200 || out != 345 {
+		t.Fatalf("counts = %d/%d, want 1200/345", in, out)
+	}
+}
+
+func TestUsageSummaryAndLocalTotalsAgree(t *testing.T) {
+	u := &UsageBreakdown{Sections: []UsageSection{{
+		Title: "本轮",
+		Items: []UsageItem{
+			{Quantity: "1,200 tokens", Cost: "0.0024 元"},
+			{Quantity: "345 tokens", Cost: "0.00276 元"},
+		},
+	}}}
+	tokens, _, _ := UsageSummary(u)
+	if tokens != 1545 {
+		t.Fatalf("UsageSummary tokens = %d, want 1545", tokens)
+	}
+}
+
+func TestRendererPromptBlocksRemainHidden(t *testing.T) {
+	msg := "用户正文" + RendererPromptBlock(DefaultRendererPrompt) + "结尾"
+	if !HasRendererPrompt(msg) {
+		t.Fatalf("HasRendererPrompt = false")
+	}
+	if got := StripToneBlocks(msg); got != "用户正文结尾" {
+		t.Fatalf("StripToneBlocks = %q", got)
+	}
+}

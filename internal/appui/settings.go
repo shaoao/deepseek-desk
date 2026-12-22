@@ -49,6 +49,7 @@ func (a *App) openSettings() {
 	a.settingsRight = ui.ScrollState{}
 	a.closeSharedLinks()
 	a.loadVoices()
+	a.promptDraft = a.readRendererPromptDraft()
 	a.loadUsageLedger()
 	if a.settingsTab == "data" {
 		a.dataNeedInit = true
@@ -212,6 +213,26 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 	switch a.settingsTab {
 	case "chat":
 		a.settingsTonePicker(c, p, s)
+		a.toggleRow(c, p, "内容渲染器", "将 mermaid / chart / html-app / card 代码块渲染为 Mermaid 图、原生图表、HTML 沙盒与原生卡片；普通 html、json 仍按代码显示",
+			s.ContentRenderers, func(v bool) {
+				a.svc.PatchSettings(func(st *model.Settings) { st.ContentRenderers = v })
+			})
+		a.toggleRow(c, p, "注入渲染器提示词", "新对话第一条消息前自动附上四种内容块的用途、格式与示例（界面中隐藏，不会显示在对话里；与语气提示词合并注入）",
+			!s.DisableRendererPrompt, func(v bool) {
+				a.svc.PatchSettings(func(st *model.Settings) { st.DisableRendererPrompt = !v })
+			})
+		a.settingsRendererPromptEditor(c, p)
+		ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
+			ui.Column(c).Grow(1).Gap(3).Children(func() {
+				ui.Text(c, "渲染器演示").FontSize(13.5).FontWeight(500).TextColor(p.text)
+				ui.Text(c, "离线展示全部类型与异常、流式占位状态，不消耗对话请求").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+			})
+			softButton(c, p, "打开演示", false, func() {
+				a.closeSettings()
+				a.openRendererDemo()
+			})
+		})
+		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 		a.toggleRow(c, p, "流式时展开思考过程", "深度思考的回复在生成中自动展开思考内容",
 			s.ShowThink, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) { st.ShowThink = v })
@@ -1338,5 +1359,37 @@ func (a *App) voiceMenuOverlay(c *ui.Context, p palette) {
 				}
 			})
 		}
+	})
+}
+
+func (a *App) settingsRendererPromptEditor(c *ui.Context, p palette) {
+	ui.Column(c).FillWidth().Background(p.bg).Border(1, p.border).Radius(12).
+		Padding(12, 14).Gap(8).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Column(c).Grow(1).Gap(2).Children(func() {
+				ui.Text(c, "渲染器提示词（可编辑）").FontSize(13).FontWeight(580).TextColor(p.text)
+				ui.Text(c, a.rendererPromptFile()).FontSize(10.5).TextColor(p.faint).MaxLines(1)
+			})
+		})
+		ui.TextArea(c, &a.promptDraft).FillWidth().Height(170).FontSize(11.5).
+			Background(p.codeBg).Border(1, p.border).Radius(8).Padding(8, 10)
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			softButton(c, p, "保存提示词", true, func() {
+				if err := a.saveRendererPromptDraft(a.promptDraft); err != nil {
+					a.showToast("保存失败，请检查数据目录权限")
+				} else {
+					a.showToast("提示词已保存，下一条消息生效")
+				}
+				a.redraw()
+			})
+			softButton(c, p, "恢复默认", false, func() {
+				a.promptDraft = model.DefaultRendererPrompt
+				_ = a.saveRendererPromptDraft(a.promptDraft)
+				a.showToast("已恢复默认提示词")
+				a.redraw()
+			})
+			ui.Spacer(c)
+			ui.Text(c, "关闭本页后保存；下一条消息生效").FontSize(10.5).TextColor(p.faint)
+		})
 	})
 }

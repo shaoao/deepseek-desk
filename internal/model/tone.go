@@ -161,21 +161,12 @@ func HasToneBlock(s string) bool {
 	return ExtractToneBlocks(s) != ""
 }
 
-// StripToneBlocks removes all hidden tone blocks and outer whitespace, leaving
-// the text a person typed.
+// StripToneBlocks removes all hidden tone and renderer protocol blocks and
+// outer whitespace, leaving the text a person typed. The name is kept for
+// compatibility with earlier call sites.
 func StripToneBlocks(s string) string {
-	for {
-		i := strings.Index(s, ToneBlockStart)
-		if i < 0 {
-			break
-		}
-		j := strings.Index(s[i:], ToneBlockEnd)
-		if j < 0 {
-			break
-		}
-		end := i + j + len(ToneBlockEnd)
-		s = s[:i] + s[end:]
-	}
+	s = stripMarkedBlocks(s, ToneBlockStart, ToneBlockEnd)
+	s = stripMarkedBlocks(s, RendererPromptStart, RendererPromptEnd)
 	return strings.TrimSpace(s)
 }
 

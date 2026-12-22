@@ -32,6 +32,9 @@ func (a *App) view(c *ui.Context) {
 		a.perfRec.begin(start)
 		defer a.perfRec.end(time.Now(), start)
 	}
+	if a.rend != nil {
+		a.rend.frame++
+	}
 	sysDark := c.Theme() != nil && c.Theme().Dark
 	a.mdCtx = c
 	a.svcs = c.Services()
@@ -94,6 +97,8 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	a.deleteConfirmOverlay(c, p)
 	a.searchOverlay(c, p, snap)
 	a.toastLayer(c, p)
+	a.rendererOverlays(c, p)
+	a.rendererMermaidViewOverlay(c, p)
 }
 
 func statusInfo(snap service.Snapshot) (label string, dot func(p palette) ui.Color) {

@@ -463,8 +463,8 @@ func advanceReadSmooth(prev, pos, speed, dt float64, fresh bool, totalDur float6
 		// Lead the spoken position a little so the background always arrives
 		// at the next sentence slightly before the voice does; measured in
 		// real-time seconds and scaled by speed below so 2x stays in sync.
-		leadSeconds = 0.22
-		tau         = 0.020 // correction time constant, seconds
+		leadSeconds = 0.35
+		tau         = 0.016 // correction time constant, seconds
 	)
 	if speed <= 0 {
 		speed = 1
@@ -530,11 +530,20 @@ func (a *App) readingPosition(msgID string, cache readSegCacheEntry) (seg, tok i
 		synthesized := st.synthesized != nil && st.synthesized.Load()
 		if synthesized && receivedDur > 0 {
 			totalDur = receivedDur
-			// Learn the account voice's real speaking rate from the completed
-			// read so streaming estimates are accurate next time.
-			if cache.totalWeight > 20 && receivedDur > 1.5 && a.readCalibMsg != msgID {
+			// Learn the account voice's real speaking rate from a completed
+			// prose-only read. Answers with code blocks / math are skipped
+			// because the server's reading pace there is very different, and
+			// that skew used to make subsequent prose highlights lag badly.
+			hasSpecial := false
+			for _, sg := range cache.segs {
+				if sg.code || sg.math {
+					hasSpecial = true
+					break
+				}
+			}
+			if !hasSpecial && cache.totalWeight > 20 && receivedDur > 1.5 && a.readCalibMsg != msgID {
 				measured := cache.totalWeight / receivedDur
-				if measured >= 2.5 && measured <= 9 {
+				if measured >= 4.0 && measured <= 7.0 {
 					if a.readWeightRate <= 0 {
 						a.readWeightRate = measured
 					} else {
@@ -544,9 +553,19 @@ func (a *App) readingPosition(msgID string, cache readSegCacheEntry) (seg, tok i
 				a.readCalibMsg = msgID
 			}
 		} else {
+			// While synthesis is still streaming, bias the estimate slightly
+			// ahead of typical narration (5.0) rather than behind: a band that
+			// reaches the next sentence a touch early reads as responsive,
+			// while one that trails the voice feels broken.
 			rate := a.readWeightRate
 			if rate <= 0 {
-				rate = 4.3
+				rate = 5.0
+			}
+			if rate < 4.2 {
+				rate = 4.2
+			}
+			if rate > 6.8 {
+				rate = 6.8
 			}
 			totalDur = cache.totalWeight / rate
 			// The heard position can never be beyond received audio.
@@ -573,12 +592,9 @@ func (a *App) readingPosition(msgID string, cache readSegCacheEntry) (seg, tok i
 	if f > 1 {
 		f = 1
 	}
-	// Advance a monotonic progress value so a re-estimated total duration can
-	// never drag the highlight backwards.
-	if float32(f) > a.readMonotonic {
-		a.readMonotonic = float32(f)
-	}
-	f = float64(a.readMonotonic)
+	// Do not clamp progress to a monotonic high-water mark: when synthesis
+	// finishes and replaces the estimated duration with the exact one, the
+	// highlight must be allowed to re-anchor immediately in either direction.
 	target := f * cache.totalWeight
 	var cum float64
 	for i, s := range cache.segs {
@@ -777,7 +793,7 @@ func readingHighlightSpans(base []ui.Span, tokens []readingToken, activeTok int,
 	// the next sentence during the final stretch of this one. When the next
 	// sentence becomes active it is already fully highlighted, so the band
 	// never trails behind the voice or pops at word boundaries.
-	const leadPortion = 0.14
+	const leadPortion = 0.20
 	if ci+1 < len(ranges) && local > 1-leadPortion {
 		k := smoothStep01((local - (1 - leadPortion)) / leadPortion)
 		apply(cur, 1-k)

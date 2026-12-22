@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.6"
+const Version = "0.6.7"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -207,9 +207,6 @@ type App struct {
 	navScroll  ui.ScrollState
 
 	// Composer tone preset dropdown.
-	toneMenuOpen bool
-	toneMenuVis  bool
-	toneMenuRect ui.Rect
 
 	// mdRefMsg is the message whose citations the markdown callbacks resolve;
 	// mdCtx is the view context of the current frame for opening links.
@@ -312,7 +309,7 @@ func NewApp() (*App, error) {
 		editPreviews:  map[string]ui.ImageSource{},
 		panelRefs:     map[string]int{},
 		mdSrcCache:    map[string]mdSrcEntry{},
-		settingsTab:   "appearance",
+		settingsTab:   "account",
 		drafts:        map[string]*draftState{},
 		usageOpenDays: map[string]bool{},
 		siteIcons:     map[string]*siteIconEntry{},

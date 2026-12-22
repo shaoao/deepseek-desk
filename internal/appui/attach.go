@@ -582,7 +582,5 @@ func (a *App) resetTransient() {
 	a.usageOpenID = ""
 	a.panelOpen = false
 	a.voiceMenuOpen = false
-	a.toneMenuOpen = false
-	a.toneMenuVis = false
 	a.stopRead()
 }

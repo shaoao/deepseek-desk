@@ -88,7 +88,6 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	a.messageNav(c, p, snap)
 	a.searchPanel(c, p)
 	a.sessionMenuOverlay(c, p, snap)
-	a.toneMenuOverlay(c, p, snap)
 	a.usageOverlay(c, p, snap)
 	a.settingsOverlay(c, p, snap)
 	a.shareDeleteConfirmOverlay(c, p)
@@ -165,11 +164,10 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 							Active: p.scrollThumbActive,
 						})
 					scroll.Children(func() {
-						// Right inset clears the edge-mounted scrollbar thumb
-						// (track 9 / thumb 5) so the hover "..." button and
-						// ellipsis are never covered; bottom inset leaves a
-						// comfortable breathing gap above the footer.
-						ui.Column(c).Gap(1).Padding(0, 18, 22, 10).Children(func() {
+						// Left and right insets are both 18pt so rows sit at
+						// equal margins; the 12pt right inset plus the list
+						// column's own 6pt leave room for the edge scrollbar.
+						ui.Column(c).Gap(1).Padding(0, 18, 12, 10).Children(func() {
 							for i := range snap.Sessions {
 								if snap.Sessions[i].Draft {
 									a.sessionRow(c, p, snap, snap.Sessions[i])
@@ -858,7 +856,6 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(0, 4, 0, 4).Children(func() {
 						toggleChip(c, p, iconSpark, "深度思考", snap.Settings.Thinking, func() { a.svc.ToggleThinking() })
 						toggleChip(c, p, iconGlobe, "联网搜索", snap.Settings.Search, func() { a.svc.ToggleSearch() })
-						a.toneChip(c, p, snap)
 						ui.Spacer(c)
 						a.attachButton(c, p)
 						a.sendControl(c, p, snap)

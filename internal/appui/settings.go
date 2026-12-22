@@ -39,8 +39,6 @@ func (a *App) syncSettingsIndices(s model.Settings) {
 }
 
 func (a *App) openSettings() {
-	a.toneMenuOpen = false
-	a.toneMenuVis = false
 	a.confirmLogout = false
 	a.closeUsage()
 	a.closeSearchPanel()
@@ -74,12 +72,12 @@ type settingsTabDef struct {
 }
 
 var settingsTabs = []settingsTabDef{
+	{"account", "账号管理", iconUser},
 	{"appearance", "外观", iconGear},
 	{"chat", "对话", iconSpark},
 	{"reading", "阅读样式", iconSliders},
 	{"voice", "朗读", iconVolume},
 	{"connection", "连接", iconGlobe},
-	{"account", "账号管理", iconUser},
 	{"data", "数据管理", iconUsage},
 }
 
@@ -213,6 +211,7 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 	s := snap.Settings
 	switch a.settingsTab {
 	case "chat":
+		a.settingsTonePicker(c, p, s)
 		a.toggleRow(c, p, "流式时展开思考过程", "深度思考的回复在生成中自动展开思考内容",
 			s.ShowThink, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) { st.ShowThink = v })
@@ -485,6 +484,9 @@ func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
 			})
 		})
 
+		ui.Text(c, "今日消耗").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
+		a.renderUsageLedger(c, p)
+
 		label := "退出登录并清除本地缓存"
 		if a.confirmLogout {
 			label = "再次点击确认退出登录并清除缓存"
@@ -546,8 +548,6 @@ func (a *App) settingsData(c *ui.Context, p palette, snap service.Snapshot) {
 		})
 
 		ui.Text(c, "本地数据").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
-		a.renderUsageLedger(c, p)
-
 		cachedSessions := len(snap.Sessions)
 		if cachedSessions > 0 {
 			cachedSessions-- // the draft row is not a cached conversation

@@ -99,7 +99,7 @@ func main() {
 			app.OpenVoiceMenuDev()
 		}
 		if *readDemo {
-			app.StartReadDemoDev()
+			time.AfterFunc(800*time.Millisecond, app.StartReadDemoDev)
 		}
 		if *demoStream {
 			go func() {

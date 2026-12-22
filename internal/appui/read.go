@@ -2,6 +2,7 @@ package appui
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"time"
 	"unicode"
@@ -453,6 +454,42 @@ func (a *App) readingSegments(msgID, src string) readSegCacheEntry {
 	return c
 }
 
+// advanceReadSmooth predicts the heard source-time position at the current
+// playback speed and gently pulls it toward the measured audio position. The
+// small real-time lead scales with speed, so the highlight stays locked to the
+// voice at 1× and 2× alike instead of trailing behind.
+func advanceReadSmooth(prev, pos, speed, dt float64, fresh bool, totalDur float64) float64 {
+	const (
+		leadSeconds = 0.045 // real-time lead ≈ visual reaction + render latency
+		tau         = 0.035 // correction time constant, seconds
+	)
+	if speed <= 0 {
+		speed = 1
+	}
+	clampDur := func(v float64) float64 {
+		if v < 0 {
+			return 0
+		}
+		if totalDur > 0 && v > totalDur {
+			return totalDur
+		}
+		return v
+	}
+	target := clampDur(pos + leadSeconds*speed)
+	if fresh || prev <= 0 {
+		return target
+	}
+	if dt <= 0 {
+		return clampDur(prev)
+	}
+	if dt > 0.25 || target < prev-0.15 {
+		return target
+	}
+	pred := prev + dt*speed
+	alpha := 1 - math.Exp(-dt/tau)
+	return clampDur(pred + (target-pred)*alpha)
+}
+
 // readingPosition maps the audio playback position to a block, token and the
 // progress within that token (0..1) for smooth word-level highlighting.
 func (a *App) readingPosition(msgID string, cache readSegCacheEntry) (seg, tok int, frac float32) {
@@ -460,9 +497,14 @@ func (a *App) readingPosition(msgID string, cache readSegCacheEntry) (seg, tok i
 	if len(cache.segs) == 0 {
 		return
 	}
-	var pos, totalDur float64
+	var pos, totalDur, speed float64
+	speed = 1
 	if a.readDemoMsg == msgID && !a.readDemoAt.IsZero() {
-		totalDur = cache.totalWeight / 4.3
+		rate := a.readWeightRate
+		if rate <= 0 {
+			rate = 4.3
+		}
+		totalDur = cache.totalWeight / rate
 		pos = time.Since(a.readDemoAt).Seconds()
 		if pos > totalDur {
 			pos = totalDur
@@ -475,6 +517,9 @@ func (a *App) readingPosition(msgID string, cache readSegCacheEntry) (seg, tok i
 			return -1, -1, 0
 		}
 		pos = st.player.Position().Seconds()
+		if a.readSpeed > 0 {
+			speed = a.readSpeed
+		}
 		receivedDur := 0.0
 		if st.received != nil {
 			receivedDur = float64(st.received.Load()) / 2.0 / 24000.0
@@ -482,45 +527,55 @@ func (a *App) readingPosition(msgID string, cache readSegCacheEntry) (seg, tok i
 		synthesized := st.synthesized != nil && st.synthesized.Load()
 		if synthesized && receivedDur > 0 {
 			totalDur = receivedDur
+			// Learn the account voice's real speaking rate from the completed
+			// read so streaming estimates are accurate next time.
+			if cache.totalWeight > 20 && receivedDur > 1.5 && a.readCalibMsg != msgID {
+				measured := cache.totalWeight / receivedDur
+				if measured >= 2.5 && measured <= 9 {
+					if a.readWeightRate <= 0 {
+						a.readWeightRate = measured
+					} else {
+						a.readWeightRate = a.readWeightRate*0.5 + measured*0.5
+					}
+				}
+				a.readCalibMsg = msgID
+			}
 		} else {
-			// While PCM is still arriving the received duration keeps growing,
-			// which would shrink pos/totalDur and drag the highlight backwards.
-			// Use the text-derived estimate until synthesis completes.
-			totalDur = cache.totalWeight / 4.3
+			rate := a.readWeightRate
+			if rate <= 0 {
+				rate = 4.3
+			}
+			totalDur = cache.totalWeight / rate
+			// The heard position can never be beyond received audio.
+			if receivedDur > totalDur {
+				totalDur = receivedDur
+			}
 		}
 	}
 	if totalDur <= 0.05 {
 		return 0, 0, 0
 	}
-	// Position() is already in heard audio time (speed-independent), so it
-	// tracks the voice through rate changes. Advance a monotonic progress value
-	// so a late-arriving, longer total duration can never move the highlight
-	// backwards. A small lead makes the block arrive with the word instead of
-	// trailing it.
-	f := pos / totalDur
+	// Player.Position() is in source-time seconds (speed-independent), and the
+	// prediction below advances at the playback rate, so the highlight follows
+	// the voice at any 倍速.
+	now := time.Now()
+	sm := advanceReadSmooth(a.readSmooth, pos, speed, now.Sub(a.readSmoothAt).Seconds(),
+		a.readSmoothAt.IsZero(), totalDur)
+	a.readSmooth = sm
+	a.readSmoothAt = now
+	f := sm / totalDur
 	if f < 0 {
 		f = 0
 	}
 	if f > 1 {
 		f = 1
 	}
+	// Advance a monotonic progress value so a re-estimated total duration can
+	// never drag the highlight backwards.
 	if float32(f) > a.readMonotonic {
 		a.readMonotonic = float32(f)
 	}
-	// Player position arrives in coarse chunks; ease toward the monotonic
-	// target so the karaoke highlight glides with the voice instead of
-	// jumping on each poll. A large gap (seek/new message) snaps directly.
-	targetP := float32(f)
-	sm := a.readSmooth
-	if a.readSmoothAt.IsZero() || time.Since(a.readSmoothAt) > 400*time.Millisecond ||
-		targetP < sm || targetP-sm > 0.12 {
-		sm = targetP
-	} else {
-		sm += (targetP - sm) * 0.34
-	}
-	a.readSmooth = sm
-	a.readSmoothAt = time.Now()
-	f = float64(sm)
+	f = float64(a.readMonotonic)
 	target := f * cache.totalWeight
 	var cum float64
 	for i, s := range cache.segs {
@@ -605,6 +660,75 @@ func currentAccentID() string {
 	return ""
 }
 
+// activeReadingSpans rebuilds the spans of the block being read: the spoken
+// prefix is merged into one span per base style so the renderer paints one
+// continuous rounded ribbon per wrapped line (instead of a separate pill per
+// word, whose zero horizontal padding left gaps and scalloped edges), and the
+// word currently being spoken stays a solid pill that melts into the wash.
+func activeReadingSpans(base []ui.Span, activeTok int, activeFrac float32, p palette) []ui.Span {
+	if activeTok >= len(base) {
+		activeTok = len(base) - 1
+	}
+	f := clamp01(activeFrac)
+	f = f * f * (3 - 2*f) // smoothstep: the pill melts into the wash
+	washBg := p.accent.Alpha(0.16).Over(p.bg)
+	out := make([]ui.Span, 0, len(base))
+	var run []ui.Span
+	flush := func() {
+		if len(run) == 0 {
+			return
+		}
+		m := run[0]
+		var b strings.Builder
+		for _, sp := range run {
+			b.WriteString(sp.Text)
+		}
+		m.Text = b.String()
+		m.Color = p.accent
+		m.Background = washBg
+		m.Radius = 5
+		m.PaddingY = 2.5
+		out = append(out, m)
+		run = run[:0]
+	}
+	for j := 0; j <= activeTok && j < len(base); j++ {
+		sp := base[j]
+		if sp.Text == "\n" {
+			flush()
+			out = append(out, sp)
+			continue
+		}
+		if len(run) > 0 && !sameReadingBase(run[len(run)-1], sp) {
+			flush()
+		}
+		run = append(run, sp)
+	}
+	flush()
+	if activeTok < len(base) && base[activeTok].Text != "\n" {
+		cur := base[activeTok]
+		active := 1 - f
+		cur.Color = ui.Hex("#ffffff").Mix(p.accent, f)
+		cur.Background = p.accent.Alpha(0.16 + 0.84*active).Over(washBg)
+		cur.Radius = 5
+		cur.PaddingY = 2.5
+		out = append(out, cur)
+	}
+	if activeTok+1 < len(base) {
+		out = append(out, base[activeTok+1:]...)
+	}
+	return out
+}
+
+// sameReadingBase reports whether two base spans share the typography that
+// lets their text merge without changing layout.
+func sameReadingBase(a, b ui.Span) bool {
+	return a.Font == b.Font && a.Size == b.Size && a.Weight == b.Weight && a.Italic == b.Italic &&
+		a.Underline == b.Underline && a.WavyUnderline == b.WavyUnderline && a.DottedUnderline == b.DottedUnderline &&
+		a.Strikethrough == b.Strikethrough && a.LetterSpacing == b.LetterSpacing && a.NoLetterSpacing == b.NoLetterSpacing &&
+		a.Features == b.Features && a.Lang == b.Lang && a.BaselineShift == b.BaselineShift &&
+		a.ObjectWidth == b.ObjectWidth && a.ObjectHeight == b.ObjectHeight
+}
+
 // renderReadingAnswer renders the answer being read with word-by-word
 // karaoke highlighting that follows the audio playback position. Past words
 // settle in the accent color while the active word fades in a soft accent
@@ -657,40 +781,7 @@ func (a *App) renderReadingAnswer(c *ui.Context, p palette, m model.Message, ls 
 					base := cache.baseSpans[i]
 					spans := base
 					if i == activeSeg && activeTok >= 0 {
-						spans = make([]ui.Span, len(base))
-						copy(spans, base)
-						// Watercolor-marker wash. Every already-read token gets the
-						// same soft translucent tint with Radius 0 and PaddingX 0,
-						// so mygo draws each glyph run edge to edge and they tile
-						// into ONE continuous stroke. Rounded rects were widened by
-						// the renderer and overlapped their neighbours, whose alphas
-						// stacked into the dark seams that looked like stacked blocks.
-						// PaddingY only lifts the wash above and below the glyphs,
-						// giving the soft, slightly uneven edge of a marker stroke.
-						f := clamp01(activeFrac)
-						f = f * f * (3 - 2*f) // smoothstep: the tip follows the voice
-						wash := p.accent.Alpha(0.20)
-						for j := range spans {
-							if j > activeTok || spans[j].Text == "\n" {
-								continue
-							}
-							spans[j].Color = p.accent
-							spans[j].Background = wash
-							spans[j].Radius = 0
-							spans[j].PaddingY = 2.5
-						}
-						// The wet tip: a deeper pool of colour on the word being
-						// spoken, easing back into the wash as the voice moves on.
-						// No radius or horizontal padding, so it stays within the
-						// same continuous band instead of forming a raised block.
-						if activeTok < len(spans) && spans[activeTok].Text != "\n" {
-							cur := &spans[activeTok]
-							cur.Background = p.accent.Alpha(0.20 + 0.26*(1-f))
-							cur.Color = ui.Hex("#ffffff")
-							cur.Weight = 620
-							cur.Radius = 0
-							cur.PaddingY = 2.5
-						}
+						spans = activeReadingSpans(base, activeTok, activeFrac, p)
 					}
 					rt := ui.RichText(c, spans...)
 					rt.Key(fmt.Sprintf("read-rt-%s-%d", m.ID, i)).

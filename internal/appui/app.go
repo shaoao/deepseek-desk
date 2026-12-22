@@ -74,11 +74,31 @@ type App struct {
 	statStart   map[string]time.Time
 	statsTickAt time.Time
 
-	// Shared-link manager in Settings → Data management.
-	sharedLinks     []model.SharedLink
+	// Settings → Data management: live server state for the privacy toggle,
+	// the shared-link manager and history export.
+	svcs            ui.Services // captured during frame builds for opening URLs later
+	dataOptLoaded   bool
+	dataOptLoading  bool
+	dataOptBusy     bool
+	dataOptValue    bool
+	dataOptErr      bool
+	dataNeedInit    bool
+	shares          []transport.ShareLinkItem
 	sharesOpen      bool
+	sharesLoading   bool
+	sharesLoaded    bool
+	sharesErr       bool
+	sharesSeq       int
 	shareListScroll ui.ScrollState
-	shareExporting  bool
+	shareConfirm    string
+	shareDeleting   string
+	exportInfo      transport.ExportInfo
+	exportLoaded    bool
+	exportLoading   bool
+	exportBusy      bool
+	exportErr       bool
+	exportGen       int
+	exportPoll      bool
 
 	// Session row "..." menu, inline rename and delete confirmation.
 	menuSession     string
@@ -128,10 +148,12 @@ type App struct {
 	readTickAt     time.Time
 	readSegCache   map[string]readSegCacheEntry
 	readMonotonic  float32 // ever-increasing progress within one read, immune to total-length shifts
-	readSmooth     float32 // eased progress so highlights glide between coarse audio position updates
+	readSmooth     float64 // predicted source-time position (seconds) that keeps the highlight on the voice
 	readSmoothAt   time.Time
 	readLastAudio  float64 // last observed audio position in seconds
 	readSpeed      float64 // playback rate used for the active read
+	readWeightRate float64 // spoken weight per second, calibrated from completed reads (0 → 4.3)
+	readCalibMsg   string  // message whose completed read already calibrated readWeightRate
 	readThinkID    string
 	readThinkWasOp bool
 	readDemoMsg    string
@@ -592,6 +614,9 @@ func (a *App) StartReadDemoDev() {
 // SettingsTabDev selects a settings section (dev preview flag).
 func (a *App) SettingsTabDev(tab string) {
 	a.settingsTab = tab
+	if tab == "data" {
+		a.dataNeedInit = true
+	}
 	a.redraw()
 }
 

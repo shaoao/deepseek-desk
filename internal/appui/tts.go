@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -17,12 +18,90 @@ import (
 // readState is one in-flight server read-aloud playback. gen lets callbacks
 // from a superseded read ignore themselves. received counts PCM bytes sent to
 // the player (24 kHz s16le mono) so the UI can map playback position to text.
+// pcmCloser is what readState keeps of the pipe it closed on cancel.
+type pcmCloser interface {
+	Close() error
+	CloseWithError(err error) error
+}
+
+// pcmPipe is an unbounded in-memory byte pipe between the TTS stream and the
+// audio decoder. Unlike io.Pipe it never blocks the writer on playback, so the
+// server can finish synthesizing (and record the exact audio duration) right
+// away while the decoder drains at its own pace — keeping read-aloud smooth
+// and the highlight in sync even at 2× playback speed.
+type pcmPipe struct {
+	mu     sync.Mutex
+	cond   *sync.Cond
+	buf    []byte
+	off    int
+	closed bool
+	err    error
+}
+
+func newPCMPipe() *pcmPipe {
+	p := &pcmPipe{}
+	p.cond = sync.NewCond(&p.mu)
+	return p
+}
+
+func (p *pcmPipe) Write(b []byte) (int, error) {
+	if len(b) == 0 {
+		return 0, nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed {
+		return 0, io.ErrClosedPipe
+	}
+	p.buf = append(p.buf, b...)
+	p.cond.Broadcast()
+	return len(b), nil
+}
+
+func (p *pcmPipe) Read(b []byte) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for p.off >= len(p.buf) && !p.closed {
+		p.cond.Wait()
+	}
+	if p.off >= len(p.buf) {
+		if p.err != nil {
+			return 0, p.err
+		}
+		return 0, io.EOF
+	}
+	n := copy(b, p.buf[p.off:])
+	p.off += n
+	if p.off == len(p.buf) {
+		p.buf = p.buf[:0]
+		p.off = 0
+	} else if p.off >= 64<<10 && p.off*2 >= len(p.buf) {
+		rest := copy(p.buf, p.buf[p.off:])
+		p.buf = p.buf[:rest]
+		p.off = 0
+	}
+	return n, nil
+}
+
+func (p *pcmPipe) Close() error { return p.CloseWithError(nil) }
+
+func (p *pcmPipe) CloseWithError(err error) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.closed {
+		p.closed = true
+		p.err = err
+		p.cond.Broadcast()
+	}
+	return nil
+}
+
 type readState struct {
 	id          string
 	gen         int
 	cancel      context.CancelFunc
 	player      *audio.Player
-	pipe        *io.PipeWriter
+	pipe        pcmCloser
 	received    *atomic.Int64
 	synthesized *atomic.Bool
 }
@@ -80,6 +159,7 @@ func (a *App) toggleRead(sessionID string, m model.Message) {
 	a.readSmooth = 0
 	a.readSmoothAt = time.Time{}
 	a.readLastAudio = 0
+	a.readCalibMsg = ""
 	snap := a.svc.Snapshot()
 	for i := range snap.Messages {
 		if snap.Messages[i].ID == m.ID {
@@ -129,9 +209,10 @@ func (a *App) endReadUI() {
 // through the native audio output. A 300 ms prebuffer keeps the first frames
 // smooth while the server synthesizes.
 func (a *App) startRead(sessionID, msgID string) {
-	pr, pw := io.Pipe()
+	buf := newPCMPipe()
+	pw := buf
 	const prebufferBytes = 24000 * 2 * 300 / 1000 // s16le mono, 300 ms
-	dec := &pcmStreamDecoder{r: pr, prebuf: prebufferBytes}
+	dec := &pcmStreamDecoder{r: buf, prebuf: prebufferBytes}
 	player := audio.NewPlayer(dec)
 	speed := a.svc.Settings().ReadSpeed
 	if speed <= 0 {

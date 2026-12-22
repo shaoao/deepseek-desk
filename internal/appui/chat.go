@@ -34,6 +34,8 @@ func (a *App) view(c *ui.Context) {
 	}
 	sysDark := c.Theme() != nil && c.Theme().Dark
 	a.mdCtx = c
+	a.svcs = c.Services()
+	a.bootDataTab()
 	snap := a.svc.Snapshot()
 	dark := sysDark
 	switch snap.Settings.Theme {
@@ -88,6 +90,7 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	a.sessionMenuOverlay(c, p, snap)
 	a.usageOverlay(c, p, snap)
 	a.settingsOverlay(c, p, snap)
+	a.shareDeleteConfirmOverlay(c, p)
 	a.deleteConfirmOverlay(c, p)
 	a.searchOverlay(c, p, snap)
 	a.toastLayer(c, p)
@@ -190,6 +193,23 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 								})
 							}
 						})
+					})
+
+					// Frosted fade at the junction with the 新对话 button: rows
+					// scroll under a soft blurred edge instead of clipping hard.
+					topTarget := float32(0)
+					if a.sessScroll.Y > 4 {
+						topTarget = 1
+					}
+					topFade := ui.Box(c).Key("sess-fade-top").Absolute().Left(0).Right(0).Top(0).
+						Height(30).IgnoreInput(true)
+					tt := topFade.AnimateTo("fade", topTarget, motionFade)
+					topFade.Material(glass.Blur{Radius: 16}).Opacity(tt).LinearGradient(ui.LinearGradient{
+						Angle: 180,
+						Stops: []ui.GradientStop{
+							{Color: p.sidebarSolid, At: 0},
+							{Color: ui.Transparent, At: 1},
+						},
 					})
 
 					fadeTarget := float32(0)

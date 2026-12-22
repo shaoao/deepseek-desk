@@ -298,52 +298,48 @@ func cleanCopyText(m model.Message) string {
 	return stripCitationRefs(m.Text())
 }
 
-// refTextWidth estimates the rendered width of a short numeral label. It
-// avoids needing a Painter at object-construction time while staying tight
-// enough to keep the badge compact.
-func refTextWidth(label string, size float32) float32 {
-	w := float32(0)
-	for _, r := range label {
-		if r >= '0' && r <= '9' {
-			w += size * 0.56 // tabular digits
-		} else {
-			w += size * 0.5
-		}
-	}
-	return w
-}
-
-// refLinkIcon draws the inline citation chip in place of the marker text.
-// It is a plain rounded box the same height as the surrounding text, holding
-// a centered numeral. There is deliberately no underline in either the resting
-// or hovered state: the markdown link is built with a zero-width label, and
-// the icon paints over the whole line box so no decoration can show through.
+// refLinkIcon draws the inline citation chip in place of the marker text: a
+// soft gradient rounded badge with the numeral optically centered on its cap
+// height (measured from the real text layout, not estimated). There is
+// deliberately no underline in either the resting or hovered state: the
+// markdown link is built with a zero-width label, and the icon paints over the
+// whole line box so no decoration can show through.
 func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 	_, n, ok := parseRefDest(dest)
 	if !ok {
 		return markdown.InlineObject{}, false
 	}
 	label := strconv.Itoa(n + 1)
-	// The box is exactly one line of body text tall: Height above the
-	// baseline plus Depth below it sum to the current font size. Deriving it
-	// from size (instead of a fixed 18.5pt) keeps it level with the glyphs at
-	// every reading size, and painting inside r avoids the old double-height
-	// overhang that came from offsetting an already baseline-relative rect.
-	fontSz := size * 0.72
-	if fontSz < 9 {
-		fontSz = 9
+	fontSz := size * 0.68
+	if fontSz < 8.5 {
+		fontSz = 8.5
 	}
+	const fontW = 650
+	spans := []ui.Span{{Text: label, Size: fontSz, Weight: fontW}}
+	m := ui.ShapeRichText(spans, ui.Font{Size: fontSz, Weight: fontW}, 0)
+	tw, _ := m.Size()
+	// Height above the baseline plus Depth below it sum to the body size, so
+	// the badge stays level with the surrounding glyphs at every reading size.
 	boxH := size * 0.78
 	boxD := size * 0.22
-	const fontW = 700
-	tw := refTextWidth(label, fontSz)
-	boxW := tw + 8
+	boxW := tw + size*0.52
+	if minW := size * 0.96; boxW < minW {
+		boxW = minW
+	}
 	if boxW < 16 {
 		boxW = 16
 	}
-	radius := boxH / 3
-	if radius > 5 {
-		radius = 5
+	if boxW > size*2 {
+		boxW = size * 2
+	}
+	radius := boxH * 0.36
+	if radius > 5.5 {
+		radius = 5.5
+	}
+	capH := fontSz * 0.71 // SF Pro digit cap height
+	baseline := fontSz * 0.80
+	if lines := m.Lines(); len(lines) > 0 {
+		baseline = lines[0].Baseline
 	}
 	return markdown.InlineObject{
 		Width: boxW, Height: boxH, Depth: boxD,
@@ -355,12 +351,19 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 			}
 			// r already spans the whole object box, descent included. Filling
 			// it exactly also masks the link decoration at rest and on hover.
-			p.Fill(r, pal.accent, radius)
-			layout := ui.ShapeRichText(
-				[]ui.Span{{Text: label, Size: fontSz, Weight: fontW, Color: ui.Hex("#ffffff")}},
-				ui.Font{Size: fontSz, Weight: fontW}, 0)
-			glyphH := fontSz * 0.8
-			p.TextLayout(layout, r.X+(r.W-tw)/2, r.Y+(r.H-glyphH)/2-0.6, ui.Hex("#ffffff"))
+			top := pal.accent.Mix(ui.Hex("#ffffff"), 0.10)
+			p.FillGradient(r, ui.LinearGradient{
+				Angle: 180,
+				Stops: []ui.GradientStop{
+					{Color: top, At: 0},
+					{Color: pal.accent, At: 1},
+				},
+			}, radius)
+			x := r.X + (r.W-tw)/2
+			// Put the digit's visual centre (baseline - capH/2) on the badge's
+			// vertical centre, so it reads centered instead of riding high.
+			y := r.Y + r.H/2 + capH/2 - baseline
+			p.TextLayout(m, x, y, ui.Hex("#ffffff"))
 		},
 	}, true
 }

@@ -1,16 +1,15 @@
 package appui
 
 import (
-	"encoding/json"
+	"context"
 	"math"
-	"os"
 	"strings"
 	"time"
 
 	"deepmac/internal/model"
 	"deepmac/internal/service"
+	"deepmac/internal/transport"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
@@ -48,8 +47,13 @@ func (a *App) openSettings() {
 	a.voiceMenuOpen = false
 	a.settingsScroll = ui.ScrollState{}
 	a.settingsRight = ui.ScrollState{}
+	a.closeSharedLinks()
 	a.loadVoices()
 	a.loadUsageLedger()
+	if a.settingsTab == "data" {
+		a.dataNeedInit = true
+		a.bootDataTab()
+	}
 	a.redraw()
 }
 
@@ -57,6 +61,7 @@ func (a *App) closeSettings() {
 	a.settingsOpen = false
 	a.confirmLogout = false
 	a.voiceMenuOpen = false
+	a.closeSharedLinks()
 	a.redraw()
 }
 
@@ -160,6 +165,9 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 				a.voiceMenuOpen = false
 				if tab.id == "account" || tab.id == "data" {
 					a.loadUsageLedger()
+				}
+				if tab.id == "data" {
+					a.enterDataTab()
 				}
 				a.redraw()
 			})
@@ -502,19 +510,35 @@ func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
 func (a *App) settingsData(c *ui.Context, p palette, snap service.Snapshot) {
 	ui.Column(c).Gap(12).Padding(0, 2).Children(func() {
 		ui.Text(c, "隐私与分享").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
-		a.toggleRow(c, p, "数据用于优化体验",
-			"允许我们将你的对话内容用于优化 DeepSeek 的使用体验。我们保障你的数据隐私安全。",
-			!snap.Settings.DisableDataOptimization, func(v bool) {
-				a.svc.PatchSettings(func(st *model.Settings) { st.DisableDataOptimization = !v })
+		ui.Column(c).FillWidth().Background(p.surface).Border(1, p.border).Radius(14).Children(func() {
+			// 1) 数据用于优化体验：真实读取/更新账号设置，等待时显示呼吸点。
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(13, 16).Children(func() {
+				ui.Column(c).Grow(1).Gap(3).Children(func() {
+					ui.Text(c, "数据用于优化体验").FontSize(13.5).FontWeight(500).TextColor(p.text)
+					ui.Text(c, "允许我们将你的对话内容用于优化 DeepSeek 的使用体验。我们保障你的数据隐私安全。").
+						FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+				})
+				switch {
+				case a.dataOptLoading || a.dataOptBusy:
+					settingsBusyDots(c, p)
+				case a.dataOptErr && !a.dataOptLoaded:
+					dataPillButton(c, p, "data-opt-retry", "重试", nil, false, func() { a.loadDataOptimization() })
+				default:
+					toggleSwitch(c, p, "toggle:data-opt", a.dataOptValue, false, func() {
+						a.toggleDataOptimization(!a.dataOptValue)
+					})
+				}
 			})
-		a.dataActionRow(c, p, "我共享的链接", "查看并管理已从本机生成的分享链接。", "管理", func() {
-			a.openSharedLinks()
+			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			// 2) 我共享的链接
+			a.dataActionRow(c, p, "我共享的链接", "查看并管理你通过账号分享的公开链接。", "管理", func() {
+				a.openSharedLinks()
+			})
+			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			// 3) 导出所有历史对话
+			a.exportHistoryRow(c, p)
 		})
-		a.dataActionRow(c, p, "导出所有历史对话",
-			"导出内容中将包含你的账号信息和所有历史对话。导出可能需要一段时间，下载链接的有效期为 7 天。",
-			"导出", func() { a.exportHistory() })
 
-		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 		ui.Text(c, "本地数据").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
 		a.renderUsageLedger(c, p)
 
@@ -540,46 +564,452 @@ func (a *App) settingsData(c *ui.Context, p palette, snap service.Snapshot) {
 	})
 }
 
+// dataActionRow renders a titled row with a capsule action button inside a
+// grouped settings card.
 func (a *App) dataActionRow(c *ui.Context, p palette, title, desc, action string, onClick func()) {
-	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(13, 16).Children(func() {
 		ui.Column(c).Grow(1).Gap(3).Children(func() {
 			ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.text)
 			ui.Text(c, desc).FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 		})
-		btn := ui.Row(c).Height(32).Padding(0, 14).Radius(16).Border(1, p.borderStrong).
-			AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(action).OnClick(onClick)
-		fg := btn.AnimateColor("data-act-fg", pick(btn.Hovered(), p.text, p.muted), motionHover)
-		bg := btn.AnimateColor("data-act-bg", pick(btn.Hovered(), p.surfaceHov, ui.Transparent), motionHover)
-		btn.Background(bg)
-		btn.Children(func() {
-			ui.Text(c, action).FontSize(12.5).FontWeight(560).TextColor(fg)
+		dataPillButton(c, p, "data-act:"+action, action, nil, false, onClick)
+	})
+}
+
+func dataPillButton(c *ui.Context, p palette, key, label string, icon *ui.SVG, disabled bool, onClick func()) ui.Element {
+	btn := ui.Row(c).Key(key).Height(30).Padding(0, 13).Radius(15).Border(1, p.borderStrong).
+		AlignItems(ui.Center).Gap(5).Label(label)
+	if disabled {
+		btn.Disabled(true)
+	} else {
+		btn.Cursor(ui.CursorPointer).OnClick(onClick)
+	}
+	hovered := !disabled && btn.Hovered()
+	fgTarget := p.muted
+	if hovered {
+		fgTarget = p.text
+	}
+	if disabled {
+		fgTarget = p.faint
+	}
+	fg := btn.AnimateColor("data-act-fg", fgTarget, motionHover)
+	bg := btn.AnimateColor("data-act-bg", pick(hovered, p.surfaceHov, ui.Transparent), motionHover)
+	btn.Background(bg)
+	btn.Children(func() {
+		if icon != nil {
+			ui.Icon(c, icon).Size(12.5, 12.5).TextColor(fg)
+		}
+		ui.Text(c, label).FontSize(12.5).FontWeight(560).TextColor(fg)
+	})
+	return btn
+}
+
+func settingsBusyDots(c *ui.Context, p palette) {
+	ui.Row(c).Width(36).Height(22).Center().Gap(3).Children(func() {
+		for i := 0; i < 3; i++ {
+			breathingDot(c, p, 4, 4, time.Duration(i)*140*time.Millisecond, p.faint)
+		}
+	})
+}
+
+// exportHistoryRow renders 导出所有历史对话 with the server's export state:
+// EMPTY → 导出, PENDING → 导出中…, FINISHED → 下载 (plus inline 重新导出).
+func (a *App) exportHistoryRow(c *ui.Context, p palette) {
+	info := a.exportInfo
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(13, 16).Children(func() {
+		ui.Column(c).Grow(1).Gap(3).Children(func() {
+			ui.Text(c, "导出所有历史对话").FontSize(13.5).FontWeight(500).TextColor(p.text)
+			switch {
+			case info.Status == "FINISHED":
+				ui.Text(c, "历史对话于 "+formatExportTime(info.ExportAt)+" 导出，将于 "+
+					formatExportTime(info.ExpireAt)+" 过期。").
+					FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+				ui.Row(c).AlignItems(ui.Center).Children(func() {
+					link := ui.Text(c, "重新导出").FontSize(11.5).TextColor(p.accent).
+						Cursor(ui.CursorPointer).Label("重新导出").OnClick(func() { a.requestExport() })
+					_ = link
+					ui.Text(c, " 将更新下载链接。").FontSize(11.5).TextColor(p.muted)
+				})
+			default:
+				ui.Text(c, "导出内容中将包含你的账号信息和所有历史对话。导出可能需要一段时间，下载链接的有效期为 7 天。").
+					FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+			}
+		})
+		switch {
+		case a.exportLoading || a.exportBusy:
+			settingsBusyDots(c, p)
+		case a.exportErr && !a.exportLoaded:
+			dataPillButton(c, p, "export-retry", "重试", nil, false, func() { a.loadExportStatus(false) })
+		case info.Status == "FINISHED":
+			dataPillButton(c, p, "export-download", "下载", iconArrowDown, false, func() {
+				a.downloadExport(info.DownloadURL, info.LegacyURL)
+			})
+		case info.Status == "PENDING":
+			dataPillButton(c, p, "export-pending", "导出中…", nil, true, nil)
+		default:
+			dataPillButton(c, p, "export-start", "导出", nil, false, func() { a.requestExport() })
+		}
+	})
+}
+
+func formatExportTime(ms int64) string {
+	if ms <= 0 {
+		return "—"
+	}
+	return time.UnixMilli(ms).Format("2006-01-02 15:04")
+}
+
+// enterDataTab kicks off the live loads when the Data section is shown.
+func (a *App) enterDataTab() {
+	a.dataNeedInit = false
+	if !a.dataOptLoaded && !a.dataOptLoading && !a.dataOptBusy {
+		a.loadDataOptimization()
+	}
+	a.loadExportStatus(false)
+}
+
+// bootDataTab starts the Data tab's server loads once the window exists. Dev
+// previews open Settings before Start, so openSettings defers the loads here.
+func (a *App) bootDataTab() {
+	if !a.dataNeedInit || !a.settingsOpen || a.settingsTab != "data" {
+		a.dataNeedInit = false
+		return
+	}
+	win := a.win
+	if win == nil || win.IsDestroyed() {
+		return
+	}
+	a.dataNeedInit = false
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		if win.IsDestroyed() {
+			return
+		}
+		win.Update(func() { a.enterDataTab() })
+	}()
+}
+
+// loadDataOptimization reads 数据用于优化体验 from the server.
+func (a *App) loadDataOptimization() {
+	if a.dataOptLoading || a.dataOptBusy {
+		return
+	}
+	a.dataOptLoading = true
+	a.dataOptErr = false
+	a.redraw()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		v, err := a.svc.DataPrivacy(ctx)
+		win := a.win
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			a.dataOptLoading = false
+			if err != nil {
+				a.dataOptErr = true
+				a.redraw()
+				return
+			}
+			a.dataOptLoaded = true
+			a.dataOptErr = false
+			a.dataOptValue = v
+			if a.svc.Settings().DisableDataOptimization != !v {
+				a.svc.PatchSettings(func(st *model.Settings) { st.DisableDataOptimization = !v })
+			}
+			a.redraw()
+		})
+	}()
+}
+
+// toggleDataOptimization persists the switch to the server (POST
+// /api/v0/users/update_settings) and only flips the UI on success, matching
+// the official settings page.
+func (a *App) toggleDataOptimization(next bool) {
+	if a.dataOptBusy || a.dataOptLoading {
+		return
+	}
+	a.dataOptBusy = true
+	a.redraw()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		err := a.svc.SetDataPrivacy(ctx, next)
+		win := a.win
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			a.dataOptBusy = false
+			if err != nil {
+				a.showToast("操作失败，请稍后重试")
+				a.redraw()
+				return
+			}
+			a.dataOptLoaded = true
+			a.dataOptErr = false
+			a.dataOptValue = next
+			a.svc.PatchSettings(func(st *model.Settings) { st.DisableDataOptimization = !next })
+			a.redraw()
+		})
+	}()
+}
+
+// loadExportStatus reads /api/v0/download_export_history. A PENDING export is
+// polled every 5 seconds while the Data section is open.
+func (a *App) loadExportStatus(silent bool) {
+	a.exportGen++
+	gen := a.exportGen
+	if !silent {
+		a.exportLoading = true
+		a.exportErr = false
+	}
+	a.redraw()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+		info, err := a.svc.HistoryExportStatus(ctx)
+		win := a.win
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			if a.exportGen != gen {
+				return
+			}
+			a.exportLoading = false
+			if err != nil {
+				if !a.exportLoaded {
+					a.exportErr = true
+				}
+				a.redraw()
+				return
+			}
+			a.exportErr = false
+			a.exportLoaded = true
+			a.exportInfo = info
+			if info.Status == "PENDING" {
+				a.scheduleExportPoll()
+			}
+			a.redraw()
+		})
+	}()
+}
+
+func (a *App) scheduleExportPoll() {
+	if a.exportPoll {
+		return
+	}
+	a.exportPoll = true
+	time.AfterFunc(5*time.Second, func() {
+		win := a.win
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			a.exportPoll = false
+			if a.settingsOpen && a.settingsTab == "data" && a.exportInfo.Status == "PENDING" {
+				a.loadExportStatus(true)
+			}
 		})
 	})
 }
 
-// openSharedLinks loads the locally recorded shares and slides the manager
-// page over the settings content.
+// requestExport calls /api/v0/export_all. code 1 is the server's rate limit.
+func (a *App) requestExport() {
+	if a.exportBusy {
+		return
+	}
+	a.exportBusy = true
+	a.redraw()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		code, err := a.svc.RequestHistoryExport(ctx)
+		win := a.win
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			a.exportBusy = false
+			switch {
+			case err != nil:
+				a.showToast("导出失败，请稍候重试。")
+			case code == 1:
+				a.showToast("导出过于频繁，请稍后重试。")
+			case code != 0:
+				a.showToast("导出失败，请稍候重试。")
+			default:
+				a.exportInfo = transport.ExportInfo{Status: "PENDING"}
+				a.exportLoaded = true
+				a.exportErr = false
+				a.scheduleExportPoll()
+			}
+			// Revalidate like the web client's mutate() after the request.
+			a.loadExportStatus(true)
+			a.redraw()
+		})
+	}()
+}
+
+// downloadExport opens the prepared export links, matching the web client:
+// the full export first and the legacy archive a second later.
+func (a *App) downloadExport(url, legacy string) {
+	if strings.TrimSpace(url) == "" {
+		a.showToast("导出失败，请稍候重试。")
+		return
+	}
+	a.svcs.OpenURL(url)
+	if strings.TrimSpace(legacy) != "" && legacy != url {
+		win := a.win
+		time.AfterFunc(time.Second, func() {
+			if win == nil || win.IsDestroyed() {
+				return
+			}
+			win.Update(func() { a.svcs.OpenURL(legacy) })
+		})
+	}
+}
+
+const shareBaseURL = "https://chat.deepseek.com/share/"
+
+// openSharedLinks opens the full-panel manager and fetches ALL pages of the
+// account's shared links from /api/v0/share/list.
 func (a *App) openSharedLinks() {
 	a.sharesOpen = true
 	a.shareListScroll = ui.ScrollState{}
-	if a.store != nil {
-		if links, err := a.store.LoadSharedLinks(); err == nil {
-			a.sharedLinks = links
-		} else {
-			a.sharedLinks = nil
-		}
-	}
+	a.shareConfirm = ""
+	a.shareDeleting = ""
 	a.redraw()
+	a.fetchSharedLinks()
 }
 
 func (a *App) closeSharedLinks() {
 	a.sharesOpen = false
+	a.shareConfirm = ""
+	a.sharesSeq++
+	a.sharesLoading = false
 	a.redraw()
 }
 
-// sharedLinksPage renders "我共享的链接" as a sub-page of the settings panel.
+func (a *App) fetchSharedLinks() {
+	if a.sharesLoading {
+		a.sharesSeq++
+	}
+	a.sharesSeq++
+	gen := a.sharesSeq
+	a.sharesLoading = true
+	a.sharesLoaded = false
+	a.sharesErr = false
+	a.shares = nil
+	a.redraw()
+	go func() {
+		const pageSize = 20
+		var before float64
+		seen := map[string]bool{}
+		pages := 0
+		first := true
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			items, err := a.svc.SharedLinks(ctx, pageSize, before)
+			cancel()
+			win := a.win
+			if win == nil || win.IsDestroyed() {
+				return
+			}
+			if err != nil {
+				win.Update(func() {
+					if a.sharesSeq != gen {
+						return
+					}
+					a.sharesLoading = false
+					if first {
+						a.sharesErr = true
+					} else {
+						a.sharesLoaded = true
+					}
+					a.redraw()
+				})
+				return
+			}
+			var batch []transport.ShareLinkItem
+			lastCreated := before
+			for _, it := range items {
+				if it.CreatedAt > 0 {
+					lastCreated = it.CreatedAt
+				}
+				if seen[it.ShareID] {
+					continue
+				}
+				seen[it.ShareID] = true
+				batch = append(batch, it)
+			}
+			more := len(items) >= pageSize && len(batch) > 0 && lastCreated > 0 && lastCreated != before && pages < 100
+			win.Update(func() {
+				if a.sharesSeq != gen {
+					return
+				}
+				a.shares = append(a.shares, batch...)
+				if !more {
+					a.sharesLoading = false
+					a.sharesLoaded = true
+				}
+				a.redraw()
+			})
+			if !more {
+				return
+			}
+			before = lastCreated
+			pages++
+			first = false
+		}
+	}()
+}
+
+func (a *App) deleteSharedLink(id string) {
+	if id == "" || a.shareDeleting != "" {
+		return
+	}
+	a.shareConfirm = ""
+	a.shareDeleting = id
+	a.redraw()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		code, err := a.svc.DeleteSharedLink(ctx, id)
+		win := a.win
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			a.shareDeleting = ""
+			// 0 OK, 1 not found (already gone), 2 multiple deleted — all mean
+			// the link no longer exists on the server.
+			if err != nil || (code != 0 && code != 1 && code != 2) {
+				a.showToast("删除失败，请重试")
+				a.redraw()
+				return
+			}
+			out := a.shares[:0]
+			for _, it := range a.shares {
+				if it.ShareID != id {
+					out = append(out, it)
+				}
+			}
+			a.shares = out
+			if a.store != nil {
+				_ = a.store.DeleteSharedLink(id)
+			}
+			a.showToast("删除成功")
+		})
+	}()
+}
+
+// sharedLinksPage renders "我共享的链接" as a full-panel page: clicking 管理
+// turns the whole settings dialog into the manager, with a back button.
 func (a *App) sharedLinksPage(c *ui.Context, p palette) {
-	page := ui.Column(c).Key("shares-page").Absolute().Left(188).Top(0).Right(0).Bottom(0).Clip()
+	page := ui.Column(c).Key("shares-page").Absolute().Left(0).Top(0).Right(0).Bottom(0).Clip()
 	target := float32(0)
 	anim := motionModalOut
 	if a.sharesOpen {
@@ -591,128 +1021,137 @@ func (a *App) sharedLinksPage(c *ui.Context, p palette) {
 	if t <= 0.002 {
 		return
 	}
-	page.Background(p.surface).Opacity(t).Translate((1-t)*14, 0)
+	page.Background(p.surface).Opacity(t).Translate((1-t)*18, 0)
+	page.OnClick(func() {})
 	page.Children(func() {
 		ui.Row(c).FillWidth().Padding(14, 16, 12, 16).AlignItems(ui.Center).Gap(10).Children(func() {
-			back := ui.Box(c).Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
+			back := ui.Box(c).Key("shares-back").Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
 				Label("返回数据管理").OnClick(func() { a.closeSharedLinks() })
 			back.Children(func() {
 				ui.Icon(c, iconChevron).Size(15, 15).TextColor(p.muted).Rotate(180)
 			})
 			ui.Text(c, "我共享的链接").FontSize(15).FontWeight(640).TextColor(p.text).Grow(1)
-			ui.Box(c).Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
-				Label("关闭").OnClick(func() {
+			if len(a.shares) > 0 {
+				ui.Text(c, strconvItoa(len(a.shares))).FontSize(11.5).TextColor(p.faint)
+			}
+			iconButton(c, p, iconX, 28, "关闭设置", func() {
 				a.closeSharedLinks()
 				a.closeSettings()
-			}).Children(func() {
-				ui.Icon(c, iconX).Size(14, 14).TextColor(p.muted)
 			})
 		})
 		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-		if len(a.sharedLinks) == 0 {
-			ui.Column(c).Grow(1).Center().Gap(8).Children(func() {
+		switch {
+		case a.sharesErr && len(a.shares) == 0:
+			ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
+				ui.Icon(c, iconAlert).Size(26, 26).TextColor(p.faint)
+				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+					ui.Text(c, "加载失败，你可以").FontSize(12.5).TextColor(p.muted)
+					ui.Text(c, "重试加载").FontSize(12.5).TextColor(p.accent).Cursor(ui.CursorPointer).
+						Label("重试加载").OnClick(func() { a.fetchSharedLinks() })
+				})
+			})
+		case a.sharesLoading && len(a.shares) == 0:
+			ui.Column(c).Grow(1).Center().Children(func() {
+				settingsBusyDots(c, p)
+			})
+		case a.sharesLoaded && len(a.shares) == 0:
+			ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
 				ui.Icon(c, iconShare).Size(26, 26).TextColor(p.faint)
-				ui.Text(c, "暂无共享链接").FontSize(13).TextColor(p.muted)
-				ui.Text(c, "从会话菜单或消息操作栏分享后，链接会显示在这里。").
-					FontSize(11.5).TextColor(p.faint)
+				ui.Text(c, "暂无共享的链接").FontSize(13).TextColor(p.muted)
 			})
-			return
+		default:
+			ui.Scroll(c).Key("shares-scroll").FillWidth().Grow(1).TrackScroll(&a.shareListScroll).Children(func() {
+				ui.Column(c).FillWidth().Padding(8, 16, 16, 16).Gap(2).Children(func() {
+					for _, item := range a.shares {
+						a.sharedLinkRow(c, p, item)
+					}
+					if a.sharesLoading {
+						ui.Row(c).Height(40).FillWidth().Center().Children(func() { settingsBusyDots(c, p) })
+					}
+				})
+			})
 		}
-		ui.Scroll(c).FillWidth().Grow(1).TrackScroll(&a.shareListScroll).Children(func() {
-			ui.Column(c).FillWidth().Padding(4, 16, 16, 16).Children(func() {
-				for _, link := range a.sharedLinks {
-					a.sharedLinkRow(c, p, link)
-				}
-			})
-		})
 	})
 }
 
-func (a *App) sharedLinkRow(c *ui.Context, p palette, link model.SharedLink) {
-	row := ui.Row(c).Key("share:" + link.ID).FillWidth().Height(56).AlignItems(ui.Center).Gap(10).Children(func() {
+func (a *App) sharedLinkRow(c *ui.Context, p palette, item transport.ShareLinkItem) {
+	link := shareBaseURL + item.ShareID
+	row := ui.Row(c).Key("share:"+item.ShareID).FillWidth().Height(58).AlignItems(ui.Center).
+		Gap(10).Padding(0, 10).Radius(10)
+	bg := row.AnimateColor("share-bg", pick(row.Hovered(), p.hoverRow, ui.Transparent), motionHover)
+	row.Background(bg)
+	deleting := a.shareDeleting == item.ShareID
+	row.Children(func() {
 		ui.Icon(c, iconShare).Size(16, 16).TextColor(p.muted)
-		ui.Column(c).Grow(1).Gap(3).Clip().Children(func() {
-			ui.Text(c, link.Title).FontSize(12.5).FontWeight(540).TextColor(p.text).MaxLines(1)
-			when := "共享于 " + time.UnixMilli(link.CreatedAt).Format("2006年01月02日")
+		title := strings.TrimSpace(item.Hint)
+		if title == "" {
+			title = "共享的对话"
+		}
+		col := ui.Column(c).Grow(1).Gap(3).Clip().Cursor(ui.CursorPointer).
+			Label("打开分享链接：" + title).OnClick(func() { a.svcs.OpenURL(link) })
+		col.Children(func() {
+			tc := p.text
+			if col.Hovered() {
+				tc = p.accent
+			}
+			ui.Text(c, title).FontSize(13).FontWeight(540).TextColor(tc).MaxLines(1)
+			when := "共享于 " + time.Unix(int64(item.CreatedAt), 0).Format("2006年01月02日")
 			ui.Text(c, when).FontSize(11).TextColor(p.faint)
 		})
-		iconButton(c, p, iconCopy, 26, "复制分享链接", func() {
-			c.WriteClipboard("https://chat.deepseek.com/share/" + link.ID)
-			a.showToast("分享链接已复制")
-		})
-		iconButton(c, p, iconTrash, 26, "删除本机记录", func() {
-			if a.store != nil {
-				_ = a.store.DeleteSharedLink(link.ID)
-			}
-			links, _ := a.store.LoadSharedLinks()
-			a.sharedLinks = links
-			a.showToast("已从本机移除，服务端链接仍有效")
-			a.redraw()
-		})
-	})
-	row.OnClick(func() {})
-}
-
-// exportHistory writes all cached conversations to a JSON file chosen by the
-// user. It never sends data to the network.
-func (a *App) exportHistory() {
-	if a.shareExporting {
-		return
-	}
-	a.shareExporting = true
-	a.redraw()
-	go func() {
-		path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-			Parent: a.win, Title: "导出所有历史对话", DefaultPath: "deepmac-history.json",
-			ButtonLabel: "导出", Filters: []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
-		})
-		if err == nil && path != "" && a.store != nil {
-			snap := a.svc.Snapshot()
-			type exportedSession struct {
-				ID        string          `json:"id"`
-				Title     string          `json:"title"`
-				UpdatedAt int64           `json:"updated_at"`
-				Messages  []model.Message `json:"messages"`
-			}
-			type exported struct {
-				ExportedAt string            `json:"exported_at"`
-				AccountID  string            `json:"account_id,omitempty"`
-				Sessions   []exportedSession `json:"sessions"`
-			}
-			sessions, lerr := a.store.LoadSessions()
-			out := exported{ExportedAt: time.Now().Format(time.RFC3339), AccountID: snap.User.ID}
-			for _, s := range sessions {
-				msgs, merr := a.store.LoadMessages(s.ID)
-				if merr != nil {
-					continue
-				}
-				out.Sessions = append(out.Sessions, exportedSession{
-					ID: s.ID, Title: s.DisplayTitle(), UpdatedAt: s.UpdatedAt, Messages: msgs,
-				})
-			}
-			var data []byte
-			if lerr == nil {
-				data, err = json.MarshalIndent(out, "", "  ")
-			} else {
-				err = lerr
-			}
-			if err == nil {
-				err = os.WriteFile(path, data, 0o600)
-			}
-		}
-		win := a.win
-		if win != nil && !win.IsDestroyed() {
-			win.Update(func() {
-				a.shareExporting = false
-				if err != nil {
-					a.showToast("导出失败：" + shortErr(err))
-				} else if path != "" {
-					a.showToast("历史对话已导出")
-				}
+		if deleting {
+			settingsBusyDots(c, p)
+		} else {
+			iconButton(c, p, iconCopy, 26, "复制链接", func() {
+				c.WriteClipboard(link)
+				a.showToast("分享链接已复制")
+			})
+			iconButton(c, p, iconTrash, 26, "删除", func() {
+				a.shareConfirm = item.ShareID
 				a.redraw()
 			})
 		}
-	}()
+	})
+}
+
+// shareDeleteConfirmOverlay is the confirmation dialog for revoking a share.
+func (a *App) shareDeleteConfirmOverlay(c *ui.Context, p palette) {
+	if a.shareConfirm == "" {
+		return
+	}
+	layer := ui.Box(c).Key("share-delete-layer").Absolute().Left(0).Top(0).Right(0).Bottom(0).
+		Modal().Center().Material(glass.Blur{Radius: 26}).
+		Background(ui.RGBA(0, 0, 0, p.scrimA)).
+		OnClick(func() {
+			a.shareConfirm = ""
+			a.redraw()
+		})
+	layer.Children(func() {
+		card := ui.Column(c).Width(380).MaxWidthPercent(90).
+			Background(p.surface).Border(1, p.borderStrong).Radius(18).
+			Padding(20, 20, 16, 20).Gap(12).
+			Shadow(0, 24, 64, 0, shadowColor(p, 0.45))
+		card.OnClick(func() {})
+		card.Children(func() {
+			ui.Text(c, "确认删除吗？").FontSize(16).FontWeight(640).TextColor(p.text)
+			ui.Text(c, "删除链接后，任何人无法通过该链接访问你分享的对话。").
+				FontSize(12.5).LineHeight(1.6).TextColor(p.muted)
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Spacer(c)
+				pillGhostButton(c, p, "取消", func() {
+					a.shareConfirm = ""
+					a.redraw()
+				})
+				id := a.shareConfirm
+				btn := ui.Row(c).Height(32).Padding(0, 15).Radius(16).Center().
+					Cursor(ui.CursorPointer).Label("删除").OnClick(func() { a.deleteSharedLink(id) })
+				bg := btn.AnimateColor("share-del-confirm", p.danger, motionHover)
+				btn.Background(bg)
+				btn.Children(func() {
+					ui.Text(c, "删除").FontSize(12.5).FontWeight(600).TextColor(ui.Hex("#ffffff"))
+				})
+			})
+		})
+	})
 }
 
 // cacheStat renders one compact local-cache metric in the data panel.

@@ -14,9 +14,10 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// sidebarWidth is the open sidebar's width in DIPs. A touch wider than the
-// original 258 gives session titles more room and reads better.
-const sidebarWidth = float32(292)
+// sidebarWidth is the open sidebar's width in DIPs. Keep the original 258:
+// session rows gain width from their own symmetric inset, not from a wider
+// sidebar that steals space from the conversation.
+const sidebarWidth = float32(258)
 
 var suggestions = []string{
 	"用一句话解释递归",
@@ -160,9 +161,10 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 							Active: p.scrollThumbActive,
 						})
 					scroll.Children(func() {
-						// Left inset matches the sidebar controls; the right
-						// inset leaves room for the edge-mounted scrollbar.
-						ui.Column(c).Gap(1).Padding(0, 22, 30, 10).Children(func() {
+						// Symmetric inset keeps each session pill centred with
+						// equal gaps on both sides; 10pt on the right also
+						// clears the edge-mounted scrollbar thumb.
+						ui.Column(c).Gap(1).Padding(0, 10, 30, 10).Children(func() {
 							for i := range snap.Sessions {
 								if snap.Sessions[i].Draft {
 									a.sessionRow(c, p, snap, snap.Sessions[i])

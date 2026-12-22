@@ -7,21 +7,52 @@ import (
 	"time"
 )
 
-func TestRendererRegistryDispatchesOnlyFourLanguages(t *testing.T) {
-	for _, lang := range []string{"mermaid", "chart", "html-app", "card"} {
+func TestRendererRegistryDispatchesOnlyNativeLanguages(t *testing.T) {
+	for _, lang := range []string{"mermaid", "chart", "card"} {
 		if !isRendererKind(lang) {
 			t.Fatalf("lang %q not registered", lang)
 		}
 	}
-	for _, lang := range []string{"html", "json", "go", "js", ""} {
+	// HTML is never taken over by the renderer: html / html-app stay code blocks.
+	for _, lang := range []string{"html", "html-app", "json", "go", "js", ""} {
 		if isRendererKind(lang) {
-			t.Fatalf("lang %q should stay plain code", lang)
+			t.Fatalf("lang %q should not be a renderer kind", lang)
 		}
+	}
+	recipe := `{"type":"recipe","title":"番茄炒蛋","ingredients":[{"name":"番茄","amount":"2 个"}],"steps":["切块"]}`
+	for _, lang := range []string{"recipe", "weather", "QUIZ", "json", ""} {
+		if lang == "weather" {
+			kind, ok := rendererFenceKind(lang, `{"type":"weather","location":"北京","current":{"temperature":1},"days":[]}`, true)
+			if !ok || kind != rendererKindCard {
+				t.Fatalf("weather alias did not map to card")
+			}
+			continue
+		}
+		if lang == "QUIZ" {
+			if kind, ok := rendererFenceKind(lang, `{"type":"quiz","questions":[{"q":"1+1","options":["1","2"],"answer":1}]}`, true); !ok || kind != rendererKindCard {
+				t.Fatalf("uppercase alias did not map to card")
+			}
+			continue
+		}
+		if kind, ok := rendererFenceKind(lang, recipe, true); !ok || kind != rendererKindCard {
+			t.Fatalf("card autodetect failed for fence %q", lang)
+		}
+	}
+	// Ordinary JSON stays plain code.
+	if _, ok := rendererFenceKind("json", `{"type":"bar","labels":["a"]}`, true); ok {
+		t.Fatalf("ordinary json should stay code")
+	}
+	if _, ok := rendererFenceKind("json", recipe, false); ok {
+		t.Fatalf("renderer disabled should not autodetect cards")
+	}
+	// HTML fences never map to a renderer kind.
+	if _, ok := rendererFenceKind("html", "<html></html>", true); ok {
+		t.Fatalf("html must stay a code block")
 	}
 }
 
 func TestStreamingSafeSourceKeepsRendererFencesOpen(t *testing.T) {
-	for _, lang := range []string{"mermaid", "chart", "html-app", "card"} {
+	for _, lang := range []string{"mermaid", "chart", "card"} {
 		src := "前言\n\n```" + lang + "\n{\"type\":\"bar\""
 		if got := streamingSafeSource(src); got != src {
 			t.Fatalf("%s unclosed fence was rewritten: %q", lang, got)
@@ -152,38 +183,29 @@ func TestMermaidHarnessOfflineAndSafe(t *testing.T) {
 	}
 }
 
-func TestHTMLSandboxWrapperLocksDownAndProbes(t *testing.T) {
-	w := htmlSandboxWrapperHTML()
-	for _, want := range []string{
-		"Content-Security-Policy", "connect-src 'none'", "default-src 'none'",
-		"frame-action", "sandbox=\"allow-scripts allow-same-origin\"",
-		"window.__dmStatus", "fetch('https://example.com/'", "fetch('file:///etc/passwd'",
-		"window.open('https://example.com/')",
-	} {
-		if want == "frame-action" {
-			if !strings.Contains(w, "form-action 'none'") {
-				t.Fatalf("wrapper missing form-action lock")
-			}
-			continue
-		}
-		if !strings.Contains(w, want) {
-			t.Fatalf("html sandbox wrapper missing %q", want)
-		}
+func TestHTMLPreviewPanelBoundsAndNoSandboxRules(t *testing.T) {
+	var r rendererRuntime
+	minW, maxW := r.previewBounds(1200)
+	if minW < 300 || maxW > 900 || minW >= maxW {
+		t.Fatalf("unexpected bounds for 1200: %v..%v", minW, maxW)
 	}
-	if strings.Contains(w, "webkit.messageHandlers") || strings.Contains(w, "window.mygo") {
-		t.Fatalf("sandbox wrapper must not expose native bridges")
-	}
-	if !strings.Contains(htmlSandboxRulesJSON, "\\\"url-filter\\\":\\\"^https?://\\\"") {
-		// JSON may or may not escape; check the actual rule markers.
-		if !strings.Contains(htmlSandboxRulesJSON, "^https?://") || !strings.Contains(htmlSandboxRulesJSON, "^file://") {
-			t.Fatalf("content rules missing http/file blocks")
-		}
+	minS, maxS := r.previewBounds(600)
+	if minS <= 0 || minS > maxS || maxS > 600 {
+		t.Fatalf("unexpected bounds for 600: %v..%v", minS, maxS)
 	}
 }
 
 func TestRendererDemoCoversAllTypesAndErrorStates(t *testing.T) {
 	md := rendererDemoMarkdown
-	for _, block := range []string{"```mermaid", "```chart", "```html-app", "```card", "```html\n", "```json"} {
+	for _, block := range []string{"```mermaid", "```chart", "```card", "```html\n", "```json"} {
+		if !strings.Contains(md, block) {
+			t.Fatalf("demo missing block %q", block)
+		}
+	}
+	if strings.Contains(md, "```html-app") {
+		t.Fatalf("demo must not use html-app fences")
+	}
+	for _, block := range []string{} {
 		if !strings.Contains(md, block) {
 			t.Fatalf("demo missing block %q", block)
 		}

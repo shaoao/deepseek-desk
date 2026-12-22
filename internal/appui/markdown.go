@@ -199,34 +199,41 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 		}
 		head.Children(func() {
 			lang := b.Language
-			if lang == "" {
+			langLower := strings.ToLower(strings.TrimSpace(lang))
+			if langLower == "" {
 				lang = "text"
+			} else if langLower == "html-app" {
+				lang = "html"
 			}
 			ui.Text(c, strings.ToLower(lang)).FontSize(11.5).FontWeight(600).
 				LetterSpacing(0.2).TextColor(p.faint)
 			ui.Spacer(c)
-			langLower := strings.ToLower(strings.TrimSpace(b.Language))
-			if langLower == "html" || langLower == "htm" {
-				run := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).
-					Disabled(b.Open).Label("运行 HTML")
-				runBg := run.AnimateColor("code-run-bg", copyHoverColor(run.Hovered(), p), motionHover)
-				run.Background(runBg)
-				run.Children(func() {
-					ui.Icon(c, iconPlay).Size(12, 12).TextColor(p.muted)
-					ui.Text(c, "运行").FontSize(11.5).FontWeight(500).TextColor(p.muted)
-				})
-				if run.Clicked() && !b.Open {
-					if current != nil {
-						current.openHTMLPreviewPanel(code)
-					}
+
+			// Copy first, then download; HTML blocks add a hairline separator
+			// and a quiet 运行 button on the far right.
+			copyBtn := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).
+				Disabled(b.Open)
+			copyBtn.Background(copyBtn.AnimateColor("code-copy-bg", copyHoverColor(copyBtn.Hovered(), p), motionHover))
+			copyBtn.Label("复制代码")
+			copyBtn.Children(func() {
+				icon, label := iconCopy, "复制"
+				if copied {
+					icon, label = iconCheck, "已复制"
 				}
+				ui.Icon(c, icon).Size(13, 13).TextColor(p.muted)
+				ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.muted)
+			})
+			if copyBtn.Clicked() && !b.Open {
+				c.WriteClipboard(code)
+				codeCopyAt.Store(key, c.Now())
+				c.After(1650 * time.Millisecond)
 			}
+
 			dl := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).
 				Disabled(b.Open).Label("下载代码").Tooltip("下载到「下载」文件夹")
-			dlBg := dl.AnimateColor("code-dl-bg", copyHoverColor(dl.Hovered(), p), motionHover)
-			dl.Background(dlBg)
+			dl.Background(dl.AnimateColor("code-dl-bg", copyHoverColor(dl.Hovered(), p), motionHover))
 			dl.Children(func() {
 				ui.Icon(c, iconDownload).Size(13, 13).TextColor(p.muted)
 				ui.Text(c, "下载").FontSize(11.5).FontWeight(500).TextColor(p.muted)
@@ -240,24 +247,20 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 					current.showToast("下载失败，请检查「下载」文件夹权限")
 				}
 			}
-			btn := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).
-				Disabled(b.Open)
-			bg := btn.AnimateColor("code-copy-bg", copyHoverColor(btn.Hovered(), p), motionHover)
-			btn.Background(bg)
-			btn.Label("复制代码")
-			btn.Children(func() {
-				icon, label := iconCopy, "复制"
-				if copied {
-					icon, label = iconCheck, "已复制"
+
+			if langLower == "html" || langLower == "htm" || langLower == "html-app" {
+				ui.Box(c).Width(1).Height(14).Background(p.border).Margin(2, 3)
+				run := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).
+					Disabled(b.Open).Label("运行 HTML")
+				run.Background(run.AnimateColor("code-run-bg", copyHoverColor(run.Hovered(), p), motionHover))
+				run.Children(func() {
+					ui.Icon(c, iconPlay).Size(12, 12).TextColor(p.muted)
+					ui.Text(c, "运行").FontSize(11.5).FontWeight(500).TextColor(p.muted)
+				})
+				if run.Clicked() && !b.Open && current != nil {
+					current.openHTMLPreviewPanel(code)
 				}
-				ui.Icon(c, icon).Size(13, 13).TextColor(p.muted)
-				ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.muted)
-			})
-			if btn.Clicked() && !b.Open {
-				c.WriteClipboard(code)
-				codeCopyAt.Store(key, c.Now())
-				c.After(1650 * time.Millisecond)
 			}
 		})
 		b.Body(c)

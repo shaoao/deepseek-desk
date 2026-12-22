@@ -30,8 +30,8 @@ const rendererDemoMarkdown = "## 一、Mermaid（离线打包渲染）\n\n" +
 	"```card\n{\"type\":\"weather\",\"title\":\"天气\",\"location\":\"北京\",\"region\":\"北京市 · 中国\",\"unit\":\"celsius\",\"source\":\"示例数据 · 演示\",\"current\":{\"temperature\":3,\"apparent\":-2,\"humidity\":38,\"wind\":12,\"code\":1,\"is_day\":true,\"time\":\"2026-12-22T23:30\"},\"days\":[{\"date\":\"2026-12-22\",\"code\":1,\"max\":5,\"min\":-5},{\"date\":\"2026-12-23\",\"code\":2,\"max\":4,\"min\":-4},{\"date\":\"2026-12-24\",\"code\":3,\"max\":2,\"min\":6},{\"date\":\"2026-12-25\",\"code\":0,\"max\":4,\"min\":-5},{\"date\":\"2026-12-26\",\"code\":2,\"max\":6,\"min\":-3}]}\n```\n\n" +
 	"```card\n{\"type\":\"stats\",\"title\":\"本周概览\",\"items\":[{\"label\":\"活跃用户\",\"value\":\"12,480\",\"unit\":\"人\",\"note\":\"较上周 +8.2%\"},{\"label\":\"平均响应\",\"value\":\"168\",\"unit\":\"ms\",\"note\":\"P50 延迟\"},{\"label\":\"完成率\",\"value\":\"98.6\",\"unit\":\"%\",\"note\":\"任务成功比例\"},{\"label\":\"留存\",\"value\":\"42\",\"unit\":\"%\",\"note\":\"次日留存\"}]}\n```\n\n" +
 	"```card\n{\"type\":\"checklist\",\"title\":\"发布前检查\",\"items\":[{\"text\":\"运行 go test ./...\",\"done\":true},{\"text\":\"验证深浅色与 reduced motion\",\"done\":false},{\"text\":\"检查渲染器演示页\",\"done\":false},{\"text\":\"打包并生成 CHANGELOG\",\"done\":false}]}\n```\n\n" +
-	"## 四、HTML 直接渲染\n\n" +
-	"```html-app\n<!doctype html><html><body style=\"margin:0;padding:16px;font-family:-apple-system;background:linear-gradient(135deg,#eef2ff,#fdf2f8);border-radius:12px\">\n<h3 style=\"margin:0 0 8px\">离线 HTML 示例</h3>\n<p style=\"margin:0;color:#555\">直接内嵌显示，运行在无网络的隔离沙盒中。</p>\n<button onclick=\"this.textContent='已点击 '+new Date().toLocaleTimeString()\">点我</button>\n</body></html>\n```\n\n" +
+	"## 四、HTML 代码块与右侧预览\n\n" +
+	"```html\n<!doctype html><html><body style=\"margin:0;padding:16px;font-family:-apple-system;background:linear-gradient(135deg,#eef2ff,#fdf2f8)\" tabindex=\"0\">\n<h3 style=\"margin:0 0 8px\">HTML 预览示例</h3>\n<p style=\"margin:0 0 10px;color:#555\">点击代码块右上角的「运行」，从右侧滑出预览面板，可联网并正常交互。</p>\n<button onclick=\"this.textContent='已点击 '+new Date().toLocaleTimeString()\">点我</button>\n</body></html>\n```\n\n" +
 	"## 五、异常与边界状态\n\n" +
 	"### 1. Mermaid 语法错误\n\n" +
 	"```mermaid\nflowchart LR\n  A[开始 --> --> ???\n  B{{{\n```\n\n" +
@@ -96,7 +96,7 @@ func (a *App) rendererDemoOverlay(c *ui.Context, p palette) {
 				})
 				ui.Column(c).FillWidth().MaxWidth(820).AlignSelf(ui.Center).Gap(10).Children(func() {
 					ui.Text(c, "流式占位骨架（模拟未闭合代码块）").FontSize(12).FontWeight(560).TextColor(p.muted)
-					for _, k := range []string{rendererKindMermaid, rendererKindChart, rendererKindCard, rendererKindHTMLApp} {
+					for _, k := range []string{rendererKindMermaid, rendererKindChart, rendererKindCard} {
 						ui.Column(c).Key("demo-sk:" + k).FillWidth().Children(func() {
 							a.rendererSkeleton(c, k, 132)
 						})

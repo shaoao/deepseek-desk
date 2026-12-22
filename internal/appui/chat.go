@@ -655,9 +655,20 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 					break
 				}
 			}
+			// The scroll container spans the whole conversation pane so its
+			// thin scrollbar sits flush against the window's right edge;
+			// each message stays in a centered reading column.
 			ui.List(c, &a.list, len(snap.Messages), func(i int) {
-				a.renderMessage(c, p, snap, snap.Messages[i], i)
-			}).Grow(1).WidthPercent(100).MaxWidth(listMax).Padding(6, 28, 22, 28).Gap(28).
+				ui.Row(c).Key(fmt.Sprintf("mrow:%d", i)).WidthPercent(100).Justify(ui.Center).Children(func() {
+					ui.Column(c).WidthPercent(100).MaxWidth(listMax).Padding(0, 28, 0, 28).Children(func() {
+						a.renderMessage(c, p, snap, snap.Messages[i], i)
+					})
+				})
+			}).Grow(1).WidthPercent(100).Padding(6, 0, 22, 0).Gap(28).
+				ScrollbarStyle(ui.ScrollbarStyle{
+					TrackWidth: 10, ThumbWidth: 4, Radius: 2, MinLength: 32,
+					Thumb: p.borderStrong, Hover: p.muted, Active: p.muted,
+				}).ScrollbarInsets(6, 0, 6, 0).
 				TrackScroll(&a.listScroll)
 		})
 		// Top blur fade where scrolled content meets the window chrome.

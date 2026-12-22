@@ -213,7 +213,7 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 	switch a.settingsTab {
 	case "chat":
 		a.settingsTonePicker(c, p, s)
-		a.toggleRow(c, p, "内容渲染器", "开启后将 mermaid / chart / card 等代码块直接渲染为图表与交互卡片，并启用 HTML 预览。下方代码块中的 html-app 会直接运行在隔离沙盒中，普通 html 代码块可点击运行从右侧打开预览。",
+		a.toggleRow(c, p, "内容渲染器", "开启后将 mermaid / chart / card 代码块直接渲染为图表与交互卡片；html 代码块不受此开关影响，始终显示代码并可在点击「运行」后从右侧预览（可联网、可交互）。",
 			s.ContentRenderers, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) {
 					st.ContentRenderers = v

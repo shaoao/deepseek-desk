@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -137,24 +138,16 @@ type rendererRuntime struct {
 	mermViewOpen      bool
 	mermViewTitle     string
 
-	// HTML sandbox (single instance, created on demand, destroyed when idle
-	// or when the block scrolls far away).
-	htmlMu       sync.Mutex
-	htmlWeb      *mygo.WebView
-	htmlHash     string
-	htmlSource   string
-	htmlRunning  bool
-	htmlSecure   bool
-	htmlHeight   float32
-	htmlErr      string
-	htmlPaused   bool
-	htmlKilled   bool
-	htmlLastSeen time.Time
-	htmlGen      int
-	htmlMode     string // "inline" or "panel"
+	// HTML preview WebView (single instance, owned by the right panel).
+	htmlMu      sync.Mutex
+	htmlWeb     *mygo.WebView
+	htmlHash    string
+	htmlRunning bool
+	htmlErr     string
+	htmlKilled  bool
+	htmlGen     int
 
-	// Right-side HTML preview panel (ordinary html code blocks). The panel
-	// shares the single isolated HTML WebView with inline html-app blocks.
+	// Right-side HTML preview panel opened by the 运行 button on html blocks.
 	previewOpen     bool
 	previewWidth    float32
 	previewDrag     bool
@@ -337,20 +330,106 @@ func (a *App) evictRendererCache() {
 // registerRendererCode installs language dispatch on the answer markdown
 // options. Thinking blocks keep the old code renderer.
 func (a *App) registerRendererCode() {
-	a.md.Code = map[string]func(c *ui.Context, b *markdown.CodeBlockView){
-		rendererKindMermaid: func(c *ui.Context, b *markdown.CodeBlockView) {
-			a.rendererBlock(c, b, rendererKindMermaid)
-		},
-		rendererKindChart: func(c *ui.Context, b *markdown.CodeBlockView) {
-			a.rendererBlock(c, b, rendererKindChart)
-		},
-		rendererKindHTMLApp: func(c *ui.Context, b *markdown.CodeBlockView) {
-			a.rendererBlock(c, b, rendererKindHTMLApp)
-		},
-		rendererKindCard: func(c *ui.Context, b *markdown.CodeBlockView) {
-			a.rendererBlock(c, b, rendererKindCard)
-		},
+	handlers := map[string]func(c *ui.Context, b *markdown.CodeBlockView){}
+	langs := []string{rendererKindMermaid, rendererKindChart, rendererKindCard, "json", ""}
+	langs = append(langs, cardFenceAliases...)
+	for _, lang := range langs {
+		lang := lang
+		handlers[lang] = func(c *ui.Context, b *markdown.CodeBlockView) {
+			kind, ok := rendererFenceKind(lang, b.Code(), a.rendererEnabled())
+			if !ok {
+				deepmacCodeBlock(c, b, true)
+				return
+			}
+			a.rendererBlock(c, b, kind)
+		}
 	}
+	// NOTE: html / html-app fences are deliberately NOT registered here.
+	// HTML is always shown as a normal code block with copy/download/run and
+	// is completely independent of the content renderer setting.
+	a.md.Code = handlers
+}
+
+// cardFenceAliases are the per-type fence names models sometimes write
+// instead of the documented ```card fence (e.g. ```weather, ```recipe). They
+// are treated as card blocks so a small prompt slip never leaks raw JSON.
+var cardFenceAliases = []string{"weather", "quiz", "flashcard", "compare", "recipe", "itinerary", "timer", "stats", "checklist"}
+
+func isKnownCardType(t string) bool {
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case "weather", "quiz", "flashcard", "compare", "recipe", "itinerary", "timer", "stats", "checklist":
+		return true
+	}
+	return false
+}
+
+// looksLikeCardJSON reports whether code is a complete, valid card payload.
+// Used to rescue cards written in a ```json or bare fence.
+func looksLikeCardJSON(code string) bool {
+	trim := strings.TrimSpace(code)
+	if !strings.HasPrefix(trim, "{") || !strings.HasSuffix(trim, "}") {
+		return false
+	}
+	var probe struct {
+		Type string `json:"type"`
+	}
+	if jsonUnmarshalStrict(trim, &probe) != nil || !isKnownCardType(probe.Type) {
+		return false
+	}
+	_, err := cardParse(trim)
+	return err == nil
+}
+
+// looksLikeChartJSON rescues chart payloads written in a ```json fence.
+func looksLikeChartJSON(code string) bool {
+	trim := strings.TrimSpace(code)
+	if !strings.HasPrefix(trim, "{") || !strings.HasSuffix(trim, "}") {
+		return false
+	}
+	var probe struct {
+		Type string `json:"type"`
+	}
+	if jsonUnmarshalStrict(trim, &probe) != nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(probe.Type)) {
+	case "bar", "line", "pie", "radar", "sankey":
+	default:
+		return false
+	}
+	_, err := chartParse(trim)
+	return err == nil
+}
+
+func jsonUnmarshalStrict(s string, v any) error {
+	dec := json.NewDecoder(strings.NewReader(s))
+	return dec.Decode(v)
+}
+
+// rendererFenceKind maps a fence language (and, for json/bare fences, its
+// content) to a renderer kind. ok=false means plain code block.
+func rendererFenceKind(lang, code string, enabled bool) (string, bool) {
+	l := strings.ToLower(strings.TrimSpace(lang))
+	switch l {
+	case rendererKindMermaid, rendererKindChart, rendererKindCard:
+		return l, true
+	}
+	for _, a := range cardFenceAliases {
+		if l == a {
+			return rendererKindCard, true
+		}
+	}
+	if l == "json" || l == "" {
+		if enabled {
+			if looksLikeCardJSON(code) {
+				return rendererKindCard, true
+			}
+			if looksLikeChartJSON(code) {
+				return rendererKindChart, true
+			}
+		}
+	}
+	return "", false
 }
 
 func (a *App) rendererEnabled() bool {
@@ -362,7 +441,7 @@ func (a *App) rendererEnabled() bool {
 
 func isRendererKind(kind string) bool {
 	switch kind {
-	case rendererKindMermaid, rendererKindChart, rendererKindHTMLApp, rendererKindCard:
+	case rendererKindMermaid, rendererKindChart, rendererKindCard:
 		return true
 	}
 	return false
@@ -406,10 +485,6 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 	}
 
 	entry := a.rendererEnsure(kind, source, dark)
-	if kind == rendererKindHTMLApp {
-		a.rendererPreview(c, paletteFor(dark), st, entry, false, hash)
-		return
-	}
 	wrap := ui.Column(c).Key("renderer:" + hash).FillWidth().Role(ui.RoleGroup)
 	wrap.ContextMenu(func(m *ui.Menu) {
 		if m.Item("复制源码").Chosen() {
@@ -481,7 +556,7 @@ func rendererShadow(p palette) ui.Color {
 // rendererCardFrame applies the shared continuous-corner surface style.
 func rendererCardFrame(el ui.Element, p palette, radius float32) ui.Element {
 	return el.Background(rendererSurfaceColor(p)).Border(1, p.border).Radius(radius).
-		Shadow(0, 10, 28, 0, rendererShadow(p))
+		Shadow(0, 10, 28, 0, rendererShadow(p)).Clip()
 }
 
 func (a *App) rendererToolButton(c *ui.Context, p palette, icon *ui.SVG, label, tip string, onClick func()) {
@@ -932,8 +1007,6 @@ func (a *App) rendererPreview(c *ui.Context, p palette, st *rendererUIState, e *
 		a.renderMermaidPreview(c, p, st, e, expanded, uiKey)
 	case rendererKindChart:
 		a.renderChartPreview(c, p, st, e, expanded, uiKey)
-	case rendererKindHTMLApp:
-		a.renderHTMLPreview(c, p, st, e, expanded, uiKey)
 	case rendererKindCard:
 		a.renderCardPreview(c, p, st, e, expanded, uiKey)
 	default:

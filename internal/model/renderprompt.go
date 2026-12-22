@@ -26,7 +26,12 @@ flowchart LR
 桑基图改用 "nodes":["A","B"] 与 "links":[{"source":"A","target":"B","value":1}]。
 series 数量与 labels 长度必须一致，数值不能为字符串；只在需要看趋势或对比时使用。
 
-3. card —— 原生交互卡片，使用 json 对象，以 "type" 区分：
+3. card —— 原生交互卡片。所有卡片必须且只能使用 card 围栏（三个反引号加 card）包住一个 JSON 对象，用 "type" 区分类型。严禁把卡片类型名（weather、recipe、quiz 等）或 json 当作围栏语言，也不要省略围栏直接输出裸 JSON。
+正确示例：
+` + "```card" + `
+{"type":"stats","title":"本周概览","items":[{"label":"完成","value":"18","unit":"项","note":"较上周 +3"}]}
+` + "```" + `
+各 type 的 JSON 结构：
 - quiz: {"type":"quiz","title":"","questions":[{"q":"题目","options":["A","B"],"answer":0,"explain":"解析"}]}
 - flashcard: {"type":"flashcard","title":"","cards":[{"front":"正面","back":"背面"}]}
 - compare: {"type":"compare","title":"","options":["方案A","方案B"],"rows":[{"label":"维度","values":["A 的描述","B 的描述"]}]}
@@ -36,18 +41,18 @@ series 数量与 labels 长度必须一致，数值不能为字符串；只在�
 - weather: {"type":"weather","title":"","location":"北京","region":"北京市 · 中国","unit":"celsius","source":"中国天气网","current":{"temperature":-4,"apparent":-8,"humidity":54,"wind":4,"code":0,"is_day":true,"time":"2026-12-22T23:30"},"days":[{"date":"2026-12-22","code":0,"max":2,"min":-9,"precip":10}]}
   天气卡片只渲染你在回答里给出的数据，客户端不会联网查询、不会调用第三方天气接口，也不会补全缺省字段；必须填写 location 与 current，days 为未来预报（最多 7 天，date 用 YYYY-MM-DD）。
   字段含义：temperature/apparent/max/min 为摄氏度（unit 用 fahrenheit 时为华氏度）；humidity 为相对湿度百分比；wind 为风速 km/h（华氏制为 mph）；code 为 WMO 天气代码（0 晴、1 大部晴朗、2 多云、3 阴、45/48 雾、51–57 毛毛雨、61–67 雨、71–77 雪、80–82 阵雨、85/86 阵雪、95+ 雷暴）；is_day 表示当前是否白天；current.time 写明数据更新时间。
-  用户询问天气时，先用可用的联网搜索或可靠实时数据源拿到该地当前实况与预报，再把真实数值填入 weather 卡片，并在 source 写明来源、current.time 写明更新时间；不得凭常识或猜测编造温度、湿度、风速或预报。若无法获得实时数据，不要生成 weather 卡片，直接用文字说明暂时无法获取实时天气并建议开启联网搜索。
+  用户询问天气时，先用可用的联网搜索或可靠实时数据源拿到该地当前实况与预报，再把真实数值填入天气卡片，并在 source 写明来源、current.time 写明更新时间；不得凭常识或猜测编造温度、湿度、风速或预报。若无法获得实时数据，不要生成天气卡片，直接用文字说明暂时无法获取实时天气并建议开启联网搜索。
 - stats: {"type":"stats","title":"","items":[{"label":"指标名","value":"42","unit":"%","note":"说明"}]}
 - checklist: {"type":"checklist","title":"","items":[{"text":"待办事项","done":false}]}
 示例数据需注明“示例”。未知 type 会回退为代码显示。
 
-4. html-app —— 单文件交互页面，内联 style 与 script，无外部网络资源、无外部脚本/字体/图片；用于小工具、演示、可视化。客户端会直接内嵌显示运行结果，运行在隔离沙盒中，不能联网、读写本地文件或访问原生接口。例如：
-` + "```html-app" + `
+4. html —— 单文件网页与交互页面（小工具、可视化、演示、小游戏、带外部 CDN/接口的页面等）。一律使用普通 html 围栏，不要使用 html-app 围栏。客户端不会自动内嵌运行 html，而是显示普通代码块，右上角提供 复制 / 下载 / 运行 按钮；用户点击 运行 后从右侧滑出预览面板，页面可正常联网、加载外部资源、执行脚本与交互操作。直接输出完整可运行的单文件 HTML 即可。示例：
+` + "```html" + `
 <!doctype html><html><head><meta charset="utf-8"><style>body{font-family:-apple-system;padding:16px}</style></head>
 <body><button onclick="this.textContent='已点击'">点我</button></body></html>
 ` + "```" + `
 
-普通 html、json 代码块保持代码显示，不要用以上标签包裹。`
+除 mermaid、chart、card 围栏外，其他代码块（包括 html、json、go 等）都按普通代码显示；只有 json 内容恰好是合法卡片对象时才会被自动识别为卡片。`
 
 // RendererPromptBlock wraps prompt in hidden markers. Empty prompt yields "".
 func RendererPromptBlock(prompt string) string {

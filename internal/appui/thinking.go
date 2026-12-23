@@ -202,42 +202,68 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 		}
 		body.Children(func() {
 			inner := ui.Column(c).FillWidth().Children(func() {
-				ui.Column(c).Padding(1, 0, 2, 13).BorderWidth(0, 0, 0, 2).
-					BorderColor(p.borderStrong).Children(func() {
-					ui.Column(c).Padding(1, 0, 1, 10).Gap(10).Children(func() {
-						if label, working := a.memoryTraceLabel(snap, m, live); label != "" {
+				// Each reasoning paragraph / tool step gets its own rail segment:
+				// a subtle dot aligned with the first line and a vertical guide
+				// that breaks between blocks, so the trace reads as a sequence
+				// of steps instead of one heavy continuous border.
+				railBlock := func(key string, hot bool, content func()) {
+					row := ui.Row(c).Key("trace-row:" + key).FillWidth().AlignItems(ui.Start)
+					row.Draw(func(pt *ui.Painter, r ui.Rect) {
+						cx := r.X + 6
+						dotY := r.Y + 10
+						lineCol := p.borderStrong
+						if r.H > 20 {
+							pt.Fill(ui.Rect{X: cx - 0.75, Y: dotY, W: 1.5, H: r.H - 10}, lineCol, 0.75)
+						}
+						dotCol := p.muted
+						if hot {
+							dotCol = p.accent
+						}
+						pt.Fill(ui.Rect{X: cx - 2.25, Y: dotY - 2.25, W: 4.5, H: 4.5}, dotCol, 2.25)
+					})
+					row.Children(func() {
+						ui.Column(c).FillWidth().Padding(0, 0, 0, 16).Children(content)
+					})
+				}
+				ui.Column(c).Padding(1, 0, 2, 0).Gap(7).Children(func() {
+					if label, working := a.memoryTraceLabel(snap, m, live); label != "" {
+						memLabel, memWorking := label, working
+						railBlock("mem:"+id, memWorking, func() {
 							ui.Row(c).Key("mem-act:" + id).AlignItems(ui.Center).Gap(6).IgnoreInput(true).Children(func() {
 								ui.Icon(c, iconMemory).Size(12, 12).TextColor(p.accent)
-								if working {
+								if memWorking {
 									breathingDot(c, p, 4, 4, 0, p.accent)
 								}
-								ui.Text(c, label).FontSize(12).FontWeight(520).TextColor(p.muted)
+								ui.Text(c, memLabel).FontSize(12).FontWeight(520).TextColor(p.muted)
 							})
-						}
-						for i := 0; i < len(frags); i++ {
-							f := frags[i]
-							switch {
-							case f.Type == model.FragThink:
-								if strings.TrimSpace(f.Content) == "" {
-									continue
-								}
-								content := f.Content
-								// Very long reasoning traces are capped to the
-								// latest window while they stream (and until the
-								// user asks for all of it). Trimming only once
-								// the text runs well past the window keeps the
-								// prefix stable between chunks: changing the
-								// start of the source every frame forced a full
-								// re-parse and made the transcript jump upward
-								// while thinking streamed.
-								const thinkWindowRunes = 4000
-								const thinkTrimAtRunes = 10000
-								truncated := false
-								if !a.thinkAll[m.ID] && utf8.RuneCountInString(content) > thinkTrimAtRunes {
-									content, truncated = thinkTail(content, thinkWindowRunes)
-								}
-								if truncated {
-									more := ui.Row(c).Key(fmt.Sprintf("think-more-%s-%d", id, i)).
+						})
+					}
+					for i := 0; i < len(frags); i++ {
+						f := frags[i]
+						switch {
+						case f.Type == model.FragThink:
+							if strings.TrimSpace(f.Content) == "" {
+								continue
+							}
+							content := f.Content
+							// Very long reasoning traces are capped to the
+							// latest window while they stream (and until the
+							// user asks for all of it). Trimming only once
+							// the text runs well past the window keeps the
+							// prefix stable between chunks: changing the
+							// start of the source every frame forced a full
+							// re-parse and made the transcript jump upward
+							// while thinking streamed.
+							const thinkWindowRunes = 4000
+							const thinkTrimAtRunes = 10000
+							truncated := false
+							if !a.thinkAll[m.ID] && utf8.RuneCountInString(content) > thinkTrimAtRunes {
+								content, truncated = thinkTail(content, thinkWindowRunes)
+							}
+							fi, mdContent, mdTruncated := i, content, truncated
+							railBlock(fmt.Sprintf("think-%s-%d", id, fi), false, func() {
+								if mdTruncated {
+									more := ui.Row(c).Key(fmt.Sprintf("think-more-%s-%d", id, fi)).
 										Cursor(ui.CursorPointer).Gap(5).AlignItems(ui.Center).
 										Label("展开全部思考").OnClick(func() {
 										a.thinkAll[m.ID] = true
@@ -254,34 +280,40 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 								// thinking the same card + copy/run actions.
 								a.mdRefMsg = m
 								a.mdCtx = c
-								md := markdown.View(c, content, &a.mdThink)
-								md.Key(fmt.Sprintf("think-md-%s-%d", id, i))
+								md := markdown.View(c, mdContent, &a.mdThink)
+								md.Key(fmt.Sprintf("think-md-%s-%d", id, fi))
 								if ls != 0 {
 									md.LetterSpacing(ls)
 								}
-							case f.Type == "TOOL_OPEN":
-								// Consecutive opened pages form one step.
-								j := i
-								var pages []model.SearchResult
-								wip := false
-								for j < len(frags) && frags[j].Type == "TOOL_OPEN" {
-									if strings.EqualFold(frags[j].Status, "WIP") {
-										wip = true
-									}
-									if frags[j].Result != nil && strings.TrimSpace(frags[j].Result.Title) != "" {
-										pages = append(pages, *frags[j].Result)
-									} else if frags[j].Content != "" {
-										pages = append(pages, model.SearchResult{Title: frags[j].Content})
-									}
-									j++
+							})
+						case f.Type == "TOOL_OPEN":
+							// Consecutive opened pages form one step.
+							j := i
+							var pages []model.SearchResult
+							wip := false
+							for j < len(frags) && frags[j].Type == "TOOL_OPEN" {
+								if strings.EqualFold(frags[j].Status, "WIP") {
+									wip = true
 								}
-								a.renderOpenPages(c, p, m, j-i, pages, wip && len(pages) == 0)
-								i = j - 1
-							case f.IsTool():
-								a.renderSearchStep(c, p, m, f)
+								if frags[j].Result != nil && strings.TrimSpace(frags[j].Result.Title) != "" {
+									pages = append(pages, *frags[j].Result)
+								} else if frags[j].Content != "" {
+									pages = append(pages, model.SearchResult{Title: frags[j].Content})
+								}
+								j++
 							}
+							fi, count, pagesCopy, wipFlag := i, j-i, pages, wip && len(pages) == 0
+							railBlock(fmt.Sprintf("open-%s-%d", id, fi), false, func() {
+								a.renderOpenPages(c, p, m, count, pagesCopy, wipFlag)
+							})
+							i = j - 1
+						case f.IsTool():
+							ff := f
+							railBlock(fmt.Sprintf("tool-%s-%d", id, i), live && strings.EqualFold(ff.Status, "WIP"), func() {
+								a.renderSearchStep(c, p, m, ff)
+							})
 						}
-					})
+					}
 				})
 			})
 			if collapsing && naturalH > 0 {
@@ -385,7 +417,7 @@ func (a *App) renderOpenPages(c *ui.Context, p palette, m model.Message, n int, 
 						MaxLines(1).Grow(1)
 					if link != "" {
 						tc := title.AnimateColor("link-fg", col, motionHover)
-						title.TextColor(tc)
+						title.TextColor(tc).DottedUnderline()
 					} else {
 						title.TextColor(col)
 					}

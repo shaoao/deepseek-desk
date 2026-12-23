@@ -1,9 +1,13 @@
 package appui
 
 import (
+	"encoding/base64"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"math"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -48,6 +52,127 @@ func initMarkdownOptions(opts *markdown.Options) {
 	opts.LinkIcon = refLinkIcon
 	opts.Preview = refPreview
 	opts.OnLink = refLinkClick
+	opts.LoadImage = loadMarkdownImage
+	opts.OnImageClick = func(rawURL, alt string, src ui.ImageSource) {
+		if current == nil || src == nil {
+			return
+		}
+		current.openLightboxImage("mdimg:"+rendererHash("image", rawURL), "image", src)
+	}
+}
+
+const mdImageMaxBytes = 16 << 20
+
+var mdImageClient = &http.Client{Timeout: 20 * time.Second}
+
+// loadMarkdownImage loads images referenced by Markdown: http(s) URLs,
+// data: URIs and local paths. Remote images are capped and decoded to a
+// retina-friendly bitmap; SVG stays vector so zooming in the lightbox is crisp.
+func loadMarkdownImage(raw string) (ui.ImageSource, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil, fmt.Errorf("empty image")
+	}
+	lower := strings.ToLower(raw)
+	if strings.HasPrefix(lower, "data:") {
+		comma := strings.IndexByte(raw, ',')
+		if comma < 0 {
+			return nil, fmt.Errorf("invalid data uri")
+		}
+		meta, body := lower[:comma], raw[comma+1:]
+		svg := strings.Contains(meta, "image/svg")
+		var data []byte
+		var err error
+		if strings.Contains(meta, ";base64") {
+			data, err = base64.StdEncoding.DecodeString(strings.TrimSpace(body))
+		} else {
+			var decoded string
+			decoded, err = url.QueryUnescape(body)
+			data = []byte(decoded)
+		}
+		if err != nil || len(data) == 0 {
+			return nil, fmt.Errorf("invalid image data")
+		}
+		return decodeMarkdownImage(data, svg)
+	}
+	if strings.HasPrefix(lower, "http://") || strings.HasPrefix(lower, "https://") {
+		req, err := http.NewRequest(http.MethodGet, raw, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Safari/605.1.15")
+		req.Header.Set("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
+		resp, err := mdImageClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("image http %d", resp.StatusCode)
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, mdImageMaxBytes+1))
+		if err != nil || len(data) == 0 || len(data) > mdImageMaxBytes {
+			return nil, fmt.Errorf("image too large or unreadable")
+		}
+		svg := strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "svg")
+		if !svg {
+			if u, uerr := url.Parse(raw); uerr == nil {
+				svg = strings.HasSuffix(strings.ToLower(u.Path), ".svg")
+			}
+		}
+		return decodeMarkdownImage(data, svg)
+	}
+	path := raw
+	if strings.HasPrefix(lower, "file://") {
+		path = raw[7:]
+		if u, err := url.Parse(raw); err == nil && u.Path != "" {
+			path = u.Path
+		}
+	}
+	if strings.HasPrefix(path, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			path = filepath.Join(home, path[2:])
+		}
+	}
+	if !filepath.IsAbs(path) {
+		if home, err := os.UserHomeDir(); err == nil {
+			candidate := filepath.Join(home, path)
+			if _, statErr := os.Stat(candidate); statErr == nil {
+				path = candidate
+			}
+		}
+	}
+	fi, err := os.Stat(path)
+	if err != nil || fi.IsDir() || fi.Size() > mdImageMaxBytes {
+		return nil, fmt.Errorf("image not found")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return nil, fmt.Errorf("image unreadable")
+	}
+	return decodeMarkdownImage(data, strings.HasSuffix(strings.ToLower(path), ".svg"))
+}
+
+func decodeMarkdownImage(data []byte, svg bool) (ui.ImageSource, error) {
+	if svg {
+		return ui.ParseSVG(data)
+	}
+	if bmp, err := ui.DecodeBitmapScaled(data, 1800); err == nil {
+		return bmp, nil
+	}
+	if png, ok := transcodeImageToPNG(data, ""); ok {
+		if bmp, err := ui.DecodeBitmapScaled(png, 1800); err == nil {
+			return bmp, nil
+		}
+	}
+	return ui.DecodeImage(data)
+}
+
+func markdownLinkColor(dark bool) ui.Color {
+	if dark {
+		return ui.Hex("#6d8bff")
+	}
+	return ui.Hex("#4d6bfe")
 }
 
 // mdLight and mdDark are the stable markdown themes for the two appearances.
@@ -124,7 +249,7 @@ func buildMDThemeWith(dark bool, fontSize, lineHeight float32) *markdown.Theme {
 	th.CodeSize = 0.86
 	th.Text = p.text
 	th.Muted = p.muted
-	th.Link = p.text
+	th.Link = markdownLinkColor(dark)
 	th.LinkWeight = 500
 	th.Strong = p.text
 	th.StrongWeight = 640
@@ -171,7 +296,7 @@ func buildThinkMDTheme(dark bool, fontSize, lineHeight float32) *markdown.Theme 
 	th.Text = p.muted
 	th.Muted = p.faint
 	th.Strong = p.text
-	th.Link = p.muted
+	th.Link = markdownLinkColor(dark)
 	th.Code = p.text
 	th.QuoteText = p.muted
 	th.CodeBlockRadius = 12

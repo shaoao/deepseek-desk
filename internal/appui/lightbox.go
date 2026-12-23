@@ -1,6 +1,8 @@
 package appui
 
 import (
+	"time"
+
 	"github.com/egoist/mygo/ui"
 )
 
@@ -31,9 +33,23 @@ func (a *App) openLightboxImage(key, kind string, src ui.ImageSource) {
 	a.lightboxChart = nil
 	a.lightboxChartType = ""
 	a.lightboxLegendOff = nil
+	a.lightboxMermSrc = ""
+	a.lightboxMermDark = false
+	a.lightboxMenu = false
 	a.resetLightboxView()
 	a.lightboxOpen = true
 	a.redraw()
+}
+
+// openMermaidLightbox opens the full viewer for a Mermaid diagram while
+// keeping its source around so SVG / PNG / .mmd downloads also work there.
+func (a *App) openMermaidLightbox(key, source string, dark bool, src ui.ImageSource) {
+	if src == nil {
+		return
+	}
+	a.openLightboxImage(key, "mermaid", src)
+	a.lightboxMermSrc = source
+	a.lightboxMermDark = dark
 }
 
 // openChartLightbox opens a rendered chart in the viewer; the chart is redrawn
@@ -85,6 +101,8 @@ func (a *App) closeLightbox() {
 		return
 	}
 	a.lightboxOpen = false
+	a.lightboxMenu = false
+	a.lightboxMermSrc = ""
 	a.redraw()
 }
 
@@ -219,6 +237,16 @@ func (a *App) lightboxOverlay(c *ui.Context, p palette) {
 		}
 	})
 
+	// When the Mermaid download menu is open, a transparent full-window layer
+	// dismisses it on an outside click and keeps the viewer underneath idle.
+	if a.lightboxMenu && a.lightboxKind == "mermaid" && a.lightboxMermSrc != "" {
+		catcher := ui.Box(c).Key("lightbox-menu-catch").Absolute().Left(0).Top(0).Right(0).Bottom(0)
+		catcher.OnClick(func() {
+			a.lightboxMenu = false
+			a.redraw()
+		})
+	}
+
 	// Close button in the top-right corner.
 	closeBtn := ui.Box(c).Key("lightbox-close").Absolute().Right(22).Top(22).Size(34, 34).
 		Radius(17).Center().Cursor(ui.CursorPointer).Label("关闭预览").
@@ -234,6 +262,51 @@ func (a *App) lightboxOverlay(c *ui.Context, p palette) {
 
 	// Zoom toolbar at the bottom center.
 	a.lightboxToolbar(c, t)
+	if a.lightboxMenu && a.lightboxKind == "mermaid" && a.lightboxMermSrc != "" {
+		row := ui.Row(c).Key("lightbox-menu-row").Absolute().Left(0).Right(0).Bottom(68).
+			Justify(ui.Center).HitTest(func(x, y float32, r ui.Rect) bool { return false })
+		row.Children(func() {
+			menu := ui.Column(c).Key("lightbox-merm-menu").Width(136).Padding(5, 5, 5, 5).Radius(12).
+				Background(ui.RGBA(32, 32, 36, 0.94)).Border(1, ui.RGBA(255, 255, 255, 0.14)).Gap(1)
+			menu.Children(func() {
+				items := []struct{ key, label, format string }{
+					{"svg", "下载 SVG", "svg"},
+					{"png", "下载 PNG", "png"},
+					{"code", "下载代码", "code"},
+				}
+				for _, it := range items {
+					it := it
+					item := ui.Row(c).Key("lbm:"+it.key).Height(30).FillWidth().Padding(0, 10).Radius(7).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(it.label)
+					item.Children(func() {
+						ui.Text(c, it.label).FontSize(12.5).FontWeight(500).TextColor(ui.Hex("#f2f2f4"))
+					})
+					item.OnClick(func() {
+						a.lightboxMenu = false
+						switch it.format {
+						case "svg":
+							a.rendererExportMermaidFormat(rendererKindMermaid, a.lightboxMermSrc, a.lightboxMermDark, "svg")
+						case "png":
+							a.rendererExportMermaidFormat(rendererKindMermaid, a.lightboxMermSrc, a.lightboxMermDark, "png")
+						default:
+							ts := time.Now().Format("20060102-150405")
+							if saved, err := saveRendererFile("deepmac-mermaid-"+ts+".mmd", []byte(a.lightboxMermSrc)); err == nil {
+								a.showToast("已导出到下载文件夹：" + saved)
+							} else {
+								a.showToast("导出失败")
+							}
+						}
+						a.redraw()
+					})
+					bgT := ui.Transparent
+					if item.Hovered() {
+						bgT = ui.RGBA(255, 255, 255, 0.14)
+					}
+					item.Background(item.AnimateColor("lbm-bg", bgT, motionHover))
+				}
+			})
+		})
+	}
 
 	hint := "拖动平移 · 滚轮或双指缩放 · 双击复位 · Esc 关闭"
 	if a.lightboxKind == "chart" {
@@ -368,6 +441,13 @@ func (a *App) lightboxToolbar(c *ui.Context, t float32) {
 				a.resetLightboxView()
 				a.redraw()
 			})
+			if a.lightboxKind == "mermaid" && a.lightboxMermSrc != "" {
+				ui.Box(c).Width(1).Height(16).Background(ui.RGBA(255, 255, 255, 0.16)).Margin(2, 0, 2, 0)
+				btn("download", "下载", "下载 SVG / PNG / 源码", 48, func() {
+					a.lightboxMenu = !a.lightboxMenu
+					a.redraw()
+				})
+			}
 			ui.Box(c).Width(1).Height(16).Background(ui.RGBA(255, 255, 255, 0.16)).Margin(2, 0, 2, 0)
 			btn("close", "关闭", "关闭预览（Esc）", 44, func() { a.closeLightbox() })
 		})

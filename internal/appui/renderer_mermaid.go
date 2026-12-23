@@ -434,22 +434,23 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 		st.zoomAsked = 2
 		a.scheduleMermaid(e.key, e.source, dark)
 	}
-	// Draw in logical DIPs; the diagram fills the column width so text stays
+	// Draw in logical DIPs; the diagram fills the card width so text stays
 	// crisp and readable, and the viewer keeps the whole area for the image.
 	viewportH := float32(300)
 	if expanded {
 		viewportH = 480
 	}
 	if im.w > 0 && im.h > 0 {
-		h := im.h * minFloat32(1, 760/im.w)
-		viewportH = clampFloat(h+8, 220, 420)
+		h := im.h * minFloat32(1, 720/im.w)
+		viewportH = clampFloat(h+38, 240, 460)
 		if expanded {
-			viewportH = clampFloat(h+8, 240, 680)
+			viewportH = clampFloat(h+38, 260, 700)
 		}
 	}
 
-	box := ui.Box(c).Key("mermaid-view:" + e.key + ":" + uiKey).FillWidth().Height(viewportH).
-		Cursor(ui.CursorPointer)
+	box := ui.Box(c).Key("mermaid-view:"+e.key+":"+uiKey).FillWidth().Height(viewportH).
+		Background(rendererSurfaceColor(p)).Border(1, p.border).Radius(16).
+		Shadow(0, 8, 24, 0, rendererShadow(p)).Clip().Cursor(ui.CursorPointer)
 	box.HandleInput(func(ev ui.InputEvent) bool {
 		switch ev.Kind {
 		case ui.InputZoom:
@@ -479,8 +480,11 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 			return false
 		case ui.InputPointerDown:
 			if ev.Clicks >= 2 {
-				st.zoom, st.panX, st.panY = 1, 0, 0
+				// Double-click opens the full viewer; a single click stays on
+				// the page so reading and panning never jump unexpectedly.
 				st.dragOn = false
+				st.dragMoved = true
+				a.openMermaidLightbox(e.key, e.source, dark, im.bitmap)
 				return true
 			}
 			st.dragOn = true
@@ -501,11 +505,7 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 		case ui.InputPointerUp:
 			if st.dragOn {
 				st.dragOn = false
-				if !st.dragMoved {
-					// A plain click opens the full viewer, just like an image.
-					a.openLightboxImage(e.key, "mermaid", im.bitmap)
-					return true
-				}
+				// Plain clicks no longer enlarge the diagram; double-click does.
 			}
 		}
 		return false
@@ -515,7 +515,11 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 		if bw <= 0 || bh <= 0 {
 			bw, bh = 720, 420
 		}
-		fit := minFloat32((r.W-8)/bw, (r.H-8)/bh)
+		inner := ui.Rect{X: r.X + 14, Y: r.Y + 14, W: r.W - 28, H: r.H - 28}
+		if inner.W < 40 || inner.H < 40 {
+			inner = r
+		}
+		fit := minFloat32(inner.W/bw, inner.H/bh)
 		if fit > 2 {
 			fit = 2
 		}
@@ -524,9 +528,119 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 		}
 		sc := fit * st.zoom
 		dw, dh := bw*sc, bh*sc
-		dx := r.X + (r.W-dw)/2 + st.panX
-		dy := r.Y + (r.H-dh)/2 + st.panY
+		dx := inner.X + (inner.W-dw)/2 + st.panX
+		dy := inner.Y + (inner.H-dh)/2 + st.panY
 		pt.Image(im.bitmap, ui.Rect{X: dx, Y: dy, W: dw, H: dh}, ui.Contain)
+	})
+	// Floating toolbar: hidden until the pointer rests on the diagram (or a
+	// zoom/menu is active), revealed with a soft opacity spring so the diagram
+	// stays the focus while controls remain one hover away.
+	showTools := box.Hovered() || st.mermMenu || st.zoom != 1 || st.panX != 0 || st.panY != 0
+	tbTarget := float32(0)
+	if showTools {
+		tbTarget = 1
+	}
+	tbAlpha := box.AnimateTo("merm-tb", tbTarget, motionHover)
+	if rendererReduceMotion(c) {
+		tbAlpha = tbTarget
+	}
+	tbBg := ui.RGBA(28, 28, 32, 0.84)
+	tbBorder := ui.RGBA(255, 255, 255, 0.13)
+	tbHover := ui.RGBA(255, 255, 255, 0.15)
+	tbFg := ui.Hex("#f2f2f4")
+	menuBg := ui.Hex("#232327")
+	if !p.dark {
+		tbBg = ui.RGBA(255, 255, 255, 0.88)
+		tbBorder = ui.RGBA(0, 0, 0, 0.10)
+		tbHover = ui.RGBA(0, 0, 0, 0.07)
+		tbFg = ui.Hex("#1d1d1f")
+		menuBg = ui.Hex("#ffffff")
+	}
+	box.Children(func() {
+		if st.mermMenu {
+			catcher := ui.Box(c).Key("merm-catch:" + e.key + ":" + uiKey).
+				Absolute().Left(0).Top(0).Right(0).Bottom(0)
+			catcher.OnClick(func() {
+				st.mermMenu = false
+				a.redraw()
+			})
+		}
+		toolbar := ui.Row(c).Key("merm-toolbar:"+e.key+":"+uiKey).Absolute().Right(10).Top(10).
+			Height(30).Padding(0, 4, 0, 4).Radius(15).AlignItems(ui.Center).Gap(1).
+			Background(tbBg).Border(1, tbBorder).Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.28)).
+			Opacity(clamp01(tbAlpha)).IgnoreInput(tbAlpha < 0.35)
+		toolbar.Children(func() {
+			toolBtn := func(key string, icon *ui.SVG, tip string, active bool, onClick func()) {
+				b := ui.Box(c).Key("mt:"+key).Size(26, 26).Radius(13).Center().
+					Cursor(ui.CursorPointer).Tooltip(tip).Label(tip).OnClick(onClick)
+				bgT := ui.Transparent
+				if active || b.Hovered() {
+					bgT = tbHover
+				}
+				b.Background(b.AnimateColor("mt-bg", bgT, rendererHoverDur(c))).Children(func() {
+					ui.Icon(c, icon).Size(14, 14).TextColor(tbFg)
+				})
+			}
+			toolBtn("out", iconMinus, "缩小", false, func() {
+				old := st.zoom
+				st.zoom = clampFloat(st.zoom/1.25, 0.5, 6)
+				if st.zoom < 1.02 {
+					st.zoom, st.panX, st.panY = 1, 0, 0
+				}
+				if st.zoom != old {
+					a.redraw()
+				}
+			})
+			toolBtn("in", iconPlus, "放大", false, func() {
+				st.zoom = clampFloat(st.zoom*1.25, 0.5, 6)
+				a.redraw()
+			})
+			toolBtn("download", iconDownload, "下载", st.mermMenu, func() {
+				st.mermMenu = !st.mermMenu
+				a.redraw()
+			})
+			toolBtn("full", iconExpand, "全屏查看（双击）", false, func() {
+				a.openMermaidLightbox(e.key, e.source, dark, im.bitmap)
+			})
+		})
+		if st.mermMenu {
+			menu := ui.Column(c).Key("merm-menu:"+e.key+":"+uiKey).Absolute().Right(10).Top(46).
+				Width(124).Padding(4, 4, 4, 4).Radius(11).Background(menuBg).
+				Border(1, tbBorder).Shadow(0, 14, 34, 0, ui.RGBA(0, 0, 0, 0.36)).Gap(1)
+			menu.Children(func() {
+				items := []struct{ key, label, format string }{
+					{"svg", "下载 SVG", "svg"},
+					{"png", "下载 PNG", "png"},
+					{"code", "下载代码", "code"},
+				}
+				for _, it := range items {
+					it := it
+					row := ui.Row(c).Key("mm:"+it.key).Height(28).FillWidth().Padding(0, 8).Radius(7).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(it.label)
+					row.Children(func() {
+						ui.Text(c, it.label).FontSize(12).FontWeight(500).TextColor(tbFg)
+					})
+					row.OnClick(func() {
+						st.mermMenu = false
+						switch it.format {
+						case "svg":
+							a.rendererExportMermaidFormat(rendererKindMermaid, e.source, dark, "svg")
+						case "png":
+							a.rendererExportMermaidFormat(rendererKindMermaid, e.source, dark, "png")
+						default:
+							ts := time.Now().Format("20060102-150405")
+							if saved, err := saveRendererFile("deepmac-mermaid-"+ts+".mmd", []byte(e.source)); err == nil {
+								a.showToast("已导出到下载文件夹：" + saved)
+							} else {
+								a.showToast("导出失败")
+							}
+						}
+						a.redraw()
+					})
+					row.Background(row.AnimateColor("mm-bg", pick(row.Hovered(), tbHover, ui.Transparent), rendererHoverDur(c)))
+				}
+			})
+		}
 	})
 }
 

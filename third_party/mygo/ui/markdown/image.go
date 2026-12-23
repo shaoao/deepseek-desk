@@ -91,6 +91,10 @@ func (st *viewState) images(c *ui.Context, i int) ui.Element {
 				continue
 			}
 			img := ui.Image(c, src).Radius(th.em(0.3)).MaxWidthPercent(100).Label(alt)
+			if click := st.o.OnImageClick; click != nil {
+				dest := n.Dest
+				img.Cursor(ui.CursorPointer).OnClick(func() { click(dest, alt, src) })
+			}
 			var w, h float32
 			switch s := src.(type) {
 			case *ui.Bitmap:

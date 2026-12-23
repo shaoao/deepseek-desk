@@ -341,8 +341,9 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 	if lines := m.Lines(); len(lines) > 0 {
 		baseline = lines[0].Baseline
 	}
+	leftGap := size * 0.26
 	return markdown.InlineObject{
-		Width: boxW, Height: boxH, Depth: boxD,
+		Width: boxW + leftGap, Height: boxH, Depth: boxD,
 		Draw: func(p *ui.Painter, r ui.Rect) {
 			dark := p.Theme() != nil && p.Theme().Dark
 			pal := paletteFor(dark)
@@ -354,8 +355,7 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 			// it can sit a hair below the inline object's descent box and peek
 			// out under the pill. Extending the painted fill a little downward
 			// keeps the badge clean with no line beneath it.
-			rr := r
-			rr.H += size * 0.12
+			rr := ui.Rect{X: r.X + leftGap, Y: r.Y, W: boxW, H: boxH + size*0.12}
 			// Neutral inline reference chip matching the original reading style:
 			// quiet grey fill, hairline border and muted numeral — no accent
 			// gradient so citations never compete with the answer text.
@@ -373,7 +373,7 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 			}
 			p.Fill(rr, fill, radius)
 			p.Stroke(rr, border, radius, 1)
-			x := r.X + (r.W-tw)/2
+			x := rr.X + (rr.W-tw)/2
 			// Put the digit's visual centre (baseline - capH/2) on the badge's
 			// vertical centre, so it reads centered instead of riding high.
 			y := rr.Y + rr.H/2 + capH/2 - baseline

@@ -80,6 +80,7 @@ type rendererEntry struct {
 type rendererUIState struct {
 	showSource bool
 	// mermaid zoom/pan (logical viewport transform)
+	mermMenu   bool
 	zoom       float32
 	panX, panY float32
 	zoomAsked  float32

@@ -1,5 +1,15 @@
 # 更新内容
 
+## 2026-12-24 — 蓝色链接、Markdown 图片、Mermaid 悬浮工具栏与思考点线（0.6.26）
+
+- 链接：`markdown.go` 新增 `markdownLinkColor(dark)`（深色 `#6d8bff` / 浅色 `#4d6bfe`），正文与思考区链接恢复蓝色可点击样式。
+- 图片：`markdown.go` 实现 `loadMarkdownImage`（http/https、data URI、file:// 与本地路径，16MB 上限，远端 20s 超时，解码时最长边 1800px，SVG 保持矢量）并接入 `markdown.Options.LoadImage`；vendored `third_party/mygo/ui/markdown` 增加 `OnImageClick` 回调（`view.go` / `image.go`），点击图片通过 `openLightboxImage` 打开可缩放查看器。图片加载沿用 markdown 库的后台 goroutine + Invalidate，不阻塞 UI。新增 `markdown_image_test.go` 覆盖 Data URI、本地文件、HTTP 与 SVG。
+- Mermaid：`renderer_mermaid.go` 重写 `renderMermaidPreview`：卡片圆角/边框/阴影；悬停（或缩放/菜单激活时）右上角浮出半透明工具栏，包含缩小、放大、下载、全屏四项；下载弹层提供“下载 SVG / 下载 PNG / 下载代码（.mmd）”；单击仅进入拖拽平移，双击打开全屏；`lightbox.go` 新增 `openMermaidLightbox` 与全屏底栏“下载”菜单（SVG / PNG / 代码）。
+- 思考过程：`thinking.go` 改用 `railBlock` 分段轨道，每个 THINK 段落 / 工具步骤 / 浏览页面组独立绘制一行，左侧 4.5px 圆点 + 1.5px 竖线，段间 7px 断开；搜索 WIP 时圆点为主题色。`renderOpenPages` 标题增加 `DottedUnderline()`。
+- 引用角标：`cite.go` 为 inline chip 增加 `leftGap = size*0.26` 的左间距，保持正文与相邻角标呼吸感。
+- 离线演示：`renderer_demo.go` 增补 Markdown 蓝色链接与 Data URI 图片示例；保留 5 列 compare 示例。
+- 测试：`go vet ./...`、`go test ./... -count=1` 全部通过。
+
 ## 2026-12-24 — Shell 运行环境、多列对比卡片、更新日志与引用角标（0.6.25）
 
 - Shell 运行：`internal/appui/shellrun.go` 新增 `shellLoginPath` / `shellCommandEnv`，首次运行通过 `/bin/zsh -ilc` 读取用户登录 Shell 的 PATH（3 秒超时，失败时回退追加 `/opt/homebrew/bin`、`/usr/local/bin`、`~/go/bin` 等常见目录），执行代码块时使用该环境。修复 GUI 启动继承精简 PATH 导致 `go clean -cache` 报 `zsh:1: command not found: go`。新增 `shellrun_test.go` 回归测试。

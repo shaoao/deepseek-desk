@@ -61,9 +61,14 @@ func initMarkdownOptions(opts *markdown.Options) {
 	}
 }
 
-const mdImageMaxBytes = 16 << 20
+const mdImageMaxBytes = 12 << 20
+const mdImageMaxSide = 1280
 
 var mdImageClient = &http.Client{Timeout: 20 * time.Second}
+
+// mdImageGate limits concurrent image downloads/decodes so a reply with many
+// images cannot spawn a burst of full-size bitmaps at once.
+var mdImageGate = make(chan struct{}, 2)
 
 // loadMarkdownImage loads images referenced by Markdown: http(s) URLs,
 // data: URIs and local paths. Remote images are capped and decoded to a
@@ -74,6 +79,8 @@ func loadMarkdownImage(raw string) (ui.ImageSource, error) {
 		return nil, fmt.Errorf("empty image")
 	}
 	lower := strings.ToLower(raw)
+	mdImageGate <- struct{}{}
+	defer func() { <-mdImageGate }()
 	if strings.HasPrefix(lower, "data:") {
 		comma := strings.IndexByte(raw, ',')
 		if comma < 0 {
@@ -157,11 +164,11 @@ func decodeMarkdownImage(data []byte, svg bool) (ui.ImageSource, error) {
 	if svg {
 		return ui.ParseSVG(data)
 	}
-	if bmp, err := ui.DecodeBitmapScaled(data, 1800); err == nil {
+	if bmp, err := ui.DecodeBitmapScaled(data, mdImageMaxSide); err == nil {
 		return bmp, nil
 	}
 	if png, ok := transcodeImageToPNG(data, ""); ok {
-		if bmp, err := ui.DecodeBitmapScaled(png, 1800); err == nil {
+		if bmp, err := ui.DecodeBitmapScaled(png, mdImageMaxSide); err == nil {
 			return bmp, nil
 		}
 	}

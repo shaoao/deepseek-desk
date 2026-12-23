@@ -614,6 +614,10 @@ func (a *App) syncListSession(sessionID string) {
 		a.listStates = map[string]ui.ListState{}
 	}
 	a.listStates[a.listSession] = a.list
+	// Decoded Markdown images belong to the conversation that was open; drop
+	// them (and their pixels) when switching so long sessions stay lean.
+	a.md.ClearImageCache()
+	a.mdThink.ClearImageCache()
 	a.listSession = sessionID
 	// Keep the citation-source and generation-stat caches across switches:
 	// re-running them for every message was part of the switching stutter,

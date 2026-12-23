@@ -1,5 +1,16 @@
 # 更新内容
 
+## 2026-12-24 — 甘特图 / 思维导图修复、Mermaid 防溢出与工具栏、图片与思考轨道优化（0.6.27）
+
+- Mermaid 甘特图：`mermaidHarnessHTML` 为 `gantt` 配置 `useMaxWidth:false, useWidth:780, axisFormat:'%m-%d', tickInterval:'1day'`，修复离屏 WebView 中 `offsetWidth=0` 导致日期范围 `[0,-150]`、矩形宽度为负而渲染空白的问题；日期轴按天单一标签，不再重叠。
+- 思维导图：新增 `dmSanitizeMindmap`，仅当源码以 `mindmap` 开头时，把后续缩进节点中整行恰为保留字 `mindmap` 的文本改写为 `dm_node_mm[mindmap]`（保留缩进层级），修复 `Parse error`；演示页加入用户原始示例。
+- Mermaid 卡片：`renderMermaidPreview` 重构，外层卡片加 `Clip`，`Draw` 内使用 `pt.Clip(r,16,...)` 把缩放/平移后的位图严格裁剪在圆角卡片内；输入层 `mermaid-hit` 作为 `box` 的底层兄弟，工具栏、下载菜单、点击捕获层位于其上，修复外层 `HandleInput` 拦截按钮点击的问题；放大/缩小图标换为 `iconZoomIn` / `iconZoomOut`（放大镜）；双击进入全屏、单击/拖拽平移；下载菜单与全屏下载保持可用。
+- 思考轨道：`renderSearchStep` 移除行内 `iconSearch`、`renderOpenPages` 标题移除 `iconPage`、记忆动作行移除 `iconMemory`，文字起点对齐轨道段落，由 `railBlock` 圆点承担标记；`renderOpenPages` 标题移除 `DottedUnderline()`，页面标题保持可点击。
+- 图片：vendored `markdown/image.go` 给行内图片加 `MaxWidth(520).MaxHeight(380)`（仍保留 `MaxWidthPercent(100)` 与比例）；`markdown.go` 解码最长边由 1800 收紧到 1280，字节上限 16MB→12MB，新增容量 2 的 `mdImageGate` 限制并发下载/解码；`markdown_image_test.go` 增加多帧 GIF 与大图缩放回归测试。
+- 提示词：`model.RendererPromptMarker` 升级为「内容渲染协议 v3」，新增“需要配图时输出 `![说明](真实图片URL)`，支持 png/jpg/webp/gif/svg，优先真实直链、不编造 URL”的规则，旧会话将重新注入一次提示词。
+- 内存：vendored `markdown/view.go` 新增 `Options.ClearImageCache()`，释放 `*ui.Bitmap` 像素并清空缓存；`syncListSession` 切换会话时清空 `a.md` / `a.mdThink` 图片缓存；`closeLightbox` 清空 `lightboxSrc` / `lightboxChart` 引用。
+- 测试：`go build`、`go vet ./...`、`go test ./... -count=1` 全部通过；截图验证甘特图、用户原始思维导图、Mermaid 悬浮工具栏与卡片裁剪。
+
 ## 2026-12-24 — 蓝色链接、Markdown 图片、Mermaid 悬浮工具栏与思考点线（0.6.26）
 
 - 链接：`markdown.go` 新增 `markdownLinkColor(dark)`（深色 `#6d8bff` / 浅色 `#4d6bfe`），正文与思考区链接恢复蓝色可点击样式。

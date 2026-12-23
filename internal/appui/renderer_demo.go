@@ -11,6 +11,7 @@ const rendererDemoMarkdown = "## 一、Mermaid（离线打包渲染）\n\n" +
 	"```mermaid\nflowchart LR\n  A[提出问题] --> B{需要图表?}\n  B -->|是| C[生成图表代码块]\n  B -->|否| D[直接文字回答]\n  C --> E[原生显示位图]\n```\n\n" +
 	"```mermaid\nsequenceDiagram\n  用户->>客户端: 发送消息\n  客户端->>接口: 流式请求\n  接口-->>客户端: 逐段返回\n  客户端-->>用户: 边收边显示\n```\n\n" +
 	"```mermaid\nmindmap\n  root((DeepMac))\n    渲染器\n      Mermaid\n      图表\n      原生卡片\n      HTML 沙盒\n    体验\n      原生控件\n      深浅色\n```\n\n" +
+	"```mermaid\nmindmap\n  root((图表选型))\n    流程与判断\n      flowchart\n      状态图\n    时序与交互\n      sequenceDiagram\n    进度与排期\n      gantt\n    层级与结构\n      mindmap\n    数据与对比\n      chart\n      compare\n```\n\n" +
 	"```mermaid\ntimeline\n  title 版本节奏\n  0.6.6 : 语气选项\n  0.6.7 : 设置整理\n  0.6.8 : 内容渲染器\n```\n\n" +
 	"```mermaid\ngantt\n  title 渲染器计划\n  dateFormat YYYY-MM-DD\n  section 阶段\n  架构 :a1, 2026-12-18, 2d\n  Mermaid :a2, after a1, 3d\n  图表 :a3, after a1, 2d\n  卡片 :a4, after a3, 2d\n  沙盒 :a5, after a2, 2d\n```\n\n" +
 	"```mermaid\nclassDiagram\n  class Renderer {\n    +kind string\n    +render()\n  }\n  class Mermaid\n  class Chart\n  Renderer <|-- Mermaid\n  Renderer <|-- Chart\n```\n\n" +

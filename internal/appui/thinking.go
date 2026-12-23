@@ -230,7 +230,6 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 						memLabel, memWorking := label, working
 						railBlock("mem:"+id, memWorking, func() {
 							ui.Row(c).Key("mem-act:" + id).AlignItems(ui.Center).Gap(6).IgnoreInput(true).Children(func() {
-								ui.Icon(c, iconMemory).Size(12, 12).TextColor(p.accent)
 								if memWorking {
 									breathingDot(c, p, 4, 4, 0, p.accent)
 								}
@@ -331,7 +330,7 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 func (a *App) renderSearchStep(c *ui.Context, p palette, m model.Message, f model.Fragment) {
 	label := searchLabel(f)
 	wip := strings.EqualFold(f.Status, "WIP") && len(f.Results) == 0
-	row := ui.Row(c).Gap(7).AlignItems(ui.Center).Padding(2, 4).Radius(8)
+	row := ui.Row(c).Gap(7).AlignItems(ui.Center).Padding(2, 0).Radius(8)
 	if len(f.Results) > 0 {
 		items := append([]model.SearchResult(nil), f.Results...)
 		row.Cursor(ui.CursorPointer).Label(label + "，点击查看搜索结果").
@@ -339,7 +338,6 @@ func (a *App) renderSearchStep(c *ui.Context, p palette, m model.Message, f mode
 		row.Background(row.AnimateColor("srch-bg", pick(hoveredRow(row), p.surfaceHov, ui.Transparent), motionHover))
 	}
 	row.Children(func() {
-		ui.Icon(c, iconSearch).Size(14, 14).TextColor(p.muted)
 		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(p.muted).MaxLines(1)
 		if wip {
 			breathingDot(c, p, 4, 4, 0, p.muted)
@@ -380,7 +378,7 @@ func hoveredRow(row ui.Element) bool { return row.Hovered() }
 // renderOpenPages draws one "opened N pages" step and its clickable titles.
 func (a *App) renderOpenPages(c *ui.Context, p palette, m model.Message, n int, pages []model.SearchResult, wip bool) {
 	ui.Column(c).Gap(5).Children(func() {
-		hdr := ui.Row(c).Gap(7).AlignItems(ui.Center).Padding(2, 4).Radius(8)
+		hdr := ui.Row(c).Gap(7).AlignItems(ui.Center).Padding(2, 0).Radius(8)
 		if len(pages) > 0 {
 			items := append([]model.SearchResult(nil), pages...)
 			hdr.Cursor(ui.CursorPointer).Label("浏览的页面，点击查看搜索结果").
@@ -388,7 +386,6 @@ func (a *App) renderOpenPages(c *ui.Context, p palette, m model.Message, n int, 
 			hdr.Background(hdr.AnimateColor("op-bg", pick(hoveredRow(hdr), p.surfaceHov, ui.Transparent), motionHover))
 		}
 		hdr.Children(func() {
-			ui.Icon(c, iconPage).Size(14, 14).TextColor(p.muted)
 			ui.Text(c, openPagesLabel(n, wip)).FontSize(12.5).FontWeight(500).TextColor(p.muted)
 			if wip {
 				breathingDot(c, p, 4, 4, 0, p.muted)
@@ -417,7 +414,7 @@ func (a *App) renderOpenPages(c *ui.Context, p palette, m model.Message, n int, 
 						MaxLines(1).Grow(1)
 					if link != "" {
 						tc := title.AnimateColor("link-fg", col, motionHover)
-						title.TextColor(tc).DottedUnderline()
+						title.TextColor(tc)
 					} else {
 						title.TextColor(col)
 					}

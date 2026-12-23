@@ -90,7 +90,7 @@ func (st *viewState) images(c *ui.Context, i int) ui.Element {
 				ph.Children(func() { ui.Text(c, label).TextColor(th.Muted).FontSize(th.em(0.875)) })
 				continue
 			}
-			img := ui.Image(c, src).Radius(th.em(0.3)).MaxWidthPercent(100).Label(alt)
+			img := ui.Image(c, src).Radius(th.em(0.3)).MaxWidthPercent(100).MaxWidth(520).MaxHeight(380).Label(alt)
 			if click := st.o.OnImageClick; click != nil {
 				dest := n.Dest
 				img.Cursor(ui.CursorPointer).OnClick(func() { click(dest, alt, src) })

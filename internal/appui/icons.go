@@ -21,6 +21,8 @@ var (
 	iconX             = iconSVG(`<path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/>`)
 	iconPlus          = iconSVG(`<path d="M10 4.2v11.6M4.2 10h11.6"/>`)
 	iconMinus         = iconSVG(`<path d="M4.2 10h11.6"/>`)
+	iconZoomIn        = iconSVG(`<circle cx="8.5" cy="8.5" r="5.3"/><path d="M12.5 12.5L17 17M5.9 8.5h5.2M8.5 5.9v5.2"/>`)
+	iconZoomOut       = iconSVG(`<circle cx="8.5" cy="8.5" r="5.3"/><path d="M12.5 12.5L17 17M5.9 8.5h5.2"/>`)
 	iconPin           = iconSVG(`<path d="M4.5 4.5l2.2-.9 4.7 4.7-.8 2.2 2.1 2.1-1.3 1.3-2.1-2.1-2.2.8-4.7-4.7.9-2.2Z" transform="translate(1.8 1.8) rotate(-12 10 10)"/>`)
 	iconSpark         = iconSVG(`<path d="M10 2.8c.5 3.9 2.3 5.7 6.2 6.2-3.9.5-5.7 2.3-6.2 6.2-.5-3.9-2.3-5.7-6.2-6.2 3.9-.5 5.7-2.3 6.2-6.2Z"/><path d="M15.4 13.4c.2 1.4.9 2.1 2.3 2.3-1.4.2-2.1.9-2.3 2.3-.2-1.4-.9-2.1-2.3-2.3 1.4-.2 2.1-.9 2.3-2.3Z"/>`)
 	iconGlobe         = iconSVG(`<circle cx="10" cy="10" r="6.6"/><path d="M3.6 10h12.8"/><path d="M10 3.4c1.8 1.8 2.7 4 2.7 6.6S11.8 14.8 10 16.6C8.2 14.8 7.3 12.6 7.3 10S8.2 5.2 10 3.4Z"/>`)

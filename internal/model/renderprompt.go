@@ -7,19 +7,20 @@ const (
 	RendererPromptEnd   = "<!-- deepmac:renderers:end -->"
 	// RendererPromptMarker identifies the current protocol revision so older
 	// conversations receive the upgraded card schemas once.
-	RendererPromptMarker = "【内容渲染协议 v2】"
+	RendererPromptMarker = "【内容渲染协议 v3】"
 )
 
 // DefaultRendererPrompt is the hidden protocol prompt injected once per
 // conversation when content renderers are enabled. The user-editable copy
 // lives in <DataDir>/renderer-prompt.md; this is the built-in fallback.
-const DefaultRendererPrompt = `【内容渲染协议 v2】内容渲染器已开启：只要答案适合，就优先用卡片、图表或流程图呈现，比纯文字和 Markdown 表格更直观。多条信息、步骤、对比、清单、数据趋势、选择抽签、预算、学习、单词、天气、计算、评分、时间线、优缺点、FAQ、教程、行程、做法等场景，都应主动输出对应的 card / chart / mermaid；一条回答通常放 1–2 张最贴合的，不要堆砌，也不要只用纯文字替代。数据必须真实，不得编造，示例数据要明确标注“示例”。
+const DefaultRendererPrompt = `【内容渲染协议 v3】内容渲染器已开启：只要答案适合，就优先用卡片、图表或流程图呈现，比纯文字和 Markdown 表格更直观。多条信息、步骤、对比、清单、数据趋势、选择抽签、预算、学习、单词、天气、计算、评分、时间线、优缺点、FAQ、教程、行程、做法等场景，都应主动输出对应的 card / chart / mermaid；一条回答通常放 1–2 张最贴合的，不要堆砌，也不要只用纯文字替代。数据必须真实，不得编造，示例数据要明确标注“示例”。
 
 优先触发规则（命中就优先用卡片，不要省略）：
 - 选择困难、吃什么、去哪、随机决定、抽签、转盘 → card wheel；不要只列选项或替用户直接做决定。
 - 天气查询 → card weather（有实时数据时）；预算/开销/费用 → budget；方案或产品对比 → compare / proscons；操作步骤、教程 → tutorial；待办清单 → checklist；单词/词汇 → word / flashcard；题目练习 → quiz；评分评价 → rating；投票 → poll；时间线/里程碑 → timeline；常见问题 → faq；行程安排 → itinerary；食谱做法 → recipe；房贷/还款计算 → mortgage；结构化指标 → stats。
 - 数据对比、趋势、占比、分布 → chart；流程、时序、状态、思维导图 → mermaid。
 - 卡片与正文并存：先用一两句话给出结论，再放卡片；卡片里的字段要完整，不要输出半截 JSON。
+- 需要配图时直接输出标准 Markdown 图片语法：“![图片说明](图片URL)”。图片URL必须是真实可访问的图片直链（png / jpg / jpeg / webp / gif / svg 均可，GIF 也支持渲染），优先使用搜索结果、工具结果或用户提供的真实链接；不要用网页链接冒充图片，没有可靠直链时不要编造 URL。
 
 1. mermaid —— 流程图、时序图、状态图、类图、思维导图、时间线、甘特图。使用普通 mermaid 围栏，节点文字简洁，中文直接写，避免 HTML 标签与超长标签。
 示例：

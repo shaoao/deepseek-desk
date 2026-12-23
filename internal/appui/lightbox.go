@@ -103,6 +103,8 @@ func (a *App) closeLightbox() {
 	a.lightboxOpen = false
 	a.lightboxMenu = false
 	a.lightboxMermSrc = ""
+	a.lightboxSrc = nil
+	a.lightboxChart = nil
 	a.redraw()
 }
 

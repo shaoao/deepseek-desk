@@ -24,13 +24,26 @@ func mermaidHarnessHTML() string {
 		`<style>html,body{margin:0;padding:0;background:transparent;font-family:-apple-system,BlinkMacSystemFont,'PingFang SC',sans-serif}#out{display:inline-block}</style></head><body><div id="out"></div><script>` + js + `</script><script>` +
 		`
 window.__dmReady = true;
+// Mermaid's mindmap grammar rejects a node whose whole label is the reserved
+// word "mindmap" (e.g. a diagram comparing "flowchart / gantt / mindmap").
+// Rewrite only those lines to explicit node syntax so the text renders.
+function dmSanitizeMindmap(code) {
+  if (!/^\s*mindmap\b/.test(code)) return code;
+  const lines = code.split(/\r?\n/);
+  for (let i = 1; i < lines.length; i++) {
+    const m = lines[i].match(/^(\s*)mindmap\s*$/i);
+    if (m) lines[i] = m[1] + 'dm_node_mm[' + lines[i].trim() + ']';
+  }
+  return lines.join('\n');
+}
 window.__dmRender = async function(code, dark, boost) {
   try {
+    code = dmSanitizeMindmap(code);
     mermaid.initialize({
       startOnLoad: false, securityLevel: 'strict',
       theme: dark ? 'dark' : 'default',
       htmlLabels: false, flowchart: { htmlLabels: false, useMaxWidth: false },
-      sequence: { useMaxWidth: false }, gantt: { useMaxWidth: false },
+      sequence: { useMaxWidth: false }, gantt: { useMaxWidth: false, useWidth: 780, axisFormat: '%m-%d', tickInterval: '1day' },
       class: { htmlLabels: false }, mindmap: { htmlLabels: false },
       themeVariables: dark ? { background: 'transparent', primaryColor: '#24242a', primaryTextColor: '#f4f4f5', lineColor: '#a1a1aa', tertiaryColor: '#1d1d22', fontSize: '16px' } : { background: 'transparent', primaryColor: '#eef0ff', primaryTextColor: '#18181b', lineColor: '#71717a', tertiaryColor: '#f4f4f5', fontSize: '16px' }
     });
@@ -45,12 +58,21 @@ window.__dmRender = async function(code, dark, boost) {
     svgEl.style.maxWidth = 'none';
     svgEl.style.height = 'auto';
     let w = 0, h = 0;
+    let bbx = 0, bby = 0;
     try {
       const bb = svgEl.getBBox();
-      w = bb.width; h = bb.height;
+      bbx = bb.x; bby = bb.y; w = bb.width; h = bb.height;
     } catch (e) {}
     const vb = svgEl.viewBox && svgEl.viewBox.baseVal;
-    if ((!w || !h) && vb && vb.width && vb.height) { w = vb.width; h = vb.height; }
+    const vbValid = !!(vb && vb.width > 0 && vb.height > 0);
+    if (!vbValid && w > 0 && h > 0) {
+      // Mermaid's Gantt renderer can emit viewBox="0 0 0 220" when layout
+      // width is measured before styles settle; the SVG then rasterizes to
+      // an empty bitmap. Rebuild the viewBox from the real bounding box
+      // (including negative x/y from D3's transform) so it renders fully.
+      svgEl.setAttribute('viewBox', bbx + ' ' + bby + ' ' + w + ' ' + h);
+    }
+    if ((!w || !h) && vbValid) { w = vb.width; h = vb.height; }
     if (!w || !h) { w = parseFloat(svgEl.getAttribute('width')) || 720; h = parseFloat(svgEl.getAttribute('height')) || 420; }
     // Drop any hardcoded pixel dimensions so our bitmap scales cleanly.
     svgEl.removeAttribute('style');
@@ -450,66 +472,7 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 
 	box := ui.Box(c).Key("mermaid-view:"+e.key+":"+uiKey).FillWidth().Height(viewportH).
 		Background(rendererSurfaceColor(p)).Border(1, p.border).Radius(16).
-		Shadow(0, 8, 24, 0, rendererShadow(p)).Clip().Cursor(ui.CursorPointer)
-	box.HandleInput(func(ev ui.InputEvent) bool {
-		switch ev.Kind {
-		case ui.InputZoom:
-			old := st.zoom
-			nz := clampFloat(st.zoom*ev.Scale, 0.5, 6)
-			if old > 0 {
-				r := nz / old
-				st.panX = ev.X - (ev.X-st.panX)*r
-				st.panY = ev.Y - (ev.Y-st.panY)*r
-			}
-			st.zoom = nz
-			return true
-		case ui.InputScroll:
-			// Cmd + scroll zooms; a plain wheel keeps scrolling the chat so
-			// diagrams never trap the transcript scroll.
-			if ev.Mods == ui.Cmd {
-				old := st.zoom
-				nz := clampFloat(st.zoom*(1-ev.DY*0.01), 0.5, 6)
-				if old > 0 {
-					r := nz / old
-					st.panX = ev.X - (ev.X-st.panX)*r
-					st.panY = ev.Y - (ev.Y-st.panY)*r
-				}
-				st.zoom = nz
-				return true
-			}
-			return false
-		case ui.InputPointerDown:
-			if ev.Clicks >= 2 {
-				// Double-click opens the full viewer; a single click stays on
-				// the page so reading and panning never jump unexpectedly.
-				st.dragOn = false
-				st.dragMoved = true
-				a.openMermaidLightbox(e.key, e.source, dark, im.bitmap)
-				return true
-			}
-			st.dragOn = true
-			st.dragMoved = false
-			st.dragX, st.dragY = ev.X, ev.Y
-			return true
-		case ui.InputPointerMove:
-			if st.dragOn && ev.Button == 0 {
-				dx, dy := ev.X-st.dragX, ev.Y-st.dragY
-				if abs32(dx)+abs32(dy) > 3 {
-					st.dragMoved = true
-				}
-				st.panX += dx
-				st.panY += dy
-				st.dragX, st.dragY = ev.X, ev.Y
-				return true
-			}
-		case ui.InputPointerUp:
-			if st.dragOn {
-				st.dragOn = false
-				// Plain clicks no longer enlarge the diagram; double-click does.
-			}
-		}
-		return false
-	})
+		Shadow(0, 8, 24, 0, rendererShadow(p)).Clip()
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
 		bw, bh := im.w, im.h
 		if bw <= 0 || bh <= 0 {
@@ -526,24 +489,20 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 		if fit <= 0 {
 			fit = 0.2
 		}
-		sc := fit * st.zoom
-		dw, dh := bw*sc, bh*sc
-		dx := inner.X + (inner.W-dw)/2 + st.panX
-		dy := inner.Y + (inner.H-dh)/2 + st.panY
-		pt.Image(im.bitmap, ui.Rect{X: dx, Y: dy, W: dw, H: dh}, ui.Contain)
+		// Clip in the painter as well as on the element: custom Draw callbacks
+		// paint after the element clip, so zoomed or unusual-aspect diagrams
+		// could otherwise spill below the rounded card.
+		pt.Clip(ui.Rect{X: r.X, Y: r.Y, W: r.W, H: r.H}, 16, func() {
+			sc := fit * st.zoom
+			dw, dh := bw*sc, bh*sc
+			dx := inner.X + (inner.W-dw)/2 + st.panX
+			dy := inner.Y + (inner.H-dh)/2 + st.panY
+			pt.Image(im.bitmap, ui.Rect{X: dx, Y: dy, W: dw, H: dh}, ui.Contain)
+		})
 	})
 	// Floating toolbar: hidden until the pointer rests on the diagram (or a
 	// zoom/menu is active), revealed with a soft opacity spring so the diagram
 	// stays the focus while controls remain one hover away.
-	showTools := box.Hovered() || st.mermMenu || st.zoom != 1 || st.panX != 0 || st.panY != 0
-	tbTarget := float32(0)
-	if showTools {
-		tbTarget = 1
-	}
-	tbAlpha := box.AnimateTo("merm-tb", tbTarget, motionHover)
-	if rendererReduceMotion(c) {
-		tbAlpha = tbTarget
-	}
 	tbBg := ui.RGBA(28, 28, 32, 0.84)
 	tbBorder := ui.RGBA(255, 255, 255, 0.13)
 	tbHover := ui.RGBA(255, 255, 255, 0.15)
@@ -557,6 +516,67 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 		menuBg = ui.Hex("#ffffff")
 	}
 	box.Children(func() {
+		// Input layer is a sibling UNDER the floating controls, so button
+		// clicks are handled by the buttons instead of being swallowed by the
+		// diagram's own pointer handler (which made zoom/download inert).
+		hit := ui.Box(c).Key("mermaid-hit:" + e.key + ":" + uiKey).
+			Absolute().Left(0).Top(0).Right(0).Bottom(0).Cursor(ui.CursorPointer)
+		hit.HandleInput(func(ev ui.InputEvent) bool {
+			switch ev.Kind {
+			case ui.InputZoom:
+				old := st.zoom
+				nz := clampFloat(st.zoom*ev.Scale, 0.5, 6)
+				if old > 0 {
+					r := nz / old
+					st.panX = ev.X - (ev.X-st.panX)*r
+					st.panY = ev.Y - (ev.Y-st.panY)*r
+				}
+				st.zoom = nz
+				return true
+			case ui.InputScroll:
+				// Cmd + scroll zooms; a plain wheel keeps scrolling the chat so
+				// diagrams never trap the transcript scroll.
+				if ev.Mods == ui.Cmd {
+					old := st.zoom
+					nz := clampFloat(st.zoom*(1-ev.DY*0.01), 0.5, 6)
+					if old > 0 {
+						r := nz / old
+						st.panX = ev.X - (ev.X-st.panX)*r
+						st.panY = ev.Y - (ev.Y-st.panY)*r
+					}
+					st.zoom = nz
+					return true
+				}
+				return false
+			case ui.InputPointerDown:
+				if ev.Clicks >= 2 {
+					// Double-click opens the full viewer; a single click stays
+					// on the page so reading and panning never jump abruptly.
+					st.dragOn = false
+					st.dragMoved = true
+					a.openMermaidLightbox(e.key, e.source, dark, im.bitmap)
+					return true
+				}
+				st.dragOn = true
+				st.dragMoved = false
+				st.dragX, st.dragY = ev.X, ev.Y
+				return true
+			case ui.InputPointerMove:
+				if st.dragOn && ev.Button == 0 {
+					dx, dy := ev.X-st.dragX, ev.Y-st.dragY
+					if abs32(dx)+abs32(dy) > 3 {
+						st.dragMoved = true
+					}
+					st.panX += dx
+					st.panY += dy
+					st.dragX, st.dragY = ev.X, ev.Y
+					return true
+				}
+			case ui.InputPointerUp:
+				st.dragOn = false
+			}
+			return false
+		})
 		if st.mermMenu {
 			catcher := ui.Box(c).Key("merm-catch:" + e.key + ":" + uiKey).
 				Absolute().Left(0).Top(0).Right(0).Bottom(0)
@@ -564,6 +584,15 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 				st.mermMenu = false
 				a.redraw()
 			})
+		}
+		showTools := box.Hovered() || hit.Hovered() || st.mermMenu || st.zoom != 1 || st.panX != 0 || st.panY != 0
+		tbTarget := float32(0)
+		if showTools {
+			tbTarget = 1
+		}
+		tbAlpha := hit.AnimateTo("merm-tb", tbTarget, motionHover)
+		if rendererReduceMotion(c) {
+			tbAlpha = tbTarget
 		}
 		toolbar := ui.Row(c).Key("merm-toolbar:"+e.key+":"+uiKey).Absolute().Right(10).Top(10).
 			Height(30).Padding(0, 4, 0, 4).Radius(15).AlignItems(ui.Center).Gap(1).
@@ -581,7 +610,7 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 					ui.Icon(c, icon).Size(14, 14).TextColor(tbFg)
 				})
 			}
-			toolBtn("out", iconMinus, "缩小", false, func() {
+			toolBtn("out", iconZoomOut, "缩小", false, func() {
 				old := st.zoom
 				st.zoom = clampFloat(st.zoom/1.25, 0.5, 6)
 				if st.zoom < 1.02 {
@@ -591,7 +620,7 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 					a.redraw()
 				}
 			})
-			toolBtn("in", iconPlus, "放大", false, func() {
+			toolBtn("in", iconZoomIn, "放大", false, func() {
 				st.zoom = clampFloat(st.zoom*1.25, 0.5, 6)
 				a.redraw()
 			})

@@ -298,6 +298,28 @@ type elemInfo struct {
 
 func newState() *viewState { return &viewState{scrollTo: -1} }
 
+// ClearImageCache drops every loaded image and releases bitmap pixels. Call it
+// when the surrounding document changes wholesale (e.g. switching chats) so
+// decoded images from the previous conversation do not stay resident.
+func (o *Options) ClearImageCache() {
+	if o == nil {
+		return
+	}
+	o.images.Range(func(k, v any) bool {
+		if e, ok := v.(*imageEntry); ok {
+			e.mu.Lock()
+			src := e.src
+			e.src = nil
+			e.mu.Unlock()
+			if b, ok := src.(*ui.Bitmap); ok && b != nil {
+				b.ReleasePixels()
+			}
+		}
+		o.images.Delete(k)
+		return true
+	})
+}
+
 func build(c *ui.Context, src string, o *Options, streaming bool) ui.Element {
 	if o == nil {
 		o = &defaultOptions

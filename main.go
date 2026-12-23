@@ -38,6 +38,7 @@ func main() {
 	openUsage := flag.Bool("open-usage", false, "open the usage modal for the latest assistant message (dev preview)")
 	openSearch := flag.Bool("open-search", false, "open the search modal with sample results (dev preview)")
 	openPanel := flag.Bool("open-panel", false, "open the web-search results panel (dev preview)")
+	openVerify := flag.Bool("open-verify", false, "open the in-app safety verification pane at launch (dev preview)")
 	openVoiceMenu := flag.Bool("open-voice-menu", false, "open Settings → Voice with the voice menu expanded (dev preview)")
 	realPreview := flag.Bool("real-preview", false, "open the HTML preview in the normal chat shell (dev preview)")
 	readDemo := flag.Bool("read-demo", false, "simulate read-aloud progress for word-highlight preview (dev preview)")
@@ -108,6 +109,9 @@ func main() {
 		}
 		if *openPanel {
 			app.OpenSearchPanelDev()
+		}
+		if *openVerify {
+			time.AfterFunc(800*time.Millisecond, app.OpenVerifyDev)
 		}
 		if *collapsed {
 			app.SetSidebarOpenDev(false)

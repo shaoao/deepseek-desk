@@ -6,136 +6,7 @@ import (
 	"testing"
 
 	"deepmac/internal/model"
-	"deepmac/internal/transport"
 )
-
-func TestTruncateRunes(t *testing.T) {
-	if got := truncateRunes("  短文本  ", 10); got != "短文本" {
-		t.Fatalf("truncateRunes short = %q", got)
-	}
-	if got := truncateRunes("一二三四五六", 3); got != "一二三…" {
-		t.Fatalf("truncateRunes long = %q", got)
-	}
-	if got := truncateRunes("abc", 0); got != "abc" {
-		t.Fatalf("truncateRunes n=0 = %q", got)
-	}
-}
-
-func TestBuildMemoryAnalysisPrompt(t *testing.T) {
-	existing := []string{"喜欢喝美式", strings.Repeat("旧", 90)}
-	user := strings.Repeat("问", memoryAnalysisUserLen+20)
-	assist := strings.Repeat("答", memoryAnalysisAssistLen+20)
-	p := buildMemoryAnalysisPrompt(existing, user, assist)
-	if !strings.Contains(p, "已有记忆：") || !strings.Contains(p, "1. 喜欢喝美式") {
-		t.Fatalf("prompt missing existing memories:\n%s", p)
-	}
-	if strings.Contains(p, strings.Repeat("旧", 71)) {
-		t.Fatalf("existing memory not truncated to 70 runes")
-	}
-	if !strings.Contains(p, strings.Repeat("问", memoryAnalysisUserLen)+"…") {
-		t.Fatalf("user message not truncated")
-	}
-	if !strings.Contains(p, strings.Repeat("答", memoryAnalysisAssistLen)+"…") {
-		t.Fatalf("assistant answer not truncated")
-	}
-	if strings.Contains(p, strings.Repeat("问", memoryAnalysisUserLen+1)) {
-		t.Fatalf("user message leaked past budget")
-	}
-	if !strings.Contains(p, "JSON 操作数组") || !strings.Contains(p, `"op":"delete"`) || !strings.Contains(p, `"op":"update"`) {
-		t.Fatalf("prompt missing operation format rules:\n%s", p)
-	}
-	empty := buildMemoryAnalysisPrompt(nil, "你好", "在的")
-	if strings.Contains(empty, "已有记忆：") {
-		t.Fatalf("empty library should omit the existing section:\n%s", empty)
-	}
-	if !strings.Contains(empty, "JSON 操作数组") || !strings.Contains(empty, "你好") || !strings.Contains(empty, "在的") {
-		t.Fatalf("prompt missing format rules or content:\n%s", empty)
-	}
-}
-
-func TestParseMemoryAnalysis(t *testing.T) {
-	cases := []struct {
-		name string
-		raw  string
-		want []memoryOp
-	}{
-		{
-			name: "json array",
-			raw:  `["喜欢喝美式咖啡","住在杭州"]`,
-			want: []memoryOp{{Op: "add", Content: "喜欢喝美式咖啡"}, {Op: "add", Content: "住在杭州"}},
-		},
-		{
-			name: "fenced json",
-			raw:  "```json\n[\"用 Go 写后端\", \"常用 VS Code\"]\n```",
-			want: []memoryOp{{Op: "add", Content: "用 Go 写后端"}, {Op: "add", Content: "常用 VS Code"}},
-		},
-		{
-			name: "object array",
-			raw:  `[{"content":"喜欢简洁的回答"},{"text":"偏好中文交流"}]`,
-			want: []memoryOp{{Op: "add", Content: "喜欢简洁的回答"}, {Op: "add", Content: "偏好中文交流"}},
-		},
-		{
-			name: "ops array",
-			raw:  `[{"op":"add","content":"住在杭州"},{"op":"delete","target":"喜欢喝美式"},{"op":"update","target":"常用 VS Code","content":"常用 GoLand"}]`,
-			want: []memoryOp{
-				{Op: "add", Content: "住在杭州"},
-				{Op: "delete", Target: "喜欢喝美式"},
-				{Op: "update", Target: "常用 VS Code", Content: "常用 GoLand"},
-			},
-		},
-		{
-			name: "cancellation is never added",
-			raw:  `[{"op":"add","content":"用户已取消刚才的要求"},{"op":"add","content":"用户喜欢喝美式"}]`,
-			want: []memoryOp{{Op: "add", Content: "用户喜欢喝美式"}},
-		},
-		{
-			name: "this turn instructions filtered",
-			raw:  `["用户要求这次用表格回答","用户常用 macOS"]`,
-			want: []memoryOp{{Op: "add", Content: "用户常用 macOS"}},
-		},
-		{
-			name: "prose around json",
-			raw:  "分析结果如下：\n[\"喜欢跑步\"]\n以上。",
-			want: []memoryOp{{Op: "add", Content: "喜欢跑步"}},
-		},
-		{
-			name: "line fallback",
-			raw:  "1. 喜欢喝美式\n- 住在杭州\n• 常用 macOS\n记忆：偏好深色模式",
-			want: []memoryOp{{Op: "add", Content: "喜欢喝美式"}, {Op: "add", Content: "住在杭州"}, {Op: "add", Content: "常用 macOS"}},
-		},
-		{
-			name: "dedupe and cap",
-			raw:  `["喜欢喝美式","喜欢喝美式。","住在杭州","常用 macOS","偏好深色模式"]`,
-			want: []memoryOp{{Op: "add", Content: "喜欢喝美式"}, {Op: "add", Content: "住在杭州"}, {Op: "add", Content: "常用 macOS"}},
-		},
-		{
-			name: "empty array",
-			raw:  "[]",
-			want: nil,
-		},
-		{
-			name: "none word",
-			raw:  "无",
-			want: nil,
-		},
-		{
-			name: "blank",
-			raw:  "   ",
-			want: nil,
-		},
-	}
-	for _, tc := range cases {
-		got := parseMemoryAnalysis(tc.raw)
-		if len(got) != len(tc.want) {
-			t.Fatalf("%s: parseMemoryAnalysis(%q) = %#v, want %#v", tc.name, tc.raw, got, tc.want)
-		}
-		for i := range got {
-			if got[i] != tc.want[i] {
-				t.Fatalf("%s: item %d = %#v, want %#v", tc.name, i, got[i], tc.want[i])
-			}
-		}
-	}
-}
 
 func TestApplyMemoryOpsDeleteUpdateAdd(t *testing.T) {
 	svc, st := newTestService(t, &fakeTransport{})
@@ -239,7 +110,9 @@ func TestAddAutoMemoriesRespectsSettingsAndDuplicates(t *testing.T) {
 	}
 }
 
-func TestMaybeAnalyzeMemoriesUsesHiddenSessionAndDeletesIt(t *testing.T) {
+// Local distillation must never create a hidden server session or send an
+// extra completion: the whole point is removing that traffic.
+func TestMaybeAnalyzeMemoriesRunsLocallyWithoutServerCalls(t *testing.T) {
 	ft := &fakeTransport{
 		user:       model.User{ID: "u1"},
 		createSess: model.Session{ID: "s-hidden", Title: "临时"},
@@ -250,43 +123,20 @@ func TestMaybeAnalyzeMemoriesUsesHiddenSessionAndDeletesIt(t *testing.T) {
 	}
 	svc.PatchSettings(func(set *model.Settings) { set.MemoryAuto = true })
 	svc.maybeAnalyzeMemories("我喜欢喝美式咖啡，不加糖", "好的，已经了解你的口味。")
-	waitFor(t, "completion started", func() bool {
-		ft.mu.Lock()
-		defer ft.mu.Unlock()
-		return ft.lastStream != nil
-	})
-	ft.mu.Lock()
-	req := ft.lastReq
-	stream := ft.lastStream
-	ft.mu.Unlock()
-	if req.SessionID != "s-hidden" || req.Thinking || req.Search {
-		t.Fatalf("unexpected request: %+v", req)
-	}
-	if !strings.Contains(req.Prompt, "我喜欢喝美式咖啡") {
-		t.Fatalf("prompt missing user text:\n%s", req.Prompt)
-	}
-	// The temporary conversation must never leak into the visible list.
-	for _, s := range svc.Snapshot().Sessions {
-		if s.ID == "s-hidden" {
-			t.Fatal("hidden analysis session leaked into snapshot")
-		}
-	}
-	stream.ch <- transport.StreamEvent{Kind: transport.EvFrag, FragTyp: model.FragResponse, Op: "append", Text: `["喜欢喝美式咖啡不加糖"]`}
-	stream.ch <- transport.StreamEvent{Kind: transport.EvClose}
 	waitFor(t, "memory distilled", func() bool {
 		got := svc.Memories()
 		return len(got) == 1 && got[0].Source == model.MemorySourceAuto
 	})
-	waitFor(t, "hidden session deleted", func() bool {
-		ft.mu.Lock()
-		defer ft.mu.Unlock()
-		for _, id := range ft.deleted {
-			if id == "s-hidden" {
-				return true
-			}
-		}
-		return false
-	})
+	got := svc.Memories()
+	if got[0].Content != "喜欢喝美式咖啡，不加糖" {
+		t.Fatalf("distilled = %q", got[0].Content)
+	}
+	ft.mu.Lock()
+	calls, streams, deleted := ft.createCalls, ft.lastStream, len(ft.deleted)
+	ft.mu.Unlock()
+	if calls != 0 || streams != nil || deleted != 0 {
+		t.Fatalf("local distillation touched the server: createCalls=%d lastStream=%v deleted=%d", calls, streams != nil, deleted)
+	}
 	waitFor(t, "analysis finished", func() bool {
 		svc.mu.RLock()
 		defer svc.mu.RUnlock()
@@ -305,6 +155,9 @@ func TestMaybeAnalyzeMemoriesSkipsWhenDisabled(t *testing.T) {
 	ft.mu.Unlock()
 	if calls != 0 {
 		t.Fatalf("analysis should not start when MemoryAuto is off: createCalls=%d", calls)
+	}
+	if n := len(svc.Memories()); n != 0 {
+		t.Fatalf("no memory should be written when auto is off: %+v", svc.Memories())
 	}
 }
 

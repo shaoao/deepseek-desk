@@ -7,13 +7,13 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// settingsShortcuts is the Settings → 快捷指令 page: the "/" commands shown in
+// settingsShortcuts is the Settings → 指令 page: the "/" commands shown in
 // the composer, with add, edit, delete and restore-defaults. It follows the
 // borderless style of the memory page: soft panels, icon rows and actions that
 // fade in on hover.
 func (a *App) settingsShortcuts(c *ui.Context, p palette, snap service.Snapshot) {
 	ui.Column(c).Gap(16).Padding(0, 2).Children(func() {
-		ui.Text(c, "输入框快捷指令").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
+		ui.Text(c, "输入框指令").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
 		ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(11).Background(p.sidebarSolid).
 			Radius(16).Padding(13, 15).Children(func() {
 			badge := ui.Box(c).Size(30, 30).Radius(9).Background(p.accent.Alpha(0.13)).Center().Shrink(0)
@@ -21,9 +21,9 @@ func (a *App) settingsShortcuts(c *ui.Context, p palette, snap service.Snapshot)
 				ui.Icon(c, iconSliders).Size(15, 15).TextColor(p.accent)
 			})
 			ui.Column(c).Grow(1).Gap(4).Children(func() {
-				ui.Text(c, "在输入框中输入 / 即可打开快捷指令面板，选中后以图标标签的形式加入输入框，发送时自动附带对应指令。").
+				ui.Text(c, "在输入框中输入 / 即可打开指令面板，选中后以标签形式加入输入框，发送时自动附带对应内容。").
 					FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
-				ui.Text(c, "快捷指令只保存在本机，可随时新增、修改或删除；触发名不区分大小写。").
+				ui.Text(c, "指令只保存在本机，可随时新增、修改或删除；触发名不区分大小写。").
 					FontSize(11.5).LineHeight(1.55).TextColor(p.faint)
 			})
 		})
@@ -35,7 +35,7 @@ func (a *App) settingsShortcuts(c *ui.Context, p palette, snap service.Snapshot)
 					Background(p.surfaceHov).Padding(1, 6).Radius(8)
 			}
 			ui.Spacer(c)
-			a.memoryQuietButton(c, p, "sc-add", "添加快捷指令", iconPlus, false, func() {
+			a.memoryQuietButton(c, p, "sc-add", "添加指令", iconPlus, false, func() {
 				a.openShortcutEditor(nil)
 			})
 		})
@@ -52,8 +52,8 @@ func (a *App) settingsShortcuts(c *ui.Context, p palette, snap service.Snapshot)
 					tile.Children(func() {
 						ui.Icon(c, iconSliders).Size(18, 18).TextColor(p.faint)
 					})
-					ui.Text(c, "还没有快捷指令").FontSize(13).FontWeight(550).TextColor(p.text)
-					ui.Text(c, "点击上方「添加快捷指令」，或恢复默认指令。").
+					ui.Text(c, "还没有指令").FontSize(13).FontWeight(550).TextColor(p.text)
+					ui.Text(c, "点击上方「添加指令」，或恢复默认指令。").
 						FontSize(11.5).TextColor(p.muted)
 				})
 				return
@@ -67,7 +67,7 @@ func (a *App) settingsShortcuts(c *ui.Context, p palette, snap service.Snapshot)
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			softButton(c, p, "恢复默认指令", false, func() {
 				a.svc.ResetShortcuts()
-				a.showToast("已恢复默认快捷指令")
+				a.showToast("已恢复默认指令")
 				a.redraw()
 			})
 			ui.Spacer(c)
@@ -113,7 +113,7 @@ func (a *App) shortcutRow(c *ui.Context, p palette, sc model.Shortcut) {
 							if a.shortcutOrig == sc.Name {
 								a.shortcutEditOpen = false
 							}
-							a.showToast("已删除快捷指令")
+							a.showToast("已删除指令")
 						}
 						a.redraw()
 					})
@@ -131,10 +131,10 @@ func (a *App) shortcutRow(c *ui.Context, p palette, sc model.Shortcut) {
 				t := acts.AnimateTo("sc-acts", showT, motionHover)
 				acts.Opacity(t).IgnoreInput(t < 0.5)
 				acts.Children(func() {
-					iconButton(c, p, iconPencil, 26, "编辑快捷指令", func() {
+					iconButton(c, p, iconPencil, 26, "编辑指令", func() {
 						a.openShortcutEditor(&sc)
 					})
-					iconButton(c, p, iconTrash, 26, "删除快捷指令", func() {
+					iconButton(c, p, iconTrash, 26, "删除指令", func() {
 						a.shortcutDel = sc.Name
 						a.redraw()
 					})
@@ -167,10 +167,10 @@ func (a *App) openShortcutEditor(sc *model.Shortcut) {
 
 // shortcutEditor renders the add/edit form as a borderless soft panel.
 func (a *App) shortcutEditor(c *ui.Context, p palette) {
-	title := "添加快捷指令"
+	title := "添加指令"
 	icon := iconPlus
 	if a.shortcutOrig != "" {
-		title = "编辑快捷指令"
+		title = "编辑指令"
 		icon = iconPencil
 	}
 	ui.Column(c).Key("sc-editor").FillWidth().Background(p.sidebarSolid).Radius(18).
@@ -223,7 +223,7 @@ func (a *App) shortcutEditor(c *ui.Context, p palette) {
 				}
 				a.shortcutEditOpen = false
 				a.shortcutErr = ""
-				a.showToast("快捷指令已保存")
+				a.showToast("已保存指令")
 				a.redraw()
 			})
 			softButton(c, p, "取消", false, func() {

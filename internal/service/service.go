@@ -56,6 +56,9 @@ type Snapshot struct {
 	// for a few seconds so the inline status line can briefly show "已记住 N
 	// 条" before returning to its default wording.
 	MemoryRemembered int
+	// VerifyRequired is true after a refusal that looks like a captcha /
+	// risk-control challenge; the UI offers an in-app verification pane.
+	VerifyRequired bool
 }
 
 // OutAttachment describes an attachment to send with the next message.
@@ -98,22 +101,23 @@ type Service struct {
 	current  string // session ID, "" = draft
 	active   *activeStream
 
-	auth         AuthInfo
-	user         model.User // memory only; never persisted
-	attached     bool
-	syncing      bool
-	loadingMore  bool
-	loadingHist  bool
-	hasMore      bool
-	nextCursor   *model.Cursor
-	lastHistory  map[string]time.Time
-	lastSyncedAt time.Time
-	notice       string
-	noticeKind   string
-	noticeSeq    int
-	localSeq     int
-	memories     []model.Memory
-	shortcuts    []model.Shortcut
+	auth           AuthInfo
+	user           model.User // memory only; never persisted
+	attached       bool
+	syncing        bool
+	loadingMore    bool
+	loadingHist    bool
+	hasMore        bool
+	nextCursor     *model.Cursor
+	lastHistory    map[string]time.Time
+	lastSyncedAt   time.Time
+	notice         string
+	noticeKind     string
+	noticeSeq      int
+	verifyRequired bool
+	localSeq       int
+	memories       []model.Memory
+	shortcuts      []model.Shortcut
 
 	// Memory analysis runs in a hidden temporary conversation that never
 	// appears in the session list and is deleted once the analysis finishes.
@@ -337,19 +341,20 @@ func (s *Service) Snapshot() Snapshot {
 
 func (s *Service) buildSnapshotLocked() Snapshot {
 	snap := Snapshot{
-		CurrentID:    s.current,
-		Draft:        s.current == "",
-		Auth:         s.auth,
-		Syncing:      s.syncing,
-		LoadingMore:  s.loadingMore,
-		LoadingHist:  s.loadingHist,
-		HasMore:      s.hasMore,
-		Notice:       s.notice,
-		NoticeKind:   s.noticeKind,
-		User:         s.user,
-		Settings:     s.settings,
-		Attached:     s.attached,
-		LastSyncedAt: s.lastSyncedAt,
+		CurrentID:      s.current,
+		Draft:          s.current == "",
+		Auth:           s.auth,
+		Syncing:        s.syncing,
+		LoadingMore:    s.loadingMore,
+		LoadingHist:    s.loadingHist,
+		HasMore:        s.hasMore,
+		Notice:         s.notice,
+		NoticeKind:     s.noticeKind,
+		VerifyRequired: s.verifyRequired,
+		User:           s.user,
+		Settings:       s.settings,
+		Attached:       s.attached,
+		LastSyncedAt:   s.lastSyncedAt,
 	}
 	if len(s.memories) > 0 {
 		snap.Memories = make([]model.Memory, len(s.memories))
@@ -430,11 +435,30 @@ func (s *Service) SetNotice(kind, text string) {
 // ClearNotice removes the banner.
 func (s *Service) ClearNotice() {
 	s.mu.Lock()
+	wasVerify := s.noticeKind == "verify"
 	if s.notice != "" {
 		s.notice, s.noticeKind = "", ""
 	}
+	if wasVerify {
+		s.verifyRequired = false
+	}
 	s.mu.Unlock()
 	s.changed()
+}
+
+// ClearVerify dismisses the in-app verification prompt after the user has
+// completed the challenge in the embedded page.
+func (s *Service) ClearVerify() {
+	s.mu.Lock()
+	was := s.verifyRequired || s.noticeKind == "verify"
+	s.verifyRequired = false
+	if s.noticeKind == "verify" {
+		s.notice, s.noticeKind = "", ""
+	}
+	s.mu.Unlock()
+	if was {
+		s.changed()
+	}
 }
 
 // Start runs the silent post-launch check: verify the cached login, then sync
@@ -1103,6 +1127,9 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 	thinking := s.settings.Thinking
 	search := s.settings.Search
 	s.notice, s.noticeKind = "", ""
+	if s.verifyRequired {
+		s.verifyRequired = false
+	}
 	s.mu.Unlock()
 	if preemptStop != nil {
 		go func(st transport.Stream) {
@@ -1134,11 +1161,16 @@ func errText(err error) string {
 		switch transport.KindOf(err) {
 		case transport.ErrAuth:
 			return "登录状态已失效，请重新登录"
+		case transport.ErrVerify:
+			return "服务端要求完成安全验证，请在软件内验证后重试"
 		case transport.ErrCanceled:
 			return ""
 		default:
 			return "请求失败，请稍后重试（登录状态已保留）"
 		}
+	}
+	if te.Verify && te.Kind != transport.ErrAuth {
+		return "服务端拒绝回答并要求安全验证（验证码），请在软件内完成验证后重试"
 	}
 	switch te.Kind {
 	case transport.ErrNetwork:
@@ -1153,6 +1185,8 @@ func errText(err error) string {
 		return "登录状态已失效，请重新登录"
 	case transport.ErrPoW:
 		return "人机验证（PoW）未通过，请稍后重试（登录状态已保留）"
+	case transport.ErrVerify:
+		return "服务端要求完成安全验证（验证码），请在软件内完成验证后重试"
 	case transport.ErrProtocol:
 		if te.Code > 0 {
 			return fmt.Sprintf("请求被服务端拒绝（业务码 %d），请稍后重试", te.Code)
@@ -1167,6 +1201,9 @@ func errText(err error) string {
 
 func sanitizeErr(err error) string {
 	if te, ok := err.(*transport.Error); ok {
+		if te.Verify || te.Kind == transport.ErrVerify {
+			return "需要安全验证"
+		}
 		if te.Kind == transport.ErrNetwork {
 			return "网络连接失败"
 		}
@@ -1434,6 +1471,9 @@ func (s *Service) consumeStream(ctx context.Context, active *activeStream, strea
 					s.auth.Checked = time.Now()
 					s.auth.Detail = "生成时服务端返回登录失效"
 					s.notice, s.noticeKind = "登录状态已失效，请重新登录。本地缓存仍保留。", "auth"
+				} else if ev.Err != nil && transport.IsVerify(ev.Err) {
+					s.verifyRequired = true
+					s.notice, s.noticeKind = "服务端拒绝回答，可能触发了安全验证（验证码）。请在软件内打开验证页完成验证后重试。", "verify"
 				}
 				s.mu.Unlock()
 				s.changed()

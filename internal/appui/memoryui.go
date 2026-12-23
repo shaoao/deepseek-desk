@@ -43,7 +43,7 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 				ui.Row(c).AlignItems(ui.Center).Gap(12).Opacity(pickF(s.MemoryEnabled, 1, 0.42)).Children(func() {
 					ui.Column(c).Grow(1).Gap(3).Children(func() {
 						ui.Text(c, "自动整理记忆").FontSize(13.5).FontWeight(500).TextColor(p.text)
-						ui.Text(c, "每次回答结束后，由模型从对话中提炼值得长期记住的信息并写入记忆库，不会整段保存你的原话。").
+						ui.Text(c, "每次回答结束后，在本机按规则从你的消息中提炼值得长期记住的信息并写入记忆库：不调用模型、不新建服务端会话、不上传任何内容。").
 							FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 					})
 					toggleSwitch(c, p, "toggle:自动整理记忆", s.MemoryAuto, !s.MemoryEnabled, func() {

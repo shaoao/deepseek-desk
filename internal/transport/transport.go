@@ -25,6 +25,7 @@ const (
 	ErrAuth      ErrorKind = "auth"
 	ErrProtocol  ErrorKind = "protocol"
 	ErrPoW       ErrorKind = "pow"
+	ErrVerify    ErrorKind = "verify"
 	ErrCanceled  ErrorKind = "canceled"
 	ErrUnknown   ErrorKind = "unknown"
 )
@@ -37,6 +38,10 @@ type Error struct {
 	Status int
 	Code   int // DeepSeek biz_code when present
 	Detail string
+	// Verify marks a refusal that may require completing a human verification
+	// (captcha) inside the embedded page. It is a boolean derived in-page;
+	// response text is never carried here.
+	Verify bool
 }
 
 func (e *Error) Error() string {
@@ -76,6 +81,16 @@ func KindOf(err error) ErrorKind {
 
 // IsAuth reports whether err means the server explicitly rejected the login.
 func IsAuth(err error) bool { return KindOf(err) == ErrAuth }
+
+// IsVerify reports whether err suggests the server wants a human verification
+// (captcha) before it will answer again.
+func IsVerify(err error) bool {
+	var te *Error
+	if errors.As(err, &te) {
+		return te.Kind == ErrVerify || te.Verify
+	}
+	return false
+}
 
 // AuthCodeSet lists DeepSeek business codes that unambiguously mean the
 // session is not valid. These are the codes the web client treats as

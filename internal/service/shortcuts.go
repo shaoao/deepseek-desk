@@ -42,7 +42,7 @@ func (s *Service) SaveShortcut(origName, name, title, body string) (model.Shortc
 			idx = i
 		} else if s.shortcuts[i].Name == name && s.shortcuts[i].Name != origName {
 			s.mu.Unlock()
-			return model.Shortcut{}, errors.New("已存在同名的快捷指令")
+			return model.Shortcut{}, errors.New("已存在同名的指令")
 		}
 	}
 	var out model.Shortcut
@@ -58,7 +58,7 @@ func (s *Service) SaveShortcut(origName, name, title, body string) (model.Shortc
 	} else {
 		if len(s.shortcuts) >= 100 {
 			s.mu.Unlock()
-			return model.Shortcut{}, errors.New("最多保存 100 条快捷指令")
+			return model.Shortcut{}, errors.New("最多保存 100 条指令")
 		}
 		out = model.Shortcut{Name: name, Title: title, Body: body, CreatedAt: now, UpdatedAt: now}
 		s.shortcuts = append(s.shortcuts, out)

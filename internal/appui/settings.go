@@ -97,7 +97,7 @@ var settingsTabs = []settingsTabDef{
 	{"appearance", "外观", iconGear},
 	{"chat", "对话", iconSpark},
 	{"memory", "记忆", iconMemory},
-	{"shortcuts", "快捷指令", iconSliders},
+	{"shortcuts", "指令", iconSliders},
 	{"voice", "朗读", iconVolume},
 	{"data", "数据管理", iconUsage},
 	{"about", "关于", iconInfo},

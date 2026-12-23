@@ -74,6 +74,10 @@ func (a *App) view(c *ui.Context) {
 			a.loginPane(c, p, snap)
 			return
 		}
+		if a.verifyOpenState() {
+			a.verifyPane(c, p, snap)
+			return
+		}
 		a.appShell(c, p, snap)
 	})
 	a.lightboxOverlay(c, p)
@@ -804,6 +808,13 @@ func (a *App) bannerFor(snap service.Snapshot) (kind, text, action string) {
 	if snap.Auth.Status == model.AuthOffline {
 		return "warn", "网络不可用，正在显示本地缓存；登录状态未受影响。", "重试"
 	}
+	if snap.VerifyRequired || snap.NoticeKind == "verify" {
+		text := snap.Notice
+		if text == "" {
+			text = "服务端拒绝回答，可能触发了安全验证（验证码）。请在软件内完成验证后重试。"
+		}
+		return "verify", text, "去验证"
+	}
 	if snap.Notice != "" {
 		switch snap.NoticeKind {
 		case "auth":
@@ -826,6 +837,8 @@ func (a *App) banner(c *ui.Context, p palette, kind, text, action string) {
 	switch kind {
 	case "auth":
 		tone = p.warn
+	case "verify":
+		tone = p.warn
 	case "error":
 		tone = p.danger
 	case "warn":
@@ -843,12 +856,14 @@ func (a *App) banner(c *ui.Context, p palette, kind, text, action string) {
 			ui.Icon(c, icon).Size(15, 15).TextColor(tone)
 			ui.Text(c, text).FontSize(12.5).LineHeight(1.45).TextColor(p.text).Grow(1)
 			if action != "" {
-				inverse := action == "登录"
+				inverse := action == "登录" || action == "去验证"
 				act := action
 				softButton(c, p, action, inverse, func() {
 					switch act {
 					case "登录":
 						a.OpenLogin()
+					case "去验证":
+						a.openVerify()
 					case "重试":
 						a.svc.SyncNow()
 					default:
@@ -1004,7 +1019,7 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 								}
 								if k.Mods == 0 || k.Mods == ui.Cmd {
 									text := strings.TrimSpace(k.Text())
-									if strings.TrimSpace(model.StripToneBlocks(text)) == "" && len(a.attachments) == 0 && len(a.composerChips) == 0 {
+									if strings.TrimSpace(model.StripToneBlocks(text)) == "" && len(a.attachments) == 0 && len(a.composerChips) == 0 && len(a.mentionRefs) == 0 {
 										return true
 									}
 									// While a reply is streaming, a non-empty input
@@ -1022,10 +1037,15 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 								a.svc.Stop()
 								return true
 							}
-							// Backspace in an empty input pops the last shortcut chip.
-							if k.Key == ui.KeyBackspace && k.Mods == 0 && len(a.composerChips) > 0 &&
-								strings.TrimSpace(k.Text()) == "" {
-								a.composerChips = a.composerChips[:len(a.composerChips)-1]
+							// Backspace in an empty input pops the last chip: a
+							// referenced-session tag first, then a shortcut chip.
+							if k.Key == ui.KeyBackspace && k.Mods == 0 && strings.TrimSpace(k.Text()) == "" &&
+								(len(a.composerChips) > 0 || len(a.mentionRefs) > 0) {
+								if n := len(a.mentionRefs); n > 0 {
+									a.mentionRefs = a.mentionRefs[:n-1]
+								} else {
+									a.composerChips = a.composerChips[:len(a.composerChips)-1]
+								}
 								a.redraw()
 								return true
 							}
@@ -1193,7 +1213,7 @@ func (a *App) browseHistory(k ui.TextKey, snap service.Snapshot) bool {
 // sendControl is one circular button whose icon morphs between the send
 // arrow and the stop square (180 ms) as generation starts and stops.
 func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot, kick float32) {
-	empty := strings.TrimSpace(a.input) == "" && len(a.attachments) == 0 && len(a.composerChips) == 0
+	empty := strings.TrimSpace(a.input) == "" && len(a.attachments) == 0 && len(a.composerChips) == 0 && len(a.mentionRefs) == 0
 	streaming := snap.Streaming
 	// While streaming with an empty input the button is Stop. As soon as the
 	// user types the next question it becomes an enabled Send arrow again;

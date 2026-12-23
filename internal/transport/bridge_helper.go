@@ -11,6 +11,13 @@ const bridgeHelperJS = `(function () {
 
   function jstr(x) { return JSON.stringify(x); }
 
+  // Risk-control pages and rejection messages mention verification. Only a
+  // boolean is reported; the raw response text never leaves the page.
+  const VERIFY_RE = /captcha|hcaptcha|geetest|verify|verification|challenge|robot|human[\s_-]?check|risk[\s_-]?control|\u4eba\u673a\u9a8c\u8bc1|\u5b89\u5168\u9a8c\u8bc1|\u9ed1\u6ed1\u5757\u9a8c\u8bc1|\u8bf7\u5b8c\u6210\u9a8c\u8bc1|\u9700\u8981\u9a8c\u8bc1|\u9a8c\u8bc1\u7801/i;
+  function looksLikeVerify(text) {
+    try { return VERIFY_RE.test(String(text || "")); } catch (e) { return false; }
+  }
+
   // DeepSeek's web client keeps its short-lived bearer token in localStorage
   // ("userToken", a small JSON wrapper). Read it in-page for each request so
   // the token never crosses into Go or any log; cookie-only requests get 40002.
@@ -57,7 +64,9 @@ const bridgeHelperJS = `(function () {
       const text = await r.text();
       let json = null;
       try { json = JSON.parse(text); } catch (e) {}
-      return { status: r.status, ok: r.ok, ct: (r.headers.get("content-type") || "").split(";")[0], json: json, len: text.length };
+      const out = { status: r.status, ok: r.ok, ct: (r.headers.get("content-type") || "").split(";")[0], json: json, len: text.length };
+      if (looksLikeVerify(text)) out.verify = true;
+      return out;
     } catch (e) {
       return { status: 0, ok: false, net: true, netName: (e && e.name) || "Error" };
     }
@@ -80,6 +89,7 @@ const bridgeHelperJS = `(function () {
         else out.data = inner;
       }
     }
+    if (res.verify && (out.code !== 0 || res.status === 429 || res.status === 403 || res.status >= 400)) out.verify = true;
     return out;
   }
 
@@ -630,8 +640,10 @@ const bridgeHelperJS = `(function () {
     try {
       const j = JSON.parse(text);
       if (j && j.data && typeof j.data.biz_code === "number") code = j.data.biz_code;
+      else if (j && typeof j.code === "number") code = j.code;
     } catch (e) {}
-    push(st, { t: "error", status: status, code: code });
+    const verify = status === 429 || status === 403 || looksLikeVerify(text);
+    push(st, { t: "error", status: status, code: code, verify: verify });
   }
 
   dm.startStream = async function (path, body, powHeader) {

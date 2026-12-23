@@ -356,11 +356,11 @@ func (a *App) slashPanelContent(c *ui.Context, p palette, snap service.Snapshot,
 	panel.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(5, 10, 5, 10).Children(func() {
 			ui.Icon(c, iconTerminal).Size(12, 12).TextColor(p.faint)
-			ui.Text(c, "快捷指令").FontSize(11).FontWeight(600).TextColor(p.faint).Grow(1)
+			ui.Text(c, "指令").FontSize(11).FontWeight(600).TextColor(p.faint).Grow(1)
 			ui.Text(c, "↑↓ 选择 · Enter 选择 · Esc 取消").FontSize(10.5).TextColor(p.faint)
 		})
 		if len(items) == 0 {
-			ui.Text(c, "没有匹配的快捷指令，可在 设置 → 快捷指令 中添加").FontSize(12.5).TextColor(p.muted).Padding(8, 10)
+			ui.Text(c, "没有匹配的指令，可在 设置 → 指令 中添加").FontSize(12.5).TextColor(p.muted).Padding(8, 10)
 			return
 		}
 		ui.Scroll(c).Key("slash-scroll").FillWidth().MaxHeight(300).
@@ -400,23 +400,26 @@ func (a *App) slashPanelContent(c *ui.Context, p palette, snap service.Snapshot,
 	})
 }
 
-// acceptMention inserts an @-mention for session s and keeps its excerpt for
-// the next send. The token appears at once; when the conversation is not
-// cached locally its excerpt is fetched from the server in the background.
+// acceptMention turns the @-query token into a referenced-conversation chip
+// inside the composer and keeps its excerpt for the next send. The chip shows
+// at once; when the conversation is not cached locally its excerpt is fetched
+// from the server in the background.
 func (a *App) acceptMention(s model.Session) {
 	title := s.DisplayTitle()
-	insert := "@" + title + " "
 	a.mentionOpen = false
-	a.triggerSuppress = "@" + title
+	a.triggerSuppress = ""
 	if ref, ok := a.svc.SessionRef(s.ID); ok {
+		ref.Title = title
 		a.upsertMentionRef(ref)
 	} else {
-		go a.resolveMentionRefAsync(s)
+		a.upsertMentionRef(model.RefSession{Title: title})
+		go a.resolveMentionRefAsync(s, title)
 	}
-	a.queueComposerEdit(a.mentionAnchor, a.mentionCaret, insert)
+	// Drop the "@query" token from the input text; the chip represents it.
+	a.queueComposerEdit(a.mentionAnchor, a.mentionCaret, "")
 }
 
-// upsertMentionRef adds or refreshes a referenced conversation.
+// upsertMentionRef adds or refreshes a referenced conversation chip.
 func (a *App) upsertMentionRef(ref model.RefSession) {
 	for i := range a.mentionRefs {
 		if a.mentionRefs[i].Title == ref.Title {
@@ -427,9 +430,39 @@ func (a *App) upsertMentionRef(ref model.RefSession) {
 	a.mentionRefs = append(a.mentionRefs, ref)
 }
 
+// hasMentionRef reports whether a chip for title is still in the composer.
+func (a *App) hasMentionRef(title string) bool {
+	for i := range a.mentionRefs {
+		if a.mentionRefs[i].Title == title {
+			return true
+		}
+	}
+	return false
+}
+
+// removeMentionRef drops one referenced-conversation chip by index.
+func (a *App) removeMentionRef(i int) {
+	if i < 0 || i >= len(a.mentionRefs) {
+		return
+	}
+	a.mentionRefs = append(a.mentionRefs[:i], a.mentionRefs[i+1:]...)
+	a.redraw()
+}
+
+// dropMentionRef drops the chip with the given title (used when its excerpt
+// cannot be read from the server).
+func (a *App) dropMentionRef(title string) {
+	for i := range a.mentionRefs {
+		if a.mentionRefs[i].Title == title {
+			a.mentionRefs = append(a.mentionRefs[:i], a.mentionRefs[i+1:]...)
+			return
+		}
+	}
+}
+
 // resolveMentionRefAsync fetches a referenced conversation's excerpt from the
 // server when it is not in the local cache yet.
-func (a *App) resolveMentionRefAsync(s model.Session) {
+func (a *App) resolveMentionRefAsync(s model.Session, title string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	ref, ok := a.svc.FetchSessionRef(ctx, s.ID)
@@ -438,13 +471,16 @@ func (a *App) resolveMentionRefAsync(s model.Session) {
 		return
 	}
 	win.Update(func() {
+		if !a.hasMentionRef(title) {
+			return
+		}
 		if !ok {
+			a.dropMentionRef(title)
 			a.showToast("无法读取该会话的内容，请先打开它一次")
+			a.redraw()
 			return
 		}
-		if !strings.Contains(a.input, "@"+ref.Title) {
-			return
-		}
+		ref.Title = title
 		a.upsertMentionRef(ref)
 		a.redraw()
 	})
@@ -530,10 +566,12 @@ func (a *App) composerChipPrompt() string {
 	return strings.Join(parts, "\n\n")
 }
 
-// composerChipsRow renders the chosen shortcut chips inside the composer
-// card, above the text input.
+// composerChipsRow renders the chosen shortcut chips and referenced-session
+// chips inside the composer card, above the text input. The two kinds share
+// one wrapped row but differ in shape and colour: shortcuts are accent-tinted
+// pills with an icon, references are neutral rounded tags led by "@".
 func (a *App) composerChipsRow(c *ui.Context, p palette) {
-	if len(a.composerChips) == 0 {
+	if len(a.composerChips) == 0 && len(a.mentionRefs) == 0 {
 		return
 	}
 	ui.Row(c).Key("composer-chips").Wrap().Gap(6).FillWidth().Padding(4, 6, 2, 2).Children(func() {
@@ -541,17 +579,41 @@ func (a *App) composerChipsRow(c *ui.Context, p palette) {
 			i, ch := i, ch
 			chip := ui.Row(c).Key("chip:"+ch.Name).Height(26).Padding(0, 4, 0, 9).Radius(13).
 				Gap(5).AlignItems(ui.Center).Background(p.accent.Alpha(0.10)).
-				Label("快捷指令：" + ch.Title)
+				Label("指令：" + ch.Title)
 			chip.Children(func() {
 				ui.Icon(c, ch.Icon).Size(12, 12).TextColor(p.accent)
 				ui.Text(c, ch.Title).FontSize(11.5).FontWeight(540).TextColor(p.text).MaxLines(1)
 				x := ui.Box(c).Size(18, 18).Radius(9).Center().Cursor(ui.CursorPointer).
-					Label("移除快捷指令 " + ch.Title).OnClick(func() { a.removeComposerChip(i) })
+					Label("移除指令 " + ch.Title).OnClick(func() { a.removeComposerChip(i) })
 				xbg := ui.Transparent
 				if x.Hovered() {
 					xbg = p.surfaceHov
 				}
 				x.Background(x.AnimateColor("chip-x-bg", xbg, motionHover)).Children(func() {
+					ui.Icon(c, iconX).Size(9, 9).TextColor(p.muted)
+				})
+			})
+		}
+		for i, ref := range a.mentionRefs {
+			i, ref := i, ref
+			pending := strings.TrimSpace(ref.Text) == ""
+			chip := ui.Row(c).Key("mchip:"+ref.Title).Height(26).Padding(0, 6, 0, 9).Radius(8).
+				Gap(5).AlignItems(ui.Center).Background(p.surface).Border(1, p.border).
+				Label("引用会话：" + ref.Title)
+			chip.Children(func() {
+				ui.Text(c, "@").Font(cardCodeFont(p)).FontSize(12).FontWeight(600).
+					TextColor(p.accent).LineHeight(1)
+				ui.Text(c, ref.Title).FontSize(11.5).FontWeight(540).TextColor(p.text).MaxLines(1)
+				if pending {
+					ui.Text(c, "读取中…").FontSize(10).TextColor(p.faint).MaxLines(1)
+				}
+				x := ui.Box(c).Size(18, 18).Radius(9).Center().Cursor(ui.CursorPointer).
+					Label("移除引用 " + ref.Title).OnClick(func() { a.removeMentionRef(i) })
+				xbg := ui.Transparent
+				if x.Hovered() {
+					xbg = p.surfaceHov
+				}
+				x.Background(x.AnimateColor("mchip-x-bg", xbg, motionHover)).Children(func() {
 					ui.Icon(c, iconX).Size(9, 9).TextColor(p.muted)
 				})
 			})
@@ -583,16 +645,16 @@ func (a *App) acceptComposerTrigger(k ui.TextKey, snap service.Snapshot) bool {
 	return false
 }
 
-// activeMentionRefs returns the referenced conversations whose @title token
-// still appears in the text about to be sent.
-func (a *App) activeMentionRefs(visible string) []model.RefSession {
+// activeMentionRefs returns the referenced conversations selected as chips in
+// the composer, de-duplicated by title, ready to attach as a hidden block.
+func (a *App) activeMentionRefs() []model.RefSession {
 	if len(a.mentionRefs) == 0 {
 		return nil
 	}
 	var out []model.RefSession
 	seen := map[string]bool{}
 	for _, ref := range a.mentionRefs {
-		if seen[ref.Title] || !strings.Contains(visible, "@"+ref.Title) {
+		if seen[ref.Title] || strings.TrimSpace(ref.Text) == "" {
 			continue
 		}
 		seen[ref.Title] = true

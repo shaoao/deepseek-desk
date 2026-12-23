@@ -167,6 +167,7 @@ type jsReply struct {
 	Events    []jsEvent       `json:"events"`
 	Done      bool            `json:"done"`
 	Missing   bool            `json:"missing"`
+	Verify    bool            `json:"verify"`
 }
 
 type jsEvent struct {
@@ -188,6 +189,7 @@ type jsEvent struct {
 	Reason     string           `json:"reason"`
 	Fin        string           `json:"fin"`
 	Clear      bool             `json:"clear"`
+	Verify     bool             `json:"verify"`
 	F          json.RawMessage  `json:"f"`
 }
 
@@ -284,6 +286,9 @@ func envelopeError(op string, r jsReply) error {
 	if r.Status >= 200 && r.Status < 300 {
 		switch {
 		case r.Code == 0:
+			if r.Verify {
+				return &Error{Kind: ErrVerify, Op: op, Status: r.Status, Code: r.Code, Verify: true}
+			}
 			return nil
 		case op == "fetch_history" && r.Code == 1:
 			// HistoryMessagesErrorCode.INVALID_SESSION_ID is handled by the
@@ -291,11 +296,16 @@ func envelopeError(op string, r jsReply) error {
 			return nil
 		case AuthCodeSet[r.Code]:
 			return &Error{Kind: ErrAuth, Op: op, Status: r.Status, Code: r.Code}
+		case r.Verify:
+			return &Error{Kind: ErrVerify, Op: op, Status: r.Status, Code: r.Code, Verify: true}
 		default:
 			return &Error{Kind: ErrProtocol, Op: op, Status: r.Status, Code: r.Code, Detail: "business error"}
 		}
 	}
 	e := ClassifyHTTP(op, r.Status, r.Code)
+	if r.Verify {
+		e.Verify = true
+	}
 	return e
 }
 
@@ -1003,9 +1013,16 @@ func classifyStreamError(je jsEvent) *Error {
 		if AuthCodeSet[je.Code] {
 			return &Error{Kind: ErrAuth, Op: "stream", Status: je.Status, Code: je.Code}
 		}
+		if je.Verify {
+			return &Error{Kind: ErrVerify, Op: "stream", Status: je.Status, Code: je.Code, Verify: true, Detail: "verification required"}
+		}
 		return &Error{Kind: ErrProtocol, Op: "stream", Status: je.Status, Code: je.Code, Detail: "request rejected"}
 	}
-	return ClassifyHTTP("stream", je.Status, je.Code)
+	e := ClassifyHTTP("stream", je.Status, je.Code)
+	if je.Verify {
+		e.Verify = true
+	}
+	return e
 }
 
 func (s *bridgeStream) abortPage() {

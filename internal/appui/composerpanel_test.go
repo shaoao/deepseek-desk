@@ -164,21 +164,43 @@ func TestClampIdx(t *testing.T) {
 }
 
 func TestActiveMentionRefs(t *testing.T) {
-	a := &App{mentionRefs: []model.RefSession{
-		{Title: "旅行计划", Text: "a"},
-		{Title: "Go 学习", Text: "b"},
-		{Title: "重复", Text: "c"},
-		{Title: "重复", Text: "d"},
-	}}
-	got := a.activeMentionRefs("参考 @旅行计划 和 @重复 的内容")
-	if len(got) != 2 || got[0].Title != "旅行计划" || got[1].Title != "重复" {
+	a := &App{svc: service.New(nil, nil), mentionOpen: true, mentionAnchor: 2, mentionCaret: 6}
+	a.acceptMention(model.Session{ID: "s1", Title: "旅行计划"})
+	if a.mentionOpen {
+		t.Fatal("acceptMention should close the mention panel")
+	}
+	if len(a.mentionRefs) != 1 || a.mentionRefs[0].Title != "旅行计划" || a.mentionRefs[0].Text != "" {
+		t.Fatalf("placeholder chip = %+v", a.mentionRefs)
+	}
+	if !a.pendingEdit.set || a.pendingEdit.start != 2 || a.pendingEdit.end != 6 || a.pendingEdit.insert != "" {
+		t.Fatalf("pendingEdit = %+v, want removal of the @query token", a.pendingEdit)
+	}
+	// A chip whose excerpt is still loading is not attached to the message yet.
+	if got := a.activeMentionRefs(); len(got) != 0 {
+		t.Fatalf("pending ref must not be active: %+v", got)
+	}
+	a.upsertMentionRef(model.RefSession{Title: "旅行计划", Text: "a"})
+	a.upsertMentionRef(model.RefSession{Title: "Go 学习", Text: "b"})
+	a.upsertMentionRef(model.RefSession{Title: "Go 学习", Text: "c"})
+	got := a.activeMentionRefs()
+	if len(got) != 2 || got[0].Title != "旅行计划" || got[1].Title != "Go 学习" || got[1].Text != "c" {
 		t.Fatalf("activeMentionRefs = %+v", got)
 	}
-	if got := a.activeMentionRefs("没有引用任何会话"); len(got) != 0 {
-		t.Fatalf("expected no refs, got %+v", got)
+	// Picking the same conversation again refreshes the chip instead of duplicating it.
+	a.acceptMention(model.Session{ID: "s2", Title: "旅行计划"})
+	if len(a.mentionRefs) != 2 {
+		t.Fatalf("duplicate chip added: %+v", a.mentionRefs)
 	}
-	empty := &App{}
-	if got := empty.activeMentionRefs("@任何"); got != nil {
+	a.removeMentionRef(0)
+	if a.hasMentionRef("旅行计划") || !a.hasMentionRef("Go 学习") {
+		t.Fatalf("after remove: %+v", a.mentionRefs)
+	}
+	a.removeMentionRef(9)
+	if len(a.mentionRefs) != 1 {
+		t.Fatalf("out-of-range remove changed chips: %+v", a.mentionRefs)
+	}
+	var empty App
+	if got := empty.activeMentionRefs(); got != nil {
 		t.Fatalf("expected nil, got %+v", got)
 	}
 }

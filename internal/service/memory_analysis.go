@@ -1,8 +1,6 @@
 package service
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -11,17 +9,11 @@ import (
 	"unicode/utf8"
 
 	"deepmac/internal/model"
-	"deepmac/internal/transport"
 )
 
 const (
-	memoryAnalysisTimeout   = 45 * time.Second
-	memoryAnalysisMaxNew    = 3
-	memoryAnalysisMaxOps    = 8
-	memoryAnalysisPromptLen = 40
-	memoryAnalysisUserLen   = 700
-	memoryAnalysisAssistLen = 500
-	memoryAnalysisOutRunes  = 320
+	memoryAnalysisMaxNew = 3
+	memoryAnalysisMaxOps = 8
 	// memoryRememberedTTL is how long the inline status line shows
 	// "已记住 N 条" before returning to its normal wording.
 	memoryRememberedTTL = 3 * time.Second
@@ -39,191 +31,7 @@ type memoryOp struct {
 	Target  string
 }
 
-// truncateRunes cuts s to at most n runes, adding an ellipsis when cut.
-func truncateRunes(s string, n int) string {
-	s = strings.TrimSpace(s)
-	if n <= 0 || utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	return string([]rune(s)[:n]) + "…"
-}
-
-// buildMemoryAnalysisPrompt builds the compact background prompt used to
-// maintain the memory library after one completed exchange. It asks the model
-// for explicit add/update/delete operations so a cancellation really removes
-// the old memory instead of piling up a "user cancelled…" entry.
-func buildMemoryAnalysisPrompt(existing []string, userText, assistText string) string {
-	var b strings.Builder
-	b.WriteString("你是一个后台长期记忆整理器，负责谨慎维护用户的长期记忆库：只保存以后对话仍然有用的稳定信息，并正确处理用户的更正、否定和取消。\n")
-	b.WriteString("请阅读已有记忆和本轮对话，输出一个 JSON 操作数组。\n\n")
-	b.WriteString("可以记住（仅限长期稳定信息）：\n")
-	b.WriteString("- 用户明确表达的身份、职业、所在地、背景、长期目标；\n")
-	b.WriteString("- 长期偏好：喜欢或讨厌的事物、沟通风格、语言、称呼；\n")
-	b.WriteString("- 长期有效的使用要求（例如“以后回答都先给结论”）；\n")
-	b.WriteString("- 常用的工具、技术栈、工作习惯。\n\n")
-	b.WriteString("绝对不要记住：\n")
-	b.WriteString("- 一次性的任务、临时问题、闲聊、助手回答的内容；\n")
-	b.WriteString("- 只针对当前这一轮或当前任务的临时格式要求（例如“这次用表格”“回答短一点”“翻译这段”“总结一下”）；\n")
-	b.WriteString("- 猜测或不确定的推断；\n")
-	b.WriteString("- 取消、否定、撤回本身。例如用户说“取消”“算了，别记了”“不用记住这个”，绝不能生成“用户已取消…”这类记忆。\n\n")
-	b.WriteString("操作规则：\n")
-	b.WriteString("1. 新信息用 {\"op\":\"add\",\"content\":\"...\"}，每条一句话、简短明确，不超过 40 字；本轮最多 add 3 条，没有值得记住的就不要 add。\n")
-	b.WriteString("2. 与已有记忆重复、含义相同或已被包含的信息不要再 add。\n")
-	b.WriteString("3. 用户更正或推翻已有记忆时，用 {\"op\":\"update\",\"target\":\"已有记忆原文或编号\",\"content\":\"更正后的内容\"}，不要新增一条与原记忆冲突的内容。\n")
-	b.WriteString("4. 用户取消、撤回或否定已有记忆时，用 {\"op\":\"delete\",\"target\":\"已有记忆原文或编号\"} 真正删除它，绝不要把取消这件事本身记成新记忆。target 可写已有记忆编号（如 \"2\"）或原文关键词。\n")
-	b.WriteString("5. 已有记忆编号从 1 开始；只能引用下面列出的已有记忆。\n")
-	b.WriteString("6. 只输出 JSON 数组，不要解释，不要 Markdown 代码块。没有操作就输出 []。\n\n")
-	b.WriteString("输出示例：\n")
-	b.WriteString("[{\"op\":\"add\",\"content\":\"喜欢喝美式咖啡，不加糖\"}]\n")
-	b.WriteString("[{\"op\":\"delete\",\"target\":\"喜欢喝美式咖啡，不加糖\"}]\n")
-	b.WriteString("[{\"op\":\"update\",\"target\":\"常用 VS Code\",\"content\":\"常用 GoLand 写 Go\"}]\n\n")
-	if len(existing) > 0 {
-		b.WriteString("已有记忆：\n")
-		for i, m := range existing {
-			b.WriteString(strconv.Itoa(i + 1))
-			b.WriteString(". ")
-			b.WriteString(truncateRunes(m, 70))
-			b.WriteByte('\n')
-		}
-		b.WriteByte('\n')
-	}
-	b.WriteString("本轮用户消息：\n")
-	b.WriteString(truncateRunes(userText, memoryAnalysisUserLen))
-	b.WriteString("\n\n本轮助手回答（节选）：\n")
-	b.WriteString(truncateRunes(assistText, memoryAnalysisAssistLen))
-	return b.String()
-}
-
-// rawMemoryOp mirrors the JSON object form accepted from the model.
-type rawMemoryOp struct {
-	Op      string `json:"op"`
-	Action  string `json:"action"`
-	Type    string `json:"type"`
-	Content string `json:"content"`
-	Text    string `json:"text"`
-	Memory  string `json:"memory"`
-	New     string `json:"new"`
-	Target  string `json:"target"`
-	Old     string `json:"old"`
-	Query   string `json:"query"`
-	Keyword string `json:"keyword"`
-}
-
-// parseMemoryAnalysis parses the model's reply into memory operations. It
-// accepts a JSON array of strings (treated as adds) or objects, and falls
-// back to one operation per line for models that ignore the format request.
-func parseMemoryAnalysis(raw string) []memoryOp {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return nil
-	}
-	if strings.HasPrefix(s, "```") {
-		if i := strings.IndexByte(s, '\n'); i >= 0 {
-			s = s[i+1:]
-		}
-		s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "```"))
-	}
-	if i := strings.IndexByte(s, '['); i >= 0 {
-		if j := strings.LastIndexByte(s, ']'); j > i {
-			body := s[i : j+1]
-			var items []json.RawMessage
-			if err := json.Unmarshal([]byte(body), &items); err == nil {
-				ops := make([]memoryOp, 0, len(items))
-				for _, item := range items {
-					var str string
-					if err := json.Unmarshal(item, &str); err == nil {
-						ops = append(ops, memoryOp{Op: "add", Content: str})
-						continue
-					}
-					var o rawMemoryOp
-					if err := json.Unmarshal(item, &o); err != nil {
-						continue
-					}
-					content := firstNonEmpty(o.Content, o.Text, o.Memory, o.New)
-					target := firstNonEmpty(o.Target, o.Old, o.Query, o.Keyword)
-					op := firstNonEmpty(o.Op, o.Action, o.Type)
-					ops = append(ops, memoryOp{Op: op, Content: content, Target: target})
-				}
-				return cleanMemoryOps(ops)
-			}
-		}
-	}
-	var ops []memoryOp
-	for _, line := range strings.Split(s, "\n") {
-		t := strings.TrimSpace(line)
-		t = strings.TrimLeft(t, "-*•· ")
-		t = strings.TrimLeft(t, "0123456789.、) ")
-		t = strings.Trim(t, "\"'“”‘’` ")
-		if t == "" || t == "[]" || t == "无" {
-			continue
-		}
-		low := strings.ToLower(t)
-		rest := ""
-		hasColon := false
-		if k := strings.IndexAny(t, ":："); k >= 0 {
-			_, size := utf8.DecodeRuneInString(t[k:])
-			rest = strings.TrimSpace(t[k+size:])
-			hasColon = true
-		}
-		switch {
-		case strings.HasPrefix(low, "delete:") || strings.HasPrefix(low, "delete：") ||
-			strings.HasPrefix(t, "删除:") || strings.HasPrefix(t, "删除：") ||
-			strings.HasPrefix(t, "忘记:") || strings.HasPrefix(t, "忘记："):
-			if hasColon && rest != "" {
-				ops = append(ops, memoryOp{Op: "delete", Target: rest})
-			}
-		case strings.HasPrefix(low, "update:") || strings.HasPrefix(low, "update：") ||
-			strings.HasPrefix(t, "更新:") || strings.HasPrefix(t, "更新："):
-			if hasColon {
-				parts := memoryArrowRe.Split(rest, 2)
-				if len(parts) == 2 {
-					ops = append(ops, memoryOp{Op: "update", Target: parts[0], Content: parts[1]})
-				}
-			}
-		default:
-			for _, p := range []string{"记忆：", "记忆:", "新记忆：", "新记忆:", "add:", "add："} {
-				if strings.HasPrefix(strings.ToLower(t), p) {
-					t = strings.TrimSpace(t[len(p):])
-					break
-				}
-			}
-			if t != "" {
-				ops = append(ops, memoryOp{Op: "add", Content: t})
-			}
-		}
-	}
-	return cleanMemoryOps(ops)
-}
-
-func firstNonEmpty(vals ...string) string {
-	for _, v := range vals {
-		if t := strings.TrimSpace(v); t != "" {
-			return t
-		}
-	}
-	return ""
-}
-
-// normalizeMemoryOp maps synonyms from the model onto add/update/delete.
-func normalizeMemoryOp(op, content, target string) string {
-	switch strings.ToLower(strings.TrimSpace(op)) {
-	case "add", "new", "create", "remember", "insert", "新增", "添加", "记住":
-		return "add"
-	case "update", "replace", "edit", "modify", "change", "更新", "修改", "替换":
-		return "update"
-	case "delete", "remove", "forget", "drop", "cancel", "删除", "删掉", "移除", "取消", "忘记":
-		return "delete"
-	case "":
-		if strings.TrimSpace(content) == "" && strings.TrimSpace(target) != "" {
-			return "delete"
-		}
-		return "add"
-	}
-	return ""
-}
-
 var (
-	memoryArrowRe = regexp.MustCompile(`\s*(?:->|=>|→)\s*`)
 	// memoryCancelPrefixRe catches statements that only describe a
 	// cancellation/retraction — those must never become new memories.
 	memoryCancelPrefixRe = regexp.MustCompile(`^(?:(?:用户|我)(?:已经?|刚刚|刚才|现在)?(?:取消|撤销|撤回|忘记)(?:了)?|(?:用户|我)(?:已经?|刚刚|刚才)?(?:删除|删掉|移除|清除|放弃)(?:了)?(?:刚才|刚刚|之前|前面|上面|这条|这段|该条|记忆|记录|要求|偏好|信息|内容)|(?:取消|撤销|撤回|删除|删掉|清除|忘记|忽略)(?:刚才|刚刚|之前|前面|上面|这条|这段|该条|关于|记忆|记录|要求))`)
@@ -379,183 +187,34 @@ func pruneInvalidAutoMemories(list []model.Memory) (kept, removed []model.Memory
 	return kept, removed
 }
 
-// cleanMemoryOps validates and dedupes parsed operations.
-func cleanMemoryOps(in []memoryOp) []memoryOp {
-	out := make([]memoryOp, 0, len(in))
-	seenAdd := map[string]bool{}
-	seenDel := map[string]bool{}
-	adds := 0
-	for _, raw := range in {
-		op := normalizeMemoryOp(raw.Op, raw.Content, raw.Target)
-		if op == "" {
-			continue
-		}
-		target := strings.TrimSpace(raw.Target)
-		switch op {
-		case "add":
-			content, ok := validMemoryContent(raw.Content)
-			if !ok {
-				continue
-			}
-			k := memoryKey(content)
-			if seenAdd[k] || adds >= memoryAnalysisMaxNew {
-				continue
-			}
-			seenAdd[k] = true
-			adds++
-			out = append(out, memoryOp{Op: "add", Content: content})
-		case "update":
-			content, ok := validMemoryContent(raw.Content)
-			if !ok || target == "" {
-				continue
-			}
-			out = append(out, memoryOp{Op: "update", Target: target, Content: content})
-		case "delete":
-			if target == "" {
-				continue
-			}
-			k := memoryKey(target)
-			if seenDel[k] {
-				continue
-			}
-			seenDel[k] = true
-			out = append(out, memoryOp{Op: "delete", Target: target})
-		}
-		if len(out) >= memoryAnalysisMaxOps {
-			break
-		}
-	}
-	return out
-}
-
-// maybeAnalyzeMemories distills durable facts from a finished exchange with a
-// background completion in a hidden temporary session. The session is created
-// on the server, kept out of the visible session list, and deleted as soon as
-// the analysis ends. It never blocks the conversation and never runs twice at
-// once.
+// maybeAnalyzeMemories reconciles the memory library with the user's message
+// using only local rules: no hidden server conversation, no extra completion.
+// It runs on a goroutine after a reply finishes, never blocks the chat, and
+// delegates the actual writing to applyMemoryOps (dedupe, cap, persistence).
 func (s *Service) maybeAnalyzeMemories(userText, assistText string) {
 	userText = strings.TrimSpace(userText)
-	assistText = strings.TrimSpace(assistText)
-	if utf8.RuneCountInString(userText) < 2 || assistText == "" {
+	if utf8.RuneCountInString(userText) < 2 {
 		return
 	}
 	s.mu.Lock()
-	if !s.settings.MemoryEnabled || !s.settings.MemoryAuto || s.memAnalyzing || s.tr == nil {
+	if !s.settings.MemoryEnabled || !s.settings.MemoryAuto {
 		s.mu.Unlock()
 		return
 	}
-	if s.auth.Status == model.AuthUnauthenticated {
-		s.mu.Unlock()
-		return
-	}
-	existing := make([]string, 0, memoryAnalysisPromptLen)
-	existingIDs := make([]string, 0, memoryAnalysisPromptLen)
-	for i, m := range s.memories {
-		if i >= memoryAnalysisPromptLen {
-			break
-		}
-		if c := strings.TrimSpace(m.Content); c != "" {
-			existing = append(existing, c)
-			existingIDs = append(existingIDs, m.ID)
-		}
-	}
-	tr := s.tr
-	ctx, cancel := context.WithTimeout(context.Background(), memoryAnalysisTimeout)
+	existing := make([]model.Memory, len(s.memories))
+	copy(existing, s.memories)
 	s.memAnalyzing = true
-	s.memCancel = cancel
 	s.mu.Unlock()
 	s.changed()
 
 	go func() {
 		defer func() {
-			cancel()
 			s.mu.Lock()
 			s.memAnalyzing = false
-			s.memCancel = nil
 			s.mu.Unlock()
 			s.changed()
 		}()
-
-		sess, err := tr.CreateSession(ctx)
-		if err != nil || sess.ID == "" {
-			return
-		}
-		s.mu.Lock()
-		// Never hide (or later delete) a session the user can already see;
-		// a real server always hands out a fresh id here.
-		if s.hasSessionLocked(sess.ID) || sess.ID == s.current {
-			s.mu.Unlock()
-			return
-		}
-		if s.hiddenSessions == nil {
-			s.hiddenSessions = map[string]bool{}
-		}
-		s.hiddenSessions[sess.ID] = true
-		s.mu.Unlock()
-		// Always remove the temporary conversation, even if the analysis
-		// failed or timed out, so the user's session list stays clean.
-		defer func() {
-			dctx, dcancel := context.WithTimeout(context.Background(), 12*time.Second)
-			_ = tr.DeleteSession(dctx, sess.ID)
-			dcancel()
-			s.mu.Lock()
-			delete(s.hiddenSessions, sess.ID)
-			s.mu.Unlock()
-		}()
-
-		prompt := buildMemoryAnalysisPrompt(existing, userText, assistText)
-		stream, err := tr.Complete(ctx, transport.CompletionRequest{
-			SessionID: sess.ID,
-			Prompt:    prompt,
-			Thinking:  false,
-			Search:    false,
-		})
-		if err != nil {
-			return
-		}
-		defer stream.Close()
-
-		var reply strings.Builder
-		events := stream.Events()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case ev, ok := <-events:
-				if !ok {
-					goto done
-				}
-				switch ev.Kind {
-				case transport.EvMeta:
-					var snap strings.Builder
-					for _, f := range ev.Fragments {
-						if f.Type == model.FragResponse || f.Type == model.FragTemplate || f.Type == "" {
-							snap.WriteString(f.Content)
-						}
-					}
-					if snap.Len() > 0 {
-						reply.Reset()
-						reply.WriteString(snap.String())
-					}
-				case transport.EvFrag:
-					if ev.FragTyp != "" && ev.FragTyp != model.FragResponse && ev.FragTyp != model.FragTemplate {
-						continue
-					}
-					if ev.Op == "append" {
-						reply.WriteString(ev.Text)
-					} else {
-						reply.Reset()
-						reply.WriteString(ev.Text)
-					}
-				case transport.EvError:
-					return
-				case transport.EvClose, transport.EvEnd:
-					goto done
-				}
-			}
-		}
-	done:
-		ops := resolveMemoryTargets(parseMemoryAnalysis(reply.String()), existingIDs)
+		ops := distillMemoriesLocal(userText, existing)
 		if len(ops) == 0 {
 			return
 		}

@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.20"
+const Version = "0.6.21"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -330,6 +330,8 @@ type App struct {
 	bridgeReady    bool
 	watcherGen     int
 	loginStarted   time.Time
+	// verifyOpen shows the in-app safety verification pane (captcha page).
+	verifyOpen bool
 
 	// Diagnostics (no secrets): timestamps and counters used for the stage 1
 	// evidence report.
@@ -576,6 +578,14 @@ func (a *App) submit(text string) bool {
 	if visible == "" && chipPrompt == "" && len(atts) == 0 {
 		return false
 	}
+	// A referenced conversation still being read would silently be dropped from
+	// the request; wait for it to finish first.
+	for _, ref := range a.mentionRefs {
+		if strings.TrimSpace(ref.Text) == "" {
+			a.showToast("引用会话仍在读取中，请稍候再发送")
+			return false
+		}
+	}
 	// Chips chosen with "/" contribute their instructions ahead of the text.
 	combined := text
 	if chipPrompt != "" {
@@ -585,9 +595,9 @@ func (a *App) submit(text string) bool {
 			combined = chipPrompt
 		}
 	}
-	// Attach the excerpts of the conversations still referenced by @title.
+	// Attach the excerpts of the conversations referenced by @ chips.
 	sendText := combined
-	if refs := a.activeMentionRefs(visible); len(refs) > 0 {
+	if refs := a.activeMentionRefs(); len(refs) > 0 {
 		if block := model.RefBlock(refs); block != "" {
 			sendText = model.WithHiddenBlocks(block, combined)
 		}
@@ -809,6 +819,26 @@ func (a *App) ComposerPanelDev(kind string) {
 			})
 		}
 		a.queueComposerEdit(0, 0, "帮我看看这段代码")
+	case "tags":
+		if scs := a.svc.Shortcuts(); len(scs) > 0 {
+			sc := scs[0]
+			a.composerChips = append(a.composerChips, composerChip{
+				Name: sc.Name, Title: sc.Title, Body: sc.Body, Icon: shortcutIcon(sc),
+			})
+		}
+		title := "示例会话"
+		text := "这是一段被引用的会话内容"
+		for _, s := range a.svc.Snapshot().Sessions {
+			if !s.Draft && s.ID != "" {
+				title = s.DisplayTitle()
+				if ref, ok := a.svc.SessionRef(s.ID); ok && strings.TrimSpace(ref.Text) != "" {
+					text = ref.Text
+				}
+				break
+			}
+		}
+		a.mentionRefs = append(a.mentionRefs, model.RefSession{Title: title, Text: text})
+		a.queueComposerEdit(0, 0, "结合引用的会话帮我梳理一下")
 	}
 }
 

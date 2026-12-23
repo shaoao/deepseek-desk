@@ -542,6 +542,9 @@ func (a *App) shouldRecycleBridge() bool {
 	if a.svc.Streaming() || a.searchLoading {
 		return false
 	}
+	if a.verifyOpenState() {
+		return false // the verification pane is using the embedded page
+	}
 	if len(a.attachments) > 0 {
 		for _, att := range a.attachments {
 			if att != nil && att.Uploading {

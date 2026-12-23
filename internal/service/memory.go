@@ -231,7 +231,8 @@ func (s *Service) extractMemoriesLocked(text string, auto bool) []model.Memory {
 		if len(s.memories) >= model.MemoryMaxItems {
 			break
 		}
-		if s.memoryDuplicateLocked(c, "") {
+		c, ok := validMemoryContent(c)
+		if !ok || s.memoryDuplicateLocked(c, "") {
 			continue
 		}
 		s.localSeq++

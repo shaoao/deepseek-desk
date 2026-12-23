@@ -370,14 +370,87 @@ func (a *App) registerRendererCode() {
 // cardFenceAliases are the per-type fence names models sometimes write
 // instead of the documented ```card fence (e.g. ```weather, ```recipe). They
 // are treated as card blocks so a small prompt slip never leaks raw JSON.
-var cardFenceAliases = []string{"weather", "quiz", "flashcard", "compare", "recipe", "itinerary", "timer", "stats", "checklist", "wheel", "mortgage", "word", "tutorial", "command"}
+var cardFenceAliases = []string{"weather", "quiz", "flashcard", "compare", "recipe", "itinerary", "timer", "stats", "checklist", "wheel", "mortgage", "word", "tutorial"}
 
 func isKnownCardType(t string) bool {
 	switch strings.ToLower(strings.TrimSpace(t)) {
-	case "weather", "quiz", "flashcard", "compare", "recipe", "itinerary", "timer", "stats", "checklist", "wheel", "mortgage", "word", "tutorial", "command":
+	case "weather", "quiz", "flashcard", "compare", "recipe", "itinerary", "timer", "stats", "checklist", "wheel", "mortgage", "word", "tutorial":
 		return true
 	}
 	return false
+}
+
+// commandCardScript turns a legacy ```card {"type":"command"} payload into a
+// plain shell script so retired command cards degrade to a native shell code
+// block with per-line copy and run, instead of an error card.
+func commandCardScript(source string) (string, bool) {
+	var probe struct {
+		Type     string          `json:"type"`
+		Title    string          `json:"title"`
+		Command  string          `json:"command"`
+		Commands json.RawMessage `json:"commands"`
+	}
+	if err := json.Unmarshal([]byte(source), &probe); err != nil {
+		return "", false
+	}
+	switch strings.ToLower(strings.TrimSpace(probe.Type)) {
+	case "command", "commands", "terminal", "shell", "cli", "cmd":
+	default:
+		return "", false
+	}
+	type cmdItem struct {
+		Label string `json:"label"`
+		Cmd   string `json:"cmd"`
+		Note  string `json:"note"`
+	}
+	var items []cmdItem
+	if len(probe.Commands) > 0 {
+		trim := strings.TrimSpace(string(probe.Commands))
+		if strings.HasPrefix(trim, "[") {
+			if err := json.Unmarshal(probe.Commands, &items); err != nil {
+				var strs []string
+				if json.Unmarshal(probe.Commands, &strs) == nil {
+					items = nil
+					for _, c := range strs {
+						items = append(items, cmdItem{Cmd: c})
+					}
+				} else {
+					items = nil
+				}
+			}
+		}
+	}
+	if strings.TrimSpace(probe.Command) != "" {
+		items = append([]cmdItem{{Cmd: probe.Command}}, items...)
+	}
+	comment := func(s string) string { return strings.Join(strings.Fields(s), " ") }
+	var b strings.Builder
+	if t := comment(probe.Title); t != "" {
+		b.WriteString("# " + t + "\n")
+	}
+	n := 0
+	for _, it := range items {
+		cmd := strings.TrimSpace(it.Cmd)
+		if cmd == "" {
+			continue
+		}
+		if label := comment(it.Label); label != "" {
+			b.WriteString("# " + label)
+			if note := comment(it.Note); note != "" {
+				b.WriteString(" — " + note)
+			}
+			b.WriteString("\n")
+		}
+		b.WriteString(cmd)
+		if !strings.HasSuffix(cmd, "\n") {
+			b.WriteByte('\n')
+		}
+		n++
+	}
+	if n == 0 {
+		return "", false
+	}
+	return strings.TrimRight(b.String(), "\n"), true
 }
 
 // looksLikeCardJSON reports whether code is a complete, valid card payload.
@@ -501,6 +574,13 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 		return
 	}
 
+	if kind == rendererKindCard {
+		if script, ok := commandCardScript(source); ok {
+			a.renderCommandScriptBlock(c, paletteFor(dark), script, hash)
+			return
+		}
+	}
+
 	entry := a.rendererEnsure(kind, source, dark)
 	wrap := ui.Column(c).Key("renderer:" + hash).FillWidth().Role(ui.RoleGroup)
 	wrap.ContextMenu(func(m *ui.Menu) {
@@ -549,6 +629,48 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 				a.rendererPreview(c, paletteFor(dark), st, entry, false, hash)
 			})
 		}
+	})
+}
+
+// renderCommandScriptBlock renders a retired command card as a native shell
+// code block: its commands become real lines with copy and run controls.
+func (a *App) renderCommandScriptBlock(c *ui.Context, p palette, script, hash string) {
+	key := codeKey(script)
+	copied := false
+	if last, ok := codeCopyAt.Load(key); ok {
+		if t, ok := last.(time.Time); ok && c.Now().Sub(t) < 1600*time.Millisecond {
+			copied = true
+		}
+	}
+	box := ui.Column(c).Key("cmd-script:"+hash).Background(p.codeBg).Border(1, p.border).
+		Radius(14).AlignSelf(ui.Stretch).Clip()
+	box.Role(ui.RoleGroup)
+	box.Children(func() {
+		head := ui.Row(c).AlignItems(ui.Center).Padding(7, 8, 7, 14).Background(p.codeBg)
+		head.Children(func() {
+			ui.Text(c, "bash").FontSize(11.5).FontWeight(600).LetterSpacing(0.2).TextColor(p.faint)
+			ui.Spacer(c)
+			copyBtn := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("复制命令脚本")
+			copyBtn.Background(copyBtn.AnimateColor("code-copy-bg", copyHoverColor(copyBtn.Hovered(), p), motionHover))
+			copyBtn.Children(func() {
+				icon, label := iconCopy, "复制"
+				if copied {
+					icon, label = iconCheck, "已复制"
+				}
+				ui.Icon(c, icon).Size(13, 13).TextColor(p.muted)
+				ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.muted)
+			})
+			if copyBtn.Clicked() {
+				c.WriteClipboard(script)
+				codeCopyAt.Store(key, c.Now())
+				c.After(1650 * time.Millisecond)
+			}
+			ui.Box(c).Width(1).Height(14).Background(p.border).Margin(2, 3)
+			shellRunButton(c, p, key, script, false)
+		})
+		shellCodeBody(c, p, key, script, false)
+		shellRunPanelLatest(c, p, key, shellLineCount(script))
 	})
 }
 

@@ -14,7 +14,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	"github.com/egoist/mygo/ui/markdown"
 )
 
 const (
@@ -28,20 +27,25 @@ const (
 type shellRun struct {
 	Running   bool
 	Stopped   bool
+	TimedOut  bool
 	Output    string
 	Exit      int
 	Err       bool
 	Dur       time.Duration
 	Truncated bool
 	Started   time.Time
+	Finished  time.Time
 	Cancel    context.CancelFunc
 	lastPush  time.Time
 }
+
+const shellFeedbackWindow = 1800 * time.Millisecond
 
 var (
 	shellMu      sync.Mutex
 	shellRuns    = map[string]*shellRun{}
 	shellConfirm sync.Map // code key -> time.Time of the pending confirmation
+	shellCopyAt  sync.Map // line key -> time.Time of the last per-line copy
 	shellANSIRe  = regexp.MustCompile("\x1b\\[[0-9;?]*[ -/]*[@-~]|\x1b\\][^\x07\x1b]*(\x07|\x1b\\\\)")
 )
 
@@ -105,10 +109,14 @@ func startShellRun(app *App, key, code string) {
 			}
 		}
 		shellMu.Lock()
-		if cur := shellRuns[key]; cur == run {
+		cur := shellRuns[key]
+		var snap shellRun
+		finished := false
+		if cur == run {
 			run.Running = false
 			run.Dur = dur
 			run.Exit = exit
+			run.Finished = time.Now()
 			run.Err = err != nil && !run.Stopped
 			switch {
 			case run.Stopped:
@@ -117,17 +125,66 @@ func startShellRun(app *App, key, code string) {
 				}
 				run.Output += "…（已停止）"
 			case ctx.Err() == context.DeadlineExceeded:
+				run.TimedOut = true
 				run.Output += "\n…（运行超时 120 秒，已终止）"
 				run.Err = true
 			case err != nil && strings.TrimSpace(run.Output) == "":
 				run.Output = err.Error()
 			}
+			snap = *run
+			finished = true
 		}
 		shellMu.Unlock()
 		if app != nil {
-			app.runOnUI(func() { app.redraw() })
+			app.runOnUI(func() {
+				app.redraw()
+				if finished {
+					app.shellRunFinished(key, snap)
+				}
+			})
+			if finished {
+				// Let the per-line button's success/failure mark fade out.
+				time.AfterFunc(shellFeedbackWindow+200*time.Millisecond, func() {
+					app.runOnUI(func() { app.redraw() })
+				})
+			}
 		}
 	}()
+}
+
+// shellRunFinished gives unmistakable feedback after a run: a toast with the
+// outcome and duration, plus a brief success/failure mark on the line button.
+func (a *App) shellRunFinished(key string, r shellRun) {
+	dur := formatShellDur(r.Dur)
+	switch {
+	case r.Stopped:
+		a.showToast("已停止运行")
+	case r.TimedOut:
+		a.showToast("运行超时（" + dur + "），已终止")
+	case r.Err || r.Exit != 0:
+		if r.Exit > 0 {
+			a.showToast("运行失败 · 退出码 " + strconvItoa(r.Exit) + " · " + dur)
+		} else {
+			a.showToast("运行失败 · " + dur)
+		}
+	default:
+		a.showToast("运行成功 · " + dur)
+	}
+}
+
+// shellRunFor returns a copy of a run's state, safe to read on the UI thread.
+func shellRunFor(key string) (shellRun, bool) {
+	shellMu.Lock()
+	defer shellMu.Unlock()
+	r := shellRuns[key]
+	if r == nil {
+		return shellRun{}, false
+	}
+	return shellRun{
+		Running: r.Running, Stopped: r.Stopped, TimedOut: r.TimedOut,
+		Output: r.Output, Exit: r.Exit, Err: r.Err, Dur: r.Dur,
+		Truncated: r.Truncated, Started: r.Started, Finished: r.Finished,
+	}, true
 }
 
 // stopShellRun kills the running command's process group.
@@ -270,31 +327,20 @@ func shellRunButton(c *ui.Context, p palette, key, code string, open bool) {
 // shellRunPanel renders the terminal panel under a shell code block once it
 // has been run: status, elapsed time, exit code and streamed output.
 func shellRunPanel(c *ui.Context, p palette, key string) {
-	shellMu.Lock()
-	run := shellRuns[key]
-	var snap shellRun
-	exists := false
-	if run != nil {
-		snap = shellRun{
-			Running: run.Running, Stopped: run.Stopped, Output: run.Output,
-			Exit: run.Exit, Err: run.Err, Dur: run.Dur, Truncated: run.Truncated,
-		}
-		exists = true
-	}
-	shellMu.Unlock()
+	snap, exists := shellRunFor(key)
 	if !exists {
 		return
 	}
 	ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 	ui.Column(c).FillWidth().Background(p.bg).Padding(9, 14, 12, 14).Gap(8).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
-			ui.Icon(c, iconTerminal).Size(13, 13).TextColor(p.faint)
-			status, color := shellStatusText(snap, p)
 			if snap.Running {
 				breathingDot(c, p, 6, 6, 0, p.accent)
 				ui.Text(c, "运行中…").FontSize(11.5).FontWeight(540).TextColor(p.muted)
 			} else {
-				ui.Text(c, status).FontSize(11.5).FontWeight(540).TextColor(color)
+				status, color := shellStatusText(snap, p)
+				ui.Icon(c, shellStatusIcon(snap)).Size(12, 12).TextColor(color)
+				ui.Text(c, status).FontSize(11.5).FontWeight(560).TextColor(color)
 			}
 			if !snap.Running && snap.Dur > 0 {
 				ui.Text(c, formatShellDur(snap.Dur)).FontSize(11).TextColor(p.faint)
@@ -348,13 +394,27 @@ func shellStatusText(s shellRun, p palette) (string, ui.Color) {
 	switch {
 	case s.Stopped:
 		return "已停止", p.muted
+	case s.TimedOut:
+		return "运行超时", p.danger
 	case s.Err || s.Exit != 0:
 		if s.Exit > 0 {
-			return "退出码 " + strconvItoa(s.Exit), p.danger
+			return "运行失败 · 退出码 " + strconvItoa(s.Exit), p.danger
 		}
 		return "运行失败", p.danger
 	default:
-		return "已完成 · 退出码 0", p.ok
+		return "运行成功", p.ok
+	}
+}
+
+// shellStatusIcon picks the outcome glyph shown beside the status label.
+func shellStatusIcon(s shellRun) *ui.SVG {
+	switch {
+	case s.Stopped:
+		return iconStop
+	case s.TimedOut, s.Err, s.Exit != 0:
+		return iconAlert
+	default:
+		return iconCheck
 	}
 }
 
@@ -399,10 +459,11 @@ func shellLineRunKey(key string, i int) string {
 }
 
 // shellCodeBody renders a shell block line by line so every command can be
-// run on its own: hovering a runnable line reveals a small 运行 control at
-// its right edge, while the header's single 运行 button still runs the whole
-// block. Syntax highlighting reuses the editor's shell tokenizer.
-func shellCodeBody(c *ui.Context, p palette, b *markdown.CodeBlockView, key, code string) {
+// run on its own: hovering a line reveals a quiet copy icon and, for runnable
+// commands, a small 运行 control at its right edge, while the header's single
+// 运行 button still runs the whole block. Syntax highlighting reuses the
+// editor's shell tokenizer.
+func shellCodeBody(c *ui.Context, p palette, key, code string, open bool) {
 	base := ui.LightTheme()
 	if p.dark {
 		base = ui.DarkTheme()
@@ -424,12 +485,13 @@ func shellCodeBody(c *ui.Context, p palette, b *markdown.CodeBlockView, key, cod
 			}
 			lineKey := shellLineRunKey(key, i)
 			runnable := shellRunnableLine(line)
+			copyable := strings.TrimSpace(line) != ""
 			running := runnable && shellRunning(lineKey)
 			row := ui.Row(c).Key("shline:"+key+":"+strconvItoa(i)).FillWidth().
 				AlignItems(ui.Center).Gap(6).Padding(2, 6, 2, 6).Radius(8)
 			hovered := row.Hovered()
 			bgT := ui.Transparent
-			if runnable && (hovered || running) {
+			if (runnable || copyable) && (hovered || running) {
 				bgT = p.surfaceHov
 				if running {
 					bgT = p.accent.Alpha(0.10)
@@ -445,12 +507,14 @@ func shellCodeBody(c *ui.Context, p palette, b *markdown.CodeBlockView, key, cod
 						ui.RichText(c, shellLineSpans(line, toks, ct)...)
 					}
 				})
-				slot := ui.Box(c).Width(54).Height(22).Center().Shrink(0)
+				slot := ui.Row(c).Width(76).Height(22).AlignItems(ui.Center).Justify(ui.End).Gap(2).Shrink(0)
 				slot.Children(func() {
-					if !runnable {
-						return
+					if copyable {
+						shellLineCopyButton(c, p, lineKey, line, hovered)
 					}
-					shellLineRunButton(c, p, lineKey, line, b.Open, hovered || running)
+					if runnable {
+						shellLineRunButton(c, p, lineKey, line, open, hovered || running)
+					}
 				})
 			})
 		}
@@ -483,8 +547,49 @@ func shellLineSpans(line string, toks []editor.Token, ct *editor.Theme) []ui.Spa
 	return spans
 }
 
+// shellLineCopyButton copies just this line: a quiet icon that fades in on
+// hover and morphs to a check mark for a moment after copying.
+func shellLineCopyButton(c *ui.Context, p palette, key, line string, visible bool) {
+	copied := false
+	if v, ok := shellCopyAt.Load(key); ok {
+		if t, ok := v.(time.Time); ok && c.Now().Sub(t) < 1450*time.Millisecond {
+			copied = true
+		}
+	}
+	showT := float32(0)
+	if visible || copied {
+		showT = 1
+	}
+	btn := ui.Box(c).Key("shcopy:"+key).Size(22, 22).Radius(6).Center().
+		Cursor(ui.CursorPointer).Label("复制这一行").Tooltip("复制这一行")
+	t := btn.AnimateTo("show", showT, motionHover)
+	pop := btn.AnimateTo("copy-pop", pickF(copied, 1, 1.08), ui.Animation{
+		Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.3},
+	})
+	bgT := copyHoverColor(btn.Hovered(), p)
+	if copied {
+		bgT = p.ok.Alpha(0.16)
+	}
+	btn.Background(btn.AnimateColor("shcopy-bg", bgT, motionHover)).
+		Opacity(t).Scale(pop, pop).IgnoreInput(t < 0.5)
+	btn.Children(func() {
+		icon, col := iconCopy, p.muted
+		if copied {
+			icon, col = iconCheck, p.ok
+		}
+		ui.Icon(c, icon).Size(11, 11).TextColor(col)
+	})
+	if btn.Clicked() {
+		c.WriteClipboard(line)
+		shellCopyAt.Store(key, c.Now())
+		c.After(1500 * time.Millisecond)
+	}
+}
+
 // shellLineRunButton is the per-line run control: a quiet icon+label that
-// fades in on hover, becomes 确认 on first click, and 停止 while running.
+// fades in on hover, becomes 确认 on first click, and 停止 while running. Once
+// a run finishes it briefly shows 成功 or 失败 so the result is unmistakable
+// even when the command prints nothing.
 func shellLineRunButton(c *ui.Context, p palette, key, line string, open, visible bool) {
 	running := shellRunning(key)
 	confirming := false
@@ -493,14 +598,27 @@ func shellLineRunButton(c *ui.Context, p palette, key, line string, open, visibl
 			confirming = true
 		}
 	}
+	doneLabel, doneIcon, doneOK := "", iconCheck, false
+	if !running && !confirming {
+		if run, ok := shellRunFor(key); ok && !run.Finished.IsZero() &&
+			c.Now().Sub(run.Finished) < shellFeedbackWindow && !run.Stopped {
+			if run.TimedOut || run.Err || run.Exit != 0 {
+				doneLabel, doneIcon = "失败", iconAlert
+			} else {
+				doneLabel, doneIcon, doneOK = "成功", iconCheck, true
+			}
+		}
+	}
 	label, icon := "运行", iconPlay
 	if running {
 		label, icon = "停止", iconStop
 	} else if confirming {
 		label = "确认"
+	} else if doneLabel != "" {
+		label, icon = doneLabel, doneIcon
 	}
 	showT := float32(0)
-	if visible || running || confirming {
+	if visible || running || confirming || doneLabel != "" {
 		showT = 1
 	}
 	btn := ui.Row(c).Key("shrun:"+key).Height(22).Padding(0, 6).Radius(6).Gap(3).
@@ -513,6 +631,14 @@ func shellLineRunButton(c *ui.Context, p palette, key, line string, open, visibl
 	if confirming && !running {
 		fg = p.accent
 		bgT = p.accent.Alpha(0.14)
+	} else if doneLabel != "" {
+		if doneOK {
+			fg = p.ok
+			bgT = p.ok.Alpha(0.12)
+		} else {
+			fg = p.danger
+			bgT = p.danger.Alpha(0.12)
+		}
 	}
 	btn.Background(btn.AnimateColor("shrun-bg", bgT, motionHover)).
 		Opacity(t).IgnoreInput(t < 0.5)

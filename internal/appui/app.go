@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.17"
+const Version = "0.6.18"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -234,7 +234,7 @@ type App struct {
 	previews     map[string]ui.ImageSource
 	editPreviews map[string]ui.ImageSource
 
-	// Settings → 记忆: library editor state and the toast dedupe marker.
+	// Settings → 记忆: library editor state.
 	memNewOpen      bool
 	memNewText      string
 	memNewFocus     bool
@@ -243,7 +243,6 @@ type App struct {
 	memEditFocus    bool
 	memErr          string
 	memConfirmClear bool
-	memTopID        string
 
 	// Composer @-mention and /-command panels.
 	mentionOpen         bool
@@ -392,9 +391,6 @@ func NewApp() (*App, error) {
 		drafts:        map[string]*draftState{},
 		usageOpenDays: map[string]bool{},
 		siteIcons:     map[string]*siteIconEntry{},
-	}
-	if mems := svc.Memories(); len(mems) > 0 {
-		a.memTopID = mems[0].ID
 	}
 	if stats, err := st.LoadGenerationStats(); err == nil {
 		for id, g := range stats {

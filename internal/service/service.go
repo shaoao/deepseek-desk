@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -52,6 +53,9 @@ type Snapshot struct {
 	// "reading" while stored memories are injected into the prompt, "writing"
 	// while the background model is distilling new memories. Empty when idle.
 	MemoryActivity string
+	// MemoryNotice is a short-lived inline status ("已记住 1 条") shown under
+	// the answer after automatic memory analysis changed the library.
+	MemoryNotice string
 }
 
 // OutAttachment describes an attachment to send with the next message.
@@ -115,6 +119,9 @@ type Service struct {
 	memReading     bool
 	memAnalyzing   bool
 	memCancel      context.CancelFunc
+	memNotice      string
+	memNoticeAt    time.Time
+	memNoticeSeq   int
 	hiddenSessions map[string]bool
 
 	// snapCache keeps the last immutable snapshot; it is rebuilt only after a
@@ -150,7 +157,13 @@ func New(st *store.Store, tr transport.Transport) *Service {
 			s.sessions = list
 		}
 		if list, err := st.LoadMemories(); err == nil {
-			s.memories = list
+			kept, removed := pruneInvalidAutoMemories(list)
+			s.memories = kept
+			// Drop junk entries written by the old analysis (e.g. "用户已取消…")
+			// so upgraded libraries start clean; manual memories are untouched.
+			for _, m := range removed {
+				_ = st.DeleteMemory(m.ID)
+			}
 		}
 		if list, err := st.LoadShortcuts(); err == nil {
 			if len(list) == 0 && st.GetMeta("shortcuts_seeded") == "" {
@@ -367,6 +380,9 @@ func (s *Service) buildSnapshotLocked() Snapshot {
 		snap.MemoryActivity = "reading"
 	} else if s.memAnalyzing {
 		snap.MemoryActivity = "writing"
+	}
+	if s.memNotice != "" && time.Since(s.memNoticeAt) < memoryNoticeTTL {
+		snap.MemoryNotice = s.memNotice
 	}
 
 	if list := s.msgs[s.current]; len(list) > 0 {
@@ -1100,6 +1116,9 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 		}
 	}
 	s.changed()
+	if len(addedMemories) > 0 {
+		s.setMemoryNotice("已记住 " + strconv.Itoa(len(addedMemories)) + " 条")
+	}
 	go s.runSend(ctx, active, prompt, parentID, modelType, thinking, search, refIDs, preempted)
 	return true
 }

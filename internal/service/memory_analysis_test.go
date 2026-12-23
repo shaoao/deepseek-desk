@@ -26,7 +26,7 @@ func TestBuildMemoryAnalysisPrompt(t *testing.T) {
 	user := strings.Repeat("问", memoryAnalysisUserLen+20)
 	assist := strings.Repeat("答", memoryAnalysisAssistLen+20)
 	p := buildMemoryAnalysisPrompt(existing, user, assist)
-	if !strings.Contains(p, "已有记忆：") || !strings.Contains(p, "- 喜欢喝美式") {
+	if !strings.Contains(p, "已有记忆：") || !strings.Contains(p, "1. 喜欢喝美式") {
 		t.Fatalf("prompt missing existing memories:\n%s", p)
 	}
 	if strings.Contains(p, strings.Repeat("旧", 71)) {
@@ -41,11 +41,14 @@ func TestBuildMemoryAnalysisPrompt(t *testing.T) {
 	if strings.Contains(p, strings.Repeat("问", memoryAnalysisUserLen+1)) {
 		t.Fatalf("user message leaked past budget")
 	}
+	if !strings.Contains(p, "JSON 操作数组") || !strings.Contains(p, `"op":"delete"`) || !strings.Contains(p, `"op":"update"`) {
+		t.Fatalf("prompt missing operation format rules:\n%s", p)
+	}
 	empty := buildMemoryAnalysisPrompt(nil, "你好", "在的")
 	if strings.Contains(empty, "已有记忆：") {
 		t.Fatalf("empty library should omit the existing section:\n%s", empty)
 	}
-	if !strings.Contains(empty, "JSON 字符串数组") || !strings.Contains(empty, "你好") || !strings.Contains(empty, "在的") {
+	if !strings.Contains(empty, "JSON 操作数组") || !strings.Contains(empty, "你好") || !strings.Contains(empty, "在的") {
 		t.Fatalf("prompt missing format rules or content:\n%s", empty)
 	}
 }
@@ -54,37 +57,56 @@ func TestParseMemoryAnalysis(t *testing.T) {
 	cases := []struct {
 		name string
 		raw  string
-		want []string
+		want []memoryOp
 	}{
 		{
 			name: "json array",
 			raw:  `["喜欢喝美式咖啡","住在杭州"]`,
-			want: []string{"喜欢喝美式咖啡", "住在杭州"},
+			want: []memoryOp{{Op: "add", Content: "喜欢喝美式咖啡"}, {Op: "add", Content: "住在杭州"}},
 		},
 		{
 			name: "fenced json",
 			raw:  "```json\n[\"用 Go 写后端\", \"常用 VS Code\"]\n```",
-			want: []string{"用 Go 写后端", "常用 VS Code"},
+			want: []memoryOp{{Op: "add", Content: "用 Go 写后端"}, {Op: "add", Content: "常用 VS Code"}},
 		},
 		{
 			name: "object array",
 			raw:  `[{"content":"喜欢简洁的回答"},{"text":"偏好中文交流"}]`,
-			want: []string{"喜欢简洁的回答", "偏好中文交流"},
+			want: []memoryOp{{Op: "add", Content: "喜欢简洁的回答"}, {Op: "add", Content: "偏好中文交流"}},
+		},
+		{
+			name: "ops array",
+			raw:  `[{"op":"add","content":"住在杭州"},{"op":"delete","target":"喜欢喝美式"},{"op":"update","target":"常用 VS Code","content":"常用 GoLand"}]`,
+			want: []memoryOp{
+				{Op: "add", Content: "住在杭州"},
+				{Op: "delete", Target: "喜欢喝美式"},
+				{Op: "update", Target: "常用 VS Code", Content: "常用 GoLand"},
+			},
+		},
+		{
+			name: "cancellation is never added",
+			raw:  `[{"op":"add","content":"用户已取消刚才的要求"},{"op":"add","content":"用户喜欢喝美式"}]`,
+			want: []memoryOp{{Op: "add", Content: "用户喜欢喝美式"}},
+		},
+		{
+			name: "this turn instructions filtered",
+			raw:  `["用户要求这次用表格回答","用户常用 macOS"]`,
+			want: []memoryOp{{Op: "add", Content: "用户常用 macOS"}},
 		},
 		{
 			name: "prose around json",
 			raw:  "分析结果如下：\n[\"喜欢跑步\"]\n以上。",
-			want: []string{"喜欢跑步"},
+			want: []memoryOp{{Op: "add", Content: "喜欢跑步"}},
 		},
 		{
 			name: "line fallback",
 			raw:  "1. 喜欢喝美式\n- 住在杭州\n• 常用 macOS\n记忆：偏好深色模式",
-			want: []string{"喜欢喝美式", "住在杭州", "常用 macOS"},
+			want: []memoryOp{{Op: "add", Content: "喜欢喝美式"}, {Op: "add", Content: "住在杭州"}, {Op: "add", Content: "常用 macOS"}},
 		},
 		{
 			name: "dedupe and cap",
 			raw:  `["喜欢喝美式","喜欢喝美式。","住在杭州","常用 macOS","偏好深色模式"]`,
-			want: []string{"喜欢喝美式", "住在杭州", "常用 macOS"},
+			want: []memoryOp{{Op: "add", Content: "喜欢喝美式"}, {Op: "add", Content: "住在杭州"}, {Op: "add", Content: "常用 macOS"}},
 		},
 		{
 			name: "empty array",
@@ -109,8 +131,84 @@ func TestParseMemoryAnalysis(t *testing.T) {
 		}
 		for i := range got {
 			if got[i] != tc.want[i] {
-				t.Fatalf("%s: item %d = %q, want %q", tc.name, i, got[i], tc.want[i])
+				t.Fatalf("%s: item %d = %#v, want %#v", tc.name, i, got[i], tc.want[i])
 			}
+		}
+	}
+}
+
+func TestApplyMemoryOpsDeleteUpdateAdd(t *testing.T) {
+	svc, st := newTestService(t, &fakeTransport{})
+	svc.AddMemory("喜欢喝美式咖啡")
+	svc.AddMemory("常用 VS Code")
+	svc.AddMemory("住在杭州")
+	res := svc.applyMemoryOps([]memoryOp{
+		{Op: "delete", Target: "2"}, // by 1-based index → 常用 VS Code
+		{Op: "update", Target: "住在杭州", Content: "住在杭州西湖区"},
+		{Op: "add", Content: "用户已取消刚才的记忆"}, // must be ignored
+		{Op: "add", Content: "偏好深色模式"},
+	})
+	if len(res.Deleted) != 1 || res.Deleted[0].Content != "常用 VS Code" {
+		t.Fatalf("deleted = %+v", res.Deleted)
+	}
+	if len(res.Updated) != 1 || res.Updated[0].Content != "住在杭州西湖区" {
+		t.Fatalf("updated = %+v", res.Updated)
+	}
+	if len(res.Added) != 1 || res.Added[0].Content != "偏好深色模式" {
+		t.Fatalf("added = %+v", res.Added)
+	}
+	got := svc.Memories()
+	if len(got) != 3 {
+		t.Fatalf("memories = %+v", got)
+	}
+	for _, m := range got {
+		if strings.Contains(m.Content, "取消") {
+			t.Fatalf("cancellation leaked into memories: %+v", m)
+		}
+	}
+	if notice := res.notice(); !strings.Contains(notice, "已记住 1 条") || !strings.Contains(notice, "已删除 1 条") || !strings.Contains(notice, "已更新 1 条") {
+		t.Fatalf("notice = %q", notice)
+	}
+	saved, err := st.LoadMemories()
+	if err != nil || len(saved) != 3 {
+		t.Fatalf("persisted = %d, err=%v", len(saved), err)
+	}
+}
+
+func TestApplyMemoryOpsDeletesCancelledMemory(t *testing.T) {
+	svc, _ := newTestService(t, &fakeTransport{})
+	svc.AddMemory("喜欢喝美式咖啡")
+	res := svc.applyMemoryOps([]memoryOp{{Op: "delete", Target: "喜欢喝美式咖啡"}})
+	if len(res.Deleted) != 1 || len(svc.Memories()) != 0 {
+		t.Fatalf("cancel should delete memory: res=%+v left=%+v", res, svc.Memories())
+	}
+}
+
+func TestResolveMemoryTargetsPinsIndexToID(t *testing.T) {
+	ops := []memoryOp{
+		{Op: "delete", Target: "2"},
+		{Op: "update", Target: "第1条", Content: "新内容"},
+		{Op: "delete", Target: "喜欢喝美式"},
+		{Op: "add", Content: "住在杭州"},
+	}
+	got := resolveMemoryTargets(ops, []string{"mem-a", "mem-b"})
+	if got[0].Target != "mem-b" || got[1].Target != "mem-a" {
+		t.Fatalf("index targets not resolved: %+v", got)
+	}
+	if got[2].Target != "喜欢喝美式" || got[3].Op != "add" {
+		t.Fatalf("text/add targets changed: %+v", got)
+	}
+	// A concurrent prepend must not redirect a resolved id to another item.
+	svc, _ := newTestService(t, &fakeTransport{})
+	m1, _ := svc.AddMemory("喜欢喝美式咖啡")
+	m2, _ := svc.AddMemory("常用 VS Code")
+	svc.AddMemory("住在杭州")
+	ops2 := resolveMemoryTargets([]memoryOp{{Op: "delete", Target: "1"}}, []string{m1.ID, m2.ID})
+	svc.applyMemoryOps(ops2)
+	left := svc.Memories()
+	for _, m := range left {
+		if m.ID == m1.ID {
+			t.Fatalf("resolved target should delete original first memory: %+v", left)
 		}
 	}
 }

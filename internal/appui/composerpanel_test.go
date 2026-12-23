@@ -253,17 +253,29 @@ func TestCleanShellOutput(t *testing.T) {
 
 func TestShellStatusAndDuration(t *testing.T) {
 	var p palette
-	if got, _ := shellStatusText(shellRun{}, p); got != "已完成 · 退出码 0" {
+	if got, _ := shellStatusText(shellRun{}, p); got != "运行成功" {
 		t.Fatalf("done status = %q", got)
 	}
 	if got, _ := shellStatusText(shellRun{Stopped: true, Exit: 137}, p); got != "已停止" {
 		t.Fatalf("stopped status = %q", got)
 	}
-	if got, _ := shellStatusText(shellRun{Exit: 2}, p); got != "退出码 2" {
+	if got, _ := shellStatusText(shellRun{TimedOut: true}, p); got != "运行超时" {
+		t.Fatalf("timeout status = %q", got)
+	}
+	if got, _ := shellStatusText(shellRun{Exit: 2}, p); got != "运行失败 · 退出码 2" {
 		t.Fatalf("exit status = %q", got)
 	}
 	if got, _ := shellStatusText(shellRun{Err: true, Exit: -1}, p); got != "运行失败" {
 		t.Fatalf("error status = %q", got)
+	}
+	if shellStatusIcon(shellRun{}) != iconCheck {
+		t.Fatal("success icon should be a check mark")
+	}
+	if shellStatusIcon(shellRun{Exit: 1}) != iconAlert {
+		t.Fatal("failure icon should be an alert")
+	}
+	if shellStatusIcon(shellRun{Stopped: true}) != iconStop {
+		t.Fatal("stopped icon should be a stop glyph")
 	}
 	if got := formatShellDur(500 * time.Millisecond); got != "500 ms" {
 		t.Fatalf("formatShellDur(500ms) = %q", got)

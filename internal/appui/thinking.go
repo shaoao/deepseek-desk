@@ -202,14 +202,12 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 				ui.Column(c).Padding(1, 0, 2, 13).BorderWidth(0, 0, 0, 2).
 					BorderColor(p.borderStrong).Children(func() {
 					ui.Column(c).Padding(1, 0, 1, 10).Gap(10).Children(func() {
-						if live && snap.MemoryActivity != "" {
-							label := "正在读取记忆"
-							if snap.MemoryActivity == "writing" {
-								label = "正在整理记忆"
-							}
+						if label, working := a.memoryTraceLabel(snap, m, live); label != "" {
 							ui.Row(c).Key("mem-act:" + id).AlignItems(ui.Center).Gap(6).IgnoreInput(true).Children(func() {
 								ui.Icon(c, iconMemory).Size(12, 12).TextColor(p.accent)
-								breathingDot(c, p, 4, 4, 0, p.accent)
+								if working {
+									breathingDot(c, p, 4, 4, 0, p.accent)
+								}
 								ui.Text(c, label).FontSize(12).FontWeight(520).TextColor(p.muted)
 							})
 						}

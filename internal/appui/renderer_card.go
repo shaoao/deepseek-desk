@@ -39,11 +39,6 @@ type cardTutorialStep struct {
 	Detail string `json:"detail"`
 	Tip    string `json:"tip"`
 }
-type cardCommand struct {
-	Label string `json:"label"`
-	Cmd   string `json:"cmd"`
-	Note  string `json:"note"`
-}
 type cardCompareRow struct {
 	Label  string   `json:"label"`
 	Values []string `json:"values"`
@@ -110,11 +105,6 @@ type cardSpec struct {
 	// tutorial
 	TutorialSteps []cardTutorialStep `json:"-"`
 
-	// command
-	Command     string          `json:"command"`
-	CommandsRaw json.RawMessage `json:"commands"`
-	Commands    []cardCommand   `json:"-"`
-
 	ItemsRaw  json.RawMessage     `json:"items"`
 	Stats     []cardStatItem      `json:"-"`
 	Checklist []cardChecklistItem `json:"-"`
@@ -139,8 +129,6 @@ func cardParse(source string) (*cardSpec, error) {
 		spec.Type = "word"
 	case "guide", "howto", "how-to", "steps":
 		spec.Type = "tutorial"
-	case "commands", "terminal", "shell", "cli", "cmd":
-		spec.Type = "command"
 	}
 	switch spec.Type {
 	case "quiz":
@@ -367,39 +355,8 @@ func cardParse(source string) (*cardSpec, error) {
 				return nil, fmt.Errorf("steps[%d] 缺少 title", i)
 			}
 		}
-	case "command":
-		if len(spec.CommandsRaw) > 0 {
-			trim := strings.TrimSpace(string(spec.CommandsRaw))
-			if strings.HasPrefix(trim, "[") {
-				if err := json.Unmarshal(spec.CommandsRaw, &spec.Commands); err != nil {
-					spec.Commands = nil
-					var strs []string
-					if err2 := json.Unmarshal(spec.CommandsRaw, &strs); err2 != nil {
-						return nil, fmt.Errorf("command.commands 格式有误：%s", simplifyJSONErr(err))
-					}
-					for _, c := range strs {
-						spec.Commands = append(spec.Commands, cardCommand{Cmd: c})
-					}
-				}
-			}
-		}
-		if strings.TrimSpace(spec.Command) != "" {
-			spec.Commands = append([]cardCommand{{Cmd: spec.Command}}, spec.Commands...)
-		}
-		if len(spec.Commands) == 0 {
-			return nil, fmt.Errorf("command 缺少 commands 或 command")
-		}
-		if len(spec.Commands) > 30 {
-			return nil, fmt.Errorf("command 命令过多（最多 30 条）")
-		}
-		for i := range spec.Commands {
-			spec.Commands[i].Cmd = strings.TrimSpace(spec.Commands[i].Cmd)
-			if spec.Commands[i].Cmd == "" {
-				return nil, fmt.Errorf("commands[%d] 缺少 cmd", i)
-			}
-		}
 	default:
-		return nil, fmt.Errorf("未知的卡片类型 %q（支持 quiz、flashcard、compare、recipe、itinerary、timer、weather、stats、checklist、wheel、mortgage、word、tutorial、command）", spec.Type)
+		return nil, fmt.Errorf("未知的卡片类型 %q（支持 quiz、flashcard、compare、recipe、itinerary、timer、weather、stats、checklist、wheel、mortgage、word、tutorial）", spec.Type)
 	}
 	if strings.TrimSpace(spec.Title) == "" {
 		spec.Title = map[string]string{
@@ -407,7 +364,7 @@ func cardParse(source string) (*cardSpec, error) {
 			"recipe": "食谱", "itinerary": "行程", "timer": "计时器",
 			"weather": "天气", "stats": "数据概览", "checklist": "清单",
 			"wheel": "转盘抽签", "mortgage": "房贷计算", "word": "单词卡片",
-			"tutorial": "分步教程", "command": "命令速查",
+			"tutorial": "分步教程",
 		}[spec.Type]
 	}
 	return &spec, nil
@@ -563,8 +520,6 @@ func (a *App) renderCardPreview(c *ui.Context, p palette, st *rendererUIState, e
 			a.renderCardWord(c, p, st, spec, expanded)
 		case "tutorial":
 			a.renderCardTutorial(c, p, st, spec)
-		case "command":
-			a.renderCardCommand(c, p, st, spec)
 		}
 	})
 }

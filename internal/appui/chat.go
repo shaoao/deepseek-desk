@@ -645,7 +645,6 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 	a.syncDraftSession(snap.CurrentID)
 	a.pruneMemory(snap)
-	a.notifyNewMemory(snap)
 	ui.Column(c).Grow(1).FillHeight().Background(p.bg).Children(func() {
 		// Drag strip of the conversation pane with the current conversation
 		// title centered as a quiet header.
@@ -682,7 +681,6 @@ func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 func (a *App) mainSized(c *ui.Context, p palette, snap service.Snapshot, width float32) {
 	a.syncDraftSession(snap.CurrentID)
 	a.pruneMemory(snap)
-	a.notifyNewMemory(snap)
 	ui.Column(c).Width(width).FillHeight().Background(p.bg).Children(func() {
 		ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
 			Justify(ui.Center).Padding(0, 72, 0, 16).Children(func() {

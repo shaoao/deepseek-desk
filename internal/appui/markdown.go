@@ -298,7 +298,7 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 			}
 		})
 		if shellLang {
-			shellCodeBody(c, p, b, key, code)
+			shellCodeBody(c, p, key, code, b.Open)
 			shellRunPanelLatest(c, p, key, shellLineCount(code))
 		} else {
 			b.Body(c)

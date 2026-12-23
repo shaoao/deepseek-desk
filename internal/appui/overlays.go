@@ -80,7 +80,7 @@ func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot
 			return
 		}
 		menu.Children(func() {
-			a.menuRow(c, p, "rename", iconPencil, "重命名", false, 0, func() {
+			a.menuRow(c, p, "rename", iconPencil, "重命名", false, func() {
 				a.closeSessionMenu()
 				a.renameID = sess.ID
 				a.renameText = sess.Title
@@ -92,7 +92,7 @@ func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot
 			if sess.Pinned {
 				pinLabel = "取消置顶"
 			}
-			a.menuRow(c, p, "pin", iconPin, pinLabel, false, 1, func() {
+			a.menuRow(c, p, "pin", iconPin, pinLabel, false, func() {
 				id, pinned := sess.ID, !sess.Pinned
 				a.closeSessionMenu()
 				go func() {
@@ -114,12 +114,12 @@ func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot
 					})
 				}()
 			})
-			a.menuRow(c, p, "share", iconShare, "分享", false, 2, func() {
+			a.menuRow(c, p, "share", iconShare, "分享", false, func() {
 				id := sess.ID
 				a.closeSessionMenu()
 				a.shareSession(id)
 			})
-			a.menuRow(c, p, "delete", iconTrash, "删除", true, 3, func() {
+			a.menuRow(c, p, "delete", iconTrash, "删除", true, func() {
 				a.closeSessionMenu()
 				a.deleteTarget = sess.ID
 				a.deleteTitle = sess.DisplayTitle()
@@ -129,15 +129,10 @@ func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot
 	})
 }
 
-func (a *App) menuRow(c *ui.Context, p palette, key string, icon *ui.SVG, label string, danger bool, delay int, onClick func()) {
+func (a *App) menuRow(c *ui.Context, p palette, key string, icon *ui.SVG, label string, danger bool, onClick func()) {
 	row := ui.Row(c).Key("sess-menu-"+key).Height(34).FillWidth().Radius(8).
 		AlignItems(ui.Center).Gap(9).Padding(0, 10).
 		Cursor(ui.CursorPointer).Label(label).OnClick(onClick)
-	row.Transition(ui.ElementTransition{
-		Animation: &ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut, Delay: time.Duration(delay) * 22 * time.Millisecond},
-		Enter:     &ui.Motion{Y: -5, Opacity: 0},
-		Exit:      &ui.Motion{Y: -3, Opacity: 0},
-	})
 	hovered := row.Hovered()
 	bgTarget := ui.Transparent
 	if hovered {

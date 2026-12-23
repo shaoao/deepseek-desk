@@ -226,6 +226,9 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 			if live && !a.isSpeaking(m.ID) {
 				a.organizingLine(c, p, snap, m, hasText, trace)
 			}
+			if !live && !trace {
+				a.memoryStatusLine(c, p, snap, m)
+			}
 			switch m.Status {
 			case model.StatusError:
 				if m.Error != "" {
@@ -255,6 +258,54 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 				a.renderActions(c, p, snap, m)
 			}
 		})
+	})
+}
+
+// latestAssistantID returns the id of the newest assistant message in snap.
+func latestAssistantID(snap service.Snapshot) string {
+	for i := len(snap.Messages) - 1; i >= 0; i-- {
+		if snap.Messages[i].Role == model.RoleAssistant {
+			return snap.Messages[i].ID
+		}
+	}
+	return ""
+}
+
+// memoryTraceLabel returns the inline memory status for a message: reading or
+// writing while memory work is active, then a brief "已记住 N 条" notice. The
+// status belongs to the newest assistant message of the open conversation.
+func (a *App) memoryTraceLabel(snap service.Snapshot, m model.Message, live bool) (string, bool) {
+	latest := latestAssistantID(snap)
+	if live && snap.MemoryActivity == "reading" {
+		return "正在读取记忆", true
+	}
+	if snap.MemoryActivity == "writing" && (live || (latest != "" && m.ID == latest)) {
+		return "正在整理记忆", true
+	}
+	if !live && snap.MemoryNotice != "" && latest != "" && m.ID == latest {
+		return snap.MemoryNotice, false
+	}
+	return "", false
+}
+
+// memoryStatusLine shows a quiet inline memory status under the newest answer
+// when there is no thinking trace to host it. It never uses a toast, so
+// memory work stays unobtrusive.
+func (a *App) memoryStatusLine(c *ui.Context, p palette, snap service.Snapshot, m model.Message) {
+	if snap.Streaming {
+		return
+	}
+	label, working := a.memoryTraceLabel(snap, m, false)
+	if label == "" {
+		return
+	}
+	row := ui.Row(c).Key("mem-status:" + m.ID).AlignItems(ui.Center).Gap(6).IgnoreInput(true)
+	row.Children(func() {
+		ui.Icon(c, iconMemory).Size(12, 12).TextColor(p.accent.Alpha(0.85))
+		if working {
+			breathingDot(c, p, 4, 4, 0, p.accent)
+		}
+		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.muted).MaxLines(1)
 	})
 }
 

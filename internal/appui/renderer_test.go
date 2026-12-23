@@ -20,7 +20,7 @@ func TestRendererRegistryDispatchesOnlyNativeLanguages(t *testing.T) {
 		}
 	}
 	recipe := `{"type":"recipe","title":"番茄炒蛋","ingredients":[{"name":"番茄","amount":"2 个"}],"steps":["切块"]}`
-	for _, lang := range []string{"recipe", "weather", "QUIZ", "wheel", "mortgage", "word", "tutorial", "command", "json", ""} {
+	for _, lang := range []string{"recipe", "weather", "QUIZ", "wheel", "mortgage", "word", "tutorial", "json", ""} {
 		if lang == "weather" {
 			kind, ok := rendererFenceKind(lang, `{"type":"weather","location":"北京","current":{"temperature":1},"days":[]}`, true)
 			if !ok || kind != rendererKindCard {
@@ -48,6 +48,14 @@ func TestRendererRegistryDispatchesOnlyNativeLanguages(t *testing.T) {
 	// HTML fences never map to a renderer kind.
 	if _, ok := rendererFenceKind("html", "<html></html>", true); ok {
 		t.Fatalf("html must stay a code block")
+	}
+	// The retired command card is no longer a card fence: it falls back to a
+	// plain code block (card-fenced command JSON becomes a shell block).
+	if _, ok := rendererFenceKind("command", `{"type":"command","commands":[{"cmd":"ls"}]}`, true); ok {
+		t.Fatalf("command fence must not be treated as a card")
+	}
+	if isKnownCardType("command") {
+		t.Fatalf("command must not be a known card type")
 	}
 }
 
@@ -142,8 +150,6 @@ func TestCardParseAllTypesAndFallbacks(t *testing.T) {
 		`{"type":"vocab","words":[{"word":"a","meaning":"甲"},{"word":"b","meaning":"乙"}]}`,
 		`{"type":"tutorial","title":"教程","steps":[{"title":"第一步","detail":"做这个","tip":"提示"},{"title":"第二步"}]}`,
 		`{"type":"tutorial","steps":["第一步","第二步"]}`,
-		`{"type":"command","title":"命令","commands":[{"label":"安装","cmd":"npm install"},{"cmd":"npm run dev"}]}`,
-		`{"type":"terminal","command":"ls -la"}`,
 	}
 	for _, src := range valid {
 		if _, err := cardParse(src); err != nil {
@@ -164,6 +170,8 @@ func TestCardParseAllTypesAndFallbacks(t *testing.T) {
 		`{"type":"word","word":"","meaning":""}`,
 		`{"type":"tutorial","steps":[]}`,
 		`{"type":"command","commands":[]}`,
+		`{"type":"command","title":"命令","commands":[{"label":"安装","cmd":"npm install"}]}`,
+		`{"type":"terminal","command":"ls -la"}`,
 	}
 	for _, src := range bad {
 		if _, err := cardParse(src); err == nil {
@@ -178,6 +186,30 @@ func TestCardParseAllTypesAndFallbacks(t *testing.T) {
 	huge := `{"type":"quiz","questions":[` + strings.Join(qs, ",") + `]}`
 	if _, err := cardParse(huge); err == nil {
 		t.Fatalf("huge quiz should be rejected")
+	}
+}
+
+func TestCommandCardScriptFallback(t *testing.T) {
+	src := `{"type":"command","title":"启动本地开发","commands":[{"label":"安装依赖","cmd":"npm install"},{"label":"启动开发服务器","cmd":"npm run dev","note":"默认监听 5173 端口"},{"cmd":"npm run build"}]}`
+	script, ok := commandCardScript(src)
+	if !ok {
+		t.Fatal("command card should convert to a shell script")
+	}
+	want := "# 启动本地开发\n# 安装依赖\nnpm install\n# 启动开发服务器 — 默认监听 5173 端口\nnpm run dev\nnpm run build"
+	if script != want {
+		t.Fatalf("script =\n%s\nwant\n%s", script, want)
+	}
+	if _, ok := commandCardScript(`{"type":"command","commands":["ls -la","pwd"]}`); !ok {
+		t.Fatal("string command list should convert")
+	}
+	if _, ok := commandCardScript(`{"type":"terminal","command":"ls -la"}`); !ok {
+		t.Fatal("single command alias should convert")
+	}
+	if _, ok := commandCardScript(`{"type":"command","commands":[]}`); ok {
+		t.Fatal("empty command card must not convert")
+	}
+	if _, ok := commandCardScript(`{"type":"quiz","questions":[{"q":"1","options":["a","b"],"answer":0}]}`); ok {
+		t.Fatal("non-command cards must not convert")
 	}
 }
 

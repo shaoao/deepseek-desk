@@ -23,39 +23,6 @@ type memoryExportFile struct {
 	Memories   []model.Memory `json:"memories"`
 }
 
-// notifyNewMemory shows a brief toast when automatic analysis just stored a
-// new memory, so the user always knows what the app remembered.
-func (a *App) notifyNewMemory(snap service.Snapshot) {
-	top := ""
-	src := ""
-	if len(snap.Memories) > 0 {
-		top, src = snap.Memories[0].ID, snap.Memories[0].Source
-	}
-	if a.memTopID == "" {
-		a.memTopID = top
-		return
-	}
-	if top == a.memTopID {
-		return
-	}
-	a.memTopID = top
-	if src == model.MemorySourceAuto && snap.Settings.MemoryEnabled {
-		content := ""
-		for _, m := range snap.Memories {
-			if m.ID == top {
-				content = m.Content
-				break
-			}
-		}
-		if r := []rune(content); len(r) > 26 {
-			content = string(r[:26]) + "…"
-		}
-		if content != "" {
-			a.showToast("已记住：" + content)
-		}
-	}
-}
-
 // settingsMemory is the Settings → 记忆 page: switches, the editable memory
 // library and local backup/restore. It is deliberately borderless: soft
 // surfaces, generous spacing and quiet section labels instead of boxes and
@@ -66,7 +33,7 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 		// ---- switches -----------------------------------------------------
 		ui.Column(c).Gap(6).Children(func() {
 			ui.Text(c, "记忆").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
-			ui.Column(c).FillWidth().Background(p.surface).Radius(16).
+			ui.Column(c).FillWidth().Background(p.sidebarSolid).Radius(16).
 				Padding(15, 16, 15, 16).Gap(14).Children(func() {
 				a.toggleRow(c, p, "启用长期记忆",
 					"发送消息时自动带入已记住的偏好与背景；与当前明确要求冲突时以当前要求为准，界面与复制内容中不会显示。",
@@ -129,7 +96,17 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 				a.memoryEmptyState(c, p)
 				return
 			}
-			ui.Column(c).Key("mem-list").FillWidth().Gap(2).Children(func() {
+			if len(snap.Memories) == 0 {
+				return
+			}
+			// One quiet article-like panel holds every memory as a paragraph;
+			// new items are prepended here as the app remembers more.
+			ui.Column(c).Key("mem-list").FillWidth().Background(p.sidebarSolid).Radius(18).
+				Padding(12, 14, 12, 14).Gap(2).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(4, 8, 8, 8).Children(func() {
+					ui.Icon(c, iconMemory).Size(12, 12).TextColor(p.faint)
+					ui.Text(c, "全部记忆保存在本机 · 自动整理的新内容会追加到这里").FontSize(10.5).TextColor(p.faint)
+				})
 				for _, m := range snap.Memories {
 					m := m
 					if a.memEditID == m.ID {
@@ -151,7 +128,7 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 						})
 						continue
 					}
-					a.memoryRow(c, p, m)
+					a.memoryArticleItem(c, p, m)
 				}
 			})
 		})
@@ -220,7 +197,7 @@ func (a *App) memoryQuietButton(c *ui.Context, p palette, key, label string, ico
 // memoryEmptyState is the quiet empty state of the memory library.
 func (a *App) memoryEmptyState(c *ui.Context, p palette) {
 	ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(30, 20).Children(func() {
-		tile := ui.Box(c).Size(44, 44).Radius(22).Background(p.surface).Center()
+		tile := ui.Box(c).Size(44, 44).Radius(22).Background(p.sidebarSolid).Center()
 		tile.Children(func() {
 			ui.Icon(c, iconMemory).Size(19, 19).TextColor(p.faint)
 		})
@@ -230,11 +207,12 @@ func (a *App) memoryEmptyState(c *ui.Context, p palette) {
 	})
 }
 
-// memoryRow renders one stored memory with a soft hover surface and quiet
-// edit/delete actions. There are no borders or dividers.
-func (a *App) memoryRow(c *ui.Context, p palette, m model.Memory) {
-	row := ui.Column(c).Key("mem-row:"+m.ID).FillWidth().Padding(12, 12, 12, 12).Radius(12).
-		Gap(7).Cursor(ui.CursorDefault)
+// memoryArticleItem renders one memory as a paragraph inside the single
+// article panel: a quiet dot, readable line height, and edit/delete actions
+// that fade in only while the paragraph is hovered.
+func (a *App) memoryArticleItem(c *ui.Context, p palette, m model.Memory) {
+	row := ui.Column(c).Key("mem-row:"+m.ID).FillWidth().Padding(9, 8, 9, 8).Radius(11).
+		Cursor(ui.CursorDefault)
 	hovered := row.Hovered()
 	bgT := ui.Transparent
 	if hovered {
@@ -242,25 +220,20 @@ func (a *App) memoryRow(c *ui.Context, p palette, m model.Memory) {
 	}
 	row.Background(row.AnimateColor("mem-bg", bgT, motionHover))
 	row.Children(func() {
-		ui.Text(c, m.Content).FontSize(13).LineHeight(1.5).TextColor(p.text).FillWidth()
-		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			meta := "手动添加"
-			if m.Source == model.MemorySourceAuto {
-				meta = "自动整理"
-			}
-			if m.UpdatedAt > 0 {
-				meta += " · " + time.UnixMilli(m.UpdatedAt).Format("2006-01-02 15:04")
-			}
-			ui.Text(c, meta).FontSize(10.5).TextColor(p.faint).Grow(1)
-			acts := ui.Row(c).AlignItems(ui.Center).Gap(2)
-			showT := float32(0.5)
+		ui.Row(c).AlignItems(ui.Start).Gap(10).Children(func() {
+			dot := ui.Box(c).Size(5, 5).Radius(3).Background(p.accent.Alpha(0.55)).Shrink(0)
+			dot.Margin(8, 0, 0, 0)
+			ui.Text(c, m.Content).FontSize(13.5).LineHeight(1.65).TextColor(p.text).
+				Grow(1).Selectable()
+			acts := ui.Row(c).AlignItems(ui.Center).Gap(1).Shrink(0)
+			showT := float32(0)
 			if hovered {
 				showT = 1
 			}
 			t := acts.AnimateTo("mem-acts", showT, motionHover)
-			acts.Opacity(t)
+			acts.Opacity(t).IgnoreInput(t < 0.5)
 			acts.Children(func() {
-				iconButton(c, p, iconPencil, 26, "编辑记忆", func() {
+				iconButton(c, p, iconPencil, 24, "编辑记忆", func() {
 					a.memEditID = m.ID
 					a.memEditText = m.Content
 					a.memEditFocus = true
@@ -268,7 +241,7 @@ func (a *App) memoryRow(c *ui.Context, p palette, m model.Memory) {
 					a.memNewOpen = false
 					a.redraw()
 				})
-				iconButton(c, p, iconTrash, 26, "删除记忆", func() {
+				iconButton(c, p, iconTrash, 24, "删除记忆", func() {
 					if a.svc.DeleteMemory(m.ID) {
 						if a.memEditID == m.ID {
 							a.memEditID = ""
@@ -285,11 +258,11 @@ func (a *App) memoryRow(c *ui.Context, p palette, m model.Memory) {
 // memoryEditor renders a borderless inline editor for writing or editing a
 // memory: a soft surface with a seamless text field and pill actions.
 func (a *App) memoryEditor(c *ui.Context, p palette, key, title string, text *string, placeholder string, onSave, onCancel func()) {
-	ui.Column(c).Key(key).FillWidth().Background(p.surface).Radius(14).
+	ui.Column(c).Key(key).FillWidth().Background(p.surfaceHov).Radius(14).
 		Padding(12, 14, 12, 14).Gap(8).Children(func() {
 		ui.Text(c, title).FontSize(12).FontWeight(600).LetterSpacing(0.2).TextColor(p.muted)
 		ta := ui.TextArea(c.Key(key+":input"), text).FillWidth().Lines(2, 6).FontSize(13).
-			Background(p.surfaceHov).Border(0, p.border).Radius(10).Padding(8, 10).
+			Background(p.surface).Border(0, p.border).Radius(10).Padding(8, 10).
 			Placeholder(placeholder)
 		if a.memNewFocus && key == "mem-new" || a.memEditFocus && strings.HasPrefix(key, "mem-edit:") {
 			ta.AutoFocus()
@@ -316,7 +289,7 @@ func (a *App) memoryActionRow(c *ui.Context, p palette, title, desc, action stri
 	hovered := row.Hovered()
 	bgT := ui.Transparent
 	if hovered {
-		bgT = p.surface
+		bgT = p.sidebarSolid
 	}
 	row.Background(row.AnimateColor("mact-bg", bgT, motionHover))
 	row.Children(func() {

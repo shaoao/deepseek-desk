@@ -13,10 +13,13 @@ func TestMemoryOpsTaskBlockHiddenWhenTrailing(t *testing.T) {
 	if !strings.Contains(task, MemoryOpsStart) || !strings.Contains(task, "--") {
 		t.Fatalf("task block should teach the ops format: %q", task)
 	}
-	for _, want := range []string{"下个月想去东北玩", "必须 add", "不能因为时间近", "不是一次性任务", "不能只 add", "即使没有说“记住”"} {
+	for _, want := range []string{"判断原则", "不要因为只是顺口一提", "旅行或出行打算", "不要等用户说“记住”", "只示范判断标准", "即使没有说“记住”"} {
 		if !strings.Contains(task, want) {
 			t.Fatalf("task block missing key rule %q", want)
 		}
+	}
+	if strings.Contains(task, "东北") {
+		t.Fatalf("task block should not hardcode the user's specific example: %q", task)
 	}
 	prompt := WithTrailingHidden(task, "我明年想去新疆")
 	if !strings.HasSuffix(strings.TrimSpace(prompt), MemoryTaskEnd) {

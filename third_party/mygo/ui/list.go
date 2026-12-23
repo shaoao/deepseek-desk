@@ -668,6 +668,15 @@ func (s *ListState) sync(e *node, n int) {
 		s.header.row = -1
 	}
 	s.heights.def = float64(e.c.theme.Space(8))
+	if s.FollowEnd && len(s.heights.blocks) == 0 && len(s.heights.ids) == 0 {
+		// A chat history that has never been measured: an 8pt estimate made a
+		// FollowEnd list build nearly every row in the conversation, measure
+		// them, and then throw most away in the next pass — a long first-frame
+		// stall when opening a conversation. Start with a realistic message
+		// height so only the last few rows are built; measured heights take
+		// over for every later frame and for cached per-session states.
+		s.heights.def = 200
+	}
 	if s.Key != nil && n > 0 {
 		if k := s.anchorKey; k != nil {
 			if j, ok := s.find(k, s.anchor, n); ok && j != s.anchor {

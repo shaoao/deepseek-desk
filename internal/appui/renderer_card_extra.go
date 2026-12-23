@@ -29,6 +29,9 @@ func renderCardWheelWedge(cx, cy, r, a0, a1 float32) *ui.Path {
 
 func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spec *cardSpec) {
 	n := len(spec.Options)
+	if n == 0 {
+		return
+	}
 	now := time.Now()
 	rot := st.wheelRot
 	if st.wheelSpin {
@@ -41,9 +44,11 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 			st.wheelSpin = false
 			rot = st.wheelRot
 		} else {
-			ease := 1 - float32(math.Pow(float64(1-t), 3.2))
+			// Long, smooth deceleration to rest — no overshoot, and a
+			// 120Hz frame request so the pointer stays glued to the rim.
+			ease := 1 - float32(math.Pow(float64(1-t), 4.2))
 			rot = st.wheelFrom + (st.wheelTo-st.wheelFrom)*ease
-			c.After(16 * time.Millisecond)
+			c.After(8 * time.Millisecond)
 		}
 	}
 	meta := "点击开始"
@@ -60,51 +65,138 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 		ui.Hex("#C084FC"), ui.Hex("#FB7185"), ui.Hex("#38BDF8"), ui.Hex("#A3E635"),
 	}
 
+	spin := func() {
+		if st.wheelSpin || n == 0 {
+			return
+		}
+		idx := rand.Intn(n)
+		if n > 1 && st.wheelDone && idx == st.wheelIndex {
+			idx = (st.wheelIndex + 1 + rand.Intn(n-1)) % n
+		}
+		seg := float64(360) / float64(n)
+		cur := float64(st.wheelRot)
+		base := -(float64(idx) + 0.5) * seg
+		target := base
+		turns := 360.0 * 6
+		for target < cur+turns {
+			target += 360
+		}
+		st.wheelFrom = float32(cur)
+		st.wheelTo = float32(target)
+		st.wheelRot = float32(target)
+		st.wheelIndex = idx
+		st.wheelDone = true
+		st.wheelStart = time.Now()
+		st.wheelDur = 3200 * time.Millisecond
+		st.wheelSpin = true
+		a.cardStateSave(st.cardHash, st)
+		a.redraw()
+	}
+
 	ui.Column(c).FillWidth().Center().Children(func() {
-		stack := ui.Column(c).Key("wheel-stack").Width(236).Height(236)
+		const wheelSize float32 = 252
+		stack := ui.Column(c).Key("wheel-stack").Width(wheelSize).Height(wheelSize).
+			Cursor(ui.CursorPointer).Label("转盘，点击开始抽签").OnClick(spin)
 		stack.Children(func() {
 			canvas := ui.Box(c).Key("wheel-canvas").Absolute().Left(0).Top(0).Right(0).Bottom(0)
 			canvas.Draw(func(pt *ui.Painter, r ui.Rect) {
 				cx, cy := r.X+r.W/2, r.Y+r.H/2
-				rad := float32(96)
-				// Soft plate behind the sectors.
-				pt.FillPath(new(ui.Path).Circle(cx, cy, rad+6), p.surfaceHov)
-				if n <= 0 {
-					return
+				rad := float32(99)
+				// Layered plate: a quiet rim and shadow ring under the
+				// sectors, with the card surface showing through the gaps as
+				// crisp separators.
+				pt.FillPath(new(ui.Path).Circle(cx, cy, rad+11), p.border.Alpha(0.10))
+				pt.FillPath(new(ui.Path).Circle(cx, cy, rad+8), p.border.Alpha(0.16))
+				pt.FillPath(new(ui.Path).Circle(cx, cy, rad+4), p.surfaceHov)
+				pt.FillPath(new(ui.Path).Circle(cx, cy, rad+1), p.surface)
+
+				// Dial ticks around the rim.
+				for k := 0; k < 24; k++ {
+					a0 := float64(k)*15*math.Pi/180 - math.Pi/2
+					inner, outer := rad+4, rad+6.2
+					if k%6 == 0 {
+						inner, outer = rad+3.5, rad+8
+					}
+					x0 := cx + float32(math.Cos(a0))*inner
+					y0 := cy + float32(math.Sin(a0))*inner
+					x1 := cx + float32(math.Cos(a0))*outer
+					y1 := cy + float32(math.Sin(a0))*outer
+					tick := &ui.Path{}
+					tick.MoveTo(x0, y0)
+					tick.LineTo(x1, y1)
+					pt.StrokePath(tick, 1.1, p.borderStrong.Alpha(0.55))
 				}
+
 				seg := float32(360) / float32(n)
 				for i := 0; i < n; i++ {
-					a0 := float32(-90+i)*seg + rot + 0.8
-					a1 := float32(-90+i+1)*seg + rot - 0.8
+					a0 := float32(-90+i)*seg + rot + 1.1
+					a1 := float32(-90+i+1)*seg + rot - 1.1
 					col := wheelColors[i%len(wheelColors)]
 					if p.dark {
-						col = col.Alpha(0.88)
+						col = col.Alpha(0.92)
 					}
 					pt.FillPath(renderCardWheelWedge(cx, cy, rad, float32(math.Pi)*a0/180, float32(math.Pi)*a1/180), col)
 				}
-				// Thin outer ring for crispness.
-				pt.StrokePath(new(ui.Path).Circle(cx, cy, rad), 1.5, p.border.Alpha(0.55))
-				// Pointer at the top pointing into the wheel.
-				ptr := &ui.Path{}
-				ptr.MoveTo(cx-7, r.Y+2)
-				ptr.LineTo(cx+7, r.Y+2)
-				ptr.LineTo(cx, r.Y+20)
-				ptr.Close()
-				pt.FillPath(ptr, p.text)
-				pt.FillPath(new(ui.Path).Circle(cx, r.Y+4, 3), p.bg)
-			})
-			hub := ui.Column(c).Absolute().Left(78).Top(78).Size(80, 80).Radius(40).
-				Background(p.surface).Border(1, p.border).Center().Padding(8, 8, 8, 8).
-				Shadow(0, 4, 14, 0, rendererShadow(p))
-			hub.Children(func() {
-				label := "抽签"
-				if st.wheelSpin {
-					label = "…"
-				} else if st.wheelDone && st.wheelIndex >= 0 && st.wheelIndex < n {
-					label = spec.Options[st.wheelIndex]
+				// Soft glass sheen: lighter top-left, deeper bottom-right.
+				pt.FillPathGradient(new(ui.Path).Circle(cx, cy, rad), ui.LinearGradient{
+					Angle: 135,
+					Stops: []ui.GradientStop{
+						{Color: ui.Hex("#FFFFFF").Alpha(ifElseBool(p.dark, 0.10, 0.20)), At: 0},
+						{Color: ui.Hex("#FFFFFF").Alpha(0), At: 0.48},
+						{Color: ui.Hex("#000000").Alpha(ifElseBool(p.dark, 0.12, 0.05)), At: 1},
+					},
+				})
+				pt.StrokePath(new(ui.Path).Circle(cx, cy, rad), 1.0, p.border.Alpha(0.45))
+				pt.StrokePath(new(ui.Path).Circle(cx, cy, rad+4), 1.0, p.borderStrong.Alpha(0.45))
+
+				// Pointer: a small accent pin whose tip rests just inside the
+				// rim, drawn with a soft offset shadow.
+				pin := func(dy float32, col ui.Color, dot bool) {
+					tipY := cy - rad + 10 + dy
+					baseY := cy - rad - 9 + dy
+					pt.FillPath(new(ui.Path).Circle(cx, baseY, 6), col)
+					tri := &ui.Path{}
+					tri.MoveTo(cx-5.2, baseY+2)
+					tri.LineTo(cx+5.2, baseY+2)
+					tri.LineTo(cx, tipY)
+					tri.Close()
+					pt.FillPath(tri, col)
+					if dot {
+						pt.FillPath(new(ui.Path).Circle(cx, baseY, 2.3), p.surface)
+					}
 				}
-				ui.Text(c, label).FontSize(13).FontWeight(640).LineHeight(1.35).TextColor(p.text).
-					TextAlign(ui.Center).MaxLines(2).Selectable()
+				pin(2.2, ui.Hex("#000000").Alpha(ifElseBool(p.dark, 0.30, 0.16)), false)
+				pin(0, p.accent, true)
+			})
+
+			hub := ui.Column(c).Key("wheel-hub").Absolute().Left(84).Top(84).Size(84, 84).Radius(42).
+				Background(p.surface).Border(1.2, p.borderStrong).Center().Padding(8, 10, 8, 10).
+				Shadow(0, 5, 16, 0, rendererShadow(p))
+			hub.Children(func() {
+				if st.wheelSpin {
+					ui.Column(c).AlignItems(ui.Center).Gap(3).Children(func() {
+						ui.Text(c, "抽签中").FontSize(12).FontWeight(600).TextColor(p.muted).TextAlign(ui.Center)
+						ui.Row(c).Gap(3).Children(func() {
+							for dot := 0; dot < 3; dot++ {
+								// A quiet three-dot pulse tied to the spin clock;
+								// no extra timers or layout changes.
+								t := float64(now.Sub(st.wheelStart)) / float64(time.Second)
+								phase := math.Mod(t*2.2+float64(dot)*0.24, 1.0)
+								alpha := 0.25 + 0.6*math.Sin(math.Pi*phase)*math.Sin(math.Pi*phase)
+								ui.Box(c).Size(4, 4).Radius(2).Background(p.accent.Alpha(float32(alpha)))
+							}
+						})
+					})
+				} else if st.wheelDone && st.wheelIndex >= 0 && st.wheelIndex < n {
+					ui.Column(c).AlignItems(ui.Center).Gap(2).Children(func() {
+						ui.Text(c, "已抽中").FontSize(10.5).FontWeight(560).LetterSpacing(0.5).
+							TextColor(p.faint).TextAlign(ui.Center)
+						ui.Text(c, spec.Options[st.wheelIndex]).FontSize(14).FontWeight(660).LineHeight(1.28).
+							TextColor(p.text).TextAlign(ui.Center).MaxLines(2).Selectable()
+					})
+				} else {
+					ui.Text(c, "抽签").FontSize(14).FontWeight(650).TextColor(p.text).TextAlign(ui.Center)
+				}
 			})
 		})
 	})
@@ -112,27 +204,35 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 	if st.wheelDone && !st.wheelSpin && st.wheelIndex >= 0 && st.wheelIndex < n {
 		result := spec.Options[st.wheelIndex]
 		ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
-			ui.Row(c).Height(32).Padding(0, 14).Radius(16).Background(p.accent.Alpha(0.12)).
+			ui.Row(c).Key("wheel-result:"+result).Height(34).Padding(0, 16).Radius(17).
+				Background(p.accent.Alpha(0.10)).Border(1, p.accent.Alpha(0.20)).
 				AlignItems(ui.Center).Gap(7).Children(func() {
 				ui.Icon(c, iconSpark).Size(12, 12).TextColor(p.accent)
-				ui.Text(c, "抽中「"+result+"」").FontSize(13).FontWeight(600).TextColor(p.accent).MaxLines(1)
+				ui.Text(c, "抽中「"+result+"」").FontSize(13.5).FontWeight(620).TextColor(p.accent).MaxLines(1)
 			})
 		})
 	}
 
-	ui.Row(c).FillWidth().Wrap().Justify(ui.Center).Gap(6).Children(func() {
+	ui.Row(c).FillWidth().Wrap().Justify(ui.Center).Gap(7).Children(func() {
 		for i, opt := range spec.Options {
 			selected := st.wheelDone && !st.wheelSpin && i == st.wheelIndex
-			bg := p.surfaceHov
+			bg := p.surface
 			fg := p.muted
+			bd := p.border
 			if selected {
-				bg = p.accent.Alpha(0.14)
+				bg = p.accent.Alpha(0.12)
 				fg = p.accent
+				bd = p.accent.Alpha(0.30)
 			}
-			ui.Row(c).Key("wheel-chip:"+strconv.Itoa(i)).Height(26).Padding(0, 10).Radius(13).
-				Background(bg).AlignItems(ui.Center).Gap(5).Children(func() {
-				ui.Box(c).Size(6, 6).Radius(3).Background(pickColor(selected, p.accent, wheelColors[i%len(wheelColors)]))
-				ui.Text(c, opt).FontSize(11.5).FontWeight(ifElseInt(selected, 600, 520)).TextColor(fg).MaxLines(1)
+			ui.Row(c).Key("wheel-chip:"+strconv.Itoa(i)).Height(28).Padding(0, 11).Radius(14).
+				Background(bg).Border(1, bd).AlignItems(ui.Center).Gap(6).Children(func() {
+				if selected {
+					ui.Box(c).Size(7, 7).Radius(3.5).Background(wheelColors[i%len(wheelColors)]).
+						Border(1, p.accent.Alpha(0.35))
+				} else {
+					ui.Box(c).Size(6, 6).Radius(3).Background(wheelColors[i%len(wheelColors)].Alpha(0.85))
+				}
+				ui.Text(c, opt).FontSize(12).FontWeight(ifElseInt(selected, 620, 520)).TextColor(fg).MaxLines(1)
 			})
 		}
 	})
@@ -151,27 +251,7 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 				ui.Text(c, label).FontSize(13).FontWeight(560).TextColor(p.muted)
 			})
 		} else {
-			softButton(c, p, label, true, func() {
-				idx := rand.Intn(n)
-				seg := float64(360) / float64(n)
-				cur := float64(st.wheelRot)
-				base := -(float64(idx) + 0.5) * seg
-				target := base
-				turns := 360.0 * 5
-				for target < cur+turns {
-					target += 360
-				}
-				st.wheelFrom = float32(cur)
-				st.wheelTo = float32(target)
-				st.wheelRot = float32(target)
-				st.wheelIndex = idx
-				st.wheelDone = true
-				st.wheelStart = time.Now()
-				st.wheelDur = 2800 * time.Millisecond
-				st.wheelSpin = true
-				a.cardStateSave(st.cardHash, st)
-				a.redraw()
-			})
+			softButton(c, p, label, true, spin)
 		}
 	})
 }
@@ -573,4 +653,11 @@ func cardCodeFont(p palette) string {
 		return p.codeFont
 	}
 	return "Menlo"
+}
+
+func ifElseBool(cond bool, a, b float32) float32 {
+	if cond {
+		return a
+	}
+	return b
 }

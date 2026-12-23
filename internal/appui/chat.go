@@ -601,14 +601,19 @@ func (a *App) newChat() {
 	a.resetInputFocus()
 }
 
-// syncListSession starts every conversation at its latest message. Nothing
-// about the previous scroll position is restored, so switching feels instant
-// and predictable: the new transcript is already at the bottom on its very
-// first layout.
+// syncListSession puts every conversation at its latest message while keeping
+// the virtual list's measured row heights per conversation. Dropping that
+// height cache made the first layout of each switch estimate every row at 8pt
+// and build dozens of off-screen rows, then relayout and redraw once heights
+// were known — the visible "content appears, then refreshes" stutter.
 func (a *App) syncListSession(sessionID string) {
 	if a.listSession == sessionID {
 		return
 	}
+	if a.listStates == nil {
+		a.listStates = map[string]ui.ListState{}
+	}
+	a.listStates[a.listSession] = a.list
 	a.listSession = sessionID
 	// Keep the citation-source and generation-stat caches across switches:
 	// re-running them for every message was part of the switching stutter,
@@ -616,13 +621,22 @@ func (a *App) syncListSession(sessionID string) {
 	// per-message caches are still bounded by pruneMemory.
 	a.thinkH = map[string]float32{}
 	a.readSegCache = map[string]readSegCacheEntry{}
-	a.list = ui.ListState{FollowEnd: a.pendingJumpMsg == ""}
+	if st, ok := a.listStates[sessionID]; ok {
+		a.list = st
+	} else {
+		a.list = ui.ListState{}
+	}
+	a.list.FollowEnd = a.pendingJumpMsg == ""
+	a.list.ScrollToEnd()
 	a.listScroll = ui.ScrollState{}
 	a.listNoGlideUntil = time.Now().Add(80 * time.Millisecond)
 }
 
 // forgetListSession drops a deleted conversation's saved list state.
 func (a *App) forgetListSession(sessionID string) {
+	if a.listStates != nil {
+		delete(a.listStates, sessionID)
+	}
 	if a.listSession == sessionID {
 		a.list = ui.ListState{}
 		a.listSession = "\x00"

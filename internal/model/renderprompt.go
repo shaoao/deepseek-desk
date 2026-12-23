@@ -7,13 +7,19 @@ const (
 	RendererPromptEnd   = "<!-- deepmac:renderers:end -->"
 	// RendererPromptMarker identifies the current protocol revision so older
 	// conversations receive the upgraded card schemas once.
-	RendererPromptMarker = `"type":"poll"`
+	RendererPromptMarker = "【内容渲染协议 v2】"
 )
 
 // DefaultRendererPrompt is the hidden protocol prompt injected once per
 // conversation when content renderers are enabled. The user-editable copy
 // lives in <DataDir>/renderer-prompt.md; this is the built-in fallback.
-const DefaultRendererPrompt = `【内容渲染协议】本对话可使用以下代码块提升展示效果。只有图形、交互或结构化卡片确实比普通文字/表格更清楚时才使用；数据必须真实，不得编造，示例数据要明确标注“示例”。
+const DefaultRendererPrompt = `【内容渲染协议 v2】内容渲染器已开启：只要答案适合，就优先用卡片、图表或流程图呈现，比纯文字和 Markdown 表格更直观。多条信息、步骤、对比、清单、数据趋势、选择抽签、预算、学习、单词、天气、计算、评分、时间线、优缺点、FAQ、教程、行程、做法等场景，都应主动输出对应的 card / chart / mermaid；一条回答通常放 1–2 张最贴合的，不要堆砌，也不要只用纯文字替代。数据必须真实，不得编造，示例数据要明确标注“示例”。
+
+优先触发规则（命中就优先用卡片，不要省略）：
+- 选择困难、吃什么、去哪、随机决定、抽签、转盘 → card wheel；不要只列选项或替用户直接做决定。
+- 天气查询 → card weather（有实时数据时）；预算/开销/费用 → budget；方案或产品对比 → compare / proscons；操作步骤、教程 → tutorial；待办清单 → checklist；单词/词汇 → word / flashcard；题目练习 → quiz；评分评价 → rating；投票 → poll；时间线/里程碑 → timeline；常见问题 → faq；行程安排 → itinerary；食谱做法 → recipe；房贷/还款计算 → mortgage；结构化指标 → stats。
+- 数据对比、趋势、占比、分布 → chart；流程、时序、状态、思维导图 → mermaid。
+- 卡片与正文并存：先用一两句话给出结论，再放卡片；卡片里的字段要完整，不要输出半截 JSON。
 
 1. mermaid —— 流程图、时序图、状态图、类图、思维导图、时间线、甘特图。使用普通 mermaid 围栏，节点文字简洁，中文直接写，避免 HTML 标签与超长标签。
 示例：
@@ -48,7 +54,7 @@ series 数量与 labels 长度必须一致，数值不能为字符串；只在�
 - stats: {"type":"stats","title":"","items":[{"label":"指标名","value":"42","unit":"%","note":"说明"}]}
 - checklist: {"type":"checklist","title":"","items":[{"text":"待办事项","done":false}]}
 - wheel: {"type":"wheel","title":"转盘抽签","options":["火锅","烧烤","日料","面馆","轻食"]}
-  用于选择困难、随机决定、抽签；options 给 2–16 个简短选项，用户可点击转动。
+  用于选择困难、随机决定、抽签；options 给 2–16 个简短选项，用户可点击转动。用户问「帮我选 / 吃什么 / 抽一个 / 转盘」时优先使用，不要只给文字列表。
 - mortgage: {"type":"mortgage","title":"房贷计算","loan":100,"years":30,"rate":3.1,"unit":"万元"}
   loan 为贷款金额（单位：万元，默认按万元填写，支持界面切换元/万元显示），years 为年限，rate 为年利率百分比；界面提供滑块实时计算等额本息月供、总利息、还款总额。
 - word: {"type":"word","title":"单词卡片","word":"ephemeral","phonetic":"/ɪˈfemərəl/","part":"adj.","meaning":"短暂的；转瞬即逝的","example":"Fame online is often ephemeral.","translation":"网络上的名气往往转瞬即逝。","note":"记忆：epi + hemera（一天）"}

@@ -1,5 +1,14 @@
 # 更新内容
 
+## 2026-12-24 — 切换会话去重绘、转盘卡片升级与更强卡片触发（0.6.24）
+
+- 会话切换：恢复 per-session `listStates`（`App.listStates` / `syncListSession`），切换时保存旧会话 `ui.ListState` 并恢复目标会话已测行高，随后强制 `FollowEnd` 与 `ScrollToEnd()`；`forgetListSession` 同步清理。`third_party/mygo/ui/list.go` 在 `FollowEnd` 且无任何测量高度时将初始估算行高由 8 提高到 200，首帧只构建底部可见消息，消除数十条消息的过度排版与二次重排。
+- 只显示一次：`Service.SelectSession` 仅对本地没有任何消息的会话自动拉取历史，已缓存会话切换不再后台 `RefreshHistory`；`RefreshHistory` 增加 `sameVisibleTranscript`，仅比较影响显示的字段（消息 ID / 角色 / 状态 / 错误 / FinishReason / Issue / Feedback / BanEdit / BanRegenerate 及 fragment 的 type / content / status / elapsed / queries / results / result / references / files），仅元数据变化时更新缓存但不触发 `changed()`。
+- 性能复测（`-skip-login -perf 8s`）：长回答流式 `frames=793 fps=155.5 p95=6.36ms`；会话切换 `frames=397 fps=110.4 p95=22.12ms`，长回答首帧 layout 由 96–124ms 降至约 29–39ms（本地打字机 ticker 22ms 计入 p95）。
+- 转盘卡片：`renderer_card_extra.go` 重写 `renderCardWheel`：252×252 转盘、扇区 1.1° 分隔缝、多层底托与 24 刻表盘、135° 玻璃高光、主题色定位针、84×84 中心滚盘（抽签中 / 已抽中 / 初始）、结果胶囊与选项 chip 细节；整个转盘可点击；抽签为 3200ms 四次缓出、每 8ms 请求一帧并避免连续重复。
+- 卡片触发：`internal/model/renderprompt.go` 升级为「内容渲染协议 v2」，`RendererPromptMarker` 改为 `【内容渲染协议 v2】` 使旧会话重新注入一次；开头由保守措辞改为命中场景优先输出 card / chart / mermaid，并增加 wheel / weather / budget / compare / checklist / word / quiz / rating / poll / timeline / faq / itinerary / recipe / mortgage / stats 优先规则；wheel 条目补充选择困难 / 吃什么 / 抽一个场景必须优先使用。
+- 测试：`go build`、`go vet ./...`、`go test ./... -count=1` 全部通过。
+
 ## 2026-12-24 — 闪退根治、会话切换 120Hz 过渡与输入统一（0.6.23）
 
 - 回答闪退根治：崩溃报告定位在 WebKit `JSC Heap Collector Thread` 的 `EXC_BREAKPOINT`。登录后隐藏桥接 WKWebView 不再常驻完整 chat.deepseek.com SPA，改为 `loadHTMLString` 的极简同源壳 `bridgeShellHTML`（`baseURL=https://chat.deepseek.com/`，已实测共享 cookie 与 localStorage）；登录成功、验证完成、回收重建后都切回壳页面；退出登录 / 进入验证页时再离开壳。

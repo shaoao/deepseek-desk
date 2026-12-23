@@ -831,7 +831,7 @@ func (s *Service) SelectSession(id string) {
 			}
 		}
 	}
-	last := s.lastHistory[id]
+	needHistory := id != "" && len(s.msgs[id]) == 0
 	s.mu.Unlock()
 	s.changed()
 	if loadedCached {
@@ -841,7 +841,12 @@ func (s *Service) SelectSession(id string) {
 		// screen by the time it runs, and it never changes the visible list.
 		go s.backfillUsageFromMessages(id)
 	}
-	if id != "" && time.Since(last) > 20*time.Second {
+	if needHistory {
+		// Only conversations with no local transcript need a network fetch
+		// on open. Refreshing a cached conversation in the background right
+		// after painting it replaced the slice a second later ("it rendered,
+		// then refreshed"); the startup sync and manual refresh still fetch
+		// history in the background.
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 			defer cancel()
@@ -908,11 +913,13 @@ func (s *Service) RefreshHistory(ctx context.Context, id string, manual bool) {
 		return
 	}
 	list := normalizeMessages(h.Messages)
-	// A background history refresh that returns exactly what is already on
-	// screen must stay completely silent: replacing the slice and calling
-	// changed() rebuilt the transcript a second time right after the user
-	// switched conversations ("refresh flicker").
+	// A background history refresh that returns the same visible transcript
+	// must stay completely silent. reflect.DeepEqual also looked at cache-only
+	// metadata (timestamps, usage, fragment ids) that the server omits or
+	// formats differently, so a healthy cached transcript still got replaced
+	// and repainted once after opening ("content appears, then refreshes").
 	sameMsgs := reflect.DeepEqual(s.msgs[id], list)
+	sameVisible := sameMsgs || sameVisibleTranscript(s.msgs[id], list)
 	if !sameMsgs {
 		s.msgs[id] = list
 	}
@@ -937,9 +944,40 @@ func (s *Service) RefreshHistory(ctx context.Context, id string, manual bool) {
 	// Only a visible transcript change, or a session-list change (title,
 	// order), needs a frame; refreshing a conversation the user is not
 	// looking at updates the cache silently.
-	if metaChanged || (!sameMsgs && visible) {
+	if metaChanged || (!sameVisible && visible) {
 		s.changed()
 	}
+}
+
+// sameVisibleTranscript compares only what the transcript actually draws, so
+// server metadata differences do not trigger a pointless repaint.
+func sameVisibleTranscript(a, b []model.Message) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		x, y := a[i], b[i]
+		if x.ID != y.ID || x.Role != y.Role || x.Status != y.Status ||
+			x.Error != y.Error || x.FinishReason != y.FinishReason ||
+			x.Issue != y.Issue || x.IssueKind != y.IssueKind ||
+			x.Feedback != y.Feedback || x.BanEdit != y.BanEdit ||
+			x.BanRegenerate != y.BanRegenerate {
+			return false
+		}
+		if len(x.Fragments) != len(y.Fragments) {
+			return false
+		}
+		for j := range x.Fragments {
+			fx, fy := x.Fragments[j], y.Fragments[j]
+			if fx.Type != fy.Type || fx.Content != fy.Content || fx.Status != fy.Status ||
+				fx.ElapsedSecs != fy.ElapsedSecs || !reflect.DeepEqual(fx.Queries, fy.Queries) ||
+				!reflect.DeepEqual(fx.Results, fy.Results) || !reflect.DeepEqual(fx.Result, fy.Result) ||
+				!reflect.DeepEqual(fx.References, fy.References) || !reflect.DeepEqual(fx.Files, fy.Files) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func (s *Service) removeSessionLocked(id string) {

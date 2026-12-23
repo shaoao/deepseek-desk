@@ -74,6 +74,9 @@ func TestSaveLoadMessageMetaRoundTrip(t *testing.T) {
 		ThinkingEnabled:       true,
 		SearchEnabled:         true,
 		SearchTriggered:       true,
+		FinishReason:          "length",
+		Issue:                 "回答达到长度上限",
+		IssueKind:             "warning",
 	}
 	if err := st.SaveMessage("s1", want); err != nil {
 		t.Fatal(err)
@@ -88,7 +91,8 @@ func TestSaveLoadMessageMetaRoundTrip(t *testing.T) {
 	g := got[0]
 	if g.Feedback != want.Feedback || g.BanEdit != want.BanEdit || g.BanRegenerate != want.BanRegenerate ||
 		g.AccumulatedTokenUsage != want.AccumulatedTokenUsage || string(g.UsageBreakdown) != string(usage) ||
-		g.ThinkingEnabled != want.ThinkingEnabled || g.SearchEnabled != want.SearchEnabled || g.SearchTriggered != want.SearchTriggered {
+		g.ThinkingEnabled != want.ThinkingEnabled || g.SearchEnabled != want.SearchEnabled || g.SearchTriggered != want.SearchTriggered ||
+		g.FinishReason != want.FinishReason || g.Issue != want.Issue || g.IssueKind != want.IssueKind {
 		t.Fatalf("meta round trip = %+v", g)
 	}
 	if g.Text() != "回答" {

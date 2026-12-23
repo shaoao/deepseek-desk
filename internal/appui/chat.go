@@ -26,10 +26,13 @@ var suggestions = []string{
 
 // view is the single native frame builder for the main window.
 func (a *App) view(c *ui.Context) {
-	if a.perfRec != nil {
+	if rec := a.perfRec; rec != nil {
 		start := time.Now()
-		a.perfRec.begin(start)
-		defer a.perfRec.end(time.Now(), start)
+		rec.begin(start)
+		// Capture rec and read time.Now() inside the closure: the harness
+		// clears a.perfRec when it finishes, and evaluating time.Now() as a
+		// defer argument made the recorded build time almost always zero.
+		defer func() { rec.end(time.Now(), start) }()
 	}
 	if a.rend != nil {
 		a.rend.frame++
@@ -228,10 +231,11 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 							Active: p.scrollThumbActive,
 						})
 					scroll.Children(func() {
-						// Left and right insets are both 18pt so rows sit at
-						// equal margins; the 12pt right inset plus the list
-						// column's own 6pt leave room for the edge scrollbar.
-						ui.Column(c).Gap(1).Padding(0, 18, 12, 10).Children(func() {
+						// Symmetric 10pt insets (CSS order: top, right,
+						// bottom, left) so a selected row's highlight has
+						// equal breathing room on both sides; the 10pt on
+						// the right also clears the 5pt overlay scrollbar.
+						ui.Column(c).Gap(1).Padding(0, 10, 12, 10).Children(func() {
 							for i := range snap.Sessions {
 								if snap.Sessions[i].Draft {
 									a.sessionRow(c, p, snap, snap.Sessions[i])

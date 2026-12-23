@@ -116,3 +116,34 @@ func (s *Service) demoStream(think, answer string, prefillThink bool) bool {
 	}()
 	return true
 }
+
+// DemoIncomplete appends a synthetic unfinished answer (cut mid-code with a
+// server hint) so the problem banner and 继续生成 button can be previewed
+// offline. It never streams or touches the network.
+func (s *Service) DemoIncomplete(answer, issue, finishReason string) bool {
+	s.mu.Lock()
+	if s.active != nil && s.active.running {
+		s.mu.Unlock()
+		return false
+	}
+	sessionID := s.current
+	s.localSeq++
+	uID := fmt.Sprintf("demo-u-%d", s.localSeq)
+	aID := fmt.Sprintf("demo-a-%d", s.localSeq)
+	now := model.NowMillis()
+	list := append(s.msgs[sessionID],
+		model.Message{
+			ID: uID, Role: model.RoleUser, Status: model.StatusOK, CreatedAt: now,
+			Fragments: []model.Fragment{{Type: model.FragRequest, Content: "演示：回答被中断时的问题提示与继续生成"}},
+		},
+		model.Message{
+			ID: aID, ParentID: uID, Role: model.RoleAssistant, Status: model.StatusOK, CreatedAt: now + 1,
+			FinishReason: finishReason, Issue: issue, IssueKind: "warning",
+			Fragments: []model.Fragment{{Type: model.FragResponse, Content: answer}},
+		},
+	)
+	s.msgs[sessionID] = list
+	s.mu.Unlock()
+	s.changed()
+	return true
+}

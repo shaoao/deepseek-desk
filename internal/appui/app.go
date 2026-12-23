@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.19"
+const Version = "0.6.20"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -834,6 +834,14 @@ func (a *App) OpenUsageDev() {
 func (a *App) StartDemoStream() bool {
 	return a.svc.DemoStream(demoAnswer)
 }
+
+// StartIssueDemo appends a sample unfinished answer so the problem banner and
+// 继续生成 button can be previewed offline (dev preview).
+func (a *App) StartIssueDemo() bool {
+	return a.svc.DemoIncomplete(demoIncompleteAnswer, "服务器繁忙，请稍后再试，本次回答被中断。", "insufficient_system_resource")
+}
+
+const demoIncompleteAnswer = "下面是一段逐帧动画的核心代码：\n\n```js\nfor (let i = 0; i < cols; i++) {\n  const fade = 1 - i / cols;\n  fireCol[i3 + 2] = Math.max(0, 0"
 
 func (a *App) logf(format string, args ...any) {
 	log.Printf("[deepmac] "+format, args...)

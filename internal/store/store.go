@@ -140,6 +140,9 @@ type messageMeta struct {
 	ThinkingEnabled       bool            `json:"thinking_enabled,omitempty"`
 	SearchEnabled         bool            `json:"search_enabled,omitempty"`
 	SearchTriggered       bool            `json:"search_triggered,omitempty"`
+	FinishReason          string          `json:"finish_reason,omitempty"`
+	Issue                 string          `json:"issue,omitempty"`
+	IssueKind             string          `json:"issue_kind,omitempty"`
 	AltAnswer             *model.Message  `json:"alt_answer,omitempty"`
 }
 
@@ -148,10 +151,12 @@ func encodeMeta(m model.Message) string {
 		Feedback: m.Feedback, BanEdit: m.BanEdit, BanRegenerate: m.BanRegenerate,
 		AccumulatedTokenUsage: m.AccumulatedTokenUsage, UsageBreakdown: m.UsageBreakdown,
 		ThinkingEnabled: m.ThinkingEnabled, SearchEnabled: m.SearchEnabled, SearchTriggered: m.SearchTriggered,
+		FinishReason: m.FinishReason, Issue: m.Issue, IssueKind: m.IssueKind,
 		AltAnswer: m.AltAnswer,
 	}
 	if mm.Feedback == "" && !mm.BanEdit && !mm.BanRegenerate && mm.AccumulatedTokenUsage == 0 &&
 		len(mm.UsageBreakdown) == 0 && !mm.ThinkingEnabled && !mm.SearchEnabled && !mm.SearchTriggered &&
+		mm.FinishReason == "" && mm.Issue == "" && mm.IssueKind == "" &&
 		mm.AltAnswer == nil {
 		return ""
 	}
@@ -178,6 +183,9 @@ func decodeMeta(raw string, m *model.Message) {
 	m.ThinkingEnabled = mm.ThinkingEnabled
 	m.SearchEnabled = mm.SearchEnabled
 	m.SearchTriggered = mm.SearchTriggered
+	m.FinishReason = mm.FinishReason
+	m.Issue = mm.Issue
+	m.IssueKind = mm.IssueKind
 	m.AltAnswer = mm.AltAnswer
 }
 

@@ -82,6 +82,7 @@ type activeStream struct {
 	stopped       bool
 	created       bool
 	continueMode  bool // appending to an existing stopped answer
+	finishReason  string
 }
 
 // Service is the application state machine.
@@ -1380,9 +1381,47 @@ func (s *Service) consumeStream(ctx context.Context, active *activeStream, strea
 					s.changed()
 				}
 			case transport.EvHint:
-				if ev.Content != "" {
-					s.SetNotice("info", ev.Content)
+				content := strings.TrimSpace(ev.Content)
+				if content == "" {
+					break
 				}
+				typ := strings.ToLower(strings.TrimSpace(ev.HintType))
+				if typ == "" {
+					typ = "warning"
+				}
+				reason := strings.TrimSpace(ev.Reason)
+				// Purely informational hints stay transient; warnings and
+				// errors are kept on the message so the answer itself shows
+				// what the page reported and offers 继续生成.
+				if typ == "info" && !model.FinishReasonIncomplete(reason) {
+					s.SetNotice("info", content)
+					break
+				}
+				s.mu.Lock()
+				if m := s.findMessageLocked(sessionID, assistID); m != nil {
+					m.Issue = content
+					m.IssueKind = typ
+					if model.FinishReasonIncomplete(reason) {
+						m.FinishReason = reason
+						active.finishReason = reason
+					}
+				}
+				s.mu.Unlock()
+				dirty = true
+				s.changed()
+			case transport.EvFinish:
+				reason := strings.TrimSpace(ev.Reason)
+				if reason == "" {
+					break
+				}
+				s.mu.Lock()
+				active.finishReason = reason
+				if m := s.findMessageLocked(sessionID, assistID); m != nil && model.FinishReasonIncomplete(reason) {
+					m.FinishReason = reason
+				}
+				s.mu.Unlock()
+				dirty = true
+				s.changed()
 			case transport.EvError:
 				lastErr = ev.Err
 				s.mu.Lock()
@@ -1518,6 +1557,9 @@ func (s *Service) ContinueGeneration(sessionID, assistantID string) bool {
 	m := &list[idx]
 	m.Status = model.StatusStream
 	m.Error = ""
+	m.FinishReason = ""
+	m.Issue = ""
+	m.IssueKind = ""
 	ctx, cancel := context.WithCancel(context.Background())
 	active := &activeStream{
 		sessionID:     sessionID,
@@ -1652,6 +1694,9 @@ func (s *Service) finalizeTurn(active *activeStream, sessionID string, turnErr e
 			}
 		} else if m.Status == model.StatusStream {
 			m.Status = model.StatusOK
+		}
+		if !stopped && turnErr == nil && m.Status == model.StatusOK && model.FinishReasonIncomplete(active.finishReason) {
+			m.FinishReason = active.finishReason
 		}
 	}
 	if sessionID != "" {

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 
@@ -253,5 +254,69 @@ func TestRegenerateKeepsOldAnswerForCompare(t *testing.T) {
 	}
 	if final.AltAnswer.AltAnswer != nil {
 		t.Fatal("nested alt answer should not be retained")
+	}
+}
+
+func TestIncompleteStreamKeepsServerIssueAndContinueClearsIt(t *testing.T) {
+	ft := &fakeTransport{
+		user:       model.User{ID: "u1"},
+		createSess: model.Session{ID: "s-inc", Title: "新对话", UpdatedAt: 1700000005000},
+	}
+	ftr := &featureTransport{fakeTransport: ft}
+	svc, _ := newTestService(t, ft)
+	svc = New(svc.st, ftr)
+	if !svc.Send("写一段动画代码") {
+		t.Fatal("send refused")
+	}
+	waitFor(t, "completion started", func() bool {
+		ftr.mu.Lock()
+		defer ftr.mu.Unlock()
+		return ftr.lastStream != nil
+	})
+	ftr.mu.Lock()
+	stream := ftr.lastStream
+	ftr.mu.Unlock()
+	stream.ch <- transport.StreamEvent{Kind: transport.EvReady, ResponseID: "a1", RequestID: "u1"}
+	stream.ch <- transport.StreamEvent{Kind: transport.EvMeta, MessageID: "a1", ParentID: "u1", Fragments: []model.Fragment{{Type: model.FragResponse, Content: "```js\nMath.max(0, 0"}}}
+	stream.ch <- transport.StreamEvent{Kind: transport.EvHint, Content: "服务器繁忙，请稍后再试", HintType: "warning", Reason: "insufficient_system_resource"}
+	stream.ch <- transport.StreamEvent{Kind: transport.EvFinish, Reason: "insufficient_system_resource"}
+	stream.ch <- transport.StreamEvent{Kind: transport.EvClose}
+	stream.ch <- transport.StreamEvent{Kind: transport.EvEnd}
+	waitFor(t, "incomplete answer finalized", func() bool {
+		msgs := svc.MessagesFor("s-inc")
+		return len(msgs) == 2 && msgs[1].Status == model.StatusOK && msgs[1].Issue != ""
+	})
+	m := svc.MessagesFor("s-inc")[1]
+	if m.Issue != "服务器繁忙，请稍后再试" || m.IssueKind != "warning" || m.FinishReason != "insufficient_system_resource" || !m.NeedsContinue() {
+		t.Fatalf("incomplete message = %+v", m)
+	}
+	if svc.Snapshot().Notice != "" {
+		t.Fatalf("warning hint should stay inline, not as a toast: %q", svc.Snapshot().Notice)
+	}
+	if !svc.ContinueGeneration("s-inc", m.ID) {
+		t.Fatal("continue refused")
+	}
+	waitFor(t, "continue stream", func() bool {
+		ftr.mu.Lock()
+		defer ftr.mu.Unlock()
+		return len(ftr.streams) == 2
+	})
+	ftr.mu.Lock()
+	stream2 := ftr.streams[1]
+	ftr.mu.Unlock()
+	stream2.ch <- transport.StreamEvent{Kind: transport.EvFrag, Index: 0, FragTyp: model.FragResponse, Op: "append", Text: ");\n```"}
+	stream2.ch <- transport.StreamEvent{Kind: transport.EvFinish, Reason: "stop"}
+	stream2.ch <- transport.StreamEvent{Kind: transport.EvClose}
+	stream2.ch <- transport.StreamEvent{Kind: transport.EvEnd}
+	waitFor(t, "continued answer finalized", func() bool {
+		msgs := svc.MessagesFor("s-inc")
+		return len(msgs) == 2 && msgs[1].Status == model.StatusOK && !svc.Streaming() && msgs[1].Issue == ""
+	})
+	got := svc.MessagesFor("s-inc")[1]
+	if got.NeedsContinue() || got.FinishReason != "" {
+		t.Fatalf("continued message still incomplete: %+v", got)
+	}
+	if !strings.Contains(got.Text(), "Math.max(0, 0);") {
+		t.Fatalf("continued text = %q", got.Text())
 	}
 }

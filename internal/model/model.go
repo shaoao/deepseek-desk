@@ -173,6 +173,13 @@ type Message struct {
 	CreatedAt int64      `json:"created_at"` // unix milliseconds
 	Error     string     `json:"error,omitempty"`
 
+	// FinishReason is the server's finish_reason when it means the answer
+	// stopped early (length, server busy, interrupted...). Issue carries the
+	// page's own hint text for that problem so the UI can show it clearly.
+	FinishReason string `json:"finish_reason,omitempty"`
+	Issue        string `json:"issue,omitempty"`
+	IssueKind    string `json:"issue_kind,omitempty"`
+
 	// Server-reported turn metadata (persisted with the cached transcript).
 	Feedback              string          `json:"feedback,omitempty"` // LIKE | DISLIKE
 	BanEdit               bool            `json:"ban_edit,omitempty"`

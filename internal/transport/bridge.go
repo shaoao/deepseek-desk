@@ -186,6 +186,8 @@ type jsEvent struct {
 	Net        bool             `json:"net"`
 	Click      string           `json:"click"`
 	Reason     string           `json:"reason"`
+	Fin        string           `json:"fin"`
+	Clear      bool             `json:"clear"`
 	F          json.RawMessage  `json:"f"`
 }
 
@@ -962,7 +964,13 @@ func (s *bridgeStream) convertEvent(je jsEvent) (StreamEvent, bool) {
 	case "hint":
 		var v string
 		_ = json.Unmarshal(je.V, &v)
-		return StreamEvent{Kind: EvHint, Content: v, Reason: je.ReplyHintReason()}, true
+		reason := je.Fin
+		if reason == "" {
+			reason = je.Reason
+		}
+		return StreamEvent{Kind: EvHint, Content: v, Reason: reason, HintType: je.Typ, Clear: je.Clear}, true
+	case "finish":
+		return StreamEvent{Kind: EvFinish, Reason: je.Reason}, true
 	case "usage":
 		if len(je.V) == 0 {
 			return StreamEvent{}, false

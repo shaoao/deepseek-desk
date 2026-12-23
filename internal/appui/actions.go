@@ -129,7 +129,7 @@ func (a *App) actionButton(c *ui.Context, p palette, o actionOpts) ui.Element {
 			if o.active && o.activeIcon != nil {
 				icon = o.activeIcon
 			}
-			ui.Icon(c, icon).Size(15, 15).TextColor(fgTarget)
+			ui.Icon(c, icon).Size(17, 17).TextColor(fgTarget)
 		}
 	})
 	return btn
@@ -137,6 +137,7 @@ func (a *App) actionButton(c *ui.Context, p palette, o actionOpts) ui.Element {
 
 // renderActions draws the per-answer action row: copy, regenerate, like,
 // dislike, read aloud, share, usage cost and the "N web pages" button.
+// 继续生成 lives in the problem banner above, not here.
 func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m model.Message) {
 	const barH = float32(30)
 	ui.Row(c).Key("actions:" + m.ID).Height(barH).FillWidth().AlignItems(ui.Center).Gap(2).Children(func() {
@@ -227,32 +228,6 @@ func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m m
 			chip.Children(func() {
 				ui.Icon(c, iconGlobe).Size(13, 13).TextColor(fg)
 				ui.Text(c, fmt.Sprintf("%d 个网页", n)).FontSize(12).FontWeight(520).TextColor(fg)
-			})
-		}
-
-		// Continue generation sits at the far right of the action row for an
-		// interrupted answer.
-		interrupted := m.Status == model.StatusStopped || m.Status == model.StatusError || m.Status == model.StatusTimeout
-		if interrupted && m.ID != "" && !isLocalMessage(m.ID) && !snap.Streaming && (hasVisibleText(m.Text()) || m.Thinking() != "") {
-			ui.Spacer(c)
-			chip := ui.Row(c).Key("act-continue").Height(28).Padding(0, 10).Radius(8).Gap(5).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("继续生成").
-				Tooltip("从被中断处继续生成").OnClick(func() {
-				if a.svc.ContinueGeneration(snap.CurrentID, m.ID) {
-					a.afterMessageChanged()
-				}
-			})
-			bgT := p.surfaceHov
-			fgT := p.text
-			if chip.Hovered() {
-				bgT = p.accent.Alpha(0.16).Over(p.bg)
-				fgT = p.accent
-			}
-			chip.Background(chip.AnimateColor("continue-bg", bgT, motionHover))
-			fg := chip.AnimateColor("continue-fg", fgT, motionHover)
-			chip.Children(func() {
-				ui.Icon(c, iconPlay).Size(12, 12).TextColor(fg)
-				ui.Text(c, "继续生成").FontSize(12).FontWeight(560).TextColor(fg)
 			})
 		}
 	})

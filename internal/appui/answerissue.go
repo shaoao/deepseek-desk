@@ -1,0 +1,109 @@
+package appui
+
+import (
+	"strings"
+
+	"deepmac/internal/model"
+	"deepmac/internal/service"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// answerIssueText turns the message's server hint or finish reason into one
+// clear sentence shown under the answer, so a cut-off reply never looks like
+// a finished one.
+func answerIssueText(m model.Message) string {
+	if s := strings.TrimSpace(m.Issue); s != "" {
+		return s
+	}
+	switch strings.ToLower(strings.TrimSpace(m.FinishReason)) {
+	case "length", "max_tokens", "max_output_tokens", "token_limit":
+		return "回答达到长度上限，内容还没有写完。"
+	case "insufficient_system_resource", "server_busy", "busy", "overloaded":
+		return "服务器繁忙，本次回答被中断，内容可能不完整。"
+	case "interrupted", "cancelled", "canceled", "aborted":
+		return "生成被中断，内容可能不完整。"
+	case "content_filter", "sensitive", "safety":
+		return "内容被安全策略过滤，未能完整生成。"
+	case "timeout":
+		return "生成超时，内容可能不完整。"
+	case "network":
+		return "网络异常，回答被中断。"
+	}
+	switch m.Status {
+	case model.StatusError:
+		if s := strings.TrimSpace(m.Error); s != "" {
+			return s
+		}
+		return "回答生成失败，请重试。"
+	case model.StatusStopped:
+		return "已停止生成。"
+	case model.StatusTimeout:
+		return "生成超时，内容可能不完整。"
+	case model.StatusFiltered:
+		return "内容被安全策略过滤。"
+	}
+	if model.AnswerLooksTruncated(m.Text()) {
+		return "回答似乎没有写完，内容可能不完整。"
+	}
+	return ""
+}
+
+// renderAnswerIssue draws the problem banner under an unfinished answer: the
+// server's own hint (or a friendly reason), a warning glyph and a primary
+// 继续生成 action. It is intentionally loud enough to notice at a glance.
+func (a *App) renderAnswerIssue(c *ui.Context, p palette, snap service.Snapshot, m model.Message, live bool) {
+	if live || m.Role != model.RoleAssistant {
+		return
+	}
+	if !m.NeedsContinue() && m.Status != model.StatusFiltered {
+		return
+	}
+	text := answerIssueText(m)
+	if text == "" {
+		return
+	}
+	danger := m.Status == model.StatusError || m.Status == model.StatusFiltered
+	accent := p.warn
+	if danger {
+		accent = p.danger
+	}
+	hasBody := hasVisibleText(m.Text()) || m.Thinking() != ""
+	canAct := m.ID != "" && !isLocalMessage(m.ID) && !snap.Streaming
+	row := ui.Row(c).Key("issue:"+m.ID).FillWidth().Padding(10, 12, 10, 12).Radius(12).
+		Gap(9).AlignItems(ui.Center).Background(accent.Alpha(0.10)).Border(1, accent.Alpha(0.28))
+	row.Children(func() {
+		ui.Icon(c, iconAlert).Size(16, 16).TextColor(accent)
+		ui.Text(c, text).FontSize(12.5).LineHeight(1.5).TextColor(p.text).Grow(1).Selectable()
+		if canAct && hasBody {
+			a.issueActionButton(c, p, "issue-continue", "继续生成", "从被中断处继续生成", func() {
+				if a.svc.ContinueGeneration(snap.CurrentID, m.ID) {
+					a.afterMessageChanged()
+				}
+			})
+		} else if canAct && m.Status == model.StatusError {
+			a.issueActionButton(c, p, "issue-retry", "重新生成", "重新生成这条回答", func() {
+				if a.svc.Regenerate(snap.CurrentID, m.ID) {
+					a.afterMessageChanged()
+				}
+			})
+		}
+	})
+}
+
+func (a *App) issueActionButton(c *ui.Context, p palette, key, label, tip string, onClick func()) {
+	btn := ui.Row(c).Key(key).Height(28).Padding(0, 11).Radius(8).Gap(5).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label).Tooltip(tip).OnClick(onClick)
+	bgT := p.accent
+	if btn.Hovered() {
+		bgT = p.accentHover
+	}
+	bg := btn.AnimateColor("issue-btn-bg", bgT, motionHover)
+	fg := btn.AnimateColor("issue-btn-fg", p.accentInk, motionHover)
+	sc := btn.AnimateTo("issue-btn-press", pressScale(btn.Pressed()), motionPress)
+	btn.Background(bg).Scale(sc, sc)
+	btn.Children(func() {
+		ui.Icon(c, iconPlay).Size(11, 11).TextColor(fg)
+		ui.Text(c, label).FontSize(12).FontWeight(580).TextColor(fg)
+	})
+}

@@ -51,6 +51,7 @@ func main() {
 	collapsed := flag.Bool("collapsed", false, "start with the sidebar collapsed (dev preview)")
 	skipLogin := flag.Bool("skip-login", false, "start directly on the native chat UI without the embedded login pane (dev preview)")
 	demoStream := flag.Bool("demo-stream", false, "start a synthetic local streaming answer at launch (offline preview)")
+	issueDemo := flag.Bool("issue-demo", false, "append a sample unfinished answer at launch (dev preview)")
 	composerPanel := flag.String("composer-panel", "", "preview the composer: mention|slash|chips (dev preview)")
 	forceTheme := flag.String("force-theme", "", "override appearance: light|dark|system (dev preview)")
 	perfOut := flag.String("perf", "", "run the frame-time harness and write JSON to this path")
@@ -146,6 +147,9 @@ func main() {
 		}
 		if *readDemo {
 			time.AfterFunc(800*time.Millisecond, app.StartReadDemoDev)
+		}
+		if *issueDemo {
+			time.AfterFunc(400*time.Millisecond, func() { app.StartIssueDemo() })
 		}
 		if *demoStream {
 			go func() {

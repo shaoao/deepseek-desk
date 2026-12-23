@@ -221,13 +221,16 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 								content := f.Content
 								// Very long reasoning traces are capped to the
 								// latest window while they stream (and until the
-								// user asks for all of it). This keeps per-frame
-								// layout work bounded no matter how much the
-								// model thinks, while all text stays one click
-								// away and code blocks still render normally.
-								const thinkWindowRunes = 3000
+								// user asks for all of it). Trimming only once
+								// the text runs well past the window keeps the
+								// prefix stable between chunks: changing the
+								// start of the source every frame forced a full
+								// re-parse and made the transcript jump upward
+								// while thinking streamed.
+								const thinkWindowRunes = 4000
+								const thinkTrimAtRunes = 10000
 								truncated := false
-								if !a.thinkAll[m.ID] {
+								if !a.thinkAll[m.ID] && utf8.RuneCountInString(content) > thinkTrimAtRunes {
 									content, truncated = thinkTail(content, thinkWindowRunes)
 								}
 								if truncated {

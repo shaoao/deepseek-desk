@@ -229,27 +229,7 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 				(snap.MemoryActivity == "writing" || snap.MemoryRemembered > 0) {
 				a.organizingLine(c, p, snap, m, hasText, trace, false)
 			}
-			switch m.Status {
-			case model.StatusError:
-				if m.Error != "" {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						ui.Icon(c, iconAlert).Size(14, 14).TextColor(p.danger)
-						ui.Text(c, m.Error).FontSize(12.5).LineHeight(1.5).TextColor(p.danger).Selectable()
-					})
-				}
-			case model.StatusStopped:
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconStop).Size(10, 10).TextColor(p.faint)
-					ui.Text(c, "已停止生成").FontSize(12).TextColor(p.muted)
-				})
-			case model.StatusTimeout:
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					ui.Icon(c, iconAlert).Size(13, 13).TextColor(p.warn)
-					ui.Text(c, "生成超时，请重试").FontSize(12).TextColor(p.warn)
-				})
-			case model.StatusFiltered:
-				ui.Text(c, "内容被安全策略过滤").FontSize(12).TextColor(p.muted)
-			}
+			a.renderAnswerIssue(c, p, snap, m, live)
 
 			if snap.Settings.ShowStats && (live || hasText || trace) {
 				a.renderStats(c, p, snap, m, live)
@@ -289,9 +269,9 @@ func (a *App) memoryTraceLabel(snap service.Snapshot, m model.Message, live bool
 	return "", false
 }
 
-// organizingLabel picks the inline status wording for a phase. bucket cycles
-// through a few natural variants so the line feels alive and never repeats the
-// same phrase for the whole wait; bucket 0 is always the canonical wording.
+// organizingLabel picks the inline status wording for a phase. Memory work
+// cycles through a few natural variants; every other phase reads the single
+// quiet phrase 「正在梳理回答」 so the line stays calm and easy to scan.
 func organizingLabel(state string, remembered, bucket int) (string, bool) {
 	var variants []string
 	working := true
@@ -309,10 +289,8 @@ func organizingLabel(state string, remembered, bucket int) (string, bool) {
 			"已记下 " + strconvItoa(remembered) + " 条",
 		}
 		working = false
-	case "thinking":
-		variants = []string{"正在思考", "正在推敲思路", "正在梳理要点"}
-	case "default":
-		variants = []string{"正在组织回答", "正在组织语言", "正在润色表达", "正在梳理回答"}
+	case "thinking", "default":
+		return "正在梳理回答", true
 	default:
 		return "", false
 	}
@@ -343,9 +321,8 @@ func organizingState(snap service.Snapshot, live, hasText, trace bool) string {
 
 // organizingLine is the small inline status line under an answer: wave dots
 // (or a memory glyph) plus softly breathing text. It carries the whole memory
-// lifecycle — 正在读取记忆 / 正在整理记忆 / 已记住 N 条 — and falls back to
-// 正在组织回答 with varied wording, so no separate toast or notice row is
-// needed.
+// lifecycle — 正在读取记忆 / 正在整理记忆 / 已记住 N 条 — and otherwise reads
+// 正在梳理回答, so no separate toast or notice row is needed.
 func (a *App) organizingLine(c *ui.Context, p palette, snap service.Snapshot, m model.Message, hasText, trace, live bool) {
 	if !live && trace {
 		// The thinking trace already hosts the memory status.
@@ -406,7 +383,9 @@ func (a *App) renderAssistantStatus(c *ui.Context, p palette, m model.Message, l
 	case live:
 		label, color, phase = "等待", p.muted, "wait"
 	case m.Status == model.StatusOK:
-		if hasText || trace {
+		if m.NeedsContinue() {
+			label, color, phase = "未完成", p.warn, "warn"
+		} else if hasText || trace {
 			label, color, phase = "完成", p.muted, "done"
 		}
 	case m.Status == model.StatusStopped:

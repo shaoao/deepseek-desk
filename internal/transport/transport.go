@@ -157,6 +157,7 @@ const (
 	EvFrag     = "frag"     // append/set one fragment's content
 	EvTitle    = "title"    // auto-generated session title
 	EvHint     = "hint"     // server-side hint/toast
+	EvFinish   = "finish"   // server-side finish_reason (stop, length, ...)
 	EvClose    = "close"    // server finished the stream logically
 	EvUsage    = "usage"    // response/usage_breakdown update (raw JSON)
 	EvTokens   = "tokens"   // response/accumulated_token_usage update
@@ -184,10 +185,14 @@ type StreamEvent struct {
 
 	Title   string
 	Content string
-	Reason  string
-	Usage   json.RawMessage // EvUsage: accumulated usage_breakdown object
-	Tokens  int64           // EvTokens: accumulated_token_usage
-	Err     *Error
+	Reason  string // finish_reason (EvFinish) or the hint's finish_reason
+	// HintType is the server's hint category (warning, error, info) and Clear
+	// mirrors the hint's clear_response flag.
+	HintType string
+	Clear    bool
+	Usage    json.RawMessage // EvUsage: accumulated usage_breakdown object
+	Tokens   int64           // EvTokens: accumulated_token_usage
+	Err      *Error
 }
 
 // Stream is one in-flight completion.

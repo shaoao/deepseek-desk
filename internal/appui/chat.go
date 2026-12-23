@@ -452,9 +452,10 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 }
 
 // sessionRenameInput replaces the row title with an inline text field while
-// renaming. Enter commits, Esc cancels.
+// renaming. Enter commits, Esc or a click anywhere outside cancels.
 func (a *App) sessionRenameInput(c *ui.Context, p palette, s model.Session) {
-	ui.Row(c).Key("rename-row").Grow(1).FillHeight().AlignItems(ui.Center).Padding(0, 4, 0, 5).Children(func() {
+	row := ui.Row(c).Key("rename-row").Grow(1).FillHeight().AlignItems(ui.Center).Padding(0, 4, 0, 5)
+	row.Children(func() {
 		ti := ui.TextInputBase(c, &a.renameText).Grow(1).Height(26).
 			FontSize(13).TextColor(p.text).Padding(0, 6).
 			Background(p.surface).Border(1, p.accent).Radius(7)
@@ -468,15 +469,29 @@ func (a *App) sessionRenameInput(c *ui.Context, p palette, s model.Session) {
 				return true
 			}
 			if k.Key == ui.KeyEscape {
-				a.renameID = ""
-				a.renameText = ""
-				a.renameFocus = false
-				a.redraw()
+				a.cancelRename()
 				return true
 			}
 			return false
 		})
+		// A press anywhere outside the rename field cancels the edit without
+		// touching the title. Checked while the row is built so the press
+		// frame itself carries the state change.
+		if row.PressedOutside() {
+			a.cancelRename()
+		}
 	})
+}
+
+// cancelRename leaves inline rename mode and restores the original title.
+func (a *App) cancelRename() {
+	if a.renameID == "" && !a.renameFocus {
+		return
+	}
+	a.renameID = ""
+	a.renameText = ""
+	a.renameFocus = false
+	a.redraw()
 }
 
 func (a *App) commitRename() {
@@ -590,11 +605,10 @@ func (a *App) syncListSession(sessionID string) {
 		a.listStates[a.listSession] = a.list
 	}
 	a.listSession = sessionID
-	// Drop per-message caches belonging to the previous conversation so
-	// switching chats releases decoded previews and markdown rewrites at once.
-	a.mdSrcCache = map[string]mdSrcEntry{}
-	a.statAnim = map[string]*statAnimState{}
-	a.statStart = map[string]time.Time{}
+	// Keep the citation-source and generation-stat caches across switches:
+	// re-running them for every message was part of the switching stutter,
+	// and the 7-day persisted stats must stay visible right away. Heavy
+	// per-message caches are still bounded by pruneMemory.
 	a.thinkH = map[string]float32{}
 	a.readSegCache = map[string]readSegCacheEntry{}
 	if st, ok := a.listStates[sessionID]; ok {
@@ -602,6 +616,7 @@ func (a *App) syncListSession(sessionID string) {
 	} else {
 		a.list = ui.ListState{}
 	}
+	a.listNoGlideUntil = time.Now().Add(80 * time.Millisecond)
 }
 
 // forgetListSession drops a deleted conversation's saved list state.
@@ -652,6 +667,7 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 
 func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 	a.syncDraftSession(snap.CurrentID)
+	a.syncListSession(snap.CurrentID)
 	a.pruneMemory(snap)
 	ui.Column(c).Grow(1).FillHeight().Background(p.bg).Children(func() {
 		// Drag strip of the conversation pane with the current conversation
@@ -688,6 +704,7 @@ func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 // HTML preview so flex layout can never push the preview off-window).
 func (a *App) mainSized(c *ui.Context, p palette, snap service.Snapshot, width float32) {
 	a.syncDraftSession(snap.CurrentID)
+	a.syncListSession(snap.CurrentID)
 	a.pruneMemory(snap)
 	ui.Column(c).Width(width).FillHeight().Background(p.bg).Children(func() {
 		ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
@@ -731,7 +748,14 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 	if a.readDemoMsg == "" && !a.readingLocked() {
 		a.list.FollowEnd = true
 	}
-	a.list.FollowAnimation = &ui.Smooth
+	if time.Now().Before(a.listNoGlideUntil) {
+		// A freshly switched transcript lands at its reading position on the
+		// first layout. Letting it glide while the rows are measured moved
+		// the content up and then back down, reading like a page refresh.
+		a.list.FollowAnimation = nil
+	} else {
+		a.list.FollowAnimation = &ui.Smooth
+	}
 	// Session switch: the view fades in with an 8 pt rise (200 ms ease-out).
 	// Only opacity and position animate: size is never transitioned on the
 	// transcript, so growing answers never chase a height target (jitter).

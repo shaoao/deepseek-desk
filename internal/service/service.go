@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -830,10 +831,14 @@ func (s *Service) SelectSession(id string) {
 	}
 	last := s.lastHistory[id]
 	s.mu.Unlock()
-	if loadedCached {
-		s.backfillUsageFromMessages(id)
-	}
 	s.changed()
+	if loadedCached {
+		// The ledger backfill writes one row per historical turn. Running it
+		// on the UI thread made switching to a not-yet-visited cache entry
+		// stall for hundreds of milliseconds; the transcript is already on
+		// screen by the time it runs, and it never changes the visible list.
+		go s.backfillUsageFromMessages(id)
+	}
 	if id != "" && time.Since(last) > 20*time.Second {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
@@ -901,21 +906,38 @@ func (s *Service) RefreshHistory(ctx context.Context, id string, manual bool) {
 		return
 	}
 	list := normalizeMessages(h.Messages)
-	s.msgs[id] = list
+	// A background history refresh that returns exactly what is already on
+	// screen must stay completely silent: replacing the slice and calling
+	// changed() rebuilt the transcript a second time right after the user
+	// switched conversations ("refresh flicker").
+	sameMsgs := reflect.DeepEqual(s.msgs[id], list)
+	if !sameMsgs {
+		s.msgs[id] = list
+	}
 	s.lastHistory[id] = time.Now()
-	s.mergeSessionLocked(h.Session, id)
+	metaChanged := s.mergeSessionLocked(h.Session, id)
+	visible := s.current == id
 	recs := s.usageRecordsForListLocked(id, list)
 	s.mu.Unlock()
-	if s.st != nil {
-		_ = s.st.ReplaceMessages(id, list)
-		if h.Session.Title != "" {
+	if s.st != nil && (!sameMsgs || metaChanged) {
+		if !sameMsgs {
+			_ = s.st.ReplaceMessages(id, list)
+		}
+		if h.Session.Title != "" && metaChanged {
 			_ = s.st.UpsertSessions([]model.Session{h.Session})
 		}
+	}
+	if s.st != nil {
 		for _, rec := range recs {
 			_ = s.st.EnsureUsageRecord(rec)
 		}
 	}
-	s.changed()
+	// Only a visible transcript change, or a session-list change (title,
+	// order), needs a frame; refreshing a conversation the user is not
+	// looking at updates the cache silently.
+	if metaChanged || (!sameMsgs && visible) {
+		s.changed()
+	}
 }
 
 func (s *Service) removeSessionLocked(id string) {
@@ -936,23 +958,28 @@ func (s *Service) removeSessionLocked(id string) {
 	}
 }
 
-func (s *Service) mergeSessionLocked(from model.Session, id string) {
+func (s *Service) mergeSessionLocked(from model.Session, id string) bool {
 	if from.ID == "" {
 		from.ID = id
 	}
+	changed := false
 	for i := range s.sessions {
 		if s.sessions[i].ID == id {
-			if from.Title != "" {
+			if from.Title != "" && from.Title != s.sessions[i].Title {
 				s.sessions[i].Title = from.Title
+				changed = true
 			}
-			if from.UpdatedAt > 0 {
+			if from.UpdatedAt > 0 && from.UpdatedAt != s.sessions[i].UpdatedAt {
 				s.sessions[i].UpdatedAt = from.UpdatedAt
+				changed = true
 			}
-			if from.ModelType != "" {
+			if from.ModelType != "" && from.ModelType != s.sessions[i].ModelType {
 				s.sessions[i].ModelType = from.ModelType
+				changed = true
 			}
 		}
 	}
+	return changed
 }
 
 // DeleteSession removes a session on the server and locally. When offline,

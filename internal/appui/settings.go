@@ -602,7 +602,7 @@ func (a *App) settingsData(c *ui.Context, p palette, snap service.Snapshot) {
 				a.cacheStat(c, p, "已同步", "设置")
 			})
 		})
-		ui.Text(c, "生成速度、Token 用量与用时在本机保留 15 天，到期后自动清除；重启应用仍可查看未过期数据。").
+		ui.Text(c, "生成速度、Token 用量与用时在本机保留 7 天，到期后自动清除；重启应用仍可查看未过期数据。").
 			FontSize(11).LineHeight(1.5).TextColor(p.faint)
 	})
 }
@@ -708,7 +708,10 @@ func (a *App) enterDataTab() {
 	if !a.dataOptLoaded && !a.dataOptLoading && !a.dataOptBusy {
 		a.loadDataOptimization()
 	}
-	a.loadExportStatus(false)
+	// Revisiting the tab revalidates quietly: when the export state is
+	// already on screen, showing the loading state again would make the
+	// panel blink and appear to load twice.
+	a.loadExportStatus(a.exportLoaded)
 }
 
 // bootDataTab starts the Data tab's server loads once the window exists. Dev
@@ -807,8 +810,8 @@ func (a *App) loadExportStatus(silent bool) {
 	if !silent {
 		a.exportLoading = true
 		a.exportErr = false
+		a.redraw()
 	}
-	a.redraw()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 		defer cancel()
@@ -825,17 +828,20 @@ func (a *App) loadExportStatus(silent bool) {
 			if err != nil {
 				if !a.exportLoaded {
 					a.exportErr = true
+					a.redraw()
 				}
-				a.redraw()
 				return
 			}
+			changed := !a.exportLoaded || a.exportErr || a.exportInfo != info
 			a.exportErr = false
 			a.exportLoaded = true
 			a.exportInfo = info
 			if info.Status == "PENDING" {
 				a.scheduleExportPoll()
 			}
-			a.redraw()
+			if changed || !silent {
+				a.redraw()
+			}
 		})
 	}()
 }
@@ -1249,6 +1255,7 @@ func (a *App) logoutAndClear() {
 	a.lmu.Lock()
 	a.loginRequested = true
 	a.loginSkipped = false
+	a.bridgeSilentReauth = false
 	web := a.loginWeb
 	a.lmu.Unlock()
 	// Send the embedded bridge page back to sign-in so the login pane starts

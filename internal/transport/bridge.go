@@ -862,8 +862,13 @@ func (s *bridgeStream) run() {
 		return
 	}
 
-	// 4. Poll semantic events out of the page until done.
-	interval := 15 * time.Millisecond
+	// 4. Poll semantic events out of the page until done. The cadence keeps
+	// the text stream smooth (~45 Hz while tokens arrive, well above what
+	// the eye resolves) while roughly halving the number of page script
+	// evaluations compared to a 12 ms loop: every poll allocates JS objects
+	// in the page, and JSC heap pressure is what can trap WebKit's collector
+	// during long sessions.
+	interval := 26 * time.Millisecond
 	gotClose := false
 	for {
 		if s.ctx.Err() != nil {
@@ -878,12 +883,12 @@ func (s *bridgeStream) run() {
 			return
 		}
 		if len(r.Events) == 0 && !r.Done {
-			interval += 5 * time.Millisecond
-			if interval > 50*time.Millisecond {
-				interval = 50 * time.Millisecond
+			interval += 6 * time.Millisecond
+			if interval > 60*time.Millisecond {
+				interval = 60 * time.Millisecond
 			}
 		} else {
-			interval = 12 * time.Millisecond
+			interval = 22 * time.Millisecond
 		}
 		for _, je := range r.Events {
 			ev, ok := s.convertEvent(je)

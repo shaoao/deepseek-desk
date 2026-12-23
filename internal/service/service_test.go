@@ -485,3 +485,104 @@ func TestFinalizeTurnRecordsLocalUsageLedger(t *testing.T) {
 		t.Fatalf("record = %+v", rec)
 	}
 }
+
+func TestRefreshHistorySilentWhenUnchanged(t *testing.T) {
+	msg := func(id, text string) model.Message {
+		return model.Message{
+			ID: id, Role: model.RoleAssistant, Status: model.StatusOK,
+			Fragments: []model.Fragment{{Type: "RESPONSE", Content: text}},
+			CreatedAt: 1700000000000,
+		}
+	}
+	ft := &fakeTransport{
+		user: model.User{ID: "u1"},
+		sessions: []model.Session{
+			{ID: "s1", Title: "标题", UpdatedAt: 1700000000000},
+			{ID: "s2", Title: "另一个", UpdatedAt: 1700000000000},
+		},
+		history: map[string]transport.History{
+			"s1": {Session: model.Session{ID: "s1", Title: "标题", UpdatedAt: 1700000000000}, Messages: []model.Message{msg("m1", "你好")}},
+			"s2": {Session: model.Session{ID: "s2", Title: "另一个", UpdatedAt: 1700000000000}, Messages: []model.Message{msg("m3", "别处")}},
+		},
+	}
+	svc, _ := newTestService(t, ft)
+	if got := svc.CheckAuth(context.Background()); got != model.AuthAuthenticated {
+		t.Fatalf("auth = %v", got)
+	}
+	svc.SyncSessions(context.Background())
+	var mu sync.Mutex
+	changes := 0
+	svc.SetOnChange(func() {
+		mu.Lock()
+		changes++
+		mu.Unlock()
+	})
+	count := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		n := changes
+		changes = 0
+		return n
+	}
+	// Show s1 without SelectSession's own background refresh.
+	svc.mu.Lock()
+	svc.current = "s1"
+	svc.mu.Unlock()
+	ctx := context.Background()
+	svc.RefreshHistory(ctx, "s1", false)
+	snap := svc.Snapshot()
+	if len(snap.Messages) != 1 || snap.Messages[0].Fragments[0].Content != "你好" {
+		t.Fatalf("messages = %+v", snap.Messages)
+	}
+	count()
+
+	// The same history again must not notify the UI at all.
+	svc.RefreshHistory(ctx, "s1", false)
+	time.Sleep(20 * time.Millisecond)
+	if n := count(); n != 0 {
+		t.Fatalf("identical refresh notified %d times, want 0", n)
+	}
+
+	// A real change to the visible transcript notifies once.
+	ft.mu.Lock()
+	h := ft.history["s1"]
+	h.Messages = append(h.Messages, msg("m2", "世界"))
+	ft.history["s1"] = h
+	ft.mu.Unlock()
+	svc.RefreshHistory(ctx, "s1", false)
+	if n := count(); n != 1 {
+		t.Fatalf("changed refresh notified %d times, want 1", n)
+	}
+	if got := svc.Snapshot(); len(got.Messages) != 2 || got.Messages[1].Fragments[0].Content != "世界" {
+		t.Fatalf("messages after change = %+v", got.Messages)
+	}
+
+	// A hidden session's transcript change updates the cache silently.
+	ft.mu.Lock()
+	h2 := ft.history["s2"]
+	h2.Messages = append(h2.Messages, msg("m4", "另一个回答"))
+	ft.history["s2"] = h2
+	ft.mu.Unlock()
+	svc.RefreshHistory(ctx, "s2", false)
+	time.Sleep(20 * time.Millisecond)
+	if n := count(); n != 0 {
+		t.Fatalf("hidden refresh notified %d times, want 0", n)
+	}
+	svc.mu.RLock()
+	hidden := len(svc.msgs["s2"])
+	svc.mu.RUnlock()
+	if hidden != 2 {
+		t.Fatalf("hidden session messages = %d, want 2", hidden)
+	}
+
+	// A session title change notifies even when the transcript is hidden.
+	ft.mu.Lock()
+	h2 = ft.history["s2"]
+	h2.Session.Title = "改名后的会话"
+	ft.history["s2"] = h2
+	ft.mu.Unlock()
+	svc.RefreshHistory(ctx, "s2", false)
+	if n := count(); n != 1 {
+		t.Fatalf("title change notified %d times, want 1", n)
+	}
+}

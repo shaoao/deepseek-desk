@@ -203,6 +203,7 @@ func (a *App) OpenLogin() {
 	a.lmu.Lock()
 	a.loginRequested = true
 	a.loginSkipped = false
+	a.bridgeSilentReauth = false
 	web := a.loginWeb
 	a.lmu.Unlock()
 	a.redraw()
@@ -479,6 +480,8 @@ func (a *App) onAuthSuccess(web *mygo.WebView, gen int, user model.User) {
 		return
 	}
 	first := !a.loginAuthed
+	silent := a.bridgeSilentReauth
+	a.bridgeSilentReauth = false
 	a.loginAuthed = true
 	a.bridgeReady = true
 	a.loginRequested = false
@@ -489,6 +492,13 @@ func (a *App) onAuthSuccess(web *mygo.WebView, gen int, user model.User) {
 	a.lmu.Unlock()
 
 	a.svc.SetAttached(true)
+	if silent {
+		// Recycled bridge page is signed in again. The service already knows
+		// the account is authenticated, so skip MarkAuthenticated and its
+		// session/history resync (which would redraw the UI after idle).
+		a.diag("bridge", "recycled bridge page ready")
+		return
+	}
 	if first {
 		a.diag("auth", "login verified; switching to native chat")
 	}
@@ -500,6 +510,7 @@ func (a *App) onAuthSuccess(web *mygo.WebView, gen int, user model.User) {
 func (a *App) onAuthRejected(web *mygo.WebView, gen int) {
 	a.svc.ReportAuth(model.AuthUnauthenticated, "服务端返回未登录")
 	a.lmu.Lock()
+	a.bridgeSilentReauth = false
 	if a.watcherGen == gen {
 		a.loginRequested = false
 	}
@@ -519,6 +530,7 @@ func (a *App) onAuthNetwork(gen int) {
 // a quiet recreation while no request or read-aloud is active releases that
 // heap while the named session keeps the user signed in.
 func (a *App) monitorDestroyed(web *mygo.WebView, gen int) {
+	tick := 0
 	for {
 		time.Sleep(900 * time.Millisecond)
 		if web.IsDestroyed() {
@@ -531,10 +543,34 @@ func (a *App) monitorDestroyed(web *mygo.WebView, gen int) {
 		if cur != gen {
 			return
 		}
-		// The hidden bridge page is never recreated from a background
-		// goroutine: destroying WKWebView off the main thread could trap
-		// WebKit's JSC collector. TTS audio now runs over a native Go
-		// WebSocket so the page's JS heap no longer grows while reading.
+		tick++
+		if tick%4 != 0 {
+			continue
+		}
+		// Idle WebView recycling: the hidden bridge page's JavaScript heap
+		// grows with every stream and history fetch, and WebKit's JSC heap
+		// collector can eventually trap (EXC_BREAKPOINT on its collector
+		// thread). Replacing the view releases that heap. The destroy and
+		// recreate run on the main thread only, and only while the window is
+		// unfocused and nothing is streaming, uploading, reading aloud or
+		// verifying, so no request can be caught mid-recreate.
+		win := a.win
+		if win == nil || win.IsDestroyed() || win.IsFocused() {
+			continue
+		}
+		mygo.RunOnMain(func() {
+			a.lmu.Lock()
+			curWeb := a.loginWeb
+			sameGen := a.watcherGen == gen
+			a.lmu.Unlock()
+			if !sameGen || curWeb != web || web.IsDestroyed() {
+				return
+			}
+			if !a.shouldRecycleBridge() {
+				return
+			}
+			a.recycleBridgeView(web)
+		})
 	}
 }
 
@@ -566,7 +602,7 @@ func (a *App) shouldRecycleBridge() bool {
 	}
 	lastCall := a.bridge.Metrics.LastCallMs.Load()
 	if lastCall > 0 {
-		if time.Since(time.UnixMilli(lastCall)) < 20*time.Second {
+		if time.Since(time.UnixMilli(lastCall)) < 40*time.Second {
 			return false
 		}
 	}
@@ -593,6 +629,9 @@ func (a *App) recycleBridgeView(web *mygo.WebView) {
 	a.loginWeb = nil
 	a.watcherGen++
 	a.bridgeLastRecycle = time.Now()
+	// The new page signs back in silently: the account never logged out, so
+	// the probe only re-establishes bridgeReady without re-syncing sessions.
+	a.bridgeSilentReauth = true
 	a.lmu.Unlock()
 	web.Destroy()
 	a.diag("bridge", "recycle hidden web view to release JS heap")

@@ -165,7 +165,7 @@ func LocalUsageEstimate(tokens int64, when time.Time) (float64, []UsageDetail) {
 }
 
 // GenerationStat is a locally persisted generation-speed sample for one
-// assistant turn. It survives restarts and expires after 15 days.
+// assistant turn. It survives restarts and expires after 7 days.
 type GenerationStat struct {
 	MessageID string  `json:"message_id"`
 	SessionID string  `json:"session_id,omitempty"`
@@ -176,7 +176,7 @@ type GenerationStat struct {
 }
 
 // GenerationStatDays is how long speed/token/elapsed samples stay on disk.
-const GenerationStatDays = 15
+const GenerationStatDays = 7
 
 // SharedLink is a locally recorded share created from this app. The server
 // share page is opened in the browser; this record powers the settings list.

@@ -3,6 +3,7 @@ package appui
 import (
 	"time"
 
+	"deepmac/internal/model"
 	"deepmac/internal/service"
 
 	"github.com/egoist/mygo/ui"
@@ -15,6 +16,17 @@ func (a *App) pruneMemory(snap service.Snapshot) {
 		return
 	}
 	a.lastPruneAt = time.Now()
+	// Generation speed / tokens / elapsed samples live for 7 days on disk;
+	// drop expired ones from memory as well so old chats stop showing them.
+	if len(a.genStats) > 0 {
+		cutoff := time.Now().AddDate(0, 0, -model.GenerationStatDays).UnixMilli()
+		for id, g := range a.genStats {
+			if g.CreatedAt < cutoff {
+				delete(a.genStats, id)
+				delete(a.statAnim, id)
+			}
+		}
+	}
 	if len(a.statAnim) > 128 {
 		// Keep only stats for messages still in the current transcript instead
 		// of dropping all of them; cached final speeds stay available while a

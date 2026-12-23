@@ -1,5 +1,17 @@
 # 更新内容
 
+## 2026-12-24 — 验证自动完成、切换顺滑与闪退修复（0.6.22）
+
+- 验证页自动关闭：`internal/appui/verify.go` 新增页面内检测脚本 `verifyWatchJS`（识别 `captcha / geetest / hcaptcha / challenge` 等验证弹层与滑块文案，记录出现与消失时长）与 `watchVerifyCompletion` 轮询协程；挑战消失后以 `BridgeTransport.CurrentUser` 做轻量探测，若请求已恢复（非 `ErrVerify`）则在 UI 线程调用 `closeVerify(true)` 自动关闭验证页、清除待验证提示并提示重新发送；若仍被拒绝则重新布防，避免误判。`verifyGen` 世代号保证切换面板后旧协程立即退出。未检测到弹层（如渲染在 closed shadow root）时也会在页面稳定后探测确认。
+- 会话切换即时化：`Service.SelectSession` 先切换当前会话并通知界面，再在后台执行历史台账回填（`backfillUsageFromMessages` 的逐条 SQLite 写入不再阻塞 UI 线程）。
+- 去除会话二次刷新与回弹：`Service.RefreshHistory` 对拉取结果做深度比较，内容相同则不替换、不通知；标题 / 排序变化才通知侧栏；非当前会话的历史更新只写缓存静默完成。`transcript()` 在切换会话后的短暂时间窗内关闭列表跟随动画（`listNoGlideUntil`），新会话首帧直接落在阅读位置，不再出现「上滑又回落」；`syncListSession` 在进入草稿 / 空会话时同样同步列表状态。
+- 其他页面去除二次刷新：数据管理页再次进入时静默校验导出状态（已加载过则不再显示加载态、数据未变化不重绘）；不透明与重复的 `redraw` 同步收敛。
+- 闪退修复（WebKit JSC Heap Collector `EXC_BREAKPOINT`）：恢复空闲隐藏 WebView 回收机制，`monitorDestroyed` 每 3.6 秒在窗口失焦且无流式回答 / 上传 / 朗读 / 验证进行时，通过 `RunOnMain` 在主线程执行 `recycleBridgeView`（销毁并重建同一持久会话的桥接页，释放累积的 JS 堆）；重建后的登录探测走静默路径（`bridgeSilentReauth`），不触发会话与历史重同步。流式轮询间隔从 12–50 ms 调整为 22–60 ms，约减少一半的页面脚本求值与 JS 对象分配。
+- 搜索框输入动画：搜索框改为独立描边输入框 `search-field`，复用输入框的聚焦 / 按键弹簧参数（`motionInputFocus`、`motionInputKick`）驱动底色、描边与柔和光环渐变；`searchKickAt` 在每次按键时更新，文字图层不做变换以保持清晰。
+- 重命名点击空白取消：`sessionRenameInput` 在构建时检测 `PressedOutside()`，点击重命名输入框外的任意位置即调用 `cancelRename` 恢复原标题，不再需要按 Esc。
+- 生成速度与耗时本地保留 7 天：`model.GenerationStatDays` 由 15 改为 7，`store` 打开与读取时清理过期样本；`App.genStats` 在内存中保留未过期样本，`renderStats` 在切换会话或重启后据此重建速度 / Token / 用时的静态显示；`pruneMemory` 到期清理 `genStats` 与 `statAnim`；设置说明文案同步改为 7 天。`syncListSession` 不再清空速度统计与引用源缓存。
+- 测试：新增 `TestRefreshHistorySilentWhenUnchanged` 覆盖「相同历史不通知、可见变化通知一次、隐藏会话变化静默、标题变化通知」四种情况；`go build ./...`、`go vet ./...`、`go test ./...` 全部通过。
+
 ## 2026-12-24 — 纯本地记忆、内嵌安全验证与指令焕新（0.6.21）
 
 - 记忆整理全面本地化：删除后台模型分析流程（不再隐藏新建会话、发送提示词、删除会话），改为 `internal/service/memory_local.go` 的纯本地规则提炼。流程为分句与清理（剔除代码块、URL、问句与取消请求）→ 槽位识别（称呼、城市、工作地、职业、语言、喜好、厌恶、习惯、工具、目标、回答风格、通用事实）→ 规范化为短语 → 与已有记忆对账（唯一槽位替换、工具切换删旧、极性翻转删旧增新、显式“忘掉 X”删除、重复跳过）→ 沿用 `applyMemoryOps` 去重、限量与持久化。

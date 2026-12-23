@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.21"
+const Version = "0.6.22"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -40,6 +40,11 @@ type App struct {
 	listStates  map[string]ui.ListState // per-conversation reading position
 	listScroll  ui.ScrollState          // drives animated scroll-to-bottom on the transcript
 	listSession string
+	// listNoGlideUntil is the short window after a conversation switch in
+	// which the transcript lands at its reading position directly, without
+	// the streaming glide (which read as a jump-and-settle refresh while the
+	// new rows were first measured).
+	listNoGlideUntil time.Time
 	// Composer history browsing (Up recalls the previous user question, Down
 	// returns toward the draft).
 	histIndex        int
@@ -102,6 +107,7 @@ type App struct {
 
 	// Live generation stats (ShowStats): smoothed animated numbers per message.
 	statAnim    map[string]*statAnimState
+	genStats    map[string]model.GenerationStat
 	compareMode map[string]int // per-message answer comparison mode: 0 new, 1 old, 2 side-by-side
 	statStart   map[string]time.Time
 	statsTickAt time.Time
@@ -151,6 +157,7 @@ type App struct {
 	searchResults  []transport.SearchItem
 	searchSeq      int
 	searchFocus    bool
+	searchKickAt   time.Time // last search keystroke; drives the field spring micro-bounce
 	searchScroll   ui.ScrollState
 	pendingJumpMsg string
 	flashMsgID     string
@@ -332,6 +339,12 @@ type App struct {
 	loginStarted   time.Time
 	// verifyOpen shows the in-app safety verification pane (captcha page).
 	verifyOpen bool
+	verifyGen  int
+	// bridgeSilentReauth is set while a recycled bridge page signs back in:
+	// the account is already authenticated, so the probe only confirms the
+	// page is ready and skips the session/history resync (which would redraw
+	// the interface right after an idle recycle).
+	bridgeSilentReauth bool
 
 	// Diagnostics (no secrets): timestamps and counters used for the stage 1
 	// evidence report.
@@ -407,6 +420,7 @@ func NewApp() (*App, error) {
 		usageOpenDays: map[string]bool{},
 		siteIcons:     map[string]*siteIconEntry{},
 	}
+	a.genStats = map[string]model.GenerationStat{}
 	if stats, err := st.LoadGenerationStats(); err == nil {
 		for id, g := range stats {
 			// Ignore samples written by the old inflated-speed calculation
@@ -414,6 +428,7 @@ func NewApp() (*App, error) {
 			if g.Speed > 400 || g.Elapsed <= 0 {
 				continue
 			}
+			a.genStats[id] = g
 			a.statAnim[id] = &statAnimState{
 				tokens: float32(g.Tokens), speed: float32(g.Speed), elapsed: float32(g.Elapsed),
 				hasRate: true, finalSpeed: g.Speed, finalElapsed: g.Elapsed, rateEMA: g.Speed, saved: true,

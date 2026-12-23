@@ -122,7 +122,7 @@ func migrate(db *sql.DB) error {
 	// Older caches predate the meta column; add it in place (ignore the
 	// duplicate-column error when it already exists).
 	_, _ = db.Exec(`ALTER TABLE messages ADD COLUMN meta TEXT NOT NULL DEFAULT ''`)
-	// Generation samples are kept for 15 days; expired rows are removed on
+	// Generation samples are kept for 7 days; expired rows are removed on
 	// every open so a restart never carries stale statistics forward.
 	_, _ = db.Exec(`DELETE FROM generation_stats WHERE created_at < ?`,
 		time.Now().AddDate(0, 0, -model.GenerationStatDays).UnixMilli())

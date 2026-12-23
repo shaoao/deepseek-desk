@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"deepmac/internal/service"
+	"deepmac/internal/transport"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -18,10 +19,13 @@ func (a *App) openVerify() {
 	a.lmu.Lock()
 	web := a.loginWeb
 	a.verifyOpen = true
+	a.verifyGen++
+	gen := a.verifyGen
 	a.lmu.Unlock()
 	a.redraw()
 	if web != nil && !web.IsDestroyed() {
 		a.prepareVerifyPage(web)
+		go a.watchVerifyCompletion(web, gen)
 	}
 }
 
@@ -73,14 +77,16 @@ func (a *App) reloadVerifyPage() {
 }
 
 // closeVerify leaves the verification pane. done=true means the user reports
-// finishing the challenge, so the pending verification notice is cleared.
+// finishing the challenge (or the page watcher confirmed it), so the pending
+// verification notice is cleared.
 func (a *App) closeVerify(done bool) {
 	a.lmu.Lock()
 	a.verifyOpen = false
+	a.verifyGen++
 	a.lmu.Unlock()
 	if done {
 		a.svc.ClearVerify()
-		a.showToast("已完成验证，可以重新发送刚才的消息")
+		a.showToast("验证已完成，可以重新发送刚才的消息")
 	}
 	a.redraw()
 }
@@ -122,7 +128,7 @@ func (a *App) verifyPane(c *ui.Context, p palette, _ service.Snapshot) {
 
 		ui.Row(c).FillWidth().Padding(10, 16, 10, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, iconInfo).Size(14, 14).TextColor(p.muted)
-			ui.Text(c, "请在下方页面按提示完成验证（如滑块、点选或人机校验）。完成后点击右上角「我已完成验证」，再回到对话重新发送即可。").
+			ui.Text(c, "请在下方页面按提示完成验证（如滑块、点选或人机校验）。验证通过后会自动关闭并回到对话，可直接重新发送刚才的消息；也可手动点击「我已完成验证」或「返回聊天」。").
 				FontSize(12).LineHeight(1.5).TextColor(p.muted).Grow(1)
 		})
 
@@ -155,5 +161,146 @@ func (a *App) verifyPane(c *ui.Context, p palette, _ service.Snapshot) {
 func (a *App) OpenVerifyDev() {
 	if !a.verifyOpenState() {
 		a.openVerify()
+	}
+}
+
+// verifyWatchJS reports whether a captcha / risk-control challenge is on the
+// page. The state lives on window.__deepmacVerifyWatch so a short disappearance
+// (a re-rendered widget, an animation swap) does not count as progress.
+const verifyWatchJS = `(function () {
+  try {
+    var w = window.__deepmacVerifyWatch || (window.__deepmacVerifyWatch = { seen: false, goneSince: 0 });
+    var sels = [
+      'iframe[src*="captcha" i]', 'iframe[src*="geetest" i]', 'iframe[src*="hcaptcha" i]', 'iframe[src*="challenge" i]',
+      '[id*="captcha" i]', '[class*="captcha" i]', '[class*="geetest" i]', '[id*="geetest" i]',
+      '[class*="slider-verify" i]', '[class*="verify-slider" i]', '[class*="drag-verify" i]', '[class*="captcha-verify" i]'
+    ];
+    var visible = function (el) {
+      if (!el) return false;
+      var r = el.getBoundingClientRect();
+      if (r.width < 20 || r.height < 20) return false;
+      var cs = getComputedStyle(el);
+      return cs.visibility !== 'hidden' && cs.display !== 'none' && parseFloat(cs.opacity || '1') > 0.05;
+    };
+    var hit = function () {
+      for (var i = 0; i < sels.length; i++) {
+        try { var list = document.querySelectorAll(sels[i]); for (var j = 0; j < list.length; j++) { if (visible(list[j])) return true; } } catch (e) {}
+      }
+      var re = /安全验证|人机验证|滑块验证|请完成验证|拖动滑块|向右滑动|滑动验证|点击完成验证|依次点击|按顺序点击/;
+      var nodes = document.querySelectorAll('div,dialog,section');
+      var limit = Math.min(nodes.length, 600);
+      for (var k = 0; k < limit; k++) {
+        var el = nodes[k];
+        if (el.children.length > 8) continue;
+        var t = (el.textContent || '').trim();
+        if (!t || t.length > 80 || !re.test(t)) continue;
+        var cs = getComputedStyle(el);
+        if (cs.position !== 'fixed' && cs.position !== 'absolute') continue;
+        if (visible(el) && el.getBoundingClientRect().width > 80 && el.getBoundingClientRect().height > 40) return true;
+      }
+      return false;
+    };
+    var active = hit();
+    var now = Date.now();
+    if (active) { w.seen = true; w.goneSince = 0; return { seen: true, active: true }; }
+    if (w.seen) {
+      if (!w.goneSince) w.goneSince = now;
+      return { seen: true, active: false, goneMs: now - w.goneSince };
+    }
+    return { seen: false, active: false };
+  } catch (e) { return { seen: false, active: false }; }
+})()`
+
+// watchVerifyCompletion auto-closes the verification pane once the page-side
+// challenge widget disappears and a lightweight request through the same
+// logged-in page is accepted again. Only then is the verification counted as
+// passed; a dismissed challenge that still blocks the API keeps the pane open.
+func (a *App) watchVerifyCompletion(web *mygo.WebView, gen int) {
+	seen := false
+	started := time.Now()
+	var goneAt time.Time
+	var lastActive time.Time
+	lastProbe := time.Time{}
+	for {
+		time.Sleep(900 * time.Millisecond)
+		a.lmu.Lock()
+		open := a.verifyOpen && a.verifyGen == gen
+		a.lmu.Unlock()
+		if !open || web == nil || web.IsDestroyed() {
+			return
+		}
+		page := web.Page()
+		if page == nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		raw, err := page.EvalContext(ctx, verifyWatchJS)
+		cancel()
+		if err != nil {
+			continue
+		}
+		active, stateSeen := false, false
+		goneMs := 0.0
+		if m, ok := raw.(map[string]any); ok {
+			active, _ = m["active"].(bool)
+			stateSeen, _ = m["seen"].(bool)
+			goneMs, _ = m["goneMs"].(float64)
+		}
+		if active {
+			seen, goneAt = true, time.Time{}
+			lastActive = time.Now()
+			continue
+		}
+		if stateSeen {
+			seen = true
+		}
+		if !seen {
+			// No challenge widget was detected on the page (for example it
+			// renders inside a closed shadow root). After letting the page
+			// settle, still probe: every rejection is re-checked by the
+			// server, so a page that is still blocked keeps the pane open.
+			if time.Since(started) < 3500*time.Millisecond || (!lastActive.IsZero() && time.Since(lastActive) < 900*time.Millisecond) {
+				continue
+			}
+		} else {
+			if goneAt.IsZero() {
+				goneAt = time.Now().Add(-time.Duration(goneMs) * time.Millisecond)
+			}
+			// Let a swapped or re-rendered challenge settle before probing.
+			if time.Since(goneAt) < 900*time.Millisecond {
+				continue
+			}
+		}
+		if !lastProbe.IsZero() && time.Since(lastProbe) < 2200*time.Millisecond {
+			continue
+		}
+		lastProbe = time.Now()
+		pctx, pcancel := context.WithTimeout(context.Background(), 6*time.Second)
+		_, perr := a.bridge.CurrentUser(pctx)
+		pcancel()
+		if perr == nil {
+			// The server accepts requests from this page again: the captcha
+			// is cleared. Close the pane on the UI thread.
+			if win := a.win; win != nil && !win.IsDestroyed() {
+				win.Update(func() {
+					a.lmu.Lock()
+					still := a.verifyOpen && a.verifyGen == gen
+					a.lmu.Unlock()
+					if still {
+						a.closeVerify(true)
+					}
+				})
+			}
+			return
+		}
+		if transport.IsVerify(perr) {
+			// Dismissed without passing (or a new challenge is coming): arm
+			// the watcher again from a clean state.
+			seen, goneAt = false, time.Time{}
+			started = time.Now()
+			ctx2, cancel2 := context.WithTimeout(context.Background(), time.Second)
+			_, _ = page.EvalContext(ctx2, "try { window.__deepmacVerifyWatch = null; } catch (e) {}; 'ok'")
+			cancel2()
+		}
 	}
 }

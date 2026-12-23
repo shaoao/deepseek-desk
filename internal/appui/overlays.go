@@ -440,41 +440,84 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 		panel.OnClick(func() {})
 		panel.Children(func() {
 			// Search input header.
-			ui.Row(c).Height(54).FillWidth().AlignItems(ui.Center).Gap(10).
-				Padding(0, 18, 0, 18).Children(func() {
-				ui.Icon(c, iconSearch).Size(17, 17).TextColor(p.muted)
-				input := ui.TextInputBase(c, &a.searchQuery).Grow(1).Height(32).
-					FontSize(15.5).TextColor(p.text).Placeholder("搜索全部对话").
-					PlaceholderColor(p.faint)
-				if a.searchFocus {
-					input.AutoFocus()
-					a.searchFocus = false
-				}
-				input.OnTextKey(func(k ui.TextKey) bool {
-					if k.Key == ui.KeyEscape {
-						a.closeSearch()
-						return true
+			ui.Row(c).Height(58).FillWidth().AlignItems(ui.Center).Gap(10).
+				Padding(0, 16, 0, 16).Children(func() {
+				ui.Icon(c, iconSearch).Size(16, 16).TextColor(p.muted)
+				field := ui.Row(c).Key("search-field").Grow(1).Height(36).
+					AlignItems(ui.Center).Gap(6).Padding(0, 10, 0, 10).
+					Border(1, p.border).Radius(10)
+				field.Children(func() {
+					input := ui.TextInputBase(c, &a.searchQuery).Grow(1).Height(26).
+						FontSize(15.5).TextColor(p.text).Placeholder("搜索全部对话").
+						PlaceholderColor(p.faint).CaretWidth(2).CaretColor(p.accent)
+					if a.searchFocus {
+						input.AutoFocus()
+						a.searchFocus = false
 					}
-					if k.Key == ui.KeyEnter && len(a.searchResults) > 0 {
-						a.openSearchResult(a.searchResults[0])
-						return true
+					input.OnTextKey(func(k ui.TextKey) bool {
+						if k.Key == ui.KeyEscape {
+							a.closeSearch()
+							return true
+						}
+						if k.Key == ui.KeyEnter && len(a.searchResults) > 0 {
+							a.openSearchResult(a.searchResults[0])
+							return true
+						}
+						a.searchKickAt = time.Now()
+						return false
+					})
+					if a.searchQuery != "" {
+						clr := ui.Row(c).Height(22).Padding(0, 7).Radius(6).AlignItems(ui.Center).
+							Cursor(ui.CursorPointer).Label("清除搜索").OnClick(func() {
+							a.searchQuery = ""
+							a.searchLast = ""
+							a.searchKickAt = time.Now()
+							a.beginSearch("")
+							a.redraw()
+						})
+						bg := clr.AnimateColor("clr-bg", pick(clr.Hovered(), p.surfaceHov, ui.Transparent), motionHover)
+						clr.Background(bg)
+						clr.Children(func() {
+							ui.Text(c, "清除").FontSize(11.5).TextColor(p.muted)
+						})
 					}
-					return false
+					// Same colour-only focus/keystroke spring as the composer:
+					// the tint, border and soft ring respond without touching
+					// glyph placement, so typed text stays pixel-crisp.
+					focusT := float32(0)
+					if input.Focused() {
+						focusT = 1
+					}
+					fb := field.AnimateTo("search-focus", focusT, motionInputFocus)
+					kickT := float32(0)
+					if !a.searchKickAt.IsZero() {
+						if age := time.Since(a.searchKickAt); age >= 0 && age < 105*time.Millisecond {
+							kickT = 1
+							c.After(110 * time.Millisecond)
+						} else {
+							a.searchKickAt = time.Time{}
+						}
+					}
+					kb := field.AnimateTo("search-kick", kickT, motionInputKick)
+					if rendererReduceMotion(c) {
+						fb, kb = focusT, 0
+					}
+					tintCol := p.bg
+					if fb > 0.001 || kb > 0.001 {
+						tintCol = p.bg.Mix(p.accent, clamp01(fb*0.05+kb*0.03))
+					}
+					field.Background(field.AnimateColor("search-tint", tintCol, motionInputFocus))
+					borderTarget := p.border
+					if field.Hovered() || input.Focused() {
+						borderTarget = p.accent.Alpha(clamp01(0.30 + 0.16*fb + 0.10*kb))
+					}
+					field.BorderColor(field.AnimateColor("search-border", borderTarget, motionInputFocus))
+					ringT := clamp01(fb*0.75 + kb*0.45)
+					if ringT > 0.005 {
+						ui.Box(c).Key("search-ring").Absolute().Left(0).Top(0).Right(0).Bottom(0).
+							Radius(9).Border(1.5, p.accent.Alpha(0.24*ringT)).IgnoreInput(true).Opacity(ringT)
+					}
 				})
-				if a.searchQuery != "" {
-					clr := ui.Row(c).Height(24).Padding(0, 8).Radius(7).AlignItems(ui.Center).
-						Cursor(ui.CursorPointer).Label("清除搜索").OnClick(func() {
-						a.searchQuery = ""
-						a.searchLast = ""
-						a.beginSearch("")
-						a.redraw()
-					})
-					bg := clr.AnimateColor("clr-bg", pick(clr.Hovered(), p.surfaceHov, ui.Transparent), motionHover)
-					clr.Background(bg)
-					clr.Children(func() {
-						ui.Text(c, "清除").FontSize(11.5).TextColor(p.muted)
-					})
-				}
 				iconButton(c, p, iconX, 28, "关闭搜索", func() { a.closeSearch() })
 			})
 			ui.Box(c).Height(1).FillWidth().Background(p.hairline)

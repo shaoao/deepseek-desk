@@ -540,7 +540,7 @@ type statAnimState struct {
 	finalExact   bool // finalSpeed already derived from exact server output tokens
 	rateEMA      float64
 	live         bool
-	saved        bool // final numbers already written to the 15-day local store
+	saved        bool // final numbers already written to the 7-day local store
 }
 
 type statSample struct {
@@ -637,7 +637,18 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 	}
 	st := a.statAnim[m.ID]
 	if st == nil {
-		st = &statAnimState{}
+		// Rehydrate a persisted sample (kept on disk for 7 days) so switching
+		// conversations or restarting still shows the original speed, tokens
+		// and elapsed time for that answer.
+		if g, ok := a.genStats[m.ID]; ok && g.Speed > 0 && g.Elapsed > 0 &&
+			time.Since(time.UnixMilli(g.CreatedAt)) <= model.GenerationStatDays*24*time.Hour {
+			st = &statAnimState{
+				tokens: float32(g.Tokens), speed: float32(g.Speed), elapsed: float32(g.Elapsed),
+				hasRate: true, finalSpeed: g.Speed, finalElapsed: g.Elapsed, rateEMA: g.Speed, saved: true,
+			}
+		} else {
+			st = &statAnimState{}
+		}
 		a.statAnim[m.ID] = st
 	}
 	// Speed is measured from OUTPUT tokens only: the server's
@@ -680,10 +691,14 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 		if created <= 0 {
 			created = model.NowMillis()
 		}
-		_ = a.store.UpsertGenerationStat(model.GenerationStat{
+		g := model.GenerationStat{
 			MessageID: m.ID, SessionID: snap.CurrentID, CreatedAt: created,
 			Speed: st.finalSpeed, Tokens: tokens, Elapsed: st.finalElapsed,
-		})
+		}
+		if a.genStats != nil {
+			a.genStats[m.ID] = g
+		}
+		_ = a.store.UpsertGenerationStat(g)
 	}
 	targetElapsed := float64(0)
 	targetSpeed := float64(0)

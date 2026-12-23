@@ -153,6 +153,7 @@ type rendererRuntime struct {
 	mermGen           int
 	mermIdle          *time.Timer
 	mermHarnessLoaded bool
+	mermJobs          int // renders handled by the current Mermaid WebView
 	mermViewOpen      bool
 	mermViewTitle     string
 

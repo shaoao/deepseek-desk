@@ -1248,7 +1248,6 @@ func (a *App) logoutAndClear() {
 	a.svc.Logout()
 	a.list = ui.ListState{}
 	a.listSession = "\x00"
-	a.listStates = map[string]ui.ListState{}
 	a.thinkOpen = map[string]bool{}
 	a.mdSrcCache = map[string]mdSrcEntry{}
 	a.clearAvatar()
@@ -1263,6 +1262,7 @@ func (a *App) logoutAndClear() {
 	if web != nil {
 		go func() {
 			if web.Page() != nil {
+				a.leaveBridgeShell(web)
 				a.navigateToSignIn(web)
 				a.startBridgeWatcher(web)
 			}

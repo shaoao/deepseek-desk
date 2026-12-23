@@ -34,9 +34,11 @@ var (
 	motionInputFocus = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.16}}
 	motionInputKick  = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.36}}
 	motionThink      = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseInOut}
-	motionSession    = ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}
-	motionModalIn    = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut}
-	motionModalOut   = ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}
+	// Session switch: critically-damped spring (≈320 ms response) with a
+	// subtle 10 pt rise and fade. No overshoot, no layout reflow, 120 Hz safe.
+	motionSession  = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.05}}
+	motionModalIn  = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut}
+	motionModalOut = ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}
 	// Whole-page transitions (login pane ↔ native shell, welcome ↔ transcript).
 	motionPage    = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseOut}
 	motionPageOut = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}

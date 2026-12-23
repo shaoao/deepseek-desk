@@ -8,7 +8,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"reflect"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -1266,6 +1268,12 @@ func sanitizeErr(err error) string {
 // runSend creates the session when needed and consumes one completion stream.
 func (s *Service) runSend(ctx context.Context, active *activeStream, prompt, parentID, modelType string, thinking, search bool, refFileIDs []string, preempt bool) {
 	sessionID := active.sessionID
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[service] recovered stream panic: %v\n%s", r, debug.Stack())
+			s.finalizeTurn(active, sessionID, fmt.Errorf("stream panic: %v", r))
+		}
+	}()
 	// 1. A draft needs a server session first.
 	if sessionID == "" {
 		cctx, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -1414,7 +1422,17 @@ func (s *Service) consumeStream(ctx context.Context, active *activeStream, strea
 						for len(m.Fragments) <= idx {
 							m.Fragments = append(m.Fragments, model.Fragment{Type: model.FragResponse})
 						}
-						m.Fragments[idx] = ev.Fragment
+						old := m.Fragments[idx]
+						next := ev.Fragment
+						// Metadata updates from the page intentionally omit the
+						// growing content, which arrives through EvFrag deltas.
+						if next.Content == "" {
+							next.Content = old.Content
+						}
+						if next.Type == "" {
+							next.Type = old.Type
+						}
+						m.Fragments[idx] = next
 					}
 					s.mu.Unlock()
 					dirty = true

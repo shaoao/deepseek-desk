@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.22"
+const Version = "0.6.23"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -37,8 +37,7 @@ type App struct {
 	// OnTextKey handlers on the main thread).
 	input       string
 	list        ui.ListState
-	listStates  map[string]ui.ListState // per-conversation reading position
-	listScroll  ui.ScrollState          // drives animated scroll-to-bottom on the transcript
+	listScroll  ui.ScrollState // drives animated scroll-to-bottom on the transcript
 	listSession string
 	// listNoGlideUntil is the short window after a conversation switch in
 	// which the transcript lands at its reading position directly, without
@@ -317,6 +316,9 @@ type App struct {
 	avatarLoading  bool
 	avatarFailedAt time.Time
 
+	// Throttles automatic repaint after a recovered render panic.
+	recoverMu   sync.Mutex
+	lastRecover time.Time
 	// perfRec is set only while the -perf frame-time harness runs.
 	perfRec *perfRecorder
 	// suppressLoginPrompt keeps the login window hidden during the perf
@@ -335,6 +337,7 @@ type App struct {
 	loginSkipped   bool
 	loginAuthed    bool
 	bridgeReady    bool
+	bridgeOnShell  bool
 	watcherGen     int
 	loginStarted   time.Time
 	// verifyOpen shows the in-app safety verification pane (captcha page).
@@ -513,6 +516,24 @@ func (a *App) Start() {
 }
 
 var current *App
+
+// scheduleRecoveredRedraw repaints once after a recovered render panic,
+// throttled so a persistent bug cannot spin the main thread.
+func (a *App) scheduleRecoveredRedraw() {
+	now := time.Now()
+	a.recoverMu.Lock()
+	if !a.lastRecover.IsZero() && now.Sub(a.lastRecover) < 600*time.Millisecond {
+		a.recoverMu.Unlock()
+		return
+	}
+	a.lastRecover = now
+	a.recoverMu.Unlock()
+	time.AfterFunc(220*time.Millisecond, func() {
+		if w := a.win; w != nil && !w.IsDestroyed() {
+			w.Update(func() {})
+		}
+	})
+}
 
 // Window returns the main native window (nil before Start).
 func (a *App) Window() *mygo.Window { return a.win }

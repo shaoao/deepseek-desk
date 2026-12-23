@@ -197,6 +197,19 @@ func buildThinkMDTheme(dark bool, fontSize, lineHeight float32) *markdown.Theme 
 // code in the app's state layer.
 var codeCopyAt sync.Map
 
+// codeExpanded remembers which very long code blocks the user chose to open.
+// Long blocks start as a short preview: laying out tens of thousands of
+// highlighted characters in one frame made every session switch hitch for
+// 150–200 ms, even though the Go view build itself took a few milliseconds.
+var codeExpanded sync.Map
+
+const (
+	codePreviewLines  = 24
+	codePreviewRunes  = 220
+	codeCollapseLines = 48
+	codeCollapseBytes = 6000
+)
+
 // deepmacCodeBlock is the custom code block: quiet language label, Chinese
 // copy action that morphs to a check mark, hairline border and a 14pt
 // rounded card. Highlighting still comes from markdown's own tokenizer.
@@ -300,10 +313,59 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 		if shellLang {
 			shellCodeBody(c, p, key, code, b.Open)
 			shellRunPanelLatest(c, p, key, shellLineCount(code))
+		} else if lines := codeLines(code); len(lines) > codeCollapseLines && len(code) > codeCollapseBytes {
+			_, expanded := codeExpanded.Load(key)
+			if expanded {
+				b.Body(c)
+				codeToggleRow(c, p, key, "收起长代码", true)
+			} else {
+				preview := make([]string, 0, codePreviewLines)
+				for i := 0; i < codePreviewLines && i < len(lines); i++ {
+					line := lines[i]
+					if r := []rune(line); len(r) > codePreviewRunes {
+						line = string(r[:codePreviewRunes]) + " …"
+					}
+					preview = append(preview, line)
+				}
+				body := ui.ScrollHorizontal(c).Direction(ui.LeftToRight).AlignSelf(ui.Stretch)
+				body.Children(func() {
+					ui.Column(c).Padding(7, 14, 8, 14).Shrink(0).Children(func() {
+						ui.Text(c, strings.Join(preview, "\n")).Font(p.codeFont).FontSize(12.8).
+							LineHeight(1.42).TextColor(p.text).NoWrap()
+					})
+				})
+				codeToggleRow(c, p, key, fmt.Sprintf("展开全部 · 共 %d 行", len(lines)), false)
+			}
 		} else {
 			b.Body(c)
 		}
 	})
+}
+
+// codeLines splits code into display lines without a trailing empty line.
+func codeLines(code string) []string {
+	if code == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(code, "\n"), "\n")
+}
+
+// codeToggleRow is the quiet footer that expands or collapses a long block.
+func codeToggleRow(c *ui.Context, p palette, key, label string, expanded bool) {
+	row := ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Height(30).FillWidth().
+		BorderWidth(1, 0, 0, 0).BorderColor(p.border).Cursor(ui.CursorPointer).Label(label)
+	hover := row.AnimateColor("code-toggle-bg", copyHoverColor(row.Hovered(), p), motionHover)
+	row.Background(hover)
+	row.Children(func() {
+		ui.Text(c, label).FontSize(12).FontWeight(500).TextColor(p.muted)
+	})
+	if row.Clicked() {
+		if expanded {
+			codeExpanded.Delete(key)
+		} else {
+			codeExpanded.Store(key, time.Now())
+		}
+	}
 }
 
 func copyHoverColor(hovered bool, p palette) ui.Color {

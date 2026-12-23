@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"deepmac/internal/model"
 	"deepmac/internal/service"
 	"deepmac/internal/transport"
 
@@ -48,9 +49,16 @@ func (a *App) prepareVerifyPage(web *mygo.WebView) {
 	if p == nil {
 		return
 	}
+	fromShell := a.leaveBridgeShell(web)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
+		if fromShell {
+			// The hidden bridge lives on a tiny shell; the verification pane
+			// needs the real signed-in app so captcha widgets can render.
+			_, _ = p.EvalContext(ctx, "try { location.assign('https://chat.deepseek.com/'); } catch (e) {}; 'ok'")
+			return
+		}
 		_, _ = p.EvalContext(ctx, "try { if (location.pathname.startsWith('/sign_in') || location.pathname.startsWith('/sign_up')) location.assign('https://chat.deepseek.com/'); } catch (e) {}; 'ok'")
 	}()
 }
@@ -87,6 +95,20 @@ func (a *App) closeVerify(done bool) {
 	if done {
 		a.svc.ClearVerify()
 		a.showToast("验证已完成，可以重新发送刚才的消息")
+	}
+	// The verification pane needed the full DeepSeek app. Once the user is
+	// back in native chat, swap the hidden page back to the tiny shell so its
+	// JavaScript heap does not remain parked in the background.
+	a.lmu.Lock()
+	web := a.loginWeb
+	requested := a.loginRequested
+	a.lmu.Unlock()
+	if web != nil && !web.IsDestroyed() && !requested && a.svc.Snapshot().Auth.Status == model.AuthAuthenticated {
+		go func() {
+			if a.beginBridgeShell(web) {
+				a.waitBridgeShell(web)
+			}
+		}()
 	}
 	a.redraw()
 }

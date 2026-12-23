@@ -481,14 +481,9 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 							ui.Text(c, "清除").FontSize(11.5).TextColor(p.muted)
 						})
 					}
-					// Same colour-only focus/keystroke spring as the composer:
-					// the tint, border and soft ring respond without touching
-					// glyph placement, so typed text stays pixel-crisp.
-					focusT := float32(0)
-					if input.Focused() {
-						focusT = 1
-					}
-					fb := field.AnimateTo("search-focus", focusT, motionInputFocus)
+					// No focus highlight or ring here: the field only carries
+					// the same quiet keystroke spring as the composer, so
+					// typing gets identical feedback without a second glow.
 					kickT := float32(0)
 					if !a.searchKickAt.IsZero() {
 						if age := time.Since(a.searchKickAt); age >= 0 && age < 105*time.Millisecond {
@@ -500,23 +495,18 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 					}
 					kb := field.AnimateTo("search-kick", kickT, motionInputKick)
 					if rendererReduceMotion(c) {
-						fb, kb = focusT, 0
+						kb = 0
 					}
 					tintCol := p.bg
-					if fb > 0.001 || kb > 0.001 {
-						tintCol = p.bg.Mix(p.accent, clamp01(fb*0.05+kb*0.03))
+					if kb > 0.001 {
+						tintCol = p.bg.Mix(p.accent, clamp01(kb*0.025))
 					}
 					field.Background(field.AnimateColor("search-tint", tintCol, motionInputFocus))
 					borderTarget := p.border
-					if field.Hovered() || input.Focused() {
-						borderTarget = p.accent.Alpha(clamp01(0.30 + 0.16*fb + 0.10*kb))
+					if field.Hovered() || kb > 0.001 {
+						borderTarget = p.accent.Alpha(clamp01(0.28 + 0.10*kb))
 					}
 					field.BorderColor(field.AnimateColor("search-border", borderTarget, motionInputFocus))
-					ringT := clamp01(fb*0.75 + kb*0.45)
-					if ringT > 0.005 {
-						ui.Box(c).Key("search-ring").Absolute().Left(0).Top(0).Right(0).Bottom(0).
-							Radius(9).Border(1.5, p.accent.Alpha(0.24*ringT)).IgnoreInput(true).Opacity(ringT)
-					}
 				})
 				iconButton(c, p, iconX, 28, "关闭搜索", func() { a.closeSearch() })
 			})

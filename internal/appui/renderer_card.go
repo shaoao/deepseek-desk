@@ -3,9 +3,11 @@ package appui
 import (
 	"encoding/json"
 	"fmt"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -545,6 +547,12 @@ func cardParse(source string) (*cardSpec, error) {
 }
 
 func (a *App) parseCardJob(key, source string) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[card] recovered panic: %v\n%s", r, debug.Stack())
+			a.rendererSetStatus(key, rendererErr, "卡片数据解析失败，可点「让模型修复」重试")
+		}
+	}()
 	spec, err := cardParse(source)
 	if err != nil {
 		a.rendererSetStatus(key, rendererErr, err.Error())

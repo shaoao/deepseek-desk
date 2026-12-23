@@ -1,5 +1,15 @@
 # 更新内容
 
+## 2026-12-24 — 闪退根治、会话切换 120Hz 过渡与输入统一（0.6.23）
+
+- 回答闪退根治：崩溃报告定位在 WebKit `JSC Heap Collector Thread` 的 `EXC_BREAKPOINT`。登录后隐藏桥接 WKWebView 不再常驻完整 chat.deepseek.com SPA，改为 `loadHTMLString` 的极简同源壳 `bridgeShellHTML`（`baseURL=https://chat.deepseek.com/`，已实测共享 cookie 与 localStorage）；登录成功、验证完成、回收重建后都切回壳页面；退出登录 / 进入验证页时再离开壳。
+- 桥接脚本 v10：`push` 合并相邻 frag append 与 tokens / usage / status / fragmeta 覆盖事件；`metaFrag` 去掉随元数据反复复制的正文，`emitFrag` 不再在页面累积 `frag.content`；`Service` 处理 `EvFragMeta` 时保留已有 `Content` / `Type`，页面只保留轻量元数据。
+- 崩溃兜底：`App.view` 渲染 panic 记录日志并按 600ms 节流触发一次重绘；`renderMessageSafe` 隔离单条消息；`bridgeStream.run`、`Service.runSend`、`parseChartJob`、`parseCardJob`、Mermaid worker 全部加 `recover` 转为普通错误；Mermaid 共享 WebView 每渲染 6 张图或关闭查看器后销毁重建，空闲 8 秒仍回收。
+- 会话切换：`syncListSession` 每次切换重置 `ListState{FollowEnd: pendingJumpMsg == ""}` 与 `listScroll`，删除 per-session `listStates`；视图进入使用无过冲弹簧 `motionSession`（320ms，Bounce 0.05）淡入并上浮 10pt；`-perf` 中过渡动画帧约 8–12ms/帧（约 120FPS），冷会话首次布局仍有一次文本排版开销。
+- 搜索输入框：去掉 `search-focus` / `search-ring`，仅保留与对话输入框一致的按键弹簧（`motionInputKick`，底色 0.025、描边 0.28–0.38）。
+- 长内容性能：完成态消息的思考过程默认折叠为头部行（正在思考时保持展开，点击后记住选择）；超过 48 行且 6000 字的长代码块默认显示前 24 行预览（单行最多 220 字），可展开 / 收起，复制 / 下载 / 运行仍用完整代码。
+- 测试：`go build`、`go vet ./...`、`go test ./... -count=1` 全部通过。
+
 ## 2026-12-24 — 验证自动完成、切换顺滑与闪退修复（0.6.22）
 
 - 验证页自动关闭：`internal/appui/verify.go` 新增页面内检测脚本 `verifyWatchJS`（识别 `captcha / geetest / hcaptcha / challenge` 等验证弹层与滑块文案，记录出现与消失时长）与 `watchVerifyCompletion` 轮询协程；挑战消失后以 `BridgeTransport.CurrentUser` 做轻量探测，若请求已恢复（非 `ErrVerify`）则在 UI 线程调用 `closeVerify(true)` 自动关闭验证页、清除待验证提示并提示重新发送；若仍被拒绝则重新布防，避免误判。`verifyGen` 世代号保证切换面板后旧协程立即退出。未检测到弹层（如渲染在 closed shadow root）时也会在页面稳定后探测确认。

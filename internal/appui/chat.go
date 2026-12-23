@@ -3,6 +3,8 @@ package appui
 import (
 	"context"
 	"fmt"
+	"log"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -26,6 +28,14 @@ var suggestions = []string{
 
 // view is the single native frame builder for the main window.
 func (a *App) view(c *ui.Context) {
+	// A rendering bug in one frame must never take the whole app down: log it
+	// and schedule one throttled repaint so the window recovers by itself.
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[ui] recovered render panic: %v\n%s", r, debug.Stack())
+			a.scheduleRecoveredRedraw()
+		}
+	}()
 	if rec := a.perfRec; rec != nil {
 		start := time.Now()
 		rec.begin(start)
@@ -591,18 +601,13 @@ func (a *App) newChat() {
 	a.resetInputFocus()
 }
 
-// syncListSession saves the outgoing conversation's list state (reading
-// position) and restores the incoming one. Lists stay mounted only for the
-// current conversation; the saved ListState keeps its anchor row and offset.
+// syncListSession starts every conversation at its latest message. Nothing
+// about the previous scroll position is restored, so switching feels instant
+// and predictable: the new transcript is already at the bottom on its very
+// first layout.
 func (a *App) syncListSession(sessionID string) {
 	if a.listSession == sessionID {
 		return
-	}
-	if a.listStates == nil {
-		a.listStates = map[string]ui.ListState{}
-	}
-	if a.listSession != "" && a.listSession != "\x00" {
-		a.listStates[a.listSession] = a.list
 	}
 	a.listSession = sessionID
 	// Keep the citation-source and generation-stat caches across switches:
@@ -611,19 +616,13 @@ func (a *App) syncListSession(sessionID string) {
 	// per-message caches are still bounded by pruneMemory.
 	a.thinkH = map[string]float32{}
 	a.readSegCache = map[string]readSegCacheEntry{}
-	if st, ok := a.listStates[sessionID]; ok {
-		a.list = st
-	} else {
-		a.list = ui.ListState{}
-	}
+	a.list = ui.ListState{FollowEnd: a.pendingJumpMsg == ""}
+	a.listScroll = ui.ScrollState{}
 	a.listNoGlideUntil = time.Now().Add(80 * time.Millisecond)
 }
 
 // forgetListSession drops a deleted conversation's saved list state.
 func (a *App) forgetListSession(sessionID string) {
-	if a.listStates != nil {
-		delete(a.listStates, sessionID)
-	}
 	if a.listSession == sessionID {
 		a.list = ui.ListState{}
 		a.listSession = "\x00"
@@ -734,18 +733,21 @@ func (a *App) mainSized(c *ui.Context, p palette, snap service.Snapshot, width f
 
 func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 	a.syncListSession(snap.CurrentID)
+	jumped := false
 	if a.pendingJumpMsg != "" && a.listSession == snap.CurrentID {
 		for i := range snap.Messages {
 			if snap.Messages[i].ID == a.pendingJumpMsg {
+				a.list.FollowEnd = false
 				a.list.ScrollTo(i, ui.Center)
 				a.pendingJumpMsg = ""
+				jumped = true
 				break
 			}
 		}
 	}
 	// While reading an answer the transcript stays put so the reading card is
 	// never dragged off-screen; the card scrolls the spoken block internally.
-	if a.readDemoMsg == "" && !a.readingLocked() {
+	if !jumped && a.readDemoMsg == "" && !a.readingLocked() {
 		a.list.FollowEnd = true
 	}
 	if time.Now().Before(a.listNoGlideUntil) {
@@ -756,18 +758,14 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 	} else {
 		a.list.FollowAnimation = &ui.Smooth
 	}
-	// Session switch: the view fades in with an 8 pt rise (200 ms ease-out).
-	// Only opacity and position animate: size is never transitioned on the
-	// transcript, so growing answers never chase a height target (jitter).
+	// Session switch: a critically-damped spring rises the transcript 10 pt
+	// into place while fading in. Only opacity and position animate; the old
+	// view is dropped immediately so two full transcripts never mount at once.
 	wrap := ui.Box(c).Key("transcript-wrap").Grow(1).FillWidth().Clip()
 	wrap.Children(func() {
 		ui.Column(c).Key("view:" + snap.CurrentID).Transition(ui.ElementTransition{
-			Duration: motionSession.Duration, Ease: motionSession.Ease,
-			Enter: &ui.Motion{Y: 6, Opacity: 0},
-			// No Exit copy: keeping the whole old message list mounted while
-			// the new one is built doubled the render work on every switch and
-			// was the source of the stutter. A negative ExitDuration drops the
-			// old view at once; the short entrance still reads as a soft fade.
+			Animation:    &motionSession,
+			Enter:        &ui.Motion{Y: 10, Opacity: 0},
 			ExitDuration: -1,
 		}).Fill().AlignItems(ui.Center).Children(func() {
 			listMax := float32(780)
@@ -787,7 +785,7 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 			ui.List(c, &a.list, len(snap.Messages), func(i int) {
 				ui.Row(c).Key(fmt.Sprintf("mrow:%d", i)).WidthPercent(100).Justify(ui.Center).Children(func() {
 					ui.Column(c).WidthPercent(100).MaxWidth(listMax).Padding(0, 28, 0, 28).Children(func() {
-						a.renderMessage(c, p, snap, snap.Messages[i], i)
+						a.renderMessageSafe(c, p, snap, snap.Messages[i], i)
 					})
 				})
 			}).Grow(1).WidthPercent(100).Padding(6, 0, 22, 0).Gap(28).

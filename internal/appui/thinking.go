@@ -135,14 +135,17 @@ func thinkTail(s string, maxRunes int) (string, bool) {
 func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m model.Message, live, hasAnswer bool) {
 	frags := m.Fragments
 	id := m.ID
-	open, ok := a.thinkOpen[id]
-	if !ok {
-		// Expanded by default so thinking and search steps are visible; the
-		// header toggles it and the choice sticks for this message.
-		open = true
-	}
 	seconds := traceSeconds(frags)
 	liveThinking := live && !hasAnswer
+	open, ok := a.thinkOpen[id]
+	if !ok {
+		// Thinking stays open while it is still being produced; once the
+		// answer starts (or for completed history) it folds to its quiet
+		// header. Expanding is one click and remembers the choice. This
+		// also keeps long reasoning out of the layout of every message, so
+		// switching conversations stays at full frame rate.
+		open = liveThinking
+	}
 	label := "已思考"
 	if liveThinking && seconds == 0 {
 		label = "思考过程"

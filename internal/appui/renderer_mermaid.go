@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"log"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -163,6 +165,7 @@ func (a *App) ensureMermaidWeb() (*mygo.WebView, error) {
 	r.jobMu.Lock()
 	r.mermWeb = web
 	r.mermHarnessLoaded = false
+	r.mermJobs = 0
 	r.jobMu.Unlock()
 	return web, nil
 }
@@ -208,7 +211,11 @@ func (r *rendererRuntime) mermaidWorker() {
 			go func(j rendererJob) { r.mermQ <- j }(job)
 			continue
 		}
-		a.processMermaidJob(job)
+		a.runMermaidJobSafely(job)
+		// WebKit's JSC heap holds the whole Mermaid bundle plus every parsed
+		// SVG/DOM node. Recycle the hidden renderer after a small batch so a
+		// long answer with many diagrams cannot grow its heap without bound.
+		a.maybeRecycleMermaidWeb()
 		r.jobMu.Lock()
 		if len(r.mermQ) == 0 && !r.mermViewOpen {
 			r.mermGen++
@@ -229,6 +236,42 @@ func (r *rendererRuntime) mermaidWorker() {
 			})
 		}
 		r.jobMu.Unlock()
+	}
+}
+
+// runMermaidJobSafely turns a panic on malformed diagram input into a normal
+// renderer error instead of taking down the app from the worker goroutine.
+func (a *App) runMermaidJobSafely(job rendererJob) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[mermaid] recovered panic: %v\n%s", r, debug.Stack())
+			a.rendererSetStatus(job.key, rendererErr, "图表渲染出错，可点「让模型修复」重试")
+		}
+	}()
+	a.processMermaidJob(job)
+}
+
+// maybeRecycleMermaidWeb destroys the shared renderer WebView after a few
+// diagrams, or when it has been idle, releasing its JavaScript heap.
+func (a *App) maybeRecycleMermaidWeb() {
+	r := a.rend
+	r.jobMu.Lock()
+	r.mermJobs++
+	if r.mermJobs < 6 || r.mermViewOpen || len(r.mermQ) > 0 {
+		r.jobMu.Unlock()
+		return
+	}
+	web := r.mermWeb
+	r.mermWeb = nil
+	r.mermHarnessLoaded = false
+	r.mermJobs = 0
+	if r.mermIdle != nil {
+		r.mermIdle.Stop()
+		r.mermIdle = nil
+	}
+	r.jobMu.Unlock()
+	if web != nil && !web.IsDestroyed() {
+		web.Destroy()
 	}
 }
 
@@ -536,6 +579,7 @@ func (a *App) mermaidCloseWebView() {
 	r.jobMu.Lock()
 	r.mermViewOpen = false
 	r.mermHarnessLoaded = false
+	r.mermJobs = 0
 	web := r.mermWeb
 	r.jobMu.Unlock()
 	if web != nil && !web.IsDestroyed() {

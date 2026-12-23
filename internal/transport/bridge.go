@@ -802,6 +802,11 @@ func (s *bridgeStream) finish() {
 
 func (s *bridgeStream) run() {
 	defer s.finish()
+	defer func() {
+		if r := recover(); r != nil {
+			s.emitError("stream", fmt.Errorf("stream panic recovered: %v", r))
+		}
+	}()
 
 	target := s.path
 	if target == "" {

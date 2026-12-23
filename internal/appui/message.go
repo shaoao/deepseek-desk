@@ -2,7 +2,9 @@ package appui
 
 import (
 	"fmt"
+	"log"
 	"math"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +21,18 @@ import (
 // renderMessage draws one user or assistant turn. rowKey is its index in the
 // transcript; element keys are derived from it so streaming rekeys
 // (local id → server id) never restart row enter animations.
+// renderMessageSafe isolates one malformed message or renderer edge case so
+// a single conversation can never crash the whole window.
+func (a *App) renderMessageSafe(c *ui.Context, p palette, snap service.Snapshot, m model.Message, rowKey int) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[ui] recovered message render panic (index %d): %v\n%s", rowKey, r, debug.Stack())
+			ui.Text(c, "这条消息暂时无法显示").FontSize(12).TextColor(p.faint)
+		}
+	}()
+	a.renderMessage(c, p, snap, m, rowKey)
+}
+
 func (a *App) renderMessage(c *ui.Context, p palette, snap service.Snapshot, m model.Message, rowKey int) {
 	if m.Role == model.RoleUser {
 		a.renderUser(c, p, snap, m, rowKey)

@@ -5,7 +5,9 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"log"
 	"math"
+	"runtime/debug"
 	"strconv"
 	"strings"
 
@@ -156,6 +158,12 @@ func simplifyJSONErr(err error) string {
 }
 
 func (a *App) parseChartJob(key, source string) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[chart] recovered panic: %v\n%s", r, debug.Stack())
+			a.rendererSetStatus(key, rendererErr, "图表数据解析失败，可点「让模型修复」重试")
+		}
+	}()
 	spec, err := chartParse(source)
 	if err != nil {
 		a.rendererSetStatus(key, rendererErr, err.Error())

@@ -20,6 +20,13 @@ import (
 const (
 	loginPageURL = "https://chat.deepseek.com/sign_in"
 	chatOrigin   = "https://chat.deepseek.com"
+
+	// bridgeShellHTML is intentionally tiny: once the user is signed in the
+	// hidden WebView only needs the chat.deepseek.com origin, cookies and
+	// localStorage for its fetch bridge. Keeping the full DeepSeek single-page
+	// app loaded in the background made WebKit's JSC heap grow for minutes and
+	// occasionally trap its heap collector while an answer was streaming.
+	bridgeShellHTML = `<!doctype html><html><head><meta charset="utf-8"><title>DeepMac Bridge</title></head><body></body></html>`
 )
 
 type probeResult int
@@ -136,7 +143,7 @@ func (a *App) ensureBridgeViewLocked() {
 	}
 	sess := mygo.NewSession("deepseek")
 	web, err := win.NewWebView(mygo.WebViewOptions{
-		URL:             loginPageURL,
+		URL:             "", // the shell or sign-in page is loaded right below
 		BackgroundColor: "light-dark(#ffffff, #0b0b0d)",
 		Page:            mygo.PageOptions{Session: sess},
 	})
@@ -154,9 +161,14 @@ func (a *App) ensureBridgeViewLocked() {
 	a.loginWeb = web
 	a.loginAuthed = false
 	a.bridgeReady = false
+	a.bridgeOnShell = false
 	a.loginStarted = time.Now()
 	a.lmu.Unlock()
 	a.svc.SetAttached(true)
+	// Start on the minimal same-origin shell. If no valid token exists the
+	// watcher rejects auth and redirects to the real sign-in page; if the
+	// cached token is valid, the full web app never has to load at all.
+	a.beginBridgeShell(web)
 	a.startBridgeWatcher(web)
 	a.diag("window", "embedded bridge view created")
 	a.redraw()
@@ -211,6 +223,7 @@ func (a *App) OpenLogin() {
 		if web == nil || web.IsDestroyed() {
 			a.ensureBridgeView()
 		} else {
+			a.leaveBridgeShell(web)
 			a.navigateToSignIn(web)
 			a.startBridgeWatcher(web)
 		}
@@ -283,6 +296,90 @@ func classifyURL(href string) string {
 		return "login"
 	}
 	return "app"
+}
+
+// bridgeShellState reports whether web is currently on the lightweight
+// bridge shell rather than the full DeepSeek app or sign-in page.
+func (a *App) bridgeShellState(web *mygo.WebView) bool {
+	if web == nil || web.IsDestroyed() {
+		return false
+	}
+	a.lmu.Lock()
+	defer a.lmu.Unlock()
+	return a.loginWeb == web && a.bridgeOnShell
+}
+
+// beginBridgeShell swaps the WebView document for the minimal same-origin
+// shell. It only starts the navigation; callers that need the shell ready
+// before sending bridge requests use waitBridgeShell from a non-UI goroutine.
+func (a *App) beginBridgeShell(web *mygo.WebView) bool {
+	if web == nil || web.IsDestroyed() {
+		return false
+	}
+	a.lmu.Lock()
+	if a.loginWeb != web {
+		a.lmu.Unlock()
+		return false
+	}
+	if a.bridgeOnShell {
+		a.lmu.Unlock()
+		return false
+	}
+	a.bridgeOnShell = true
+	a.lmu.Unlock()
+	p := web.Page()
+	if p == nil {
+		a.lmu.Lock()
+		a.bridgeOnShell = false
+		a.lmu.Unlock()
+		return false
+	}
+	p.LoadHTML(bridgeShellHTML, chatOrigin+"/")
+	a.diag("bridge", "load lightweight bridge shell")
+	return true
+}
+
+// leaveBridgeShell marks the page as leaving the shell before it navigates to
+// the sign-in or verification page.
+func (a *App) leaveBridgeShell(web *mygo.WebView) bool {
+	if web == nil || web.IsDestroyed() {
+		return false
+	}
+	a.lmu.Lock()
+	defer a.lmu.Unlock()
+	if a.loginWeb != web || !a.bridgeOnShell {
+		return false
+	}
+	a.bridgeOnShell = false
+	return true
+}
+
+// waitBridgeShell waits until the minimal shell document is ready. It must be
+// called off the UI thread: Page.EvalContext hops to the main thread.
+func (a *App) waitBridgeShell(web *mygo.WebView) bool {
+	if web == nil || web.IsDestroyed() {
+		return false
+	}
+	p := web.Page()
+	if p == nil {
+		return false
+	}
+	deadline := time.Now().Add(1500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if web.IsDestroyed() {
+			return false
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 350*time.Millisecond)
+		raw, err := a.evalString(ctx, p, `location.origin === "https://chat.deepseek.com" && document.readyState === "complete" ? "ready" : "wait"`)
+		cancel()
+		if err == nil && raw == "ready" {
+			a.diag("bridge", "lightweight bridge shell ready")
+			return true
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	a.diag("bridge", "lightweight bridge shell timed out")
+	return false
 }
 
 func (a *App) probeCurrentUser() (probeResult, model.User) {
@@ -483,7 +580,6 @@ func (a *App) onAuthSuccess(web *mygo.WebView, gen int, user model.User) {
 	silent := a.bridgeSilentReauth
 	a.bridgeSilentReauth = false
 	a.loginAuthed = true
-	a.bridgeReady = true
 	a.loginRequested = false
 	a.loginSkipped = false
 	if first {
@@ -492,6 +588,17 @@ func (a *App) onAuthSuccess(web *mygo.WebView, gen int, user model.User) {
 	a.lmu.Unlock()
 
 	a.svc.SetAttached(true)
+	// A freshly verified login is still sitting on the full DeepSeek SPA.
+	// Replace its document with the tiny bridge shell before the native UI
+	// starts issuing requests, so the SPA's React state and timers are freed.
+	if !a.bridgeShellState(web) && a.beginBridgeShell(web) {
+		a.waitBridgeShell(web)
+	}
+	a.lmu.Lock()
+	if a.watcherGen == gen {
+		a.bridgeReady = true
+	}
+	a.lmu.Unlock()
 	if silent {
 		// Recycled bridge page is signed in again. The service already knows
 		// the account is authenticated, so skip MarkAuthenticated and its
@@ -515,6 +622,11 @@ func (a *App) onAuthRejected(web *mygo.WebView, gen int) {
 		a.loginRequested = false
 	}
 	a.lmu.Unlock()
+	// The shell has no visible content; put the real sign-in page back so
+	// the login pane never shows an empty document.
+	if a.leaveBridgeShell(web) {
+		a.navigateToSignIn(web)
+	}
 	a.diag("auth", "login required; embedded login pane available")
 	a.redraw()
 }
@@ -627,6 +739,7 @@ func (a *App) recycleBridgeView(web *mygo.WebView) {
 	a.bridge.Detach()
 	a.lmu.Lock()
 	a.loginWeb = nil
+	a.bridgeOnShell = false
 	a.watcherGen++
 	a.bridgeLastRecycle = time.Now()
 	// The new page signs back in silently: the account never logged out, so
@@ -697,7 +810,7 @@ func (a *App) onLoginWindowGone(web *mygo.WebView, gen int) {
 	}
 	a.watcherGen++
 	a.loginWeb = nil
-	a.loginAuthed, a.bridgeReady = false, false
+	a.loginAuthed, a.bridgeReady, a.bridgeOnShell = false, false, false
 	a.lmu.Unlock()
 
 	a.bridge.Detach()

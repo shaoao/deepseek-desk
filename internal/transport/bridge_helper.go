@@ -6,8 +6,8 @@ package transport
 // returns a JSON string; raw response bodies, cookies and headers are never
 // returned except the parsed API payload the caller needs.
 const bridgeHelperJS = `(function () {
-  if (window.__deepmac && window.__deepmac.v === 9) return "ok";
-  const dm = { v: 9, streams: {}, seq: 0 };
+  if (window.__deepmac && window.__deepmac.v === 10) return "ok";
+  const dm = { v: 10, streams: {}, seq: 0 };
 
   function jstr(x) { return JSON.stringify(x); }
 
@@ -175,7 +175,25 @@ const bridgeHelperJS = `(function () {
   // result, status) so the native UI can draw the full thinking process:
   // reasoning paragraphs, "searched N pages", "opened N pages" and links.
 
-  function push(st, ev) { st.queue.push(ev); }
+  // Coalesce adjacent events of the same kind before they wait for the next
+  // poll. Fewer JS objects and a smaller JSON envelope mean much less garbage
+  // for WebKit's JSC collector while an answer streams.
+  function push(st, ev) {
+    const q = st.queue;
+    const last = q.length ? q[q.length - 1] : null;
+    if (last) {
+      if (ev.t === "frag" && last.t === "frag" && last.i === ev.i && last.op === "append" &&
+          ev.op === "append" && last.typ === ev.typ && typeof last.v === "string" && typeof ev.v === "string") {
+        last.v += ev.v;
+        return;
+      }
+      if (ev.t === "tokens" && last.t === "tokens") { last.v = ev.v; return; }
+      if (ev.t === "usage" && last.t === "usage") { last.v = ev.v; return; }
+      if (ev.t === "status" && last.t === "status") { last.v = ev.v; return; }
+      if (ev.t === "fragmeta" && last.t === "fragmeta" && last.i === ev.i) { last.f = ev.f; return; }
+    }
+    q.push(ev);
+  }
 
   function numOrNull(v) {
     if (typeof v === "number" && isFinite(v)) return v;
@@ -300,6 +318,15 @@ const bridgeHelperJS = `(function () {
     return idx;
   }
 
+  function metaFrag(f) {
+    // Metadata updates never carry the growing answer text: Go already owns
+    // the accumulated content from the append events, and copying it on every
+    // status/timer update was quadratic in answer length.
+    const out = Object.assign({}, f || {});
+    delete out.content;
+    return out;
+  }
+
   function pushMeta(st) {
     const msg = ensureMsg(st);
     const sig = JSON.stringify([msg.id || "", msg.parent_id || "", msg.fragments]);
@@ -312,10 +339,11 @@ const bridgeHelperJS = `(function () {
     const msg = ensureMsg(st);
     if (idx < 0 || idx >= msg.fragments.length) return;
     st.fragSig = st.fragSig || {};
-    const sig = JSON.stringify(msg.fragments[idx]);
+    const f = metaFrag(msg.fragments[idx]);
+    const sig = JSON.stringify(f);
     if (st.fragSig[idx] === sig) return;
     st.fragSig[idx] = sig;
-    push(st, { t: "fragmeta", i: idx, f: msg.fragments[idx] });
+    push(st, { t: "fragmeta", i: idx, f: f });
   }
 
   function initResponse(st, resp) {
@@ -345,12 +373,12 @@ const bridgeHelperJS = `(function () {
     if (idx < 0) idx = msg.fragments.length + idx;
     if (idx < 0) idx = 0;
     if (idx > msg.fragments.length + 1) return;
-    let frag = ensureFrag(st, idx);
+    const frag = ensureFrag(st, idx);
+    // Do not keep a second full copy of the answer in the page: Go applies
+    // these deltas to its own model, and only lightweight metadata stays here.
     if (op === "APPEND") {
-      frag.content = (frag.content || "") + value;
       push(st, { t: "frag", i: idx, typ: frag.type, op: "append", v: value });
     } else {
-      frag.content = value;
       push(st, { t: "frag", i: idx, typ: frag.type, op: "set", v: value });
     }
     if (st.fragSig) delete st.fragSig[idx];

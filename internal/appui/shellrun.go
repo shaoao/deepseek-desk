@@ -459,10 +459,10 @@ func shellLineRunKey(key string, i int) string {
 }
 
 // shellCodeBody renders a shell block line by line so every command can be
-// run on its own: hovering a line reveals a quiet copy icon and, for runnable
-// commands, a small 运行 control at its right edge, while the header's single
-// 运行 button still runs the whole block. Syntax highlighting reuses the
-// editor's shell tokenizer.
+// run on its own: hovering a command line reveals a quiet copy icon and a
+// small 运行 control at its right edge; blank lines and comments show neither.
+// The header's single 运行 button still runs the whole block. Syntax
+// highlighting reuses the editor's shell tokenizer.
 func shellCodeBody(c *ui.Context, p palette, key, code string, open bool) {
 	base := ui.LightTheme()
 	if p.dark {
@@ -485,13 +485,15 @@ func shellCodeBody(c *ui.Context, p palette, key, code string, open bool) {
 			}
 			lineKey := shellLineRunKey(key, i)
 			runnable := shellRunnableLine(line)
-			copyable := strings.TrimSpace(line) != ""
+			// Only commands get a copy button; comments and blank lines stay
+			// clean so the gutter is never noisy.
+			copyable := runnable
 			running := runnable && shellRunning(lineKey)
 			row := ui.Row(c).Key("shline:"+key+":"+strconvItoa(i)).FillWidth().
 				AlignItems(ui.Center).Gap(6).Padding(2, 6, 2, 6).Radius(8)
 			hovered := row.Hovered()
 			bgT := ui.Transparent
-			if (runnable || copyable) && (hovered || running) {
+			if runnable && (hovered || running) {
 				bgT = p.surfaceHov
 				if running {
 					bgT = p.accent.Alpha(0.10)

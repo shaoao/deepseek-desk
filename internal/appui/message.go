@@ -224,10 +224,10 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 				}
 			}
 			if live && !a.isSpeaking(m.ID) {
-				a.organizingLine(c, p, snap, m, hasText, trace)
-			}
-			if !live && !trace {
-				a.memoryStatusLine(c, p, snap, m)
+				a.organizingLine(c, p, snap, m, hasText, trace, true)
+			} else if !live && !snap.Streaming && latestAssistantID(snap) == m.ID &&
+				(snap.MemoryActivity == "writing" || snap.MemoryRemembered > 0) {
+				a.organizingLine(c, p, snap, m, hasText, trace, false)
 			}
 			switch m.Status {
 			case model.StatusError:
@@ -271,9 +271,10 @@ func latestAssistantID(snap service.Snapshot) string {
 	return ""
 }
 
-// memoryTraceLabel returns the inline memory status for a message: reading or
-// writing while memory work is active, then a brief "已记住 N 条" notice. The
-// status belongs to the newest assistant message of the open conversation.
+// memoryTraceLabel returns the inline memory status hosted by the thinking
+// trace: reading/writing while memory work is active, then a brief "已记住 N
+// 条" for the newest answer. The status belongs to the newest assistant
+// message of the open conversation.
 func (a *App) memoryTraceLabel(snap service.Snapshot, m model.Message, live bool) (string, bool) {
 	latest := latestAssistantID(snap)
 	if live && snap.MemoryActivity == "reading" {
@@ -282,46 +283,84 @@ func (a *App) memoryTraceLabel(snap service.Snapshot, m model.Message, live bool
 	if snap.MemoryActivity == "writing" && (live || (latest != "" && m.ID == latest)) {
 		return "正在整理记忆", true
 	}
-	if !live && snap.MemoryNotice != "" && latest != "" && m.ID == latest {
-		return snap.MemoryNotice, false
+	if !live && snap.MemoryRemembered > 0 && latest != "" && m.ID == latest {
+		return "已记住 " + strconvItoa(snap.MemoryRemembered) + " 条", false
 	}
 	return "", false
 }
 
-// memoryStatusLine shows a quiet inline memory status under the newest answer
-// when there is no thinking trace to host it. It never uses a toast, so
-// memory work stays unobtrusive.
-func (a *App) memoryStatusLine(c *ui.Context, p palette, snap service.Snapshot, m model.Message) {
-	if snap.Streaming {
+// organizingLabel picks the inline status wording for a phase. bucket cycles
+// through a few natural variants so the line feels alive and never repeats the
+// same phrase for the whole wait; bucket 0 is always the canonical wording.
+func organizingLabel(state string, remembered, bucket int) (string, bool) {
+	var variants []string
+	working := true
+	switch state {
+	case "reading":
+		variants = []string{"正在读取记忆", "正在回忆相关记忆"}
+	case "writing":
+		variants = []string{"正在整理记忆", "正在归纳长期记忆", "正在更新记忆库"}
+	case "remembered":
+		if remembered <= 0 {
+			return "", false
+		}
+		variants = []string{
+			"已记住 " + strconvItoa(remembered) + " 条",
+			"已记下 " + strconvItoa(remembered) + " 条",
+		}
+		working = false
+	case "thinking":
+		variants = []string{"正在思考", "正在推敲思路", "正在梳理要点"}
+	case "default":
+		variants = []string{"正在组织回答", "正在组织语言", "正在润色表达", "正在梳理回答"}
+	default:
+		return "", false
+	}
+	if bucket < 0 {
+		bucket = -bucket
+	}
+	return variants[bucket%len(variants)], working
+}
+
+// organizingState classifies what the inline status line should say for a
+// message right now. live means the turn is still streaming.
+func organizingState(snap service.Snapshot, live, hasText, trace bool) string {
+	switch {
+	case snap.MemoryActivity == "reading":
+		return "reading"
+	case snap.MemoryActivity == "writing":
+		return "writing"
+	case snap.MemoryRemembered > 0:
+		return "remembered"
+	case !live:
+		return ""
+	case trace && !hasText:
+		return "thinking"
+	default:
+		return "default"
+	}
+}
+
+// organizingLine is the small inline status line under an answer: wave dots
+// (or a memory glyph) plus softly breathing text. It carries the whole memory
+// lifecycle — 正在读取记忆 / 正在整理记忆 / 已记住 N 条 — and falls back to
+// 正在组织回答 with varied wording, so no separate toast or notice row is
+// needed.
+func (a *App) organizingLine(c *ui.Context, p palette, snap service.Snapshot, m model.Message, hasText, trace, live bool) {
+	if !live && trace {
+		// The thinking trace already hosts the memory status.
 		return
 	}
-	label, working := a.memoryTraceLabel(snap, m, false)
+	state := organizingState(snap, live, hasText, trace)
+	if state == "" {
+		return
+	}
+	bucket := int(c.Now().UnixMilli() / 2600)
+	label, working := organizingLabel(state, snap.MemoryRemembered, bucket)
 	if label == "" {
 		return
 	}
-	row := ui.Row(c).Key("mem-status:" + m.ID).AlignItems(ui.Center).Gap(6).IgnoreInput(true)
-	row.Children(func() {
-		ui.Icon(c, iconMemory).Size(12, 12).TextColor(p.accent.Alpha(0.85))
-		if working {
-			breathingDot(c, p, 4, 4, 0, p.accent)
-		}
-		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.muted).MaxLines(1)
-	})
-}
-
-// organizingLine is the small "正在组织回答" line under an answer that is still
-// streaming: a row of wave dots plus softly breathing text, so the wait reads
-// as alive and smooth rather than frozen.
-func (a *App) organizingLine(c *ui.Context, p palette, snap service.Snapshot, m model.Message, hasText, trace bool) {
-	label := "正在组织回答"
-	switch {
-	case snap.MemoryActivity == "reading":
-		label = "正在读取记忆"
-	case snap.MemoryActivity == "writing":
-		label = "正在整理记忆"
-	case trace && !hasText:
-		label = "正在思考"
-	}
+	memory := state == "reading" || state == "writing" || state == "remembered"
 	row := ui.Row(c).Key("org:" + m.ID).AlignItems(ui.Center).Gap(6).Height(20).IgnoreInput(true)
 	if !rendererReduceMotion(c) {
 		v := row.Keyframes("org-pulse", breathingFrames, ui.KeyframeOptions{
@@ -330,14 +369,25 @@ func (a *App) organizingLine(c *ui.Context, p palette, snap service.Snapshot, m 
 		row.Opacity(0.78 + 0.22*v)
 	}
 	row.Children(func() {
-		ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-			for i := 0; i < 3; i++ {
-				breathingDot(c, p, 4, 4, time.Duration(i)*150*time.Millisecond, p.accent)
+		if memory {
+			ui.Icon(c, iconMemory).Size(12, 12).TextColor(p.accent.Alpha(0.9))
+			if working {
+				breathingDot(c, p, 4, 4, 0, p.accent)
 			}
-		})
+		} else {
+			ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
+				for i := 0; i < 3; i++ {
+					breathingDot(c, p, 4, 4, time.Duration(i)*150*time.Millisecond, p.accent)
+				}
+			})
+		}
 		ui.Text(c, label).FontSize(11.5).FontWeight(520).LetterSpacing(0.2).
 			LineHeight(1).TextColor(p.muted).MaxLines(1)
 	})
+	// Re-render periodically so the wording cycles while waiting.
+	if live {
+		c.After(2600 * time.Millisecond)
+	}
 }
 
 // renderAssistantStatus shows one unambiguous phase capsule in the identity

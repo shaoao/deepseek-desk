@@ -68,6 +68,30 @@ type cardChecklistItem struct {
 	Done bool   `json:"done"`
 }
 
+type cardRatingItem struct {
+	Name  string  `json:"name"`
+	Score float64 `json:"score"`
+	Max   float64 `json:"max"`
+	Note  string  `json:"note"`
+}
+
+type cardTimelineEvent struct {
+	Time   string `json:"time"`
+	Title  string `json:"title"`
+	Detail string `json:"detail"`
+}
+
+type cardFaqItem struct {
+	Q string `json:"q"`
+	A string `json:"a"`
+}
+
+type cardBudgetItem struct {
+	Label  string  `json:"label"`
+	Amount float64 `json:"amount"`
+	Note   string  `json:"note"`
+}
+
 type cardSpec struct {
 	Type        string             `json:"type"`
 	Title       string             `json:"title"`
@@ -109,6 +133,22 @@ type cardSpec struct {
 	Stats     []cardStatItem      `json:"-"`
 	Checklist []cardChecklistItem `json:"-"`
 
+	// poll: options (shared with compare/wheel) + optional initial votes
+	Question string `json:"question"`
+	Votes    []int  `json:"votes"`
+
+	// rating / faq / budget reuse items
+	Ratings []cardRatingItem `json:"-"`
+	Faq     []cardFaqItem    `json:"-"`
+	Budget  []cardBudgetItem `json:"-"`
+
+	// timeline
+	Events []cardTimelineEvent `json:"events"`
+
+	// proscons
+	Pros []string `json:"pros"`
+	Cons []string `json:"cons"`
+
 	Current *weatherCurrent `json:"current,omitempty"`
 	WDays   []weatherDay    `json:"days_fallback,omitempty"`
 	Source  string          `json:"source,omitempty"`
@@ -129,6 +169,18 @@ func cardParse(source string) (*cardSpec, error) {
 		spec.Type = "word"
 	case "guide", "howto", "how-to", "steps":
 		spec.Type = "tutorial"
+	case "vote", "voting":
+		spec.Type = "poll"
+	case "review", "stars", "score":
+		spec.Type = "rating"
+	case "roadmap", "milestones":
+		spec.Type = "timeline"
+	case "prosandcons", "pros-cons", "pros_cons":
+		spec.Type = "proscons"
+	case "qa", "q&a", "questions":
+		spec.Type = "faq"
+	case "expense", "expenses", "cost", "costs":
+		spec.Type = "budget"
 	}
 	switch spec.Type {
 	case "quiz":
@@ -355,8 +407,128 @@ func cardParse(source string) (*cardSpec, error) {
 				return nil, fmt.Errorf("steps[%d] 缺少 title", i)
 			}
 		}
+	case "poll":
+		spec.Question = strings.TrimSpace(spec.Question)
+		if len(spec.Options) < 2 || len(spec.Options) > 12 {
+			return nil, fmt.Errorf("poll.options 需要 2–12 个选项")
+		}
+		for i := range spec.Options {
+			spec.Options[i] = strings.TrimSpace(spec.Options[i])
+			if spec.Options[i] == "" {
+				return nil, fmt.Errorf("poll.options[%d] 不能为空", i)
+			}
+		}
+		if len(spec.Votes) > 0 && len(spec.Votes) != len(spec.Options) {
+			return nil, fmt.Errorf("poll.votes 长度需要与 options 一致")
+		}
+		for _, v := range spec.Votes {
+			if v < 0 {
+				return nil, fmt.Errorf("poll.votes 不能为负数")
+			}
+		}
+	case "rating":
+		if len(spec.ItemsRaw) == 0 {
+			return nil, fmt.Errorf("rating 缺少 items")
+		}
+		if err := json.Unmarshal(spec.ItemsRaw, &spec.Ratings); err != nil {
+			return nil, fmt.Errorf("rating.items 格式有误：%s", simplifyJSONErr(err))
+		}
+		if len(spec.Ratings) == 0 || len(spec.Ratings) > 30 {
+			return nil, fmt.Errorf("rating.items 需要 1–30 项")
+		}
+		for i := range spec.Ratings {
+			it := &spec.Ratings[i]
+			it.Name = strings.TrimSpace(it.Name)
+			if it.Name == "" {
+				return nil, fmt.Errorf("rating.items[%d] 缺少 name", i)
+			}
+			if it.Max <= 0 {
+				it.Max = 5
+			}
+			if it.Max > 10 {
+				it.Max = 10
+			}
+			if it.Score < 0 {
+				it.Score = 0
+			}
+			if it.Score > it.Max {
+				it.Score = it.Max
+			}
+		}
+	case "timeline":
+		if len(spec.Events) == 0 {
+			return nil, fmt.Errorf("timeline 缺少 events")
+		}
+		if len(spec.Events) > 40 {
+			return nil, fmt.Errorf("timeline 事件过多（最多 40 个）")
+		}
+		for i := range spec.Events {
+			spec.Events[i].Title = strings.TrimSpace(spec.Events[i].Title)
+			if spec.Events[i].Title == "" {
+				return nil, fmt.Errorf("timeline.events[%d] 缺少 title", i)
+			}
+		}
+	case "proscons":
+		if len(spec.Pros)+len(spec.Cons) == 0 {
+			return nil, fmt.Errorf("proscons 需要 pros 或 cons")
+		}
+		if len(spec.Pros) > 20 || len(spec.Cons) > 20 {
+			return nil, fmt.Errorf("proscons 条目过多（最多各 20 条）")
+		}
+		for i := range spec.Pros {
+			spec.Pros[i] = strings.TrimSpace(spec.Pros[i])
+			if spec.Pros[i] == "" {
+				return nil, fmt.Errorf("pros[%d] 不能为空", i)
+			}
+		}
+		for i := range spec.Cons {
+			spec.Cons[i] = strings.TrimSpace(spec.Cons[i])
+			if spec.Cons[i] == "" {
+				return nil, fmt.Errorf("cons[%d] 不能为空", i)
+			}
+		}
+	case "faq":
+		if len(spec.ItemsRaw) == 0 {
+			return nil, fmt.Errorf("faq 缺少 items")
+		}
+		if err := json.Unmarshal(spec.ItemsRaw, &spec.Faq); err != nil {
+			return nil, fmt.Errorf("faq.items 格式有误：%s", simplifyJSONErr(err))
+		}
+		if len(spec.Faq) == 0 || len(spec.Faq) > 30 {
+			return nil, fmt.Errorf("faq.items 需要 1–30 项")
+		}
+		for i := range spec.Faq {
+			spec.Faq[i].Q = strings.TrimSpace(spec.Faq[i].Q)
+			spec.Faq[i].A = strings.TrimSpace(spec.Faq[i].A)
+			if spec.Faq[i].Q == "" || spec.Faq[i].A == "" {
+				return nil, fmt.Errorf("faq.items[%d] 需要 q 和 a", i)
+			}
+		}
+	case "budget":
+		if len(spec.ItemsRaw) == 0 {
+			return nil, fmt.Errorf("budget 缺少 items")
+		}
+		if err := json.Unmarshal(spec.ItemsRaw, &spec.Budget); err != nil {
+			return nil, fmt.Errorf("budget.items 格式有误：%s", simplifyJSONErr(err))
+		}
+		if len(spec.Budget) == 0 || len(spec.Budget) > 40 {
+			return nil, fmt.Errorf("budget.items 需要 1–40 项")
+		}
+		for i := range spec.Budget {
+			it := &spec.Budget[i]
+			it.Label = strings.TrimSpace(it.Label)
+			if it.Label == "" {
+				return nil, fmt.Errorf("budget.items[%d] 缺少 label", i)
+			}
+			if math.IsNaN(it.Amount) || math.IsInf(it.Amount, 0) {
+				return nil, fmt.Errorf("budget.items[%d].amount 不是有效数字", i)
+			}
+		}
+		if strings.TrimSpace(spec.Unit) == "" {
+			spec.Unit = "元"
+		}
 	default:
-		return nil, fmt.Errorf("未知的卡片类型 %q（支持 quiz、flashcard、compare、recipe、itinerary、timer、weather、stats、checklist、wheel、mortgage、word、tutorial）", spec.Type)
+		return nil, fmt.Errorf("未知的卡片类型 %q（支持 quiz、flashcard、compare、recipe、itinerary、timer、weather、stats、checklist、wheel、mortgage、word、tutorial、poll、rating、timeline、proscons、faq、budget）", spec.Type)
 	}
 	if strings.TrimSpace(spec.Title) == "" {
 		spec.Title = map[string]string{
@@ -364,7 +536,9 @@ func cardParse(source string) (*cardSpec, error) {
 			"recipe": "食谱", "itinerary": "行程", "timer": "计时器",
 			"weather": "天气", "stats": "数据概览", "checklist": "清单",
 			"wheel": "转盘抽签", "mortgage": "房贷计算", "word": "单词卡片",
-			"tutorial": "分步教程",
+			"tutorial": "分步教程", "poll": "投票", "rating": "评分",
+			"timeline": "时间线", "proscons": "优缺点", "faq": "常见问题",
+			"budget": "预算明细",
 		}[spec.Type]
 	}
 	return &spec, nil
@@ -520,6 +694,18 @@ func (a *App) renderCardPreview(c *ui.Context, p palette, st *rendererUIState, e
 			a.renderCardWord(c, p, st, spec, expanded)
 		case "tutorial":
 			a.renderCardTutorial(c, p, st, spec)
+		case "poll":
+			a.renderCardPoll(c, p, st, spec)
+		case "rating":
+			a.renderCardRating(c, p, st, spec)
+		case "timeline":
+			a.renderCardTimeline(c, p, spec)
+		case "proscons":
+			a.renderCardProsCons(c, p, spec)
+		case "faq":
+			a.renderCardFaq(c, p, st, spec)
+		case "budget":
+			a.renderCardBudget(c, p, spec)
 		}
 	})
 }

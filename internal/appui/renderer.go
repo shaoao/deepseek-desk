@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -30,8 +31,8 @@ const (
 	rendererKindCard    = "card"
 )
 
-const rendererCacheBudget = 24 << 20 // 24 MiB of decoded bitmaps/parsed data
-const rendererMaxEntries = 48
+const rendererCacheBudget = 12 << 20 // 12 MiB of decoded bitmaps/parsed data
+const rendererMaxEntries = 24
 const rendererHTMLHeightMax = 1400
 
 type rendererStatus int
@@ -47,6 +48,8 @@ type mermaidImage struct {
 	png    []byte
 	scale  float32 // raster multiplier relative to logical size
 	w, h   float32 // logical size in DIPs
+	pixW   int     // actual decoded raster width in pixels
+	pixH   int     // actual decoded raster height in pixels
 }
 
 type mermaidResult struct {
@@ -80,6 +83,10 @@ type rendererUIState struct {
 	zoom       float32
 	panX, panY float32
 	zoomAsked  float32
+	dragOn     bool
+	dragMoved  bool
+	dragX      float32
+	dragY      float32
 	// chart controls
 	chartType      string
 	chartW, chartH float32
@@ -98,6 +105,7 @@ type rendererUIState struct {
 	timerNotified bool
 	flashIndex    int
 	checks        map[int]bool
+	faqOpen       map[int]bool
 	vals          map[string]float64 // interactive numeric values (mortgage etc.)
 	mode          string             // interactive mode/unit choice
 	wheelDone     bool
@@ -342,6 +350,13 @@ func (a *App) evictRendererCache() {
 	}
 }
 
+// reclaimMemory asks the Go runtime to hand freed heap pages back to macOS
+// right away, so transient SVG/PNG/base64 buffers never linger in the process
+// footprint after a diagram or chart is rendered.
+func reclaimMemory() {
+	go debug.FreeOSMemory()
+}
+
 // ---- block rendering -------------------------------------------------------
 
 // registerRendererCode installs language dispatch on the answer markdown
@@ -370,11 +385,11 @@ func (a *App) registerRendererCode() {
 // cardFenceAliases are the per-type fence names models sometimes write
 // instead of the documented ```card fence (e.g. ```weather, ```recipe). They
 // are treated as card blocks so a small prompt slip never leaks raw JSON.
-var cardFenceAliases = []string{"weather", "quiz", "flashcard", "compare", "recipe", "itinerary", "timer", "stats", "checklist", "wheel", "mortgage", "word", "tutorial"}
+var cardFenceAliases = []string{"weather", "quiz", "flashcard", "compare", "recipe", "itinerary", "timer", "stats", "checklist", "wheel", "mortgage", "word", "tutorial", "poll", "rating", "timeline", "proscons", "faq", "budget"}
 
 func isKnownCardType(t string) bool {
 	switch strings.ToLower(strings.TrimSpace(t)) {
-	case "weather", "quiz", "flashcard", "compare", "recipe", "itinerary", "timer", "stats", "checklist", "wheel", "mortgage", "word", "tutorial":
+	case "weather", "quiz", "flashcard", "compare", "recipe", "itinerary", "timer", "stats", "checklist", "wheel", "mortgage", "word", "tutorial", "poll", "rating", "timeline", "proscons", "faq", "budget":
 		return true
 	}
 	return false
@@ -1294,6 +1309,45 @@ func (a *App) saveRendererPromptDraft(draft string) error {
 
 // OpenRendererDemoDev opens the offline renderer demo page (dev preview).
 func (a *App) OpenRendererDemoDev() { a.openRendererDemo() }
+
+// OpenLightboxDemoDev opens the zoomable viewer on the first rendered chart
+// or Mermaid diagram once it is ready (dev preview).
+func (a *App) OpenLightboxDemoDev(kind string) {
+	go func() {
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			r := a.rend
+			r.mu.Lock()
+			var chartKey string
+			var spec *chartSpec
+			var mermKey string
+			var mermImg *mermaidImage
+			for k, e := range r.cache {
+				if e.status != rendererOK {
+					continue
+				}
+				if kind == "chart" && e.chart != nil && chartKey == "" {
+					chartKey, spec = k, e.chart
+				}
+				if kind != "chart" && e.merm != nil && mermKey == "" {
+					if im := e.merm.images[r.lastDark]; im != nil && im.bitmap != nil {
+						mermKey, mermImg = k, im
+					}
+				}
+			}
+			r.mu.Unlock()
+			if spec != nil {
+				a.openChartLightbox(chartKey, spec, spec.Type, nil)
+				return
+			}
+			if mermImg != nil {
+				a.openLightboxImage(mermKey, "mermaid", mermImg.bitmap)
+				return
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
+	}()
+}
 
 // ScrollRendererDemoDev positions the offline demo scroll (dev preview).
 func (a *App) ScrollRendererDemoDev(y float32) {

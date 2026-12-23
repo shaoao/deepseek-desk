@@ -5,19 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
-	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 )
-
-const mermaidCacheName = "deepmac-mermaid-cache"
 
 func mermaidHarnessHTML() string {
 	js := string(mermaidJS)
@@ -35,7 +30,7 @@ window.__dmRender = async function(code, dark, boost) {
       htmlLabels: false, flowchart: { htmlLabels: false, useMaxWidth: false },
       sequence: { useMaxWidth: false }, gantt: { useMaxWidth: false },
       class: { htmlLabels: false }, mindmap: { htmlLabels: false },
-      themeVariables: dark ? { background: '#17171a', primaryColor: '#24242a', primaryTextColor: '#f4f4f5', lineColor: '#a1a1aa', tertiaryColor: '#1d1d22', fontSize: '15px' } : { background: '#ffffff', primaryColor: '#eef0ff', primaryTextColor: '#18181b', lineColor: '#71717a', tertiaryColor: '#f4f4f5', fontSize: '15px' }
+      themeVariables: dark ? { background: 'transparent', primaryColor: '#24242a', primaryTextColor: '#f4f4f5', lineColor: '#a1a1aa', tertiaryColor: '#1d1d22', fontSize: '16px' } : { background: 'transparent', primaryColor: '#eef0ff', primaryTextColor: '#18181b', lineColor: '#71717a', tertiaryColor: '#f4f4f5', fontSize: '16px' }
     });
     const id = 'dm' + (++window.__dmSeq || (window.__dmSeq = 1));
     const res = await mermaid.render(id, code);
@@ -57,11 +52,16 @@ window.__dmRender = async function(code, dark, boost) {
     if (!w || !h) { w = parseFloat(svgEl.getAttribute('width')) || 720; h = parseFloat(svgEl.getAttribute('height')) || 420; }
     // Drop any hardcoded pixel dimensions so our bitmap scales cleanly.
     svgEl.removeAttribute('style');
+    svgEl.style.background = 'transparent';
     svgEl.setAttribute('width', w);
     svgEl.setAttribute('height', h);
+    const bgRects = svgEl.querySelectorAll('rect.background');
+    bgRects.forEach(function (r) { r.setAttribute('fill', 'transparent'); r.setAttribute('fill-opacity', '0'); });
     const ratio = Math.min(Math.max((window.devicePixelRatio || 1) * (boost || 1), 1), 4);
     let rw = Math.ceil(w * ratio), rh = Math.ceil(h * ratio);
-    const maxPix = 12e6;
+    // Cap decoded pixels per diagram: 1.6 MP keeps Retina text crisp at the
+    // inline width while holding each RGBA bitmap to ~6.4 MB (plus mip levels).
+    const maxPix = 1.6e6;
     const f = Math.min(1, Math.sqrt(maxPix / Math.max(1, rw * rh)));
     rw = Math.max(1, Math.floor(rw * f)); rh = Math.max(1, Math.floor(rh * f));
     const canvas = document.createElement('canvas');
@@ -83,7 +83,7 @@ window.__dmRender = async function(code, dark, boost) {
     URL.revokeObjectURL(url);
     holder.remove();
     const finalSvg = svgEl.outerHTML;
-    return JSON.stringify({ok:true, svg: finalSvg, png: rasterOk ? canvas.toDataURL('image/png') : '', width: w, height: h, ratio: ratio, rasterOk: rasterOk});
+    return JSON.stringify({ok:true, svg: finalSvg, png: rasterOk ? canvas.toDataURL('image/png') : '', width: w, height: h, ratio: ratio, pixW: rw, pixH: rh, rasterOk: rasterOk});
   } catch (e) {
     return JSON.stringify({ok:false, error: String((e && e.message) || e || '渲染失败')});
   }
@@ -99,6 +99,8 @@ type mermaidAPIResult struct {
 	Width    float64 `json:"width"`
 	Height   float64 `json:"height"`
 	Ratio    float64 `json:"ratio"`
+	PixW     int     `json:"pixW"`
+	PixH     int     `json:"pixH"`
 	RasterOK bool    `json:"rasterOk"`
 }
 
@@ -211,7 +213,7 @@ func (r *rendererRuntime) mermaidWorker() {
 		if len(r.mermQ) == 0 && !r.mermViewOpen {
 			r.mermGen++
 			gen := r.mermGen
-			r.mermIdle = time.AfterFunc(30*time.Second, func() {
+			r.mermIdle = time.AfterFunc(8*time.Second, func() {
 				r.jobMu.Lock()
 				if gen != r.mermGen || len(r.mermQ) > 0 || r.mermViewOpen {
 					r.jobMu.Unlock()
@@ -279,7 +281,7 @@ func (a *App) processMermaidJob(job rendererJob) {
 		if derr == nil {
 			bm, berr := ui.DecodeBitmap(png)
 			if berr == nil {
-				img = &mermaidImage{bitmap: bm, png: png, scale: float32(out.Ratio), w: float32(out.Width), h: float32(out.Height)}
+				img = &mermaidImage{bitmap: bm, png: png, scale: float32(out.Ratio), w: float32(out.Width), h: float32(out.Height), pixW: out.PixW, pixH: out.PixH}
 			}
 		}
 	}
@@ -300,7 +302,14 @@ func (a *App) processMermaidJob(job rendererJob) {
 			e.bytes = 0
 			for _, im := range m.images {
 				if im != nil && im.bitmap != nil {
-					e.bytes += int(im.w*im.h) * 16
+					// Count the decoded RGBA pixels of the base bitmap plus the
+					// mip levels the renderer keeps for smooth downscaling, and
+					// the retained PNG bytes, so the budget reflects real heap.
+					px := im.pixW * im.pixH
+					if px <= 0 {
+						px = int(im.w*im.h*im.scale*im.scale) + 1
+					}
+					e.bytes += px*4 + px*4/3 + len(im.png)
 				}
 			}
 			if e.bytes < 0 {
@@ -313,6 +322,7 @@ func (a *App) processMermaidJob(job rendererJob) {
 		e.status = rendererOK
 		e.err = ""
 	})
+	reclaimMemory()
 }
 
 func mermaidGraphKind(source string) string {
@@ -381,21 +391,22 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 		st.zoomAsked = 2
 		a.scheduleMermaid(e.key, e.source, dark)
 	}
-	// Draw in logical DIPs; fit to the width/height of the viewport.
+	// Draw in logical DIPs; the diagram fills the column width so text stays
+	// crisp and readable, and the viewer keeps the whole area for the image.
 	viewportH := float32(300)
 	if expanded {
-		viewportH = 460
+		viewportH = 480
 	}
 	if im.w > 0 && im.h > 0 {
-		h := im.h * minFloat32(1, 780/im.w)
-		viewportH = clampFloat(h+16, 150, viewportH)
+		h := im.h * minFloat32(1, 760/im.w)
+		viewportH = clampFloat(h+8, 220, 420)
 		if expanded {
-			viewportH = clampFloat(h+16, 180, 640)
+			viewportH = clampFloat(h+8, 240, 680)
 		}
 	}
 
-	dragState := [3]float32{}
-	box := ui.Box(c).Key("mermaid-view:" + e.key + ":" + uiKey).FillWidth().Height(viewportH)
+	box := ui.Box(c).Key("mermaid-view:" + e.key + ":" + uiKey).FillWidth().Height(viewportH).
+		Cursor(ui.CursorPointer)
 	box.HandleInput(func(ev ui.InputEvent) bool {
 		switch ev.Kind {
 		case ui.InputZoom:
@@ -426,32 +437,35 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 		case ui.InputPointerDown:
 			if ev.Clicks >= 2 {
 				st.zoom, st.panX, st.panY = 1, 0, 0
+				st.dragOn = false
 				return true
 			}
-			dragState[0], dragState[1], dragState[2] = ev.X, ev.Y, 1
+			st.dragOn = true
+			st.dragMoved = false
+			st.dragX, st.dragY = ev.X, ev.Y
 			return true
 		case ui.InputPointerMove:
-			if dragState[2] == 1 && ev.Button == 0 {
-				st.panX += ev.X - dragState[0]
-				st.panY += ev.Y - dragState[1]
-				dragState[0], dragState[1] = ev.X, ev.Y
+			if st.dragOn && ev.Button == 0 {
+				dx, dy := ev.X-st.dragX, ev.Y-st.dragY
+				if abs32(dx)+abs32(dy) > 3 {
+					st.dragMoved = true
+				}
+				st.panX += dx
+				st.panY += dy
+				st.dragX, st.dragY = ev.X, ev.Y
 				return true
 			}
 		case ui.InputPointerUp:
-			dragState[2] = 0
+			if st.dragOn {
+				st.dragOn = false
+				if !st.dragMoved {
+					// A plain click opens the full viewer, just like an image.
+					a.openLightboxImage(e.key, "mermaid", im.bitmap)
+					return true
+				}
+			}
 		}
 		return false
-	})
-	box.DragDataFrom(func() transfer.Data {
-		path, err := a.mermaidTempPNG(e.key, im.png)
-		if err != nil {
-			return transfer.Data{}
-		}
-		d, err := transfer.FileData(path)
-		if err != nil {
-			return transfer.Data{}
-		}
-		return d
 	})
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
 		bw, bh := im.w, im.h
@@ -459,8 +473,8 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 			bw, bh = 720, 420
 		}
 		fit := minFloat32((r.W-8)/bw, (r.H-8)/bh)
-		if fit > 1 {
-			fit = 1
+		if fit > 2 {
+			fit = 2
 		}
 		if fit <= 0 {
 			fit = 0.2
@@ -471,9 +485,6 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 		dy := r.Y + (r.H-dh)/2 + st.panY
 		pt.Image(im.bitmap, ui.Rect{X: dx, Y: dy, W: dw, H: dh}, ui.Contain)
 	})
-	card := ui.Column(c).Key("mermaid-card:"+e.key+":"+uiKey).FillWidth().Padding(12, 12, 12, 12)
-	rendererCardFrame(card, p, 20)
-	card.Children(func() { _ = box })
 }
 
 func minFloat32(a, b float32) float32 {
@@ -493,21 +504,6 @@ func (a *App) mermaidZoomButton(c *ui.Context, p palette, label, tip string, onC
 	btn.Background(btn.AnimateColor("mz-bg", bgT, rendererHoverDur(c))).Children(func() {
 		ui.Text(c, label).FontSize(11).FontWeight(540).TextColor(p.muted)
 	})
-}
-
-func (a *App) mermaidTempPNG(hash string, png []byte) (string, error) {
-	dir := filepath.Join(os.TempDir(), mermaidCacheName)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", err
-	}
-	path := filepath.Join(dir, "mermaid-"+hash+".png")
-	if _, err := os.Stat(path); err == nil {
-		return path, nil
-	}
-	if err := os.WriteFile(path, png, 0o644); err != nil {
-		return "", err
-	}
-	return path, nil
 }
 
 // ---- interactive WebView fallback (uses the same single Mermaid WebView) ----

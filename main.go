@@ -10,6 +10,7 @@ import (
 	"os"
 	"runtime"
 	"runtime/debug"
+	"runtime/pprof"
 	"time"
 
 	"deepmac/internal/appui"
@@ -19,8 +20,10 @@ import (
 
 func main() {
 	// Soft heap cap: keep long sessions lean and return memory to macOS
-	// promptly after large previews or Mermaid diagrams are released.
-	debug.SetMemoryLimit(256 << 20)
+	// promptly after large previews or Mermaid diagrams are released. 64 MiB
+	// keeps the whole process comfortably under the 150 MB target even with
+	// WebKit and bitmap caches alive.
+	debug.SetMemoryLimit(64 << 20)
 	version := flag.Bool("version", false, "print version and quit")
 	diag := flag.Bool("diag", false, "print local diagnostics directory and quit")
 	shot := flag.String("shot", "", "capture the main window to this PNG after -shot-delay")
@@ -44,6 +47,7 @@ func main() {
 	demoRunHTML := flag.Bool("demo-run-html", false, "auto-run the HTML sandbox block in -renderer-demo (dev preview)")
 	demoStopHTMLMs := flag.Int("demo-stop-html-ms", 0, "stop the HTML sandbox after N ms for memory measurement (dev preview)")
 	rendererBench := flag.Int("renderer-bench", 0, "open N unique Mermaid diagrams for memory measurement (dev preview)")
+	lightboxDemo := flag.String("lightbox-demo", "", "open the zoomable viewer on a rendered item: chart|image (dev preview)")
 	collapsed := flag.Bool("collapsed", false, "start with the sidebar collapsed (dev preview)")
 	skipLogin := flag.Bool("skip-login", false, "start directly on the native chat UI without the embedded login pane (dev preview)")
 	demoStream := flag.Bool("demo-stream", false, "start a synthetic local streaming answer at launch (offline preview)")
@@ -51,6 +55,8 @@ func main() {
 	forceTheme := flag.String("force-theme", "", "override appearance: light|dark|system (dev preview)")
 	perfOut := flag.String("perf", "", "run the frame-time harness and write JSON to this path")
 	perfSecs := flag.Float64("perf-secs", 12, "seconds of frame-time sampling for -perf")
+	memProf := flag.String("memprof", "", "write a heap profile to this path after -memprof-delay (dev diagnostic)")
+	memProfDelay := flag.Duration("memprof-delay", 6*time.Second, "delay before -memprof")
 	flag.Parse()
 	if *version {
 		fmt.Printf("DeepMac %s (%s/%s, mygo v0.10.0)\n", appui.Version, runtime.GOOS, runtime.GOARCH)
@@ -117,6 +123,9 @@ func main() {
 				time.AfterFunc(1800*time.Millisecond, func() { app.ScrollRendererDemoDev(y) })
 			}
 		}
+		if *lightboxDemo != "" {
+			time.AfterFunc(4200*time.Millisecond, func() { app.OpenLightboxDemoDev(*lightboxDemo) })
+		}
 		if *rendererBench > 0 {
 			app.OpenRendererBenchDev(*rendererBench)
 		}
@@ -148,6 +157,22 @@ func main() {
 			time.AfterFunc(1200*time.Millisecond, func() { app.ComposerPanelDev(*composerPanel) })
 		}
 
+		if *memProf != "" {
+			go func() {
+				time.Sleep(*memProfDelay)
+				f, err := os.Create(*memProf)
+				if err != nil {
+					log.Printf("[memprof] create: %v", err)
+					return
+				}
+				runtime.GC()
+				if err := pprof.WriteHeapProfile(f); err != nil {
+					log.Printf("[memprof] write: %v", err)
+				}
+				_ = f.Close()
+				log.Printf("[memprof] wrote %s", *memProf)
+			}()
+		}
 		if *perfOut != "" {
 			app.SetSuppressLoginPromptDev(true)
 			go func() {

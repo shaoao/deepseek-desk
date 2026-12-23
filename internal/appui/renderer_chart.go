@@ -297,6 +297,16 @@ func (a *App) renderChartPreview(c *ui.Context, p palette, st *rendererUIState, 
 					})
 				}
 			}
+			exp := ui.Box(c).Key("chart-expand:"+e.key).Size(28, 28).Radius(8).Center().
+				Cursor(ui.CursorPointer).Tooltip("放大查看").Label("放大查看").
+				OnClick(func() { a.openChartLightbox(e.key, spec, activeType, st.legendOff) })
+			ebg := ui.Transparent
+			if exp.Hovered() {
+				ebg = p.surfaceHov
+			}
+			exp.Background(exp.AnimateColor("ce-bg", ebg, rendererHoverDur(c))).Children(func() {
+				ui.Icon(c, iconExpand).Size(13, 13).TextColor(p.muted)
+			})
 		})
 
 		// Borderless legend; clicking a series toggles it without visual noise.
@@ -333,24 +343,26 @@ func (a *App) renderChartPreview(c *ui.Context, p palette, st *rendererUIState, 
 			})
 		}
 
-		height := float32(250)
+		height := float32(300)
 		if expanded {
-			height = 350
+			height = 420
 		}
 		chartKey := "chart:" + e.key
-		ui.Box(c).Key(chartKey + ":" + uiKey).FillWidth().Height(height).HandleInput(func(ev ui.InputEvent) bool {
-			switch ev.Kind {
-			case ui.InputPointerMove:
-				if st.chartW > 0 && st.chartH > 0 {
-					hit := chartHitTest(spec, activeType, st, st.chartW, st.chartH, ev.X, ev.Y)
-					st.hoverX, st.hoverY = ev.X, ev.Y
-					st.hoverIndex = hit.Index
-					st.hoverValid = hit.Valid
-					return true
+		ui.Box(c).Key(chartKey + ":" + uiKey).FillWidth().Height(height).
+			OnClick(func() { a.openChartLightbox(e.key, spec, activeType, st.legendOff) }).
+			HandleInput(func(ev ui.InputEvent) bool {
+				switch ev.Kind {
+				case ui.InputPointerMove:
+					if st.chartW > 0 && st.chartH > 0 {
+						hit := chartHitTest(spec, activeType, st, st.chartW, st.chartH, ev.X, ev.Y)
+						st.hoverX, st.hoverY = ev.X, ev.Y
+						st.hoverIndex = hit.Index
+						st.hoverValid = hit.Valid
+						return true
+					}
 				}
-			}
-			return false
-		}).Draw(func(pt *ui.Painter, r ui.Rect) {
+				return false
+			}).Draw(func(pt *ui.Painter, r ui.Rect) {
 			st.chartW, st.chartH = r.W, r.H
 			chartDraw(pt, r, spec, activeType, st, colors, p)
 		})
@@ -387,14 +399,28 @@ type chartBox struct {
 func chartPlotBox(r ui.Rect, t string) chartBox {
 	switch t {
 	case "pie":
-		return chartBox{r.X + 16, r.Y + 10, r.W - 32, r.H - 20}
+		return chartBox{r.X + 16, r.Y + 12, r.W - 32, r.H - 24}
 	case "radar":
-		return chartBox{r.X + 50, r.Y + 14, r.W - 100, r.H - 32}
+		return chartBox{r.X + 62, r.Y + 16, r.W - 124, r.H - 38}
 	case "sankey":
-		return chartBox{r.X + 20, r.Y + 12, r.W - 40, r.H - 24}
+		return chartBox{r.X + 24, r.Y + 14, r.W - 48, r.H - 28}
 	default:
-		return chartBox{r.X + 52, r.Y + 14, r.W - 70, r.H - 34}
+		return chartBox{r.X + 58, r.Y + 16, r.W - 78, r.H - 40}
 	}
+}
+
+// chartTextWidth estimates the rendered width of s at the given font size so
+// labels and tooltips can be centered or sized without measuring text.
+func chartTextWidth(s string, size float32) float32 {
+	var w float32
+	for _, r := range s {
+		if r > 0x2E80 {
+			w += size
+		} else {
+			w += size * 0.56
+		}
+	}
+	return w
 }
 
 // chartRange returns the value domain across visible series.
@@ -504,7 +530,7 @@ func chartDrawXY(pt *ui.Painter, r ui.Rect, spec *chartSpec, t string, st *rende
 		if spec.Unit != "" {
 			label += spec.Unit
 		}
-		pt.Text(r.X+4, y-7, truncateText(label, 8), 10, p.faint)
+		pt.Text(r.X+4, y-8, truncateText(label, 8), 11.5, p.faint)
 	}
 	// X labels: sample to avoid overlap.
 	n := len(spec.Labels)
@@ -518,7 +544,7 @@ func chartDrawXY(pt *ui.Painter, r ui.Rect, spec *chartSpec, t string, st *rende
 		}
 		x := chartX(i, n, box, t == "bar")
 		txt := truncateText(label, 8)
-		pt.Text(x-float32(len([]rune(txt)))*3, box.y+box.h+8, txt, 10, p.faint)
+		pt.Text(x-chartTextWidth(txt, 11.5)/2, box.y+box.h+10, txt, 11.5, p.faint)
 	}
 	// Series.
 	vis := chartVisibleSeries(spec, st)
@@ -529,8 +555,8 @@ func chartDrawXY(pt *ui.Painter, r ui.Rect, spec *chartSpec, t string, st *rende
 		}
 		groupW := box.w / float32(n)
 		barW := groupW * 0.68 / float32(groups)
-		if barW > 26 {
-			barW = 26
+		if barW > 34 {
+			barW = 34
 		}
 		zero := chartY(clampFloat64(0, lo, hi), lo, hi, box)
 		for gi, si := range vis {
@@ -546,7 +572,7 @@ func chartDrawXY(pt *ui.Painter, r ui.Rect, spec *chartSpec, t string, st *rende
 				if y1-y0 < 1 {
 					y1 = y0 + 1
 				}
-				pt.Fill(ui.Rect{X: cx - barW/2 + 1, Y: y0, W: barW - 2, H: y1 - y0}, c, 4)
+				pt.Fill(ui.Rect{X: cx - barW/2 + 1, Y: y0, W: barW - 2, H: y1 - y0}, c, 5)
 			}
 		}
 	} else {
@@ -563,11 +589,11 @@ func chartDrawXY(pt *ui.Painter, r ui.Rect, spec *chartSpec, t string, st *rende
 					path.LineTo(x, y)
 				}
 			}
-			pt.StrokePath(&path, 2.2, c)
+			pt.StrokePath(&path, 2.6, c)
 			for i, v := range s.Data {
 				x := chartX(i, n, box, false)
 				y := chartY(v, lo, hi, box)
-				pt.Fill(ui.Rect{X: x - 3, Y: y - 3, W: 6, H: 6}, c, 3)
+				pt.Fill(ui.Rect{X: x - 3.5, Y: y - 3.5, W: 7, H: 7}, c, 3.5)
 			}
 		}
 	}
@@ -624,11 +650,11 @@ func drawChartTooltip(pt *ui.Painter, r ui.Rect, anchorX, y float32, spec *chart
 	}
 	w := float32(40)
 	for _, l := range lines {
-		if lw := float32(len([]rune(l)))*6.2 + 14; lw > w {
+		if lw := chartTextWidth(l, 12) + 18; lw > w {
 			w = lw
 		}
 	}
-	h := float32(len(lines))*16 + 10
+	h := float32(len(lines))*18 + 12
 	tx := anchorX + 12
 	if tx+w > r.X+r.W-4 {
 		tx = anchorX - w - 12
@@ -643,7 +669,7 @@ func drawChartTooltip(pt *ui.Painter, r ui.Rect, anchorX, y float32, spec *chart
 	pt.Fill(ui.Rect{X: tx, Y: ty, W: w, H: h}, p.surface, 8)
 	pt.Stroke(ui.Rect{X: tx, Y: ty, W: w, H: h}, p.borderStrong, 8, 1)
 	for i, l := range lines {
-		pt.Text(tx+8, ty+5+float32(i)*16, l, 10.5, p.text)
+		pt.Text(tx+9, ty+6+float32(i)*18, l, 12, p.text)
 	}
 }
 
@@ -661,7 +687,7 @@ func chartDrawPie(pt *ui.Painter, r ui.Rect, spec *chartSpec, st *rendererUIStat
 		}
 	}
 	if total <= 0 {
-		pt.Text(r.X+r.W/2-30, r.Y+r.H/2, "数值需大于 0", 11, p.faint)
+		pt.Text(r.X+r.W/2-36, r.Y+r.H/2, "数值需大于 0", 12, p.faint)
 		return
 	}
 	cx, cy := r.X+r.W*0.38, r.Y+r.H/2
@@ -695,13 +721,13 @@ func chartDrawPie(pt *ui.Painter, r ui.Rect, spec *chartSpec, st *rendererUIStat
 	ly := r.Y + 18
 	for i, label := range spec.Labels {
 		c := colors[i%len(colors)]
-		pt.Fill(ui.Rect{X: lx, Y: ly + 2, W: 8, H: 8}, c, 4)
+		pt.Fill(ui.Rect{X: lx, Y: ly + 2, W: 9, H: 9}, c, 4.5)
 		val := ""
 		if i < len(data) {
 			val = "  " + formatChartNum(data[i])
 		}
-		pt.Text(lx+12, ly, truncateText(label, 12)+val, 10.5, p.muted)
-		ly += 18
+		pt.Text(lx+14, ly, truncateText(label, 12)+val, 12, p.muted)
+		ly += 21
 		if ly > r.Y+r.H-12 {
 			break
 		}
@@ -721,7 +747,7 @@ func chartDrawRadar(pt *ui.Painter, r ui.Rect, spec *chartSpec, st *rendererUISt
 	radius := float32(math.Min(float64(box.w), float64(box.h))) / 2 * 0.82
 	n := len(spec.Labels)
 	if n < 3 {
-		pt.Text(r.X+r.W/2-40, r.Y+r.H/2, "雷达图至少需要 3 个类别", 11, p.faint)
+		pt.Text(r.X+r.W/2-54, r.Y+r.H/2, "雷达图至少需要 3 个类别", 12, p.faint)
 		return
 	}
 	lo, hi := chartRange(spec, st)
@@ -744,9 +770,10 @@ func chartDrawRadar(pt *ui.Painter, r ui.Rect, spec *chartSpec, st *rendererUISt
 		a := -math.Pi/2 + float64(i)*2*math.Pi/float64(n)
 		x, y := cx+float32(math.Cos(a))*radius, cy+float32(math.Sin(a))*radius
 		pt.Line(cx, cy, x, y, 1, chartGridColor(p))
-		tx := cx + float32(math.Cos(a))*(radius+16) - 16
-		ty := cy + float32(math.Sin(a))*(radius+12) - 6
-		pt.Text(tx, ty, truncateText(label, 8), 10, p.faint)
+		txt := truncateText(label, 8)
+		tx := cx + float32(math.Cos(a))*(radius+18) - chartTextWidth(txt, 11.5)/2
+		ty := cy + float32(math.Sin(a))*(radius+14) - 7
+		pt.Text(tx, ty, txt, 11.5, p.faint)
 	}
 	for _, si := range chartVisibleSeries(spec, st) {
 		s := spec.Series[si]
@@ -938,10 +965,12 @@ func chartDrawSankey(pt *ui.Painter, r ui.Rect, spec *chartSpec, st *rendererUIS
 	for i, n := range nodes {
 		c := colors[i%len(colors)]
 		pt.Fill(ui.Rect{X: nx[i], Y: ny[i], W: nw[i], H: nh[i]}, c, 3)
-		if nx[i]+nw[i] < r.X+r.W-78 {
-			pt.Text(nx[i]+nw[i]+5, ny[i]+nh[i]/2-6, truncateText(n, 8), 10, p.muted)
+		txt := truncateText(n, 8)
+		tw := chartTextWidth(txt, 11.5)
+		if nx[i]+nw[i]+tw+10 < r.X+r.W {
+			pt.Text(nx[i]+nw[i]+6, ny[i]+nh[i]/2-7, txt, 11.5, p.muted)
 		} else {
-			pt.Text(nx[i]-float32(len([]rune(truncateText(n, 8))))*6-6, ny[i]+nh[i]/2-6, truncateText(n, 8), 10, p.muted)
+			pt.Text(nx[i]-tw-6, ny[i]+nh[i]/2-7, txt, 11.5, p.muted)
 		}
 	}
 }

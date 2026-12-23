@@ -7,7 +7,7 @@ const (
 	RendererPromptEnd   = "<!-- deepmac:renderers:end -->"
 	// RendererPromptMarker identifies the current protocol revision so older
 	// conversations receive the upgraded card schemas once.
-	RendererPromptMarker = `"type":"word"`
+	RendererPromptMarker = `"type":"poll"`
 )
 
 // DefaultRendererPrompt is the hidden protocol prompt injected once per
@@ -55,6 +55,18 @@ series 数量与 labels 长度必须一致，数值不能为字符串；只在�
   单个单词用顶层字段；多个单词用 "words":[{"word":"","phonetic":"","part":"","meaning":"","example":"","translation":"","note":""}]。用户问单词、英语学习、背单词、词汇辨析时优先使用。
 - tutorial: {"type":"tutorial","title":"分步教程","note":"目标或说明","steps":[{"title":"第一步标题","detail":"具体做法","tip":"可选提示"}]}
   用于操作步骤、教程、流程指引；每步都有可见标题，用户逐步打勾，支持进度条与重置。
+- poll: {"type":"poll","title":"投票","question":"你更倾向哪种方案？","options":["方案 A","方案 B","方案 C"],"votes":[3,5,2]}
+  用于让用户在几个选项中选择或表达倾向；options 给 2–12 个简短选项，votes 可省略（省略时初始为 0，用户点击会本地投票）。
+- rating: {"type":"rating","title":"评分","items":[{"name":"画面","score":4.5,"max":5,"note":"细节出色"}]}
+  用于给多个对象打分（电影、产品、方案等）；items 给 1–30 项，max 默认 5（最大 10），用户可点击星星调整评分。
+- timeline: {"type":"timeline","title":"时间线","events":[{"time":"2023","title":"事件标题","detail":"补充说明"}]}
+  用于历史沿革、项目里程碑、发展历程等按时间排列的内容；events 给 1–40 个节点，每个必须有 title。
+- proscons: {"type":"proscons","title":"优缺点分析","pros":["优点一","优点二"],"cons":["缺点一","缺点二"]}
+  用于方案、产品、选择的优缺点对比；pros 与 cons 各最多 20 条，至少填一边。
+- faq: {"type":"faq","title":"常见问题","items":[{"q":"问题","a":"回答"}]}
+  用于常见问题、疑问解答；items 给 1–30 项，每项需要 q 和 a，界面可点击展开。
+- budget: {"type":"budget","title":"预算明细","unit":"元","items":[{"label":"房租","amount":3000,"note":"可选备注"}]}
+  用于预算、开销、费用拆解；items 给 1–40 项，amount 为数字（负数表示收入/冲减），unit 默认“元”，界面显示合计与占比条。
 示例数据需注明“示例”。未知 type 会回退为代码显示。
 
 4. html —— 单文件网页与交互页面（小工具、可视化、演示、小游戏、带外部 CDN/接口的页面等）。一律使用普通 html 围栏，不要使用 html-app 围栏。客户端不会自动内嵌运行 html，而是显示普通代码块，右上角提供 复制 / 下载 / 运行 按钮；用户点击 运行 后会用系统默认浏览器打开本地预览，页面可正常联网、加载外部资源、执行脚本与交互操作。直接输出完整可运行的单文件 HTML 即可。示例：

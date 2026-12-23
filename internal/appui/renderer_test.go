@@ -150,6 +150,13 @@ func TestCardParseAllTypesAndFallbacks(t *testing.T) {
 		`{"type":"vocab","words":[{"word":"a","meaning":"甲"},{"word":"b","meaning":"乙"}]}`,
 		`{"type":"tutorial","title":"教程","steps":[{"title":"第一步","detail":"做这个","tip":"提示"},{"title":"第二步"}]}`,
 		`{"type":"tutorial","steps":["第一步","第二步"]}`,
+		`{"type":"poll","title":"投票","question":"选哪个？","options":["A","B","C"],"votes":[1,2,0]}`,
+		`{"type":"vote","options":["A","B"]}`,
+		`{"type":"rating","title":"评分","items":[{"name":"画面","score":4.5,"max":5,"note":"好"},{"name":"剧情","score":3}]}`,
+		`{"type":"timeline","title":"时间线","events":[{"time":"2024","title":"开始","detail":"第一步"}]}`,
+		`{"type":"proscons","title":"优缺点","pros":["快","省"],"cons":["贵"]}`,
+		`{"type":"faq","title":"问答","items":[{"q":"问","a":"答"}]}`,
+		`{"type":"budget","title":"预算","unit":"元","items":[{"label":"房租","amount":3000,"note":"固定"},{"label":"收入","amount":-500}]}`,
 	}
 	for _, src := range valid {
 		if _, err := cardParse(src); err != nil {
@@ -172,6 +179,13 @@ func TestCardParseAllTypesAndFallbacks(t *testing.T) {
 		`{"type":"command","commands":[]}`,
 		`{"type":"command","title":"命令","commands":[{"label":"安装","cmd":"npm install"}]}`,
 		`{"type":"terminal","command":"ls -la"}`,
+		`{"type":"poll","options":["只有一个"]}`,
+		`{"type":"poll","options":["A","B"],"votes":[1]}`,
+		`{"type":"rating","items":[]}`,
+		`{"type":"timeline","events":[]}`,
+		`{"type":"proscons","pros":[],"cons":[]}`,
+		`{"type":"faq","items":[{"q":"只有问题"}]}`,
+		`{"type":"budget","items":[{"label":"","amount":1}]}`,
 	}
 	for _, src := range bad {
 		if _, err := cardParse(src); err == nil {

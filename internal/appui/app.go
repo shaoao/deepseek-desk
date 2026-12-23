@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.18"
+const Version = "0.6.19"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -241,6 +241,7 @@ type App struct {
 	memEditID       string
 	memEditText     string
 	memEditFocus    bool
+	memListEdit     bool
 	memErr          string
 	memConfirmClear bool
 
@@ -273,10 +274,22 @@ type App struct {
 	shortcutDel         string
 	panelScrollSC       ui.ScrollState
 
-	// Temporary full-window image viewer (memory only).
-	lightboxOpen bool
-	lightboxKey  string
-	lightboxSrc  ui.ImageSource
+	// Temporary full-window viewer (memory only): images, diagrams and charts
+	// share one zoomable, pannable overlay. Nothing is written to disk.
+	lightboxOpen      bool
+	lightboxKey       string
+	lightboxSrc       ui.ImageSource
+	lightboxKind      string // "image" (incl. diagrams) or "chart"
+	lightboxChart     *chartSpec
+	lightboxChartType string
+	lightboxLegendOff map[int]bool
+	lightboxZoom      float32
+	lightboxPanX      float32
+	lightboxPanY      float32
+	lightboxDragOn    bool
+	lightboxDragMoved bool
+	lightboxDragX     float32
+	lightboxDragY     float32
 
 	// Right-side message navigator.
 	navHover   bool
@@ -633,9 +646,7 @@ func (a *App) Shutdown() {
 	a.stopRead()
 	a.svc.CancelMemoryAnalysis()
 	resetShellRuns()
-	a.lightboxSrc = nil
-	a.lightboxKey = ""
-	a.lightboxOpen = false
+	a.clearLightbox()
 	if a.rend != nil {
 		a.rend.shutdown()
 	}

@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -53,9 +52,10 @@ type Snapshot struct {
 	// "reading" while stored memories are injected into the prompt, "writing"
 	// while the background model is distilling new memories. Empty when idle.
 	MemoryActivity string
-	// MemoryNotice is a short-lived inline status ("已记住 1 条") shown under
-	// the answer after automatic memory analysis changed the library.
-	MemoryNotice string
+	// MemoryRemembered is the number of memories just stored; it stays fresh
+	// for a few seconds so the inline status line can briefly show "已记住 N
+	// 条" before returning to its default wording.
+	MemoryRemembered int
 }
 
 // OutAttachment describes an attachment to send with the next message.
@@ -116,13 +116,13 @@ type Service struct {
 
 	// Memory analysis runs in a hidden temporary conversation that never
 	// appears in the session list and is deleted once the analysis finishes.
-	memReading     bool
-	memAnalyzing   bool
-	memCancel      context.CancelFunc
-	memNotice      string
-	memNoticeAt    time.Time
-	memNoticeSeq   int
-	hiddenSessions map[string]bool
+	memReading       bool
+	memAnalyzing     bool
+	memCancel        context.CancelFunc
+	memRemembered    int
+	memRememberedAt  time.Time
+	memRememberedSeq int
+	hiddenSessions   map[string]bool
 
 	// snapCache keeps the last immutable snapshot; it is rebuilt only after a
 	// state change (changed), so animation-only frames reuse it without
@@ -381,8 +381,8 @@ func (s *Service) buildSnapshotLocked() Snapshot {
 	} else if s.memAnalyzing {
 		snap.MemoryActivity = "writing"
 	}
-	if s.memNotice != "" && time.Since(s.memNoticeAt) < memoryNoticeTTL {
-		snap.MemoryNotice = s.memNotice
+	if s.memRemembered > 0 && time.Since(s.memRememberedAt) < memoryRememberedTTL {
+		snap.MemoryRemembered = s.memRemembered
 	}
 
 	if list := s.msgs[s.current]; len(list) > 0 {
@@ -1117,7 +1117,7 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 	}
 	s.changed()
 	if len(addedMemories) > 0 {
-		s.setMemoryNotice("已记住 " + strconv.Itoa(len(addedMemories)) + " 条")
+		s.setMemoryRemembered(len(addedMemories))
 	}
 	go s.runSend(ctx, active, prompt, parentID, modelType, thinking, search, refIDs, preempted)
 	return true

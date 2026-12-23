@@ -166,9 +166,6 @@ func TestApplyMemoryOpsDeleteUpdateAdd(t *testing.T) {
 			t.Fatalf("cancellation leaked into memories: %+v", m)
 		}
 	}
-	if notice := res.notice(); !strings.Contains(notice, "已记住 1 条") || !strings.Contains(notice, "已删除 1 条") || !strings.Contains(notice, "已更新 1 条") {
-		t.Fatalf("notice = %q", notice)
-	}
 	saved, err := st.LoadMemories()
 	if err != nil || len(saved) != 3 {
 		t.Fatalf("persisted = %d, err=%v", len(saved), err)
@@ -308,5 +305,37 @@ func TestMaybeAnalyzeMemoriesSkipsWhenDisabled(t *testing.T) {
 	ft.mu.Unlock()
 	if calls != 0 {
 		t.Fatalf("analysis should not start when MemoryAuto is off: createCalls=%d", calls)
+	}
+}
+
+func TestMemoryRejectsCodeAndKeepsPlainText(t *testing.T) {
+	bad := []string{
+		"```bash\ncurl -s https://example.com | jq .\n```",
+		"运行 npm install && npm run build 安装依赖",
+		"function hello() { return 1 }",
+		"const a = {b: 1}; console.log(a)",
+		strings.Repeat("很长的记忆内容", 20),
+	}
+	for _, s := range bad {
+		if c, ok := validMemoryContent(s); ok {
+			t.Fatalf("code/complex content accepted as memory: %q", c)
+		}
+	}
+	if c, ok := validMemoryContent("用户住在杭州，喜欢喝美式咖啡"); !ok || c == "" {
+		t.Fatalf("plain fact rejected: %q ok=%v", c, ok)
+	}
+	if got := MemoryDisplayText("```js\nconst a = 1\n``` 喜欢 **简洁** 的回答"); got != "喜欢 简洁 的回答" {
+		t.Fatalf("MemoryDisplayText = %q", got)
+	}
+	if got := MemoryDisplayText("```bash\nls -la\n```"); got != "" {
+		t.Fatalf("code-only memory should be hidden, got %q", got)
+	}
+	kept, removed := pruneInvalidAutoMemories([]model.Memory{
+		{ID: "a", Content: "```bash\nls -la\n```", Source: model.MemorySourceAuto},
+		{ID: "b", Content: "用户住在杭州", Source: model.MemorySourceAuto},
+		{ID: "c", Content: "```bash\nls -la\n```", Source: model.MemorySourceManual},
+	})
+	if len(removed) != 1 || removed[0].ID != "a" || len(kept) != 2 {
+		t.Fatalf("prune kept=%+v removed=%+v", kept, removed)
 	}
 }

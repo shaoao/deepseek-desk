@@ -22,7 +22,12 @@ const (
 	memoryAnalysisUserLen   = 700
 	memoryAnalysisAssistLen = 500
 	memoryAnalysisOutRunes  = 320
-	memoryNoticeTTL         = 5 * time.Second
+	// memoryRememberedTTL is how long the inline status line shows
+	// "已记住 N 条" before returning to its normal wording.
+	memoryRememberedTTL = 3 * time.Second
+	// memoryAutoMaxRunes keeps automatically distilled memories short and
+	// plain; anything longer is usually pasted code or logs, not a fact.
+	memoryAutoMaxRunes = 80
 )
 
 // memoryOp is one edit the background memory model asks for. Op is "add",
@@ -233,7 +238,77 @@ var (
 	// memoryEphemeralRe rejects one-off / this-turn-only instructions that
 	// should never be promoted to long-term memory.
 	memoryEphemeralRe = regexp.MustCompile(`(?:本次|这次|这一轮|本轮|这条消息|这个回答|当前任务|上面的|下面的|刚才的)(?:回答|回复|问题|任务|消息|内容|请求)|^(?:用户)?(?:要求|希望|让)(?:你|助手)?(?:这次|这一轮|本次|当前|现在)?(?:用|以|把|将|写|生成|翻译|总结|解释|列出|简短|详细|简洁|用表格)|^(?:这|本)(?:次|轮).{0,10}(?:用|不要|别|简洁|简短|表格|列表|翻译|回答)`)
+	// memoryCodeFenceRe / memoryCodeLineRe / memoryCodeWordRe / memoryCodePairRe
+	// detect code, shell commands and markup that must never be stored or
+	// shown as a plain-language memory.
+	memoryCodeFenceRe = regexp.MustCompile("```|~~~|`")
+	memoryCodeLineRe  = regexp.MustCompile(`(?m)^\s*(?:\$|>|#!|sudo\b|curl\b|wget\b|npm\b|npx\b|yarn\b|pnpm\b|git\b|docker\b|kubectl\b|cd\b|ls\b|cat\b|grep\b|sed\b|awk\b|echo\b|export\b|python3?\b|pip3?\b|node\b|brew\b|make\b|ssh\b|chmod\b|mkdir\b|rm\b|mv\b|cp\b)`)
+	memoryCodeWordRe  = regexp.MustCompile(`\b(?:func|function|return|const|var|let|import|package|class|def|struct|interface|public|static|void|async|await|SELECT|INSERT|UPDATE|DELETE|CREATE|FROM|WHERE|JOIN)\b`)
+	memoryCodePairRe  = regexp.MustCompile(`=>|->|::|\(\)|\w+\([^)]*\)\s*[{;]?|&&|\|\|`)
+	memoryCodeCmdRe   = regexp.MustCompile(`\b(?:npm|npx|yarn|pnpm|curl|wget|git|docker|kubectl|sudo|pip3?|python3?|node|brew|make|ssh|chmod|mkdir|rm|mv|cp|ls|cat|grep|sed|awk|echo|export|cd)\s+[-\w./~]`)
 )
+
+// looksLikeCodeMemory reports whether s reads like code, a shell command,
+// markup or a pasted log rather than a plain-language fact.
+func looksLikeCodeMemory(s string) bool {
+	t := strings.TrimSpace(s)
+	if t == "" {
+		return false
+	}
+	if memoryCodeFenceRe.MatchString(t) || memoryCodeLineRe.MatchString(t) ||
+		memoryCodeWordRe.MatchString(t) || memoryCodePairRe.MatchString(t) ||
+		memoryCodeCmdRe.MatchString(t) {
+		return true
+	}
+	symbols := 0
+	for _, r := range t {
+		switch r {
+		case '{', '}', '[', ']', '<', '>', ';', '=', '|', '\\', '$', '(', ')':
+			symbols++
+		}
+	}
+	return symbols >= 3
+}
+
+// MemoryLooksComplex reports whether a stored memory is code-like or otherwise
+// too complex to show as plain text in the library.
+func MemoryLooksComplex(s string) bool { return looksLikeCodeMemory(s) }
+
+// MemoryDisplayText turns a stored memory into plain prose for the library
+// view: fenced code blocks and code markers are stripped, markdown prefixes
+// removed and whitespace collapsed into one flowing line. It returns "" when
+// nothing readable remains.
+func MemoryDisplayText(s string) string {
+	t := strings.TrimSpace(s)
+	if t == "" {
+		return ""
+	}
+	for {
+		i := strings.Index(t, "```")
+		if i < 0 {
+			break
+		}
+		j := strings.Index(t[i+3:], "```")
+		if j < 0 {
+			t = t[:i]
+			break
+		}
+		t = t[:i] + " " + t[i+3+j+3:]
+	}
+	t = strings.ReplaceAll(t, "`", "")
+	t = strings.TrimSpace(t)
+	if looksLikeCodeMemory(t) {
+		return ""
+	}
+	t = strings.NewReplacer("**", "", "__", "", "~~", "", "##", "", "#", "", ">", "").Replace(t)
+	t = strings.TrimSpace(t)
+	t = strings.TrimLeft(t, "-*•· ")
+	t = strings.Join(strings.Fields(t), " ")
+	if utf8.RuneCountInString(t) < 2 {
+		return ""
+	}
+	return t
+}
 
 // isMemoryCancellation reports whether content merely narrates a cancellation
 // or retraction and therefore must never be stored as a memory.
@@ -269,10 +344,15 @@ func isEphemeralMemory(s string) bool {
 	return false
 }
 
-// validMemoryContent reports whether content may be stored as a memory.
+// validMemoryContent reports whether content may be stored as an automatic
+// memory: plain, concise language only — code, commands and long pasted
+// blocks are rejected.
 func validMemoryContent(content string) (string, bool) {
 	c := model.TrimMemoryContent(content)
 	if c == "" {
+		return "", false
+	}
+	if utf8.RuneCountInString(c) > memoryAutoMaxRunes || looksLikeCodeMemory(c) {
 		return "", false
 	}
 	if isMemoryCancellation(c) || isEphemeralMemory(c) {
@@ -282,12 +362,15 @@ func validMemoryContent(content string) (string, bool) {
 }
 
 // pruneInvalidAutoMemories removes automatic memories that the current rules
-// reject (cancellation narration, one-off this-turn instructions), cleaning
-// up junk left by earlier versions. Manual memories are always kept.
+// reject (cancellation narration, one-off this-turn instructions, code or
+// overly long content), cleaning up junk left by earlier versions. Manual
+// memories are always kept.
 func pruneInvalidAutoMemories(list []model.Memory) (kept, removed []model.Memory) {
 	kept = make([]model.Memory, 0, len(list))
 	for _, m := range list {
-		if m.Source == model.MemorySourceAuto && (isMemoryCancellation(m.Content) || isEphemeralMemory(m.Content)) {
+		if m.Source == model.MemorySourceAuto &&
+			(utf8.RuneCountInString(strings.TrimSpace(m.Content)) > memoryAutoMaxRunes ||
+				looksLikeCodeMemory(m.Content) || isMemoryCancellation(m.Content) || isEphemeralMemory(m.Content)) {
 			removed = append(removed, m)
 			continue
 		}
@@ -477,8 +560,8 @@ func (s *Service) maybeAnalyzeMemories(userText, assistText string) {
 			return
 		}
 		res := s.applyMemoryOps(ops)
-		if notice := res.notice(); notice != "" {
-			s.setMemoryNotice(notice)
+		if n := len(res.Added); n > 0 {
+			s.setMemoryRemembered(n)
 		}
 	}()
 }
@@ -488,21 +571,6 @@ type memoryApplyResult struct {
 	Added   []model.Memory
 	Updated []model.Memory
 	Deleted []model.Memory
-}
-
-// notice builds the short inline status shown under the answer.
-func (r memoryApplyResult) notice() string {
-	var parts []string
-	if n := len(r.Added); n > 0 {
-		parts = append(parts, "已记住 "+strconv.Itoa(n)+" 条")
-	}
-	if n := len(r.Updated); n > 0 {
-		parts = append(parts, "已更新 "+strconv.Itoa(n)+" 条")
-	}
-	if n := len(r.Deleted); n > 0 {
-		parts = append(parts, "已删除 "+strconv.Itoa(n)+" 条")
-	}
-	return strings.Join(parts, " · ")
 }
 
 // memoryTargetIndex parses a numeric memory reference like "2", "#2", "记忆2"
@@ -684,24 +752,25 @@ func (s *Service) addAutoMemories(cands []string) []model.Memory {
 	return s.applyMemoryOps(ops).Added
 }
 
-// setMemoryNotice publishes a short-lived inline memory status and clears it
-// after memoryNoticeTTL, redrawing once when it expires.
-func (s *Service) setMemoryNotice(notice string) {
-	if notice == "" {
+// setMemoryRemembered publishes how many memories were just stored; the
+// inline status line shows "已记住 N 条" for memoryRememberedTTL and then
+// returns to its normal wording.
+func (s *Service) setMemoryRemembered(n int) {
+	if n <= 0 {
 		return
 	}
 	s.mu.Lock()
-	s.memNotice = notice
-	s.memNoticeAt = time.Now()
-	s.memNoticeSeq++
-	seq := s.memNoticeSeq
+	s.memRemembered = n
+	s.memRememberedAt = time.Now()
+	s.memRememberedSeq++
+	seq := s.memRememberedSeq
 	s.mu.Unlock()
 	s.changed()
-	time.AfterFunc(memoryNoticeTTL, func() {
+	time.AfterFunc(memoryRememberedTTL, func() {
 		s.mu.Lock()
-		if s.memNoticeSeq == seq && s.memNotice == notice {
-			s.memNotice = ""
-			s.memNoticeAt = time.Time{}
+		if s.memRememberedSeq == seq && s.memRemembered == n {
+			s.memRemembered = 0
+			s.memRememberedAt = time.Time{}
 			s.mu.Unlock()
 			s.changed()
 			return

@@ -54,4 +54,6 @@ var (
 	iconInfo          = iconSVG(`<circle cx="10" cy="10" r="6.8"/><path d="M10 9.2v4.6"/><circle cx="10" cy="6.6" r=".55" fill="currentColor" stroke="none"/>`)
 	iconMemory        = iconSVG(`<path d="M6.2 3.4h7.6a1.2 1.2 0 0 1 1.2 1.2v12.2l-5-3.2-5 3.2V4.6a1.2 1.2 0 0 1 1.2-1.2Z"/>`)
 	iconTerminal      = iconSVG(`<rect x="2.8" y="4" width="14.4" height="12" rx="2.2"/><path d="M6 8.2l2.6 2.1L6 12.4"/><path d="M10.4 12.6h3.4"/>`)
+	iconStar          = iconSVG(`<path d="M10 2.9l2.2 4.5 4.9.7-3.5 3.5.8 4.9L10 14.2l-4.4 2.3.8-4.9L2.9 8.1l4.9-.7L10 2.9Z"/>`)
+	iconStarFill      = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"><path d="M10 2.9l2.2 4.5 4.9.7-3.5 3.5.8 4.9L10 14.2l-4.4 2.3.8-4.9L2.9 8.1l4.9-.7L10 2.9Z"/></svg>`))
 )

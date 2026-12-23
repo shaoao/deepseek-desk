@@ -99,19 +99,44 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 			if len(snap.Memories) == 0 {
 				return
 			}
-			// One quiet article-like panel holds every memory as a paragraph;
-			// new items are prepended here as the app remembers more.
+			// One quiet article panel holds every memory as one flowing
+			// paragraph of plain text; code-like items are hidden, and 编辑
+			// switches to a compact list for changing or removing items.
+			plain := make([]string, 0, len(snap.Memories))
+			for _, m := range snap.Memories {
+				if t := service.MemoryDisplayText(m.Content); t != "" {
+					plain = append(plain, t)
+				}
+			}
 			ui.Column(c).Key("mem-list").FillWidth().Background(p.sidebarSolid).Radius(18).
-				Padding(12, 14, 12, 14).Gap(2).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(4, 8, 8, 8).Children(func() {
+				Padding(14, 16, 14, 16).Gap(10).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 					ui.Icon(c, iconMemory).Size(12, 12).TextColor(p.faint)
 					ui.Text(c, "全部记忆保存在本机 · 自动整理的新内容会追加到这里").FontSize(10.5).TextColor(p.faint)
+					ui.Spacer(c)
+					label, icon := "编辑", iconPencil
+					if a.memListEdit {
+						label, icon = "完成", iconCheck
+					}
+					a.memoryQuietButton(c, p, "mem-edit-toggle", label, icon, false, func() {
+						a.memListEdit = !a.memListEdit
+						a.memEditID = ""
+						a.memErr = ""
+						a.redraw()
+					})
 				})
-				for _, m := range snap.Memories {
-					m := m
-					if a.memEditID == m.ID {
-						a.memoryEditor(c, p, "mem-edit:"+m.ID, "编辑记忆", &a.memEditText, "", func() {
-							if !a.svc.UpdateMemory(m.ID, a.memEditText) {
+				if a.memEditID != "" {
+					var editing model.Memory
+					found := false
+					for _, m := range snap.Memories {
+						if m.ID == a.memEditID {
+							editing, found = m, true
+							break
+						}
+					}
+					if found {
+						a.memoryEditor(c, p, "mem-edit:"+editing.ID, "编辑记忆", &a.memEditText, "", func() {
+							if !a.svc.UpdateMemory(editing.ID, a.memEditText) {
 								a.memErr = "内容太短、过长，或与已有记忆重复"
 								a.redraw()
 								return
@@ -126,9 +151,28 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 							a.memErr = ""
 							a.redraw()
 						})
-						continue
 					}
-					a.memoryArticleItem(c, p, m)
+				}
+				switch {
+				case len(plain) == 0:
+					ui.Text(c, "记忆只展示纯文字内容，包含代码或复杂格式的条目已自动隐藏。").
+						FontSize(12).LineHeight(1.7).TextColor(p.faint)
+				case a.memListEdit:
+					ui.Column(c).Gap(2).Children(func() {
+						for i, m := range snap.Memories {
+							i, m := i, m
+							text := service.MemoryDisplayText(m.Content)
+							if text == "" {
+								text = "（已隐藏的复杂内容）"
+							}
+							a.memoryEditRow(c, p, i, m, text)
+						}
+					})
+				default:
+					// One flowing paragraph: no bullets, no per-item rows.
+					ui.Text(c, strings.Join(plain, " · ")).Key("mem-text").
+						FontSize(13.5).LineHeight(1.9).TextColor(p.text).
+						FillWidth().Selectable()
 				}
 			})
 		})
@@ -207,50 +251,36 @@ func (a *App) memoryEmptyState(c *ui.Context, p palette) {
 	})
 }
 
-// memoryArticleItem renders one memory as a paragraph inside the single
-// article panel: a quiet dot, readable line height, and edit/delete actions
-// that fade in only while the paragraph is hovered.
-func (a *App) memoryArticleItem(c *ui.Context, p palette, m model.Memory) {
-	row := ui.Column(c).Key("mem-row:"+m.ID).FillWidth().Padding(9, 8, 9, 8).Radius(11).
-		Cursor(ui.CursorDefault)
+// memoryEditRow is one quiet editable row shown only while the library is in
+// edit mode: index, plain text, and edit/delete actions.
+func (a *App) memoryEditRow(c *ui.Context, p palette, idx int, m model.Memory, text string) {
+	row := ui.Row(c).Key("mem-erow:"+m.ID).FillWidth().AlignItems(ui.Center).Gap(8).
+		Padding(7, 8, 7, 8).Radius(10)
 	hovered := row.Hovered()
 	bgT := ui.Transparent
 	if hovered {
 		bgT = p.surface
 	}
-	row.Background(row.AnimateColor("mem-bg", bgT, motionHover))
+	row.Background(row.AnimateColor("mem-ebg", bgT, motionHover))
 	row.Children(func() {
-		ui.Row(c).AlignItems(ui.Start).Gap(10).Children(func() {
-			dot := ui.Box(c).Size(5, 5).Radius(3).Background(p.accent.Alpha(0.55)).Shrink(0)
-			dot.Margin(8, 0, 0, 0)
-			ui.Text(c, m.Content).FontSize(13.5).LineHeight(1.65).TextColor(p.text).
-				Grow(1).Selectable()
-			acts := ui.Row(c).AlignItems(ui.Center).Gap(1).Shrink(0)
-			showT := float32(0)
-			if hovered {
-				showT = 1
+		ui.Text(c, strconvItoa(idx+1)).FontSize(11).FontWeight(540).TextColor(p.faint).Width(18).Shrink(0)
+		ui.Text(c, text).FontSize(12.5).LineHeight(1.6).TextColor(p.text).Grow(1).MaxLines(2).Selectable()
+		iconButton(c, p, iconPencil, 24, "编辑记忆", func() {
+			a.memEditID = m.ID
+			a.memEditText = m.Content
+			a.memEditFocus = true
+			a.memErr = ""
+			a.memNewOpen = false
+			a.redraw()
+		})
+		iconButton(c, p, iconTrash, 24, "删除记忆", func() {
+			if a.svc.DeleteMemory(m.ID) {
+				if a.memEditID == m.ID {
+					a.memEditID = ""
+				}
+				a.showToast("已删除记忆")
+				a.redraw()
 			}
-			t := acts.AnimateTo("mem-acts", showT, motionHover)
-			acts.Opacity(t).IgnoreInput(t < 0.5)
-			acts.Children(func() {
-				iconButton(c, p, iconPencil, 24, "编辑记忆", func() {
-					a.memEditID = m.ID
-					a.memEditText = m.Content
-					a.memEditFocus = true
-					a.memErr = ""
-					a.memNewOpen = false
-					a.redraw()
-				})
-				iconButton(c, p, iconTrash, 24, "删除记忆", func() {
-					if a.svc.DeleteMemory(m.ID) {
-						if a.memEditID == m.ID {
-							a.memEditID = ""
-						}
-						a.showToast("已删除记忆")
-						a.redraw()
-					}
-				})
-			})
 		})
 	})
 }

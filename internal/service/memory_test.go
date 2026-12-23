@@ -131,7 +131,7 @@ func TestExtractMemoryCandidates(t *testing.T) {
 	}
 }
 
-func TestMemoryInjectedOnSendAndDeduped(t *testing.T) {
+func TestMemoryProtocolInjectedAndAppliedFromAnswer(t *testing.T) {
 	ft := &fakeTransport{
 		user:       model.User{ID: "u1"},
 		createSess: model.Session{ID: "s-mem", Title: "新对话", UpdatedAt: 1700000005000},
@@ -150,19 +150,56 @@ func TestMemoryInjectedOnSendAndDeduped(t *testing.T) {
 	})
 	ft.mu.Lock()
 	prompt := ft.lastReq.Prompt
+	fs := ft.lastStream
 	ft.mu.Unlock()
-	if !strings.Contains(prompt, model.MemoryBlockStart) || !strings.Contains(prompt, "- 我住在杭州，喜欢喝美式") {
-		t.Fatalf("prompt missing memory block: %q", prompt)
-	}
 	if !strings.Contains(prompt, "记住：我住在杭州，喜欢喝美式") {
 		t.Fatalf("prompt missing user text: %q", prompt)
 	}
-	mems := svc.Memories()
-	if len(mems) != 1 || mems[0].Source != model.MemorySourceAuto {
-		t.Fatalf("auto memory not stored: %+v", mems)
+	if !strings.Contains(prompt, model.MemoryTaskStart) || !strings.HasSuffix(strings.TrimSpace(prompt), model.MemoryTaskEnd) {
+		t.Fatalf("memory task block must sit at the end of the prompt: %q", prompt)
 	}
-	if saved, _ := st.LoadMemories(); len(saved) != 1 {
-		t.Fatalf("auto memory not persisted: %+v", saved)
+	// The protocol instruction is hidden from the user's message bubble/editor.
+	userText := ""
+	for _, m := range svc.MessagesFor("s-mem") {
+		if m.Role == model.RoleUser {
+			userText = model.StripToneBlocks(m.Text())
+		}
+	}
+	if userText != "记住：我住在杭州，喜欢喝美式" {
+		t.Fatalf("visible user text = %q", userText)
+	}
+	// Memories are now written only after the answer model returns its block.
+	if got := svc.Memories(); len(got) != 0 {
+		t.Fatalf("memory should wait for model ops: %+v", got)
+	}
+	fs.ch <- transport.StreamEvent{Kind: transport.EvReady, ResponseID: "m-a", RequestID: "m-u"}
+	fs.ch <- transport.StreamEvent{Kind: transport.EvMeta, MessageID: "m-a", ParentID: "m-u"}
+	fs.ch <- transport.StreamEvent{Kind: transport.EvFrag, Index: 0, FragTyp: model.FragResponse, Op: "set", Text: "好的。"}
+	fs.ch <- transport.StreamEvent{Kind: transport.EvFrag, Index: 0, FragTyp: model.FragResponse, Op: "append",
+		Text: "\n\n" + model.MemoryOpsStart + "\n" + `{"ops":[{"op":"add","content":"住在杭州"},{"op":"add","content":"喜欢喝美式"}]}` + "\n" + model.MemoryOpsEnd}
+	fs.ch <- transport.StreamEvent{Kind: transport.EvClose}
+	fs.ch <- transport.StreamEvent{Kind: transport.EvEnd}
+	waitFor(t, "memory ops applied", func() bool { return len(svc.Memories()) == 2 })
+	waitFor(t, "turn finalized", func() bool { return !svc.Streaming() })
+
+	mems := svc.Memories()
+	if len(mems) != 2 || mems[0].Source != model.MemorySourceAuto || mems[1].Source != model.MemorySourceAuto {
+		t.Fatalf("auto memories = %+v", mems)
+	}
+	if saved, _ := st.LoadMemories(); len(saved) != 2 {
+		t.Fatalf("auto memories not persisted: %+v", saved)
+	}
+	var assist string
+	for _, m := range svc.MessagesFor("s-mem") {
+		if m.Role == model.RoleAssistant {
+			assist = m.Text()
+		}
+	}
+	if assist != "好的。" {
+		t.Fatalf("assistant text leaked hidden ops block: %q", assist)
+	}
+	if snap := svc.Snapshot(); snap.MemoryRemembered != 2 {
+		t.Fatalf("memory notice = %+v", snap)
 	}
 
 	// The same block is not repeated when the previous user message already
@@ -192,16 +229,17 @@ func TestMemoryInjectedOnSendAndDeduped(t *testing.T) {
 	svc.PatchSettings(func(set *model.Settings) { set.MemoryEnabled = false })
 	svc.mu.Lock()
 	off := svc.memorySendBlockLocked(nil)
+	task := svc.memoryOpsTaskBlockLocked()
 	svc.mu.Unlock()
-	if off != "" {
-		t.Fatalf("memory block must be empty when disabled: %q", off)
+	if off != "" || task != "" {
+		t.Fatalf("memory block/task must be empty when disabled: %q %q", off, task)
 	}
 	if got := extractMemoryCandidates("记住：我喜欢跑步", false); len(got) != 1 {
 		t.Fatalf("candidate extraction should be independent of settings: %#v", got)
 	}
 }
 
-func TestMemoryAutoToggleControlsDurableFacts(t *testing.T) {
+func TestMemoryAutoToggleControlsTaskMode(t *testing.T) {
 	ft := &fakeTransport{
 		user:       model.User{ID: "u1"},
 		createSess: model.Session{ID: "s-mem2", Title: "新对话", UpdatedAt: 1700000005000},
@@ -219,8 +257,14 @@ func TestMemoryAutoToggleControlsDurableFacts(t *testing.T) {
 		defer ft.mu.Unlock()
 		return ft.lastStream != nil
 	})
+	ft.mu.Lock()
+	prompt := ft.lastReq.Prompt
+	ft.mu.Unlock()
+	if !strings.Contains(prompt, model.MemoryTaskStart) || !strings.Contains(prompt, "自动整理已关闭") {
+		t.Fatalf("auto-off prompt missing task mode: %q", prompt)
+	}
 	if got := svc.Memories(); len(got) != 0 {
-		t.Fatalf("auto extraction should be off: %+v", got)
+		t.Fatalf("auto extraction should be off until model ops arrive: %+v", got)
 	}
 }
 

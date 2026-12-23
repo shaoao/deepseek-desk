@@ -186,10 +186,21 @@ func (s *Service) ReplaceMemories(list []model.Memory) int {
 	return len(out)
 }
 
-// memoryKey normalizes content for duplicate detection.
+// memoryKey normalizes content for duplicate detection: case, trailing
+// punctuation and an optional leading subject ("用户"/"我") are ignored so
+// model-written and manual versions of the same fact dedupe cleanly.
 func memoryKey(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
-	return strings.TrimRight(s, "。.,，!！?？;；")
+	s = strings.TrimRight(s, "。.,，!！?？;； ")
+	for _, p := range []string{"用户", "我"} {
+		if strings.HasPrefix(s, p) {
+			rest := strings.TrimSpace(strings.TrimPrefix(s, p))
+			if utf8.RuneCountInString(rest) >= 2 {
+				s = rest
+			}
+		}
+	}
+	return s
 }
 
 // memoryDuplicateLocked reports whether content duplicates a stored memory

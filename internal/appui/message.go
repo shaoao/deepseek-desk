@@ -169,7 +169,7 @@ func (a *App) submitEditText(snap service.Snapshot, m model.Message, text string
 
 func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m model.Message, rowKey int) {
 	trace := hasTrace(m)
-	raw := m.Text()
+	raw := model.VisibleAssistantText(m.Text(), m.Status == model.StatusStream)
 	hasText := hasVisibleText(raw)
 	live := m.Status == model.StatusStream
 	ls := float32(snap.Settings.LetterSpacing)
@@ -240,7 +240,7 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 			if live && !a.isSpeaking(m.ID) {
 				a.organizingLine(c, p, snap, m, hasText, trace, true)
 			} else if !live && !snap.Streaming && latestAssistantID(snap) == m.ID &&
-				(snap.MemoryActivity == "writing" || snap.MemoryRemembered > 0) {
+				(snap.MemoryActivity == "writing" || hasMemoryNotice(snap)) {
 				a.organizingLine(c, p, snap, m, hasText, trace, false)
 			}
 			a.renderAnswerIssue(c, p, snap, m, live)
@@ -265,10 +265,30 @@ func latestAssistantID(snap service.Snapshot) string {
 	return ""
 }
 
+// memoryNoticeLabel builds the short bottom status line for memory changes
+// made by the last answer, e.g. "已记住 1 条 · 已忘掉 1 条".
+func memoryNoticeLabel(snap service.Snapshot) string {
+	var parts []string
+	if snap.MemoryRemembered > 0 {
+		parts = append(parts, "已记住 "+strconvItoa(snap.MemoryRemembered)+" 条")
+	}
+	if snap.MemoryUpdated > 0 {
+		parts = append(parts, "已更新 "+strconvItoa(snap.MemoryUpdated)+" 条")
+	}
+	if snap.MemoryForgotten > 0 {
+		parts = append(parts, "已忘掉 "+strconvItoa(snap.MemoryForgotten)+" 条")
+	}
+	return strings.Join(parts, " · ")
+}
+
+func hasMemoryNotice(snap service.Snapshot) bool {
+	return snap.MemoryRemembered > 0 || snap.MemoryUpdated > 0 || snap.MemoryForgotten > 0
+}
+
 // memoryTraceLabel returns the inline memory status hosted by the thinking
 // trace: reading/writing while memory work is active, then a brief "已记住 N
-// 条" for the newest answer. The status belongs to the newest assistant
-// message of the open conversation.
+// 条" (and update/forget counts) for the newest answer. The status belongs to
+// the newest assistant message of the open conversation.
 func (a *App) memoryTraceLabel(snap service.Snapshot, m model.Message, live bool) (string, bool) {
 	latest := latestAssistantID(snap)
 	if live && snap.MemoryActivity == "reading" {
@@ -277,8 +297,8 @@ func (a *App) memoryTraceLabel(snap service.Snapshot, m model.Message, live bool
 	if snap.MemoryActivity == "writing" && (live || (latest != "" && m.ID == latest)) {
 		return "正在整理记忆", true
 	}
-	if !live && snap.MemoryRemembered > 0 && latest != "" && m.ID == latest {
-		return "已记住 " + strconvItoa(snap.MemoryRemembered) + " 条", false
+	if !live && hasMemoryNotice(snap) && latest != "" && m.ID == latest {
+		return memoryNoticeLabel(snap), false
 	}
 	return "", false
 }
@@ -286,7 +306,7 @@ func (a *App) memoryTraceLabel(snap service.Snapshot, m model.Message, live bool
 // organizingLabel picks the inline status wording for a phase. Memory work
 // cycles through a few natural variants; every other phase reads the single
 // quiet phrase 「正在梳理回答」 so the line stays calm and easy to scan.
-func organizingLabel(state string, remembered, bucket int) (string, bool) {
+func organizingLabel(state string, snap service.Snapshot, bucket int) (string, bool) {
 	var variants []string
 	working := true
 	switch state {
@@ -295,14 +315,10 @@ func organizingLabel(state string, remembered, bucket int) (string, bool) {
 	case "writing":
 		variants = []string{"正在整理记忆", "正在归纳长期记忆", "正在更新记忆库"}
 	case "remembered":
-		if remembered <= 0 {
-			return "", false
+		if label := memoryNoticeLabel(snap); label != "" {
+			return label, false
 		}
-		variants = []string{
-			"已记住 " + strconvItoa(remembered) + " 条",
-			"已记下 " + strconvItoa(remembered) + " 条",
-		}
-		working = false
+		return "", false
 	case "thinking", "default":
 		return "正在梳理回答", true
 	default:
@@ -322,7 +338,7 @@ func organizingState(snap service.Snapshot, live, hasText, trace bool) string {
 		return "reading"
 	case snap.MemoryActivity == "writing":
 		return "writing"
-	case snap.MemoryRemembered > 0:
+	case hasMemoryNotice(snap):
 		return "remembered"
 	case !live:
 		return ""
@@ -347,7 +363,7 @@ func (a *App) organizingLine(c *ui.Context, p palette, snap service.Snapshot, m 
 		return
 	}
 	bucket := int(c.Now().UnixMilli() / 2600)
-	label, working := organizingLabel(state, snap.MemoryRemembered, bucket)
+	label, working := organizingLabel(state, snap, bucket)
 	if label == "" {
 		return
 	}
@@ -499,7 +515,7 @@ func (a *App) renderAltAnswer(c *ui.Context, p palette, snap service.Snapshot, m
 		})
 		a.mdRefMsg = *alt
 		a.mdCtx = c
-		md := markdown.View(c, a.refSource(m.ID+":alt", alt.Text()), &a.md)
+		md := markdown.View(c, a.refSource(m.ID+":alt", model.VisibleAssistantText(alt.Text(), false)), &a.md)
 		md.LetterSpacing(float32(snap.Settings.LetterSpacing))
 	})
 }
@@ -509,12 +525,12 @@ func (a *App) renderComparePane(c *ui.Context, p palette, snap service.Snapshot,
 		tag := "新回答"
 		body := m
 		key := m.ID
-		source := m.Text()
+		source := model.VisibleAssistantText(m.Text(), false)
 		if old && m.AltAnswer != nil {
 			tag = "旧回答"
 			body = *m.AltAnswer
 			key = m.ID + ":old"
-			source = m.AltAnswer.Text()
+			source = model.VisibleAssistantText(m.AltAnswer.Text(), false)
 		}
 		ui.Row(c).AlignItems(ui.Center).Height(18).Gap(6).Children(func() {
 			ui.Box(c).Size(6, 6).Radius(3).Background(pick(old, p.faint, p.accent))
@@ -525,7 +541,7 @@ func (a *App) renderComparePane(c *ui.Context, p palette, snap service.Snapshot,
 		box := ui.Column(c).FillWidth().Background(p.bg).Border(1, p.hairline).Radius(12).
 			Padding(10, 12).Gap(6)
 		box.Children(func() {
-			if strings.TrimSpace(body.Text()) == "" {
+			if source == "" {
 				ui.Text(c, "（此回答没有正文内容）").FontSize(12).TextColor(p.faint)
 				return
 			}
@@ -906,7 +922,7 @@ func (a *App) copyButton(c *ui.Context, p palette, m model.Message) {
 		}
 	})
 	if btn.Clicked() {
-		c.WriteClipboard(m.Text())
+		c.WriteClipboard(model.VisibleAssistantText(m.Text(), false))
 		a.copiedID = id
 		win := a.win
 		time.AfterFunc(1400*time.Millisecond, func() {

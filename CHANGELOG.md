@@ -1,5 +1,14 @@
 # 更新内容
 
+## 2026-12-24 — 长期记忆改由回答模型语义整理（0.6.29）
+
+- 新协议：`model.MemoryOpsTaskBlock(auto)` 生成隐藏的记忆维护指令（`<!-- deepmac:memtask:start/end -->`），在 `SendWithAttachments` 与编辑重发时以 `WithTrailingHidden` 追加到用户消息最末尾；`MemoryOpsStart/End` 标记模型返回的 JSON 操作块（兼容 `<dm-memory>` 与末尾 ```memory 围栏）。
+- 注入内容：提示词包含当前【长期记忆】列表（沿用 `MemoryBlock`），并要求模型在完整回答结束后输出 `{"ops":[{"op":"add|update|delete",...}]}`；记忆写成省略主语的短事实，主动提取长期偏好/身份/计划（如“明年想去新疆”），改口/搬家/换工具时同步更新或删除旧记忆，删除全部用 `"*"`。`MemoryAuto` 关闭时只响应明确记住/忘掉请求。
+- 隐藏与解析：`model.VisibleAssistantText(s, live)` 剥除协议块并在流式阶段隐藏未完成的起始标记；聊天正文、复制、朗读、对比、引用与答案完整性检查均使用可见文本。`finalizeTurn` 在回答完成后解析隐藏块、剥离并持久化干净的助手消息，再调用 `applyAssistantMemoryOps` 应用操作；全流程不新增 Completion 请求、不创建隐藏会话。
+- 删除语义：`deleteMemoryMatchesLocked` 支持 `*` 清空全部、内存 ID、序号、原文/关键词子串（如“关于新疆的记忆”消去包装词后匹配多条），以及 bigram 相似度 ≥ 0.45 的模糊兜底；`update` 若新内容已存在则移除旧条，避免残留重复；`memoryKey` 忽略句首“用户/我”以改进去重。
+- 状态反馈：Snapshot 新增 `MemoryUpdated` / `MemoryForgotten`，底部状态行支持组合显示“已记住 N 条 · 已更新 N 条 · 已忘掉 N 条”；设置→记忆文案更新为“由当前回答模型顺带提炼…不新增请求/会话”。
+- 测试：新增 `model/memory_protocol_test.go`、`service/memory_protocol_test.go`，覆盖任务块位置与剥离、流式半截标记隐藏、多种 JSON 形态容错、解析失败忽略、去重、语义/多目标删除、清空全部、禁用记忆跳过、助手片段清理；旧本地规则路径不再接入回答流程。
+
 ## 2026-12-24 — 修复渲染图表时 JSC 闪退、思考轨道图标与自动折叠开关（0.6.28）
 
 - 崩溃根因：崩溃报告显示故障线程为 `JSC Heap Collector Thread`，崩溃时 WebKit WebContent 反复出现 `runJavaScriptInFrameInScriptWorld: Request to run JavaScript failed`。macOS 15 自带 WebKit（< 622）会把 `WKScriptMessageHandler` 的消息体和 `callAsyncJavaScript` 的返回值在主线程用 JavaScriptCore 转成 Objective-C 对象，导致主线程被注册进 JSC 的 GC；GC 线程扫描正在跑 Go 代码的栈时读到负栈深，触发 `Trace/BPT trap: 5`。修法：

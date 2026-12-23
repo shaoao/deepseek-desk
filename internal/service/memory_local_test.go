@@ -140,25 +140,14 @@ func TestDistillMemoriesLocalKeepsUserStyle(t *testing.T) {
 }
 
 func TestDistillMemoriesLocalNoServerSideEffects(t *testing.T) {
-	ft := &fakeTransport{user: model.User{ID: "u1"}}
-	svc, _ := newTestService(t, ft)
-	svc.PatchSettings(func(set *model.Settings) { set.MemoryAuto = true })
-	svc.maybeAnalyzeMemories("我是后端工程师，平时用 Go 写服务，住在杭州", "好的。")
-	waitFor(t, "local memories", func() bool {
-		return len(svc.Memories()) >= 2
-	})
+	ops := distillMemoriesLocal("我是后端工程师，平时用 Go 写服务，住在杭州", nil)
 	contents := map[string]bool{}
-	for _, m := range svc.Memories() {
-		contents[m.Content] = true
+	for _, op := range ops {
+		contents[op.Content] = true
 	}
 	for _, want := range []string{"职业是后端工程师", "常用 Go 写服务", "住在杭州"} {
 		if !contents[want] {
-			t.Fatalf("missing %q in %+v", want, svc.Memories())
+			t.Fatalf("missing %q in %+v", want, ops)
 		}
-	}
-	ft.mu.Lock()
-	defer ft.mu.Unlock()
-	if ft.createCalls != 0 || ft.lastStream != nil || len(ft.deleted) != 0 {
-		t.Fatalf("unexpected server traffic: calls=%d stream=%v deleted=%v", ft.createCalls, ft.lastStream, ft.deleted)
 	}
 }

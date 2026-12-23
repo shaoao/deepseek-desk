@@ -36,14 +36,14 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 			ui.Column(c).FillWidth().Background(p.sidebarSolid).Radius(16).
 				Padding(15, 16, 15, 16).Gap(14).Children(func() {
 				a.toggleRow(c, p, "启用长期记忆",
-					"发送消息时自动带入已记住的偏好与背景；与当前明确要求冲突时以当前要求为准，界面与复制内容中不会显示。",
+					"发送消息时自动带入已记住的偏好与背景。回答末尾会附一段隐藏的记忆更新协议，由当前回答模型顺带判断记下、更新或忘掉哪些内容；界面与复制内容中不会显示。",
 					s.MemoryEnabled, func(v bool) {
 						a.svc.PatchSettings(func(st *model.Settings) { st.MemoryEnabled = v })
 					})
 				ui.Row(c).AlignItems(ui.Center).Gap(12).Opacity(pickF(s.MemoryEnabled, 1, 0.42)).Children(func() {
 					ui.Column(c).Grow(1).Gap(3).Children(func() {
 						ui.Text(c, "自动整理记忆").FontSize(13.5).FontWeight(500).TextColor(p.text)
-						ui.Text(c, "每次回答结束后，在本机按规则从你的消息中提炼值得长期记住的信息并写入记忆库：不调用模型、不新建服务端会话、不上传任何内容。").
+						ui.Text(c, "开启后，每次回答都由模型顺带提炼值得长期记住的信息并写入记忆库：不新增请求、不新建服务端会话、不上传额外内容；关闭后只响应你明确提出的记住或忘掉请求。").
 							FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 					})
 					toggleSwitch(c, p, "toggle:自动整理记忆", s.MemoryAuto, !s.MemoryEnabled, func() {

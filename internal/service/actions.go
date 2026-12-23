@@ -198,6 +198,9 @@ func (s *Service) editMessageInternal(sessionID, userMsgID, newText string, atts
 		}
 	}
 	fullText := model.WithHiddenBlocks(hidden, visibleNew)
+	if task := s.memoryOpsTaskBlockLocked(); task != "" {
+		fullText = model.WithTrailingHidden(task, fullText)
+	}
 	frags := make([]model.Fragment, 0, 2)
 	// Keep non-request fragments that are not FILE (e.g. older attachments
 	// are replaced when new ones are supplied, otherwise preserved).

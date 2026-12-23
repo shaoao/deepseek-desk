@@ -12,14 +12,14 @@ import (
 )
 
 const (
-	memoryAnalysisMaxNew = 3
-	memoryAnalysisMaxOps = 8
+	memoryAnalysisMaxNew = 5
+	memoryAnalysisMaxOps = 12
 	// memoryRememberedTTL is how long the inline status line shows
 	// "已记住 N 条" before returning to its normal wording.
 	memoryRememberedTTL = 3 * time.Second
 	// memoryAutoMaxRunes keeps automatically distilled memories short and
 	// plain; anything longer is usually pasted code or logs, not a fact.
-	memoryAutoMaxRunes = 80
+	memoryAutoMaxRunes = 120
 )
 
 // memoryOp is one edit the background memory model asks for. Op is "add",
@@ -187,44 +187,6 @@ func pruneInvalidAutoMemories(list []model.Memory) (kept, removed []model.Memory
 	return kept, removed
 }
 
-// maybeAnalyzeMemories reconciles the memory library with the user's message
-// using only local rules: no hidden server conversation, no extra completion.
-// It runs on a goroutine after a reply finishes, never blocks the chat, and
-// delegates the actual writing to applyMemoryOps (dedupe, cap, persistence).
-func (s *Service) maybeAnalyzeMemories(userText, assistText string) {
-	userText = strings.TrimSpace(userText)
-	if utf8.RuneCountInString(userText) < 2 {
-		return
-	}
-	s.mu.Lock()
-	if !s.settings.MemoryEnabled || !s.settings.MemoryAuto {
-		s.mu.Unlock()
-		return
-	}
-	existing := make([]model.Memory, len(s.memories))
-	copy(existing, s.memories)
-	s.memAnalyzing = true
-	s.mu.Unlock()
-	s.changed()
-
-	go func() {
-		defer func() {
-			s.mu.Lock()
-			s.memAnalyzing = false
-			s.mu.Unlock()
-			s.changed()
-		}()
-		ops := distillMemoriesLocal(userText, existing)
-		if len(ops) == 0 {
-			return
-		}
-		res := s.applyMemoryOps(ops)
-		if n := len(res.Added); n > 0 {
-			s.setMemoryRemembered(n)
-		}
-	}()
-}
-
 // memoryApplyResult summarizes what an automatic memory analysis changed.
 type memoryApplyResult struct {
 	Added   []model.Memory
@@ -266,7 +228,8 @@ func resolveMemoryTargets(ops []memoryOp, ids []string) []memoryOp {
 }
 
 // matchMemoryLocked finds an existing memory by id, 1-based index or by text /
-// keyword overlap. Must be called with s.mu held.
+// keyword overlap. It also accepts natural-language wrappers like "关于X的记忆"
+// and falls back to bigram similarity for paraphrased targets. Must hold s.mu.
 func (s *Service) matchMemoryLocked(target string) int {
 	t := strings.TrimSpace(target)
 	if t == "" || len(s.memories) == 0 {
@@ -280,7 +243,10 @@ func (s *Service) matchMemoryLocked(target string) int {
 	if n, ok := memoryTargetIndex(t); ok && n >= 1 && n <= len(s.memories) {
 		return n - 1
 	}
-	key := memoryKey(t)
+	key := memoryTargetKey(t)
+	if key == "" {
+		key = memoryKey(t)
+	}
 	if key == "" {
 		return -1
 	}
@@ -308,6 +274,15 @@ func (s *Service) matchMemoryLocked(target string) int {
 	}
 	if bestScore >= 2 {
 		return best
+	}
+	bestFuzzy, bestFuzzyScore := -1, 0.0
+	for i, m := range s.memories {
+		if score := memorySimilarity(t, m.Content); score > bestFuzzyScore {
+			bestFuzzy, bestFuzzyScore = i, score
+		}
+	}
+	if bestFuzzyScore >= 0.45 {
+		return bestFuzzy
 	}
 	return -1
 }
@@ -351,14 +326,34 @@ func (s *Service) applyMemoryOps(ops []memoryOp) memoryApplyResult {
 	for _, op := range ops {
 		switch op.Op {
 		case "delete":
-			idx := s.matchMemoryLocked(op.Target)
-			if idx < 0 {
+			indices := s.deleteMemoryMatchesLocked(op.Target)
+			if len(indices) == 0 {
 				continue
 			}
-			m := s.memories[idx]
-			s.memories = append(s.memories[:idx], s.memories[idx+1:]...)
-			res.Deleted = append(res.Deleted, m)
-			toDelete = append(toDelete, m.ID)
+			removeIDs := make(map[string]bool, len(indices))
+			removeIdx := make(map[int]bool, len(indices))
+			for _, idx := range indices {
+				if idx < 0 || idx >= len(s.memories) {
+					continue
+				}
+				if id := s.memories[idx].ID; id != "" {
+					removeIDs[id] = true
+				} else {
+					removeIdx[idx] = true
+				}
+			}
+			kept := s.memories[:0]
+			for i, m := range s.memories {
+				if (m.ID != "" && removeIDs[m.ID]) || (m.ID == "" && removeIdx[i]) {
+					res.Deleted = append(res.Deleted, m)
+					if m.ID != "" {
+						toDelete = append(toDelete, m.ID)
+					}
+					continue
+				}
+				kept = append(kept, m)
+			}
+			s.memories = kept
 		case "update":
 			content, ok := validMemoryContent(op.Content)
 			if !ok {
@@ -370,7 +365,16 @@ func (s *Service) applyMemoryOps(ops []memoryOp) memoryApplyResult {
 				continue
 			}
 			id := s.memories[idx].ID
-			if s.memoryDuplicateLocked(content, id) || s.memories[idx].Content == content {
+			if s.memories[idx].Content == content {
+				continue
+			}
+			if s.memoryDuplicateLocked(content, id) {
+				// The target was updated to something already stored: drop the
+				// stale old entry instead of keeping two near-identical items.
+				old := s.memories[idx]
+				s.memories = append(s.memories[:idx], s.memories[idx+1:]...)
+				res.Deleted = append(res.Deleted, old)
+				toDelete = append(toDelete, old.ID)
 				continue
 			}
 			s.memories[idx].Content = content
@@ -411,15 +415,16 @@ func (s *Service) addAutoMemories(cands []string) []model.Memory {
 	return s.applyMemoryOps(ops).Added
 }
 
-// setMemoryRemembered publishes how many memories were just stored; the
-// inline status line shows "已记住 N 条" for memoryRememberedTTL and then
-// returns to its normal wording.
-func (s *Service) setMemoryRemembered(n int) {
-	if n <= 0 {
+// setMemoryNotice publishes the memory changes just applied so the inline
+// status line can briefly show "已记住 N 条 / 已更新 N 条 / 已忘掉 N 条".
+func (s *Service) setMemoryNotice(added, updated, deleted int) {
+	if added <= 0 && updated <= 0 && deleted <= 0 {
 		return
 	}
 	s.mu.Lock()
-	s.memRemembered = n
+	s.memRemembered = added
+	s.memUpdated = updated
+	s.memForgotten = deleted
 	s.memRememberedAt = time.Now()
 	s.memRememberedSeq++
 	seq := s.memRememberedSeq
@@ -427,8 +432,10 @@ func (s *Service) setMemoryRemembered(n int) {
 	s.changed()
 	time.AfterFunc(memoryRememberedTTL, func() {
 		s.mu.Lock()
-		if s.memRememberedSeq == seq && s.memRemembered == n {
+		if s.memRememberedSeq == seq {
 			s.memRemembered = 0
+			s.memUpdated = 0
+			s.memForgotten = 0
 			s.memRememberedAt = time.Time{}
 			s.mu.Unlock()
 			s.changed()
@@ -437,3 +444,6 @@ func (s *Service) setMemoryRemembered(n int) {
 		s.mu.Unlock()
 	})
 }
+
+// setMemoryRemembered is kept for existing call sites/tests.
+func (s *Service) setMemoryRemembered(n int) { s.setMemoryNotice(n, 0, 0) }

@@ -67,7 +67,7 @@ func TestSendWithToneInjectsOnlyWhenNeeded(t *testing.T) {
 	req1 := ftr.lastReq
 	ftr.mu.Unlock()
 	if !strings.Contains(req1.Prompt, model.ToneBasePrompt) || !strings.Contains(req1.Prompt, "【专业可靠】") ||
-		strings.Contains(req1.Prompt, "以下设定替换之前的语气。") || !strings.HasSuffix(req1.Prompt, "第一问") {
+		strings.Contains(req1.Prompt, "以下设定替换之前的语气。") || !strings.HasSuffix(model.StripToneBlocks(req1.Prompt), "第一问") {
 		t.Fatalf("first prompt wrong: %q", req1.Prompt)
 	}
 	msgs := svc.MessagesFor("s1")
@@ -88,7 +88,7 @@ func TestSendWithToneInjectsOnlyWhenNeeded(t *testing.T) {
 	ftr.mu.Lock()
 	req2 := ftr.lastReq
 	ftr.mu.Unlock()
-	if req2.Prompt != "第二问" {
+	if got := model.StripToneBlocks(req2.Prompt); got != "第二问" || model.HasToneBlock(req2.Prompt) {
 		t.Fatalf("same-tone prompt = %q, want plain", req2.Prompt)
 	}
 	closeStream(t, svc, ftr, 2)
@@ -106,7 +106,7 @@ func TestSendWithToneInjectsOnlyWhenNeeded(t *testing.T) {
 	ftr.mu.Lock()
 	req3 := ftr.lastReq
 	ftr.mu.Unlock()
-	if !strings.Contains(req3.Prompt, "以下设定替换之前的语气。") || !strings.Contains(req3.Prompt, "【亲和友善】") || !strings.HasSuffix(req3.Prompt, "第三问") {
+	if !strings.Contains(req3.Prompt, "以下设定替换之前的语气。") || !strings.Contains(req3.Prompt, "【亲和友善】") || !strings.HasSuffix(model.StripToneBlocks(req3.Prompt), "第三问") {
 		t.Fatalf("switch prompt wrong: %q", req3.Prompt)
 	}
 	closeStream(t, svc, ftr, 3)
@@ -124,7 +124,7 @@ func TestSendWithToneInjectsOnlyWhenNeeded(t *testing.T) {
 	ftr.mu.Lock()
 	req4 := ftr.lastReq
 	ftr.mu.Unlock()
-	if req4.Prompt != "第四问" {
+	if got := model.StripToneBlocks(req4.Prompt); got != "第四问" || model.HasToneBlock(req4.Prompt) {
 		t.Fatalf("default prompt = %q", req4.Prompt)
 	}
 	for _, m := range svc.MessagesFor("s1") {
@@ -157,7 +157,7 @@ func TestEditAndRegenerateKeepToneBlock(t *testing.T) {
 	ftr.mu.Lock()
 	er := ftr.lastEdit
 	ftr.mu.Unlock()
-	if !strings.Contains(er.Prompt, "【直言不讳】") || !strings.HasSuffix(er.Prompt, "新问题") {
+	if !strings.Contains(er.Prompt, "【直言不讳】") || !strings.HasSuffix(model.StripToneBlocks(er.Prompt), "新问题") {
 		t.Fatalf("edit lost tone block: %q", er.Prompt)
 	}
 	if got := model.StripToneBlocks(svc.MessagesFor("s1")[0].Text()); got != "新问题" {
@@ -191,7 +191,7 @@ func TestEditAndRegenerateKeepToneBlock(t *testing.T) {
 	if regenCalls != 0 {
 		t.Fatal("should use EditMessage fallback for first message without tone")
 	}
-	if !strings.Contains(er2.Prompt, "【直言不讳】") || !strings.HasSuffix(er2.Prompt, "普通首问") {
+	if !strings.Contains(er2.Prompt, "【直言不讳】") || !strings.HasSuffix(model.StripToneBlocks(er2.Prompt), "普通首问") {
 		t.Fatalf("regenerate fallback prompt = %q", er2.Prompt)
 	}
 	msgs := svc2.MessagesFor("s2")

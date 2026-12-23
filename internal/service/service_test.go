@@ -195,7 +195,7 @@ func TestDraftSendCreatesSessionAndStreams(t *testing.T) {
 	}
 	// immediately: optimistic user + assistant placeholder visible in draft
 	snap := svc.Snapshot()
-	if len(snap.Messages) != 2 || snap.Messages[0].Text() != "用一句话解释递归" || snap.Messages[1].Status != model.StatusStream || !snap.Streaming {
+	if len(snap.Messages) != 2 || model.StripToneBlocks(snap.Messages[0].Text()) != "用一句话解释递归" || snap.Messages[1].Status != model.StatusStream || !snap.Streaming {
 		t.Fatalf("optimistic snapshot = %+v", snap)
 	}
 	// wait until runSend has created the session and started the stream
@@ -208,7 +208,7 @@ func TestDraftSendCreatesSessionAndStreams(t *testing.T) {
 	req := ft.lastReq
 	fs := ft.lastStream
 	ft.mu.Unlock()
-	if req.SessionID != "s-new" || req.Prompt != "用一句话解释递归" || req.ParentMessageID != "" {
+	if req.SessionID != "s-new" || model.StripToneBlocks(req.Prompt) != "用一句话解释递归" || req.ParentMessageID != "" {
 		t.Fatalf("request = %+v", req)
 	}
 	waitFor(t, "current moved to server session", func() bool { return svc.Current() == "s-new" })

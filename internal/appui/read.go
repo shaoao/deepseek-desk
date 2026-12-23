@@ -843,7 +843,7 @@ func smoothStep01(v float64) float64 {
 // background that follows the sentence being spoken. Text colors never change;
 // the active block scrolls smoothly into view.
 func (a *App) renderReadingAnswer(c *ui.Context, p palette, m model.Message, ls float32) {
-	src := m.Text()
+	src := model.VisibleAssistantText(m.Text(), false)
 	cache := a.readingSegments(m.ID, src)
 	if len(cache.segs) == 0 {
 		return

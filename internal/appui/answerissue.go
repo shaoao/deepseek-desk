@@ -43,7 +43,7 @@ func answerIssueText(m model.Message) string {
 	case model.StatusFiltered:
 		return "内容被安全策略过滤。"
 	}
-	if model.AnswerLooksTruncated(m.Text()) {
+	if model.AnswerLooksTruncated(model.VisibleAssistantText(m.Text(), false)) {
 		return "回答似乎没有写完，内容可能不完整。"
 	}
 	return ""
@@ -68,7 +68,7 @@ func (a *App) renderAnswerIssue(c *ui.Context, p palette, snap service.Snapshot,
 	if danger {
 		accent = p.danger
 	}
-	hasBody := hasVisibleText(m.Text()) || m.Thinking() != ""
+	hasBody := hasVisibleText(model.VisibleAssistantText(m.Text(), false)) || m.Thinking() != ""
 	canAct := m.ID != "" && !isLocalMessage(m.ID) && !snap.Streaming
 	row := ui.Row(c).Key("issue:"+m.ID).FillWidth().Padding(10, 12, 10, 12).Radius(12).
 		Gap(9).AlignItems(ui.Center).Background(accent.Alpha(0.10)).Border(1, accent.Alpha(0.28))

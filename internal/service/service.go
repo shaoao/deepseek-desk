@@ -55,10 +55,13 @@ type Snapshot struct {
 	// "reading" while stored memories are injected into the prompt, "writing"
 	// while the background model is distilling new memories. Empty when idle.
 	MemoryActivity string
-	// MemoryRemembered is the number of memories just stored; it stays fresh
-	// for a few seconds so the inline status line can briefly show "已记住 N
-	// 条" before returning to its default wording.
+	// MemoryRemembered / MemoryUpdated / MemoryForgotten are the counts of
+	// memories just changed by the finished answer's hidden memory block; they
+	// stay fresh for a few seconds so the bottom status line can briefly show
+	// "已记住 N 条 · 已忘掉 M 条" before returning to its default wording.
 	MemoryRemembered int
+	MemoryUpdated    int
+	MemoryForgotten  int
 	// VerifyRequired is true after a refusal that looks like a captcha /
 	// risk-control challenge; the UI offers an in-app verification pane.
 	VerifyRequired bool
@@ -128,6 +131,8 @@ type Service struct {
 	memAnalyzing     bool
 	memCancel        context.CancelFunc
 	memRemembered    int
+	memUpdated       int
+	memForgotten     int
 	memRememberedAt  time.Time
 	memRememberedSeq int
 	hiddenSessions   map[string]bool
@@ -392,6 +397,10 @@ func (s *Service) buildSnapshotLocked() Snapshot {
 	}
 	if s.memRemembered > 0 && time.Since(s.memRememberedAt) < memoryRememberedTTL {
 		snap.MemoryRemembered = s.memRemembered
+	}
+	if (s.memUpdated > 0 || s.memForgotten > 0) && time.Since(s.memRememberedAt) < memoryRememberedTTL {
+		snap.MemoryUpdated = s.memUpdated
+		snap.MemoryForgotten = s.memForgotten
 	}
 
 	if list := s.msgs[s.current]; len(list) > 0 {
@@ -1133,13 +1142,16 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 	// setting; a mid-conversation change injects the new setting (marked as a
 	// replacement) before the next message; repeating the active tone or
 	// choosing 默认 injects nothing.
-	// Only explicit "记住…" requests are stored synchronously; durable facts
-	// are distilled later by the background model analysis, so a message is
-	// never saved wholesale as a memory.
-	addedMemories := s.extractMemoriesLocked(model.StripToneBlocks(text), false)
 	prompt := text
 	if block := s.hiddenSendBlocksLocked(list); block != "" {
 		prompt = model.WithHiddenBlocks(block, text)
+	}
+	// Memory maintenance is delegated to the same answer model: the hidden
+	// protocol instruction sits at the very end of the user's message and the
+	// model appends a hidden ops block at the end of its reply. No extra
+	// request or hidden session is created.
+	if task := s.memoryOpsTaskBlockLocked(); task != "" {
+		prompt = model.WithTrailingHidden(task, prompt)
 	}
 	if s.settings.MemoryEnabled && len(s.memories) > 0 {
 		s.memReading = true
@@ -1205,15 +1217,7 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 			ccancel()
 		}(preemptStop)
 	}
-	if st := s.st; st != nil {
-		for _, m := range addedMemories {
-			_ = st.SaveMemory(m)
-		}
-	}
 	s.changed()
-	if len(addedMemories) > 0 {
-		s.setMemoryRemembered(len(addedMemories))
-	}
 	go s.runSend(ctx, active, prompt, parentID, modelType, thinking, search, refIDs, preempted)
 	return true
 }
@@ -1835,18 +1839,13 @@ func (s *Service) finalizeTurn(active *activeStream, sessionID string, turnErr e
 		s.active.running = false
 	}
 	s.memReading = false
-	var memUser, memAssist string
+	var memRaw string
 	if turnErr == nil && !stopped && m != nil && m.Status == model.StatusOK {
-		memAssist = strings.TrimSpace(model.StripToneBlocks(m.Text()))
-		list := s.msgs[sessionID]
-		for i := len(list) - 1; i >= 0; i-- {
-			if list[i].Role == model.RoleUser {
-				if txt := strings.TrimSpace(model.StripToneBlocks(list[i].Text())); txt != "" {
-					memUser = txt
-					break
-				}
-			}
-		}
+		// Capture the raw answer before hiding the ops block, then clean the
+		// cached message so protocol markers never leak into display, copy,
+		// export or the next turn's local context.
+		memRaw = m.Text()
+		stripAssistantMemoryOps(m)
 	}
 	var usageRec *model.UsageRecord
 	if m != nil && sessionID != "" {
@@ -1869,8 +1868,8 @@ func (s *Service) finalizeTurn(active *activeStream, sessionID string, turnErr e
 		s.persistSession(sessionID)
 	}
 	s.changed()
-	if memUser != "" && memAssist != "" {
-		go s.maybeAnalyzeMemories(memUser, memAssist)
+	if strings.TrimSpace(memRaw) != "" {
+		s.applyAssistantMemoryOps(memRaw)
 	}
 }
 

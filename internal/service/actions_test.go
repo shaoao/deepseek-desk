@@ -157,11 +157,11 @@ func TestEditMessageRewritesUserAndSends(t *testing.T) {
 	ft.mu.Lock()
 	req := ft.editReq
 	ft.mu.Unlock()
-	if req.Prompt != "新问题" || len(req.RefFileIDs) != 1 || req.RefFileIDs[0] != "f1" {
+	if model.StripToneBlocks(req.Prompt) != "新问题" || len(req.RefFileIDs) != 1 || req.RefFileIDs[0] != "f1" {
 		t.Fatalf("request = %+v", req)
 	}
 	snap := svc.Snapshot()
-	if snap.Messages[0].Text() != "新问题" {
+	if model.StripToneBlocks(snap.Messages[0].Text()) != "新问题" {
 		t.Fatalf("user message = %+v", snap.Messages[0])
 	}
 	if snap.Messages[1].Status != model.StatusStream {

@@ -295,7 +295,11 @@ func stripCitationRefs(s string) string {
 // cleanCopyText returns the visible answer as plain text without citation
 // markers.
 func cleanCopyText(m model.Message) string {
-	return stripCitationRefs(m.Text())
+	src := m.Text()
+	if m.Role == model.RoleAssistant {
+		src = model.VisibleAssistantText(src, false)
+	}
+	return stripCitationRefs(src)
 }
 
 // refLinkIcon draws the inline citation chip in place of the marker text: a

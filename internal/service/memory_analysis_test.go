@@ -87,8 +87,8 @@ func TestAddAutoMemoriesRespectsSettingsAndDuplicates(t *testing.T) {
 		t.Fatal("seed memory failed")
 	}
 	added := svc.addAutoMemories([]string{"喜欢喝美式咖啡。", "住在杭州西湖区", "   ", "常用 Go 写后端", "偏好深色模式"})
-	if len(added) != memoryAnalysisMaxNew {
-		t.Fatalf("added = %+v, want %d", added, memoryAnalysisMaxNew)
+	if len(added) != 3 {
+		t.Fatalf("added = %+v, want 3 unique", added)
 	}
 	if added[0].Content != "住在杭州西湖区" || added[0].Source != model.MemorySourceAuto {
 		t.Fatalf("first added = %+v", added[0])
@@ -96,11 +96,11 @@ func TestAddAutoMemoriesRespectsSettingsAndDuplicates(t *testing.T) {
 	if added[1].Content != "常用 Go 写后端" || added[2].Content != "偏好深色模式" {
 		t.Fatalf("added order = %+v", added)
 	}
-	if got := svc.Memories(); len(got) != 1+memoryAnalysisMaxNew {
-		t.Fatalf("memories = %+v, want %d", got, 1+memoryAnalysisMaxNew)
+	if got := svc.Memories(); len(got) != 4 {
+		t.Fatalf("memories = %+v, want 4", got)
 	}
 	saved, err := st.LoadMemories()
-	if err != nil || len(saved) != 1+memoryAnalysisMaxNew {
+	if err != nil || len(saved) != 4 {
 		t.Fatalf("persisted memories = %d, err=%v", len(saved), err)
 	}
 
@@ -110,54 +110,83 @@ func TestAddAutoMemoriesRespectsSettingsAndDuplicates(t *testing.T) {
 	}
 }
 
-// Local distillation must never create a hidden server session or send an
-// extra completion: the whole point is removing that traffic.
-func TestMaybeAnalyzeMemoriesRunsLocallyWithoutServerCalls(t *testing.T) {
-	ft := &fakeTransport{
-		user:       model.User{ID: "u1"},
-		createSess: model.Session{ID: "s-hidden", Title: "临时"},
-	}
-	svc, _ := newTestService(t, ft)
+func TestAssistantMemoryOpsApplyFromHiddenBlock(t *testing.T) {
+	ft := &fakeTransport{user: model.User{ID: "u1"}}
+	svc, st := newTestService(t, ft)
 	if got := svc.CheckAuth(context.Background()); got != model.AuthAuthenticated {
 		t.Fatalf("auth = %v", got)
 	}
-	svc.PatchSettings(func(set *model.Settings) { set.MemoryAuto = true })
-	svc.maybeAnalyzeMemories("我喜欢喝美式咖啡，不加糖", "好的，已经了解你的口味。")
-	waitFor(t, "memory distilled", func() bool {
-		got := svc.Memories()
-		return len(got) == 1 && got[0].Source == model.MemorySourceAuto
-	})
+	raw := "好的。\n\n" + model.MemoryOpsStart + "\n" +
+		`{"ops":[{"op":"add","content":"计划明年去新疆"},{"op":"add","content":"喜欢喝美式咖啡"}]}` +
+		"\n" + model.MemoryOpsEnd
+	res := svc.applyAssistantMemoryOps(raw)
+	if len(res.Added) != 2 || len(res.Updated) != 0 || len(res.Deleted) != 0 {
+		t.Fatalf("result = %+v", res)
+	}
 	got := svc.Memories()
-	if got[0].Content != "喜欢喝美式咖啡，不加糖" {
-		t.Fatalf("distilled = %q", got[0].Content)
+	if len(got) != 2 || got[0].Content != "喜欢喝美式咖啡" || got[0].Source != model.MemorySourceAuto {
+		t.Fatalf("memories = %+v", got)
+	}
+	if saved, err := st.LoadMemories(); err != nil || len(saved) != 2 {
+		t.Fatalf("persisted = %+v err=%v", saved, err)
+	}
+	snap := svc.Snapshot()
+	if snap.MemoryRemembered != 2 {
+		t.Fatalf("memory notice = %+v", snap)
 	}
 	ft.mu.Lock()
 	calls, streams, deleted := ft.createCalls, ft.lastStream, len(ft.deleted)
 	ft.mu.Unlock()
 	if calls != 0 || streams != nil || deleted != 0 {
-		t.Fatalf("local distillation touched the server: createCalls=%d lastStream=%v deleted=%d", calls, streams != nil, deleted)
+		t.Fatalf("memory block touched the server: calls=%d stream=%v deleted=%d", calls, streams != nil, deleted)
 	}
-	waitFor(t, "analysis finished", func() bool {
-		svc.mu.RLock()
-		defer svc.mu.RUnlock()
-		return !svc.memAnalyzing && len(svc.hiddenSessions) == 0
-	})
 }
 
-func TestMaybeAnalyzeMemoriesSkipsWhenDisabled(t *testing.T) {
-	ft := &fakeTransport{user: model.User{ID: "u1"}, createSess: model.Session{ID: "s-hidden"}}
-	svc, _ := newTestService(t, ft)
-	_ = svc.CheckAuth(context.Background())
-	svc.PatchSettings(func(set *model.Settings) { set.MemoryAuto = false })
-	svc.maybeAnalyzeMemories("我喜欢喝美式咖啡", "好的。")
-	ft.mu.Lock()
-	calls := ft.createCalls
-	ft.mu.Unlock()
-	if calls != 0 {
-		t.Fatalf("analysis should not start when MemoryAuto is off: createCalls=%d", calls)
+func TestAssistantMemoryOpsDeleteUpdateSemantic(t *testing.T) {
+	svc, st := newTestService(t, &fakeTransport{})
+	svc.AddMemory("计划明年去新疆")
+	svc.AddMemory("喜欢喝美式咖啡")
+	svc.AddMemory("常用 VS Code")
+	raw := model.MemoryOpsStart + "\n" + `{"ops":[
+		{"op":"delete","target":"关于新疆的记忆"},
+		{"op":"update","target":"喜欢喝美式咖啡","content":"喜欢喝燕麦拿铁"},
+		{"op":"delete","target":"VS Code"}
+	]}` + "\n" + model.MemoryOpsEnd
+	res := svc.applyAssistantMemoryOps(raw)
+	if len(res.Deleted) != 2 || len(res.Updated) != 1 || len(res.Added) != 0 {
+		t.Fatalf("result = %+v", res)
 	}
+	left := svc.Memories()
+	if len(left) != 1 || left[0].Content != "喜欢喝燕麦拿铁" {
+		t.Fatalf("left = %+v", left)
+	}
+	if saved, _ := st.LoadMemories(); len(saved) != 1 || saved[0].Content != "喜欢喝燕麦拿铁" {
+		t.Fatalf("persisted = %+v", saved)
+	}
+	snap := svc.Snapshot()
+	if snap.MemoryUpdated != 1 || snap.MemoryForgotten != 2 {
+		t.Fatalf("memory notice = %+v", snap)
+	}
+}
+
+func TestAssistantMemoryOpsDeleteAll(t *testing.T) {
+	svc, _ := newTestService(t, &fakeTransport{})
+	svc.AddMemory("计划明年去新疆")
+	svc.AddMemory("对花生过敏")
+	raw := model.MemoryOpsStart + "\n" + `{"ops":[{"op":"delete","target":"*"}]}` + "\n" + model.MemoryOpsEnd
+	res := svc.applyAssistantMemoryOps(raw)
+	if len(res.Deleted) != 2 || len(svc.Memories()) != 0 {
+		t.Fatalf("result = %+v left = %+v", res, svc.Memories())
+	}
+}
+
+func TestAssistantMemoryOpsSkipsWhenDisabled(t *testing.T) {
+	svc, _ := newTestService(t, &fakeTransport{})
+	svc.PatchSettings(func(set *model.Settings) { set.MemoryEnabled = false })
+	raw := model.MemoryOpsStart + "\n" + `{"ops":[{"op":"add","content":"计划明年去新疆"}]}` + "\n" + model.MemoryOpsEnd
+	svc.applyAssistantMemoryOps(raw)
 	if n := len(svc.Memories()); n != 0 {
-		t.Fatalf("no memory should be written when auto is off: %+v", svc.Memories())
+		t.Fatalf("no memory should be written when disabled: %+v", svc.Memories())
 	}
 }
 

@@ -406,6 +406,11 @@ func (a *App) attachmentChip(c *ui.Context, p palette, att *attachment) {
 	key := "att:" + att.Key
 	box := ui.Box(c).Key(key).Size(58, 60).Radius(12).Clip().
 		Background(p.surfaceHov).Border(1, pickColor(att.Err != "", p.danger, p.border))
+	if att.Preview != nil {
+		box = box.Cursor(ui.CursorPointer).Label("查看图片 " + att.Name).OnClick(func() {
+			a.openLightbox(key, att.Preview)
+		})
+	}
 	box.Children(func() {
 		if att.Preview != nil {
 			ui.Image(c, att.Preview).Size(58, 60).Fit(ui.Cover)
@@ -566,7 +571,9 @@ func (a *App) renderFiles(c *ui.Context, p palette, m model.Message) {
 			f := f
 			if f.IsImage {
 				if src := a.fileImageSource(f); src != nil {
-					box := ui.Box(c).Size(168, 112).Radius(10).Clip().Background(p.surfaceHov)
+					box := ui.Box(c).Size(168, 112).Radius(10).Clip().Background(p.surfaceHov).
+						Cursor(ui.CursorPointer).Label("查看图片：" + f.FileName).
+						OnClick(func() { a.openLightbox("file:"+f.ID.String(), src) })
 					box.Children(func() {
 						ui.Image(c, src).Size(168, 112).Fit(ui.Cover)
 					})

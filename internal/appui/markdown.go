@@ -207,6 +207,7 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 		copied = true
 	}
 
+	shellLang := isShellLang(b.Language)
 	box := ui.Column(c).Background(p.codeBg).Border(1, p.border).Radius(14).
 		AlignSelf(ui.Stretch).Clip()
 	box.Role(ui.RoleGroup)
@@ -287,8 +288,26 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 					}
 				}
 			}
+			if shellLang {
+				ui.Box(c).Width(1).Height(14).Background(p.border).Margin(2, 3)
+				shellRunButton(c, p, key, code, b.Open)
+			}
 		})
+		if shellLang {
+			if desc := shellDescription(code); desc != "" {
+				ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(7).Padding(0, 14, 8, 14).Children(func() {
+					ui.Icon(c, iconTerminal).Size(13, 13).TextColor(p.faint).Margin(1, 0, 0, 0)
+					ui.Column(c).Grow(1).Gap(1).Children(func() {
+						ui.Text(c, "用途").FontSize(10).FontWeight(600).LetterSpacing(0.3).TextColor(p.faint)
+						ui.Text(c, desc).FontSize(11.5).LineHeight(1.45).TextColor(p.muted)
+					})
+				})
+			}
+		}
 		b.Body(c)
+		if shellLang {
+			shellRunPanel(c, p, key)
+		}
 	})
 }
 

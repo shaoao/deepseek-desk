@@ -65,7 +65,20 @@ series 数量与 labels 长度必须一致，数值不能为字符串；只在�
 <body><button onclick="this.textContent='已点击'">点我</button></body></html>
 ` + "```" + `
 
-除 mermaid、chart、card 围栏外，其他代码块（包括 html、json、go 等）都按普通代码显示；只有 json 内容恰好是合法卡片对象时才会被自动识别为卡片。`
+除 mermaid、chart、card 围栏外，其他代码块（包括 html、json、go 等）都按普通代码显示；只有 json 内容恰好是合法卡片对象时才会被自动识别为卡片。
+
+5. shell —— 终端命令。需要用户在本机执行的命令一律使用 bash 围栏（也支持 sh / zsh）。写 shell 代码块时必须：
+- 第一行用注释写明用途，格式为「# 用途：一句话说明这段命令做什么、会不会改动文件」；
+- 关键步骤前各加一行注释，解释这一步在做什么、为什么这样做；
+- 默认按 macOS 的 zsh 书写，优先只读、可逆的命令；涉及删除、覆盖、sudo、修改系统设置等有风险的操作，必须先用注释提醒风险并给出更安全的写法或备份步骤；
+- 不要假设命令一定成功，需要判断结果时给出检查方式。
+客户端会在代码块中展示「用途」，右上角提供 运行 按钮：点击并确认后在本机以 zsh 执行，显示输出、退出码与耗时，可随时停止。示例：
+` + "```bash" + `
+# 用途：只读查看当前目录下占用空间最大的 10 个文件夹，不修改任何文件
+du -sh ./* 2>/dev/null | sort -rh | head -10
+` + "```" + `
+
+普通代码块不要写 shell 命令；shell 命令也不要放进其他语言围栏。`
 
 // RendererPromptBlock wraps prompt in hidden markers. Empty prompt yields "".
 func RendererPromptBlock(prompt string) string {
@@ -121,19 +134,21 @@ func stripMarkedBlocks(s, start, end string) string {
 	return s
 }
 
-// ExtractHiddenBlocks returns every hidden tone and renderer block in s,
-// separated by blank lines.
+// ExtractHiddenBlocks returns every hidden tone, renderer, memory and
+// reference block in s, separated by blank lines.
 func ExtractHiddenBlocks(s string) string {
-	tone := ExtractToneBlocks(s)
-	rend := ExtractRendererBlocks(s)
-	switch {
-	case tone == "":
-		return rend
-	case rend == "":
-		return tone
-	default:
-		return tone + "\n\n" + rend
+	var parts []string
+	for _, b := range []string{
+		ExtractToneBlocks(s),
+		ExtractRendererBlocks(s),
+		ExtractMemoryBlocks(s),
+		ExtractRefBlocks(s),
+	} {
+		if b != "" {
+			parts = append(parts, b)
+		}
 	}
+	return strings.Join(parts, "\n\n")
 }
 
 // WithHiddenBlocks prepends hidden blocks to visible user text.

@@ -46,6 +46,8 @@ type Snapshot struct {
 	Attached     bool
 	TotalTurns   int
 	LastSyncedAt time.Time
+	Memories     []model.Memory
+	Shortcuts    []model.Shortcut
 }
 
 // OutAttachment describes an attachment to send with the next message.
@@ -101,6 +103,14 @@ type Service struct {
 	noticeKind   string
 	noticeSeq    int
 	localSeq     int
+	memories     []model.Memory
+	shortcuts    []model.Shortcut
+
+	// snapCache keeps the last immutable snapshot; it is rebuilt only after a
+	// state change (changed), so animation-only frames reuse it without
+	// cloning the transcript.
+	snapCache *Snapshot
+	snapDirty bool
 
 	onChange func()
 	// rendererPrompt supplies the user-editable renderer protocol prompt.
@@ -126,6 +136,23 @@ func New(st *store.Store, tr transport.Transport) *Service {
 		if err == nil {
 			model.SortSessions(list)
 			s.sessions = list
+		}
+		if list, err := st.LoadMemories(); err == nil {
+			s.memories = list
+		}
+		if list, err := st.LoadShortcuts(); err == nil {
+			if len(list) == 0 && st.GetMeta("shortcuts_seeded") == "" {
+				// First launch: seed the built-in "/" commands once, so a user
+				// who deletes them all does not get them back on restart.
+				list = model.DefaultShortcuts()
+				now := model.NowMillis()
+				for i := range list {
+					list[i].CreatedAt, list[i].UpdatedAt = now+int64(i), now
+				}
+				_ = st.ReplaceShortcuts(list)
+				_ = st.SetMeta("shortcuts_seeded", "1")
+			}
+			s.shortcuts = list
 		}
 	}
 	if len(s.sessions) > 0 {
@@ -177,6 +204,13 @@ func (s *Service) hiddenSendBlocksLocked(list []model.Message) string {
 			blocks = tb
 		}
 	}
+	if mb := s.memorySendBlockLocked(list); mb != "" {
+		if blocks != "" {
+			blocks = blocks + "\n\n" + mb
+		} else {
+			blocks = mb
+		}
+	}
 	return blocks
 }
 
@@ -189,9 +223,10 @@ func (s *Service) SetOnChange(fn func()) {
 }
 
 func (s *Service) changed() {
-	s.mu.RLock()
+	s.mu.Lock()
+	s.snapDirty = true
 	fn := s.onChange
-	s.mu.RUnlock()
+	s.mu.Unlock()
 	if fn != nil {
 		fn()
 	}
@@ -240,6 +275,7 @@ func (s *Service) SetAttached(v bool) {
 func (s *Service) SetLoginURL(u string) {
 	s.mu.Lock()
 	s.auth.LoginURL = u
+	s.snapDirty = true
 	s.mu.Unlock()
 }
 
@@ -251,10 +287,29 @@ func (s *Service) Current() string {
 }
 
 // Snapshot builds an immutable copy of what the UI needs to draw one frame.
+// The copy is cached between state changes so frames driven only by UI
+// animations never re-clone the whole transcript.
 func (s *Service) Snapshot() Snapshot {
 	s.mu.RLock()
-	defer s.mu.RUnlock()
+	if !s.snapDirty && s.snapCache != nil {
+		snap := *s.snapCache
+		s.mu.RUnlock()
+		return snap
+	}
+	s.mu.RUnlock()
 
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.snapDirty && s.snapCache != nil {
+		return *s.snapCache
+	}
+	snap := s.buildSnapshotLocked()
+	s.snapCache = &snap
+	s.snapDirty = false
+	return snap
+}
+
+func (s *Service) buildSnapshotLocked() Snapshot {
 	snap := Snapshot{
 		CurrentID:    s.current,
 		Draft:        s.current == "",
@@ -269,6 +324,14 @@ func (s *Service) Snapshot() Snapshot {
 		Settings:     s.settings,
 		Attached:     s.attached,
 		LastSyncedAt: s.lastSyncedAt,
+	}
+	if len(s.memories) > 0 {
+		snap.Memories = make([]model.Memory, len(s.memories))
+		copy(snap.Memories, s.memories)
+	}
+	if len(s.shortcuts) > 0 {
+		snap.Shortcuts = make([]model.Shortcut, len(s.shortcuts))
+		copy(snap.Shortcuts, s.shortcuts)
 	}
 	if snap.Auth.LoginURL == "" {
 		snap.Auth.LoginURL = "https://chat.deepseek.com/sign_in"
@@ -922,6 +985,7 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 	// setting; a mid-conversation change injects the new setting (marked as a
 	// replacement) before the next message; repeating the active tone or
 	// choosing 默认 injects nothing.
+	addedMemories := s.extractMemoriesLocked(model.StripToneBlocks(text), s.settings.MemoryAuto)
 	prompt := text
 	if block := s.hiddenSendBlocksLocked(list); block != "" {
 		prompt = model.WithHiddenBlocks(block, text)
@@ -983,6 +1047,11 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 			_ = st.Stop(cctx)
 			ccancel()
 		}(preemptStop)
+	}
+	if st := s.st; st != nil {
+		for _, m := range addedMemories {
+			_ = st.SaveMemory(m)
+		}
 	}
 	s.changed()
 	go s.runSend(ctx, active, prompt, parentID, modelType, thinking, search, refIDs, preempted)

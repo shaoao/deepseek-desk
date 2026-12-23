@@ -3,7 +3,6 @@ package appui
 import (
 	"context"
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
@@ -74,6 +73,7 @@ func (a *App) view(c *ui.Context) {
 		}
 		a.appShell(c, p, snap)
 	})
+	a.lightboxOverlay(c, p)
 }
 
 // appShell is the native chat page: sidebar + conversation + floating
@@ -644,6 +644,7 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 	a.syncDraftSession(snap.CurrentID)
 	a.pruneMemory(snap)
+	a.notifyNewMemory(snap)
 	ui.Column(c).Grow(1).FillHeight().Background(p.bg).Children(func() {
 		// Drag strip of the conversation pane with the current conversation
 		// title centered as a quiet header.
@@ -680,6 +681,7 @@ func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 func (a *App) mainSized(c *ui.Context, p palette, snap service.Snapshot, width float32) {
 	a.syncDraftSession(snap.CurrentID)
 	a.pruneMemory(snap)
+	a.notifyNewMemory(snap)
 	ui.Column(c).Width(width).FillHeight().Background(p.bg).Children(func() {
 		ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
 			Justify(ui.Center).Padding(0, 72, 0, 16).Children(func() {
@@ -934,6 +936,7 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 			composerMax = float32(snap.Settings.ContentWidth)
 		}
 		ui.Column(c).Key("composer-col").WidthPercent(100).MaxWidth(composerMax).Gap(8).Children(func() {
+			a.composerTriggerPanel(c, p, snap)
 			card := ui.Column(c).Key("composer-card").FillWidth().
 				Border(1, p.borderStrong).Radius(22).
 				Material(glass.Blur{Radius: 24})
@@ -961,13 +964,41 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 						CaretWidth(2).CaretColor(p.accent).
 						OnPaste(a.handlePaste(c)).
 						OnTextKey(func(k ui.TextKey) bool {
+							if a.mentionOpen || a.slashOpen {
+								switch k.Key {
+								case ui.KeyUp, ui.KeyDown:
+									if k.Mods == 0 {
+										step := -1
+										if k.Key == ui.KeyDown {
+											step = 1
+										}
+										if a.mentionOpen {
+											if n := len(a.mentionItems(snap, a.mentionQuery)); n > 0 {
+												a.mentionIdx = (clampIdx(a.mentionIdx, n) + step + n) % n
+											}
+										} else if n := len(a.slashItems(snap, a.slashQuery)); n > 0 {
+											a.slashIdx = (clampIdx(a.slashIdx, n) + step + n) % n
+										}
+										a.redraw()
+										return true
+									}
+								case ui.KeyEnter, ui.KeyTab:
+									if k.Mods == 0 && a.acceptComposerTrigger(k, snap) {
+										return true
+									}
+								case ui.KeyEscape:
+									a.mentionOpen, a.slashOpen = false, false
+									a.redraw()
+									return true
+								}
+							}
 							if k.Key == ui.KeyEnter {
 								if k.Mods == ui.Shift {
 									return false // Shift+Enter breaks the line
 								}
 								if k.Mods == 0 || k.Mods == ui.Cmd {
 									text := strings.TrimSpace(k.Text())
-									if text == "" && len(a.attachments) == 0 {
+									if strings.TrimSpace(model.StripToneBlocks(text)) == "" && len(a.attachments) == 0 {
 										return true
 									}
 									// While a reply is streaming, a non-empty input
@@ -993,6 +1024,18 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 							a.inputKickAt = time.Now()
 							return false
 						})
+					// A queued @-mention or /-command insertion is applied through
+					// the editor so it lands on the undo stack with the caret after it.
+					if a.pendingEdit.set {
+						pe := a.pendingEdit
+						a.pendingEdit.set = false
+						ta.ReplaceText(pe.start, pe.end, pe.insert)
+						caret := pe.start + runeLen(pe.insert)
+						ta.SetTextSelection(caret, caret)
+					}
+					if _, caret := ta.TextSelection(); a.syncComposerTriggers(a.input, caret) {
+						c.After(time.Millisecond)
+					}
 					// Focus and keystroke springs drive a border-only glow, never
 					// a scale/translate transform on the text layer (transforms
 					// re-rasterize glyphs and make the whole editor look blurry).
@@ -1216,12 +1259,10 @@ func (a *App) scrollToEndButton(c *ui.Context, p palette, snap service.Snapshot)
 		Radius(17).Center().Cursor(ui.CursorPointer).Label("回到底部").
 		OnClick(func() {
 			if show {
-				// Animate the scroll to the bottom instead of jumping there.
-				// math.MaxFloat32 is mygo's sentinel for "the end"; the glide
-				// drives the tracked ScrollState over a short, brisk motion.
+				// Glide back to the bottom through the list's own follow glide
+				// and resume following new content.
 				a.list.FollowEnd = true
-				a.list.ScrollToEnd()
-				a.listScroll.ScrollTo(0, math.MaxFloat32, motionScrollDown)
+				a.list.ScrollToEndAnimated()
 				a.redraw()
 			}
 		})

@@ -52,4 +52,6 @@ var (
 	iconMore          = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"><circle cx="4.6" cy="10" r="1.45"/><circle cx="10" cy="10" r="1.45"/><circle cx="15.4" cy="10" r="1.45"/></svg>`))
 	iconChat          = iconSVG(`<path d="M4 5.4A2.4 2.4 0 0 1 6.4 3h7.2A2.4 2.4 0 0 1 16 5.4v5.2a2.4 2.4 0 0 1-2.4 2.4H9.2L5.6 16v-3.2A2.4 2.4 0 0 1 4 10.6V5.4Z"/>`)
 	iconInfo          = iconSVG(`<circle cx="10" cy="10" r="6.8"/><path d="M10 9.2v4.6"/><circle cx="10" cy="6.6" r=".55" fill="currentColor" stroke="none"/>`)
+	iconMemory        = iconSVG(`<path d="M6.2 3.4h7.6a1.2 1.2 0 0 1 1.2 1.2v12.2l-5-3.2-5 3.2V4.6a1.2 1.2 0 0 1 1.2-1.2Z"/>`)
+	iconTerminal      = iconSVG(`<rect x="2.8" y="4" width="14.4" height="12" rx="2.2"/><path d="M6 8.2l2.6 2.1L6 12.4"/><path d="M10.4 12.6h3.4"/>`)
 )

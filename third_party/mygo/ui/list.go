@@ -266,9 +266,12 @@ type ListState struct {
 	followFrame     uint64
 	laidOut         bool
 	// wroteY is the offset the list set, to tell it from scrolling.
-	wroteY  float64
-	req     listRequest
-	heights listHeights
+	wroteY float64
+	req    listRequest
+	// endGlide tells that ScrollToEndAnimated asked the list to glide to
+	// its end from where it shows, rather than show it at once.
+	endGlide bool
+	heights  listHeights
 
 	// scrolled tells that the app asked the list to scroll (ScrollTo,
 	// ScrollIntoView, ScrollToEnd): a mouse wheel's notches on their way
@@ -395,6 +398,17 @@ func (s *ListState) ScrollIntoView(row int) {
 func (s *ListState) ScrollToEnd() {
 	s.req = listRequest{set: true, end: true}
 	s.scrolled = true
+}
+
+// ScrollToEndAnimated scrolls the list to its end as FollowAnimation
+// says, from where it shows, following it again afterwards, as a chat
+// does when a message is sent while scrolled up: the rows glide down to
+// the end instead of jumping there. It shows the end at once without
+// FollowAnimation, or where the desktop asks for less motion.
+func (s *ListState) ScrollToEndAnimated() {
+	s.req = listRequest{set: true, end: true}
+	s.scrolled = true
+	s.endGlide = true
 }
 
 // reveal scrolls as little as shows row, as ScrollIntoView does, for the
@@ -1774,7 +1788,15 @@ func (e *node) layoutList(w, h float32) {
 // that the last, which shows, has the list's height for its content.
 func (s *ListState) glideToEnd(e *node, n, lo, hi int, H, C float64, shift func(float64)) float64 {
 	rt, now := e.c.rt, e.c.now
-	if s.FollowAnimation == nil || !s.follows() || s.req.set || hi != n-1 || rt.preferences().ReduceMotion || rt.instant() {
+	// An animated ScrollToEnd glides from where the list shows to its end.
+	start := s.endGlide && s.req.end
+	if s.endGlide && !s.req.end {
+		s.endGlide = false
+	}
+	if start {
+		s.endGlide = false
+	}
+	if s.FollowAnimation == nil || !(s.follows() || start) || s.req.set && !start || hi != n-1 || rt.preferences().ReduceMotion || rt.instant() {
 		s.followLag, s.follow, s.followFrame = channel{}, followMark{}, 0
 		return 0
 	}
@@ -1789,6 +1811,13 @@ func (s *ListState) glideToEnd(e *node, n, lo, hi int, H, C float64, shift func(
 		s.followFrame, s.followWas, s.followBase = rt.frame, s.follow, *ch
 	} else {
 		*ch = s.followBase
+	}
+	if start {
+		// The rows are placed at the end: show them as far above it as
+		// the list was scrolled, and glide on to their place.
+		*ch = channel{at: now, value: max(0, C-H) - e.st.scrollY, target: 0}
+		ch.retarget(0, *s.FollowAnimation)
+		s.followFrame, s.followWas, s.followBase = rt.frame, followMark{}, *ch
 	}
 	hugs := H-C < 0.5 && C-H < 0.5
 	if p := s.followWas; p.seen && s.width == p.width {

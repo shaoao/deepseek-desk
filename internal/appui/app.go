@@ -3,7 +3,6 @@ package appui
 import (
 	"fmt"
 	"log"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.15"
+const Version = "0.6.16"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -235,6 +234,47 @@ type App struct {
 	previews     map[string]ui.ImageSource
 	editPreviews map[string]ui.ImageSource
 
+	// Settings → 记忆: library editor state and the toast dedupe marker.
+	memNewOpen      bool
+	memNewText      string
+	memNewFocus     bool
+	memEditID       string
+	memEditText     string
+	memEditFocus    bool
+	memErr          string
+	memConfirmClear bool
+	memTopID        string
+
+	// Composer @-mention and /-command panels.
+	mentionOpen      bool
+	mentionQuery     string
+	mentionAnchor    int
+	mentionCaret     int
+	mentionIdx       int
+	mentionRefs      []model.RefSession
+	slashOpen        bool
+	slashQuery       string
+	slashAnchor      int
+	slashCaret       int
+	slashIdx         int
+	pendingEdit      composerEdit
+	triggerSuppress  string
+	shortcutEditOpen bool
+	shortcutOrig     string
+	shortcutName     string
+	shortcutTitle    string
+	shortcutBody     string
+	shortcutNew      bool
+	shortcutFocus    bool
+	shortcutErr      string
+	shortcutDel      string
+	panelScrollSC    ui.ScrollState
+
+	// Temporary full-window image viewer (memory only).
+	lightboxOpen bool
+	lightboxKey  string
+	lightboxSrc  ui.ImageSource
+
 	// Right-side message navigator.
 	navHover   bool
 	navWasOpen bool
@@ -348,6 +388,9 @@ func NewApp() (*App, error) {
 		drafts:        map[string]*draftState{},
 		usageOpenDays: map[string]bool{},
 		siteIcons:     map[string]*siteIconEntry{},
+	}
+	if mems := svc.Memories(); len(mems) > 0 {
+		a.memTopID = mems[0].ID
 	}
 	if stats, err := st.LoadGenerationStats(); err == nil {
 		for id, g := range stats {
@@ -510,15 +553,26 @@ func (a *App) resetInputFocus() {
 // composer draft and attachment queue on success.
 func (a *App) submit(text string) bool {
 	text = strings.TrimSpace(text)
+	visible := strings.TrimSpace(model.StripToneBlocks(text))
 	atts, ok := a.readyAttachments()
 	if !ok {
 		a.showToast("附件仍在上传或上传失败，请稍候再发送")
 		return false
 	}
-	if text == "" && len(atts) == 0 {
+	if visible == "" && len(atts) == 0 {
 		return false
 	}
-	if a.svc.SendWithAttachments(text, atts) {
+	// Attach the excerpts of the conversations still referenced by @title.
+	sendText := text
+	if refs := a.activeMentionRefs(visible); len(refs) > 0 {
+		if block := model.RefBlock(refs); block != "" {
+			sendText = model.WithHiddenBlocks(block, text)
+		}
+	}
+	if a.svc.SendWithAttachments(sendText, atts) {
+		a.mentionRefs = nil
+		a.mentionOpen = false
+		a.slashOpen = false
 		if len(atts) > 0 {
 			for _, att := range a.attachments {
 				if att.Preview != nil && att.FileID != "" {
@@ -534,9 +588,10 @@ func (a *App) submit(text string) bool {
 		a.saveDraft(a.draftSession)
 		// Sending always brings the newest message into view: restart the list
 		// follow state and glide to the bottom even if the user had scrolled up.
+		// Only the ListState drives the transcript: a ScrollState.ScrollTo on a
+		// List fights its row anchoring and pulls the view back to the old offset.
 		a.list.FollowEnd = true
-		a.list.ScrollToEnd()
-		a.listScroll.ScrollTo(0, math.MaxFloat32, motionScrollDown)
+		a.list.ScrollToEndAnimated()
 		return true
 	}
 	return false
@@ -565,6 +620,10 @@ func (a *App) Shutdown() {
 	a.loginWeb = nil
 	a.lmu.Unlock()
 	a.stopRead()
+	resetShellRuns()
+	a.lightboxSrc = nil
+	a.lightboxKey = ""
+	a.lightboxOpen = false
 	if a.rend != nil {
 		a.rend.shutdown()
 	}

@@ -96,6 +96,8 @@ var settingsTabs = []settingsTabDef{
 	{"account", "账号管理", iconUser},
 	{"appearance", "外观", iconGear},
 	{"chat", "对话", iconSpark},
+	{"memory", "记忆", iconMemory},
+	{"shortcuts", "快捷指令", iconSliders},
 	{"voice", "朗读", iconVolume},
 	{"data", "数据管理", iconUsage},
 	{"about", "关于", iconInfo},
@@ -309,6 +311,10 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 			})
 	case "voice":
 		a.settingsVoice(c, p, s)
+	case "memory":
+		a.settingsMemory(c, p, snap)
+	case "shortcuts":
+		a.settingsShortcuts(c, p, snap)
 	case "account":
 		a.settingsAccount(c, p, snap)
 	case "about":

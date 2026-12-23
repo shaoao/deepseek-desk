@@ -223,6 +223,9 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 					}
 				}
 			}
+			if live && !a.isSpeaking(m.ID) {
+				a.organizingLine(c, p, m, hasText, trace)
+			}
 			switch m.Status {
 			case model.StatusError:
 				if m.Error != "" {
@@ -252,6 +255,32 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 				a.renderActions(c, p, snap, m)
 			}
 		})
+	})
+}
+
+// organizingLine is the small "正在组织回答" line under an answer that is still
+// streaming: a row of wave dots plus softly breathing text, so the wait reads
+// as alive and smooth rather than frozen.
+func (a *App) organizingLine(c *ui.Context, p palette, m model.Message, hasText, trace bool) {
+	label := "正在组织回答"
+	if trace && !hasText {
+		label = "正在思考"
+	}
+	row := ui.Row(c).Key("org:" + m.ID).AlignItems(ui.Center).Gap(6).Height(20).IgnoreInput(true)
+	if !rendererReduceMotion(c) {
+		v := row.Keyframes("org-pulse", breathingFrames, ui.KeyframeOptions{
+			Repeat: ui.RepeatForever, NonMotion: true,
+		})
+		row.Opacity(0.78 + 0.22*v)
+	}
+	row.Children(func() {
+		ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
+			for i := 0; i < 3; i++ {
+				breathingDot(c, p, 4, 4, time.Duration(i)*150*time.Millisecond, p.accent)
+			}
+		})
+		ui.Text(c, label).FontSize(11.5).FontWeight(520).LetterSpacing(0.2).
+			LineHeight(1).TextColor(p.muted).MaxLines(1)
 	})
 }
 

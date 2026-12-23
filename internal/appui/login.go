@@ -145,7 +145,7 @@ func (a *App) ensureBridgeViewLocked() {
 	web, err := win.NewWebView(mygo.WebViewOptions{
 		URL:             "", // the shell or sign-in page is loaded right below
 		BackgroundColor: "light-dark(#ffffff, #0b0b0d)",
-		Page:            mygo.PageOptions{Session: sess},
+		Page:            mygo.PageOptions{Session: sess, NoBridge: true},
 	})
 	if err != nil {
 		a.logf("bridge web view: %v", err)

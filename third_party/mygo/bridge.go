@@ -72,6 +72,12 @@ const preferencesScriptIndex = 1
 // pageScripts are the scripts a page of the window gets at document start:
 // the bridge, the preferences of the page and the preload script.
 func (w *Window) pageScripts() []platform.UserScript {
+	if w.noBridge {
+		if w.preload != "" {
+			return []platform.UserScript{{Source: w.preload, AllFrames: w.preloadAllFrames}}
+		}
+		return nil
+	}
 	scripts := []platform.UserScript{{Source: w.bridgeScript()}, {Source: preferencesScript()}}
 	if w.preload != "" {
 		scripts = append(scripts, platform.UserScript{Source: w.preload, AllFrames: w.preloadAllFrames})

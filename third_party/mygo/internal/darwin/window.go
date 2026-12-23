@@ -3,6 +3,8 @@
 package darwin
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -10,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/ebitengine/purego/objc"
 
@@ -1771,10 +1774,27 @@ func (w *window) CallAsyncFunction(body string, cb func(string, error)) {
 		cb("", errors.New("mygo: Eval requires macOS 11 or later"))
 		return
 	}
+	// Older WebKit converts the value callAsyncJavaScript returns to an
+	// Objective-C object with JavaScriptCore on the main thread, registering
+	// the Go main thread with JSC's GC; its collector then misreads Go stacks
+	// and kills the app with Trace/BPT trap 5 while diagrams render. Where
+	// WebKit does that, have the script throw its string result between
+	// private marks instead: WebKit hands an exception message over as a
+	// plain NSString, never touching JavaScriptCore in our process.
+	throwing := webKitConvertsWithJSC()
+	if throwing {
+		body = evalThrowing(body)
+	}
 	withPool(func() {
 		blk := newBlock(func(_ objc.Block, result id, err id) {
 			if err != 0 {
-				cb("", nsError(err))
+				err := nsError(err)
+				if throwing {
+					res, serr := evalResult(err)
+					cb(res, serr)
+					return
+				}
+				cb("", err)
 				return
 			}
 			cb(goString(result), nil)
@@ -1783,6 +1803,54 @@ func (w *window) CallAsyncFunction(body string, cb func(string, error)) {
 		send(w.web, "callAsyncJavaScript:arguments:inFrame:inContentWorld:completionHandler:",
 			uintptr(nsString(body)), 0, 0, uintptr(send(class("WKContentWorld"), "pageWorld")), uintptr(blk))
 	})
+}
+
+var webKitConvertsWithJSC = sync.OnceValue(func() bool {
+	if !hasClass("WKWebView") {
+		return false
+	}
+	var v string
+	withPool(func() {
+		bundle := send(class("NSBundle"), "bundleWithPath:", uintptr(nsString("/System/Library/Frameworks/WebKit.framework")))
+		v = goString(send(send(bundle, "infoDictionary"), "objectForKey:", uintptr(nsString("CFBundleVersion"))))
+	})
+	return webKitBranch(v) < 622
+})
+
+// webKitBranch returns the branch of a WebKit bundle version, as 621 of
+// 20621.3.11, whose leading digits tell the system it was built for; 0 for
+// a version it does not read.
+func webKitBranch(version string) int {
+	major, _, _ := strings.Cut(version, ".")
+	n, err := strconv.Atoi(major)
+	if err != nil {
+		return 0
+	}
+	return n % 1000
+}
+
+var evalMark = func() string {
+	var b [12]byte
+	rand.Read(b[:])
+	return "mygo-eval-" + hex.EncodeToString(b[:]) + ";"
+}()
+
+// evalThrowing wraps the body of an async function to throw its result,
+// a string, between evalMark's.
+func evalThrowing(body string) string {
+	return "const r=await(async()=>{" + body + "\n})();throw " + strconv.Quote(evalMark) + "+r+" + strconv.Quote(evalMark)
+}
+
+// evalResult returns the result an evalThrowing function threw, which is
+// err, or err when the function failed.
+func evalResult(err error) (string, error) {
+	msg := err.Error()
+	i := strings.Index(msg, evalMark)
+	j := strings.LastIndex(msg, evalMark)
+	if i < 0 || j <= i {
+		return "", err
+	}
+	return msg[i+len(evalMark) : j], nil
 }
 
 func (w *window) SetZoom(f float64) { msgSetFloat(w.web, sel("setPageZoom:"), f) }

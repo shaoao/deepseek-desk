@@ -178,6 +178,7 @@ func (a *App) ensureMermaidWeb() (*mygo.WebView, error) {
 		Page: mygo.PageOptions{
 			Session:      mygo.NewEphemeralSession(),
 			Untrusted:    true,
+			NoBridge:     true,
 			ContentRules: []*mygo.ContentRules{rules},
 		},
 	})

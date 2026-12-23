@@ -368,6 +368,8 @@ type Window struct {
 	// preloadAllFrames.
 	preload          string
 	preloadAllFrames bool
+	// noBridge is PageOptions.NoBridge: skip the bridge user script.
+	noBridge bool
 
 	// native is only accessed on the main thread; nil once destroyed.
 	native    platform.Window

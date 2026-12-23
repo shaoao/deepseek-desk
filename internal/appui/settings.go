@@ -293,6 +293,10 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 			s.ShowThink, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) { st.ShowThink = v })
 			})
+		a.toggleRow(c, p, "回答结束后自动折叠思考", "默认关闭：回答完成时保留思考内容展开，避免答案区跳动；开启后才在回答结束时自动折叠",
+			s.AutoCollapseThink, func(v bool) {
+				a.svc.PatchSettings(func(st *model.Settings) { st.AutoCollapseThink = v })
+			})
 		a.toggleRow(c, p, "默认开启深度思考", "新消息默认打开输入框下方的“深度思考”",
 			s.Thinking, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) { st.Thinking = v })

@@ -1,5 +1,14 @@
 # 更新内容
 
+## 2026-12-24 — 修复渲染图表时 JSC 闪退、思考轨道图标与自动折叠开关（0.6.28）
+
+- 崩溃根因：崩溃报告显示故障线程为 `JSC Heap Collector Thread`，崩溃时 WebKit WebContent 反复出现 `runJavaScriptInFrameInScriptWorld: Request to run JavaScript failed`。macOS 15 自带 WebKit（< 622）会把 `WKScriptMessageHandler` 的消息体和 `callAsyncJavaScript` 的返回值在主线程用 JavaScriptCore 转成 Objective-C 对象，导致主线程被注册进 JSC 的 GC；GC 线程扫描正在跑 Go 代码的栈时读到负栈深，触发 `Trace/BPT trap: 5`。修法：
+  - `third_party/mygo/internal/darwin/window.go` 的 `CallAsyncFunction` 在 `webKitConvertsWithJSC()` 为真时用 `evalThrowing` 把字符串结果夹在随机标记之间抛出，经异常消息以纯 NSString 取回（`evalResult`），不再把返回值交给 JSC 转换；`webKitBranch(WebKit.framework CFBundleVersion)` 用于检测 WebKit < 622。
+  - vendored mygo 的 `PageOptions` 新增 `NoBridge`，`Window.pageScripts()` 在 `NoBridge` 时不注入 `bridge.js`（该脚本的 `dom-ready` / theme / contextmenu 都会 `window.webkit.messageHandlers.mygo.postMessage`，同样会注册主线程 JSC）。登录页、Mermaid 离屏 WebView、HTML 预览 WebView 均设为 `NoBridge: true`；这些页面只用 `EvalContext` / `LoadURL` / `LoadHTML` / `CapturePage`，不依赖页面桥接事件。
+- 思考轨道：`railBlock` 增加 `mark` 参数；`TOOL_SEARCH` 传入 `"search"`，`TOOL_OPEN` 传入 `"page"`，在轨道圆点位置绘制 14px 放大镜 / 页面图标（`ui.Icon` 绝对定位在左侧 0–14px 轨道内，正文保持 16px 左内边距），竖线从图标下方开始，普通 THINK 与记忆段仍为圆点。
+- 思考折叠：`renderTrace` 默认 `open = true`；仅在 `Settings.AutoCollapseThink && !live` 时默认折叠。`model.Settings` 新增 `AutoCollapseThink bool json:"auto_collapse_think,omitempty"`（默认 false）；设置 → 对话新增「回答结束后自动折叠思考」开关，说明默认关闭以避免正文跳动。
+- 验证：`-renderer-bench 24` 连续渲染 24 张 Mermaid 图无崩溃退出；`-renderer-demo` 流程图/时序图/思维导图/甘特图正常；登录页 WebView 正常加载并完成 Eval 探测；临时会话截图确认搜索/网页图标与圆点分段轨道排版与图 4 一致，完成后的思考内容默认保持展开。
+
 ## 2026-12-24 — 甘特图 / 思维导图修复、Mermaid 防溢出与工具栏、图片与思考轨道优化（0.6.27）
 
 - Mermaid 甘特图：`mermaidHarnessHTML` 为 `gantt` 配置 `useMaxWidth:false, useWidth:780, axisFormat:'%m-%d', tickInterval:'1day'`，修复离屏 WebView 中 `offsetWidth=0` 导致日期范围 `[0,-150]`、矩形宽度为负而渲染空白的问题；日期轴按天单一标签，不再重叠。

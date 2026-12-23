@@ -139,12 +139,14 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 	liveThinking := live && !hasAnswer
 	open, ok := a.thinkOpen[id]
 	if !ok {
-		// Thinking stays open while it is still being produced; once the
-		// answer starts (or for completed history) it folds to its quiet
-		// header. Expanding is one click and remembers the choice. This
-		// also keeps long reasoning out of the layout of every message, so
-		// switching conversations stays at full frame rate.
-		open = liveThinking
+		// Keep the reasoning trace expanded by default, including after
+		// the answer finishes: auto-folding while the user is reading moves
+		// the transcript and made answers visibly jump. Collapsing on
+		// completion is opt-in through Settings.AutoCollapseThink.
+		open = true
+		if a.svc != nil && a.svc.Settings().AutoCollapseThink && !live {
+			open = false
+		}
 	}
 	label := "已思考"
 	if liveThinking && seconds == 0 {
@@ -206,29 +208,50 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 				// a subtle dot aligned with the first line and a vertical guide
 				// that breaks between blocks, so the trace reads as a sequence
 				// of steps instead of one heavy continuous border.
-				railBlock := func(key string, hot bool, content func()) {
+				railBlock := func(key string, hot bool, mark string, content func()) {
 					row := ui.Row(c).Key("trace-row:" + key).FillWidth().AlignItems(ui.Start)
 					row.Draw(func(pt *ui.Painter, r ui.Rect) {
-						cx := r.X + 6
+						cx := r.X + 7
 						dotY := r.Y + 10
 						lineCol := p.borderStrong
-						if r.H > 20 {
-							pt.Fill(ui.Rect{X: cx - 0.75, Y: dotY, W: 1.5, H: r.H - 10}, lineCol, 0.75)
-						}
 						dotCol := p.muted
 						if hot {
 							dotCol = p.accent
 						}
-						pt.Fill(ui.Rect{X: cx - 2.25, Y: dotY - 2.25, W: 4.5, H: 4.5}, dotCol, 2.25)
+						lineTop := dotY
+						if mark != "" {
+							// Search and opened-page steps use their own icon in
+							// the rail, replacing the dot; the guide starts just
+							// below the icon so it never strikes through it.
+							lineTop = dotY + 8
+						}
+						if h := r.Y + r.H - lineTop; h > 1 && r.H > 20 {
+							pt.Fill(ui.Rect{X: cx - 0.75, Y: lineTop, W: 1.5, H: h}, lineCol, 0.75)
+						}
+						if mark == "" {
+							pt.Fill(ui.Rect{X: cx - 2.25, Y: dotY - 2.25, W: 4.5, H: 4.5}, dotCol, 2.25)
+						}
 					})
 					row.Children(func() {
+						if mark != "" {
+							ic := iconSearch
+							if mark == "page" {
+								ic = iconPage
+							}
+							mc := p.muted
+							if hot {
+								mc = p.accent
+							}
+							ui.Icon(c, ic).Absolute().Left(0).Top(3).Size(14, 14).
+								TextColor(mc).IgnoreInput(true)
+						}
 						ui.Column(c).FillWidth().Padding(0, 0, 0, 16).Children(content)
 					})
 				}
 				ui.Column(c).Padding(1, 0, 2, 0).Gap(7).Children(func() {
 					if label, working := a.memoryTraceLabel(snap, m, live); label != "" {
 						memLabel, memWorking := label, working
-						railBlock("mem:"+id, memWorking, func() {
+						railBlock("mem:"+id, memWorking, "", func() {
 							ui.Row(c).Key("mem-act:" + id).AlignItems(ui.Center).Gap(6).IgnoreInput(true).Children(func() {
 								if memWorking {
 									breathingDot(c, p, 4, 4, 0, p.accent)
@@ -260,7 +283,7 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 								content, truncated = thinkTail(content, thinkWindowRunes)
 							}
 							fi, mdContent, mdTruncated := i, content, truncated
-							railBlock(fmt.Sprintf("think-%s-%d", id, fi), false, func() {
+							railBlock(fmt.Sprintf("think-%s-%d", id, fi), false, "", func() {
 								if mdTruncated {
 									more := ui.Row(c).Key(fmt.Sprintf("think-more-%s-%d", id, fi)).
 										Cursor(ui.CursorPointer).Gap(5).AlignItems(ui.Center).
@@ -302,13 +325,13 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 								j++
 							}
 							fi, count, pagesCopy, wipFlag := i, j-i, pages, wip && len(pages) == 0
-							railBlock(fmt.Sprintf("open-%s-%d", id, fi), false, func() {
+							railBlock(fmt.Sprintf("open-%s-%d", id, fi), false, "page", func() {
 								a.renderOpenPages(c, p, m, count, pagesCopy, wipFlag)
 							})
 							i = j - 1
 						case f.IsTool():
 							ff := f
-							railBlock(fmt.Sprintf("tool-%s-%d", id, i), live && strings.EqualFold(ff.Status, "WIP"), func() {
+							railBlock(fmt.Sprintf("tool-%s-%d", id, i), live && strings.EqualFold(ff.Status, "WIP"), "search", func() {
 								a.renderSearchStep(c, p, m, ff)
 							})
 						}

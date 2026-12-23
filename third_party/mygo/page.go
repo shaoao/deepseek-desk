@@ -372,6 +372,12 @@ type PageOptions struct {
 	// session, whatever the Session of the options its open handler
 	// returns.
 	Session *Session
+	// NoBridge skips injecting the MyGo page bridge script (window.mygo).
+	// Use it for pages the app only drives through Page.Eval: the bridge
+	// posts to WKScriptMessageHandler, which on older WebKit converts message
+	// bodies with JavaScriptCore on the main thread and can crash the app's
+	// garbage collector while Go code runs there.
+	NoBridge bool
 	// Untrusted makes the page someone else's, whatever its URL: a
 	// plugin's UI or a preview of a user's HTML served from a custom
 	// scheme. TrustedOrigins no longer count, and the page:

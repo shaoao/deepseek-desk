@@ -237,6 +237,7 @@ func (a *App) startHTMLPreviewWeb(source string) {
 		Page: mygo.PageOptions{
 			Session:         mygo.NewEphemeralSession(),
 			Untrusted:       true,
+			NoBridge:        true,
 			SwipeNavigation: true,
 		},
 	})

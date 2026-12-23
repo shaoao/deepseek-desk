@@ -23,7 +23,7 @@ type memoryExportFile struct {
 	Memories   []model.Memory `json:"memories"`
 }
 
-// notifyNewMemory shows a brief toast when automatic extraction just stored a
+// notifyNewMemory shows a brief toast when automatic analysis just stored a
 // new memory, so the user always knows what the app remembered.
 func (a *App) notifyNewMemory(snap service.Snapshot) {
 	top := ""
@@ -57,176 +57,239 @@ func (a *App) notifyNewMemory(snap service.Snapshot) {
 }
 
 // settingsMemory is the Settings → 记忆 page: switches, the editable memory
-// library and local backup/restore.
+// library and local backup/restore. It is deliberately borderless: soft
+// surfaces, generous spacing and quiet section labels instead of boxes and
+// dividers.
 func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 	s := snap.Settings
-	ui.Column(c).Gap(12).Padding(0, 2).Children(func() {
-		ui.Text(c, "长期记忆").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
-		ui.Column(c).FillWidth().Background(p.surface).Border(1, p.border).Radius(14).Children(func() {
-			a.toggleRow(c, p, "启用长期记忆",
-				"发送消息时自动带入已记住的偏好与背景；与当前明确要求冲突时以当前要求为准，界面与复制内容中不会显示。",
-				s.MemoryEnabled, func(v bool) {
-					a.svc.PatchSettings(func(st *model.Settings) { st.MemoryEnabled = v })
-				})
-			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-			ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Opacity(pickF(s.MemoryEnabled, 1, 0.45)).Children(func() {
-				ui.Column(c).Grow(1).Gap(3).Children(func() {
-					ui.Text(c, "自动提取记忆").FontSize(13.5).FontWeight(500).TextColor(p.text)
-					ui.Text(c, "识别消息里的“记住…”指令，以及长期偏好与个人信息；可随时在下方修改或删除。").
-						FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
-				})
-				toggleSwitch(c, p, "toggle:自动提取记忆", s.MemoryAuto, !s.MemoryEnabled, func() {
-					a.svc.PatchSettings(func(st *model.Settings) { st.MemoryAuto = !st.MemoryAuto })
+	ui.Column(c).Gap(18).Padding(0, 2).Children(func() {
+		// ---- switches -----------------------------------------------------
+		ui.Column(c).Gap(6).Children(func() {
+			ui.Text(c, "记忆").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
+			ui.Column(c).FillWidth().Background(p.surface).Radius(16).
+				Padding(15, 16, 15, 16).Gap(14).Children(func() {
+				a.toggleRow(c, p, "启用长期记忆",
+					"发送消息时自动带入已记住的偏好与背景；与当前明确要求冲突时以当前要求为准，界面与复制内容中不会显示。",
+					s.MemoryEnabled, func(v bool) {
+						a.svc.PatchSettings(func(st *model.Settings) { st.MemoryEnabled = v })
+					})
+				ui.Row(c).AlignItems(ui.Center).Gap(12).Opacity(pickF(s.MemoryEnabled, 1, 0.42)).Children(func() {
+					ui.Column(c).Grow(1).Gap(3).Children(func() {
+						ui.Text(c, "自动整理记忆").FontSize(13.5).FontWeight(500).TextColor(p.text)
+						ui.Text(c, "每次回答结束后，由模型从对话中提炼值得长期记住的信息并写入记忆库，不会整段保存你的原话。").
+							FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+					})
+					toggleSwitch(c, p, "toggle:自动整理记忆", s.MemoryAuto, !s.MemoryEnabled, func() {
+						a.svc.PatchSettings(func(st *model.Settings) { st.MemoryAuto = !st.MemoryAuto })
+					})
 				})
 			})
 		})
 
-		// Memory library header with an add action.
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, "记忆库（"+strconvItoa(len(snap.Memories))+"）").FontSize(12).FontWeight(620).
-				LetterSpacing(0.3).TextColor(p.faint).Grow(1)
-			dataPillButton(c, p, "mem-add", "添加记忆", iconPlus, false, func() {
-				a.memNewOpen = true
-				a.memNewText = ""
-				a.memErr = ""
-				a.memConfirmClear = false
-				a.memNewFocus = true
-				a.redraw()
-			})
-		})
-
-		if a.memNewOpen {
-			a.memoryEditor(c, p, "mem-new", "新记忆", &a.memNewText, "例如：回答尽量简洁，先给结论", func() {
-				if _, ok := a.svc.AddMemory(a.memNewText); !ok {
-					a.memErr = "内容太短、过长，或与已有记忆重复"
-					a.redraw()
-					return
+		// ---- memory library ------------------------------------------------
+		ui.Column(c).Gap(6).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(0, 2).Children(func() {
+				ui.Text(c, "记忆库").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
+				if n := len(snap.Memories); n > 0 {
+					ui.Text(c, strconvItoa(n)).FontSize(11).FontWeight(560).TextColor(p.muted).
+						Background(p.surfaceHov).Padding(1, 6).Radius(8)
 				}
-				a.memNewOpen = false
-				a.memNewText = ""
-				a.memErr = ""
-				a.showToast("已添加记忆")
-				a.redraw()
-			}, func() {
-				a.memNewOpen = false
-				a.memErr = ""
-				a.redraw()
-			})
-		}
-
-		ui.Column(c).FillWidth().Background(p.surface).Border(1, p.border).Radius(14).Children(func() {
-			if len(snap.Memories) == 0 {
-				ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(4).Padding(26, 18).Children(func() {
-					ui.Icon(c, iconMemory).Size(20, 20).TextColor(p.faint)
-					ui.Text(c, "还没有记忆").FontSize(13).FontWeight(540).TextColor(p.text)
-					ui.Text(c, "在对话里说“记住：我喜欢简洁的回答”，或点击上方「添加记忆」。").FontSize(11.5).
-						LineHeight(1.5).TextColor(p.muted).MaxWidthPercent(86)
+				ui.Spacer(c)
+				a.memoryQuietButton(c, p, "mem-add", "添加记忆", iconPlus, false, func() {
+					a.memNewOpen = true
+					a.memNewText = ""
+					a.memErr = ""
+					a.memConfirmClear = false
+					a.memNewFocus = true
+					a.memEditID = ""
+					a.redraw()
 				})
+			})
+
+			if a.memNewOpen {
+				a.memoryEditor(c, p, "mem-new", "新记忆", &a.memNewText, "例如：回答尽量简洁，先给结论", func() {
+					if _, ok := a.svc.AddMemory(a.memNewText); !ok {
+						a.memErr = "内容太短、过长，或与已有记忆重复"
+						a.redraw()
+						return
+					}
+					a.memNewOpen = false
+					a.memNewText = ""
+					a.memErr = ""
+					a.showToast("已添加记忆")
+					a.redraw()
+				}, func() {
+					a.memNewOpen = false
+					a.memErr = ""
+					a.redraw()
+				})
+			}
+
+			if len(snap.Memories) == 0 && !a.memNewOpen {
+				a.memoryEmptyState(c, p)
 				return
 			}
-			for i, m := range snap.Memories {
-				m := m
-				if i > 0 {
-					ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-				}
-				if a.memEditID == m.ID {
-					a.memoryEditor(c, p, "mem-edit:"+m.ID, "编辑记忆", &a.memEditText, "", func() {
-						if !a.svc.UpdateMemory(m.ID, a.memEditText) {
-							a.memErr = "内容太短、过长，或与已有记忆重复"
-							a.redraw()
-							return
-						}
-						a.memEditID = ""
-						a.memEditText = ""
-						a.memErr = ""
-						a.showToast("记忆已更新")
-						a.redraw()
-					}, func() {
-						a.memEditID = ""
-						a.memErr = ""
-						a.redraw()
-					})
-					continue
-				}
-				a.memoryRow(c, p, m)
-			}
-		})
-
-		ui.Text(c, "备份与恢复").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
-		ui.Column(c).FillWidth().Background(p.surface).Border(1, p.border).Radius(14).Children(func() {
-			a.dataActionRow(c, p, "导出记忆库", "把全部记忆保存为 JSON 文件到“下载”文件夹，便于备份或迁移。", "导出", func() {
-				a.exportMemories()
-			})
-			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-			a.dataActionRow(c, p, "导入记忆库", "从 JSON 备份恢复记忆，自动跳过重复内容。", "导入", func() {
-				a.importMemories()
-			})
-			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-			label := "清空"
-			if a.memConfirmClear {
-				label = "确认清空"
-			}
-			a.dataActionRow(c, p, "清空全部记忆", "删除本机保存的所有记忆，不可撤销；建议先导出备份。", label, func() {
-				if !a.memConfirmClear {
-					a.memConfirmClear = true
-					a.redraw()
-					return
-				}
-				a.memConfirmClear = false
-				a.svc.ClearMemories()
-				a.showToast("已清空全部记忆")
-				a.redraw()
-			})
-		})
-		ui.Text(c, "记忆只保存在本机数据库中，不会上传到服务器；发送消息时作为隐藏指令附带，可在任意一条消息中继续生效。").
-			FontSize(11).LineHeight(1.5).TextColor(p.faint)
-	})
-}
-
-// memoryRow renders one stored memory with its source badge and edit/delete
-// actions.
-func (a *App) memoryRow(c *ui.Context, p palette, m model.Memory) {
-	ui.Column(c).Key("mem-row:"+m.ID).FillWidth().Padding(12, 14).Gap(7).Children(func() {
-		ui.Text(c, m.Content).FontSize(13).LineHeight(1.5).TextColor(p.text).FillWidth()
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			badge := "手动"
-			if m.Source == model.MemorySourceAuto {
-				badge = "自动"
-			}
-			ui.Text(c, badge).FontSize(10).FontWeight(560).TextColor(p.muted).
-				Background(p.surfaceHov).Padding(2, 6).Radius(5)
-			if m.UpdatedAt > 0 {
-				ui.Text(c, time.UnixMilli(m.UpdatedAt).Format("2006-01-02 15:04")).FontSize(10.5).TextColor(p.faint)
-			}
-			ui.Spacer(c)
-			iconButton(c, p, iconPencil, 26, "编辑记忆", func() {
-				a.memEditID = m.ID
-				a.memEditText = m.Content
-				a.memEditFocus = true
-				a.memErr = ""
-				a.memNewOpen = false
-				a.redraw()
-			})
-			iconButton(c, p, iconTrash, 26, "删除记忆", func() {
-				if a.svc.DeleteMemory(m.ID) {
+			ui.Column(c).Key("mem-list").FillWidth().Gap(2).Children(func() {
+				for _, m := range snap.Memories {
+					m := m
 					if a.memEditID == m.ID {
-						a.memEditID = ""
+						a.memoryEditor(c, p, "mem-edit:"+m.ID, "编辑记忆", &a.memEditText, "", func() {
+							if !a.svc.UpdateMemory(m.ID, a.memEditText) {
+								a.memErr = "内容太短、过长，或与已有记忆重复"
+								a.redraw()
+								return
+							}
+							a.memEditID = ""
+							a.memEditText = ""
+							a.memErr = ""
+							a.showToast("记忆已更新")
+							a.redraw()
+						}, func() {
+							a.memEditID = ""
+							a.memErr = ""
+							a.redraw()
+						})
+						continue
 					}
-					a.showToast("已删除记忆")
-					a.redraw()
+					a.memoryRow(c, p, m)
 				}
+			})
+		})
+
+		// ---- backup & restore ----------------------------------------------
+		ui.Column(c).Gap(6).Children(func() {
+			ui.Text(c, "备份与恢复").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				a.memoryActionRow(c, p, "导出记忆库", "把全部记忆保存为 JSON 文件到“下载”文件夹，便于备份或迁移。", "导出", func() {
+					a.exportMemories()
+				})
+				a.memoryActionRow(c, p, "导入记忆库", "从 JSON 备份恢复记忆，自动跳过重复内容。", "导入", func() {
+					a.importMemories()
+				})
+				label := "清空"
+				if a.memConfirmClear {
+					label = "确认清空"
+				}
+				a.memoryActionRow(c, p, "清空全部记忆", "删除本机保存的所有记忆，不可撤销；建议先导出备份。", label, func() {
+					if !a.memConfirmClear {
+						a.memConfirmClear = true
+						a.redraw()
+						return
+					}
+					a.memConfirmClear = false
+					a.svc.ClearMemories()
+					a.showToast("已清空全部记忆")
+					a.redraw()
+				})
+			})
+		})
+
+		ui.Row(c).AlignItems(ui.Start).Gap(7).Padding(0, 2).Children(func() {
+			ui.Icon(c, iconInfo).Size(12, 12).TextColor(p.faint).Margin(1, 0, 0, 0)
+			ui.Text(c, "记忆只保存在本机数据库中，不会上传到服务器；发送消息时作为隐藏指令附带，可在任意一条消息中继续生效。").
+				FontSize(11).LineHeight(1.5).TextColor(p.faint).Grow(1)
+		})
+	})
+}
+
+// memoryQuietButton is a borderless pill action used on the memory page.
+func (a *App) memoryQuietButton(c *ui.Context, p palette, key, label string, icon *ui.SVG, danger bool, onClick func()) ui.Element {
+	btn := ui.Row(c).Key(key).Height(28).Padding(0, 10).Radius(14).Gap(5).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label).OnClick(onClick)
+	hovered := btn.Hovered()
+	bgT := p.surfaceHov
+	fgT := p.muted
+	if hovered {
+		bgT = p.surfacePress
+		fgT = p.text
+	}
+	if danger {
+		fgT = p.danger
+	}
+	btn.Background(btn.AnimateColor("mq-bg", bgT, motionHover))
+	btn.Children(func() {
+		fg := btn.AnimateColor("mq-fg", fgT, motionHover)
+		if icon != nil {
+			ui.Icon(c, icon).Size(12, 12).TextColor(fg)
+		}
+		ui.Text(c, label).FontSize(12).FontWeight(550).TextColor(fg)
+	})
+	return btn
+}
+
+// memoryEmptyState is the quiet empty state of the memory library.
+func (a *App) memoryEmptyState(c *ui.Context, p palette) {
+	ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(30, 20).Children(func() {
+		tile := ui.Box(c).Size(44, 44).Radius(22).Background(p.surface).Center()
+		tile.Children(func() {
+			ui.Icon(c, iconMemory).Size(19, 19).TextColor(p.faint)
+		})
+		ui.Text(c, "还没有记忆").FontSize(13).FontWeight(550).TextColor(p.text)
+		ui.Text(c, "在对话里自然聊到你的偏好、背景或工作习惯，DeepSeek 会自动整理成记忆；也可以点击「添加记忆」手动记录。").
+			FontSize(11.5).LineHeight(1.55).TextColor(p.muted).AlignSelf(ui.Center).MaxWidthPercent(80)
+	})
+}
+
+// memoryRow renders one stored memory with a soft hover surface and quiet
+// edit/delete actions. There are no borders or dividers.
+func (a *App) memoryRow(c *ui.Context, p palette, m model.Memory) {
+	row := ui.Column(c).Key("mem-row:"+m.ID).FillWidth().Padding(12, 12, 12, 12).Radius(12).
+		Gap(7).Cursor(ui.CursorDefault)
+	hovered := row.Hovered()
+	bgT := ui.Transparent
+	if hovered {
+		bgT = p.surface
+	}
+	row.Background(row.AnimateColor("mem-bg", bgT, motionHover))
+	row.Children(func() {
+		ui.Text(c, m.Content).FontSize(13).LineHeight(1.5).TextColor(p.text).FillWidth()
+		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+			meta := "手动添加"
+			if m.Source == model.MemorySourceAuto {
+				meta = "自动整理"
+			}
+			if m.UpdatedAt > 0 {
+				meta += " · " + time.UnixMilli(m.UpdatedAt).Format("2006-01-02 15:04")
+			}
+			ui.Text(c, meta).FontSize(10.5).TextColor(p.faint).Grow(1)
+			acts := ui.Row(c).AlignItems(ui.Center).Gap(2)
+			showT := float32(0.5)
+			if hovered {
+				showT = 1
+			}
+			t := acts.AnimateTo("mem-acts", showT, motionHover)
+			acts.Opacity(t)
+			acts.Children(func() {
+				iconButton(c, p, iconPencil, 26, "编辑记忆", func() {
+					a.memEditID = m.ID
+					a.memEditText = m.Content
+					a.memEditFocus = true
+					a.memErr = ""
+					a.memNewOpen = false
+					a.redraw()
+				})
+				iconButton(c, p, iconTrash, 26, "删除记忆", func() {
+					if a.svc.DeleteMemory(m.ID) {
+						if a.memEditID == m.ID {
+							a.memEditID = ""
+						}
+						a.showToast("已删除记忆")
+						a.redraw()
+					}
+				})
 			})
 		})
 	})
 }
 
-// memoryEditor renders an inline card for writing or editing a memory.
+// memoryEditor renders a borderless inline editor for writing or editing a
+// memory: a soft surface with a seamless text field and pill actions.
 func (a *App) memoryEditor(c *ui.Context, p palette, key, title string, text *string, placeholder string, onSave, onCancel func()) {
-	ui.Column(c).Key(key).FillWidth().Background(p.surface).Border(1, p.borderStrong).Radius(14).
-		Padding(12, 14).Gap(8).Children(func() {
-		ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(p.text)
+	ui.Column(c).Key(key).FillWidth().Background(p.surface).Radius(14).
+		Padding(12, 14, 12, 14).Gap(8).Children(func() {
+		ui.Text(c, title).FontSize(12).FontWeight(600).LetterSpacing(0.2).TextColor(p.muted)
 		ta := ui.TextArea(c.Key(key+":input"), text).FillWidth().Lines(2, 6).FontSize(13).
-			Background(p.bg).Border(1, p.border).Radius(9).Padding(8, 10).
+			Background(p.surfaceHov).Border(0, p.border).Radius(10).Padding(8, 10).
 			Placeholder(placeholder)
 		if a.memNewFocus && key == "mem-new" || a.memEditFocus && strings.HasPrefix(key, "mem-edit:") {
 			ta.AutoFocus()
@@ -237,12 +300,32 @@ func (a *App) memoryEditor(c *ui.Context, p palette, key, title string, text *st
 		if a.memErr != "" {
 			ui.Text(c, a.memErr).FontSize(11.5).TextColor(p.danger)
 		}
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 			softButton(c, p, "保存", true, onSave)
 			softButton(c, p, "取消", false, onCancel)
 			ui.Spacer(c)
-			ui.Text(c, "2–300 字，保存在本机").FontSize(10.5).TextColor(p.faint)
+			ui.Text(c, "2–300 字 · 仅保存在本机").FontSize(10.5).TextColor(p.faint)
 		})
+	})
+}
+
+// memoryActionRow is a borderless backup/restore row with a quiet action
+// label on the right; hovering tints the whole row.
+func (a *App) memoryActionRow(c *ui.Context, p palette, title, desc, action string, onClick func()) {
+	row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(12, 12, 12, 12).Radius(12)
+	hovered := row.Hovered()
+	bgT := ui.Transparent
+	if hovered {
+		bgT = p.surface
+	}
+	row.Background(row.AnimateColor("mact-bg", bgT, motionHover))
+	row.Children(func() {
+		ui.Column(c).Grow(1).Gap(3).Children(func() {
+			ui.Text(c, title).FontSize(13).FontWeight(520).TextColor(p.text)
+			ui.Text(c, desc).FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+		})
+		danger := strings.Contains(action, "清空")
+		a.memoryQuietButton(c, p, "mem-act:"+action, action, nil, danger, onClick)
 	})
 }
 

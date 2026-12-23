@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"strings"
 	"unicode/utf8"
 
@@ -36,6 +37,42 @@ func (s *Service) SessionRef(id string) (model.RefSession, bool) {
 	text := conversationExcerpt(list, 6000)
 	if text == "" {
 		return model.RefSession{}, false
+	}
+	if title == "" {
+		title = "未命名会话"
+	}
+	return model.RefSession{Title: title, Text: text}, true
+}
+
+// FetchSessionRef returns an excerpt for @-mentioning a conversation,
+// falling back to the server's history when the conversation is not cached
+// locally yet. It is safe to call from a background goroutine.
+func (s *Service) FetchSessionRef(ctx context.Context, id string) (model.RefSession, bool) {
+	if ref, ok := s.SessionRef(id); ok {
+		return ref, true
+	}
+	if id == "" || s.tr == nil {
+		return model.RefSession{}, false
+	}
+	hist, err := s.tr.FetchHistory(ctx, id)
+	if err != nil || len(hist.Messages) == 0 {
+		return model.RefSession{}, false
+	}
+	text := conversationExcerpt(normalizeMessages(hist.Messages), 6000)
+	if text == "" {
+		return model.RefSession{}, false
+	}
+	title := ""
+	s.mu.RLock()
+	for _, x := range s.sessions {
+		if x.ID == id {
+			title = x.Title
+			break
+		}
+	}
+	s.mu.RUnlock()
+	if title == "" {
+		title = hist.Session.Title
 	}
 	if title == "" {
 		title = "未命名会话"

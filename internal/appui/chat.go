@@ -148,6 +148,7 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	a.messageNav(c, p, snap)
 	a.searchPanel(c, p)
 	a.sessionMenuOverlay(c, p, snap)
+	a.composerTriggerOverlay(c, p, snap)
 	a.usageOverlay(c, p, snap)
 	a.settingsOverlay(c, p, snap)
 	a.shareDeleteConfirmOverlay(c, p)
@@ -936,10 +937,10 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 			composerMax = float32(snap.Settings.ContentWidth)
 		}
 		ui.Column(c).Key("composer-col").WidthPercent(100).MaxWidth(composerMax).Gap(8).Children(func() {
-			a.composerTriggerPanel(c, p, snap)
 			card := ui.Column(c).Key("composer-card").FillWidth().
 				Border(1, p.borderStrong).Radius(22).
 				Material(glass.Blur{Radius: 24})
+			a.composerCardRect = card.Bounds()
 			card.Children(func() {
 				tint := p.glassTint
 				if !p.dark {
@@ -951,6 +952,7 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 					Padding(6, 6, 6, 8).Gap(2)
 				inner.Children(func() {
 					a.attachmentsRow(c, p)
+					a.composerChipsRow(c, p)
 					ta := ui.TextArea(c.Key("composer-input:"+snap.CurrentID), &a.input).
 						Label("消息").
 						Placeholder("给 DeepSeek 发送消息…").
@@ -975,9 +977,11 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 										if a.mentionOpen {
 											if n := len(a.mentionItems(snap, a.mentionQuery)); n > 0 {
 												a.mentionIdx = (clampIdx(a.mentionIdx, n) + step + n) % n
+												a.ensureComposerSelectionVisible(a.mentionIdx)
 											}
 										} else if n := len(a.slashItems(snap, a.slashQuery)); n > 0 {
 											a.slashIdx = (clampIdx(a.slashIdx, n) + step + n) % n
+											a.ensureComposerSelectionVisible(a.slashIdx)
 										}
 										a.redraw()
 										return true
@@ -998,7 +1002,7 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 								}
 								if k.Mods == 0 || k.Mods == ui.Cmd {
 									text := strings.TrimSpace(k.Text())
-									if strings.TrimSpace(model.StripToneBlocks(text)) == "" && len(a.attachments) == 0 {
+									if strings.TrimSpace(model.StripToneBlocks(text)) == "" && len(a.attachments) == 0 && len(a.composerChips) == 0 {
 										return true
 									}
 									// While a reply is streaming, a non-empty input
@@ -1014,6 +1018,13 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 							}
 							if k.Key == ui.KeyEscape && a.svc.Streaming() {
 								a.svc.Stop()
+								return true
+							}
+							// Backspace in an empty input pops the last shortcut chip.
+							if k.Key == ui.KeyBackspace && k.Mods == 0 && len(a.composerChips) > 0 &&
+								strings.TrimSpace(k.Text()) == "" {
+								a.composerChips = a.composerChips[:len(a.composerChips)-1]
+								a.redraw()
 								return true
 							}
 							if k.Mods == 0 && (k.Key == ui.KeyUp || k.Key == ui.KeyDown) {
@@ -1033,7 +1044,16 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 						caret := pe.start + runeLen(pe.insert)
 						ta.SetTextSelection(caret, caret)
 					}
-					if _, caret := ta.TextSelection(); a.syncComposerTriggers(a.input, caret) {
+					// Read the editor's live text (it may be a frame ahead of the
+					// bound string) so "@" and "/" always open their panels.
+					liveText := ta.TextContent()
+					if liveText == "" && a.input != "" {
+						liveText = a.input
+					}
+					if liveText != a.input {
+						a.input = liveText
+					}
+					if _, caret := ta.TextSelection(); a.syncComposerTriggers(liveText, caret) {
 						c.After(time.Millisecond)
 					}
 					// Focus and keystroke springs drive a border-only glow, never
@@ -1171,7 +1191,7 @@ func (a *App) browseHistory(k ui.TextKey, snap service.Snapshot) bool {
 // sendControl is one circular button whose icon morphs between the send
 // arrow and the stop square (180 ms) as generation starts and stops.
 func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot, kick float32) {
-	empty := strings.TrimSpace(a.input) == "" && len(a.attachments) == 0
+	empty := strings.TrimSpace(a.input) == "" && len(a.attachments) == 0 && len(a.composerChips) == 0
 	streaming := snap.Streaming
 	// While streaming with an empty input the button is Stop. As soon as the
 	// user types the next question it becomes an enabled Send arrow again;

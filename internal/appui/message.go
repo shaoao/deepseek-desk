@@ -203,7 +203,7 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 				}
 			}
 			if trace {
-				a.renderTrace(c, p, m, live, hasText)
+				a.renderTrace(c, p, snap, m, live, hasText)
 			}
 			if hasText {
 				a.mdRefMsg = m
@@ -224,7 +224,7 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 				}
 			}
 			if live && !a.isSpeaking(m.ID) {
-				a.organizingLine(c, p, m, hasText, trace)
+				a.organizingLine(c, p, snap, m, hasText, trace)
 			}
 			switch m.Status {
 			case model.StatusError:
@@ -261,9 +261,14 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 // organizingLine is the small "正在组织回答" line under an answer that is still
 // streaming: a row of wave dots plus softly breathing text, so the wait reads
 // as alive and smooth rather than frozen.
-func (a *App) organizingLine(c *ui.Context, p palette, m model.Message, hasText, trace bool) {
+func (a *App) organizingLine(c *ui.Context, p palette, snap service.Snapshot, m model.Message, hasText, trace bool) {
 	label := "正在组织回答"
-	if trace && !hasText {
+	switch {
+	case snap.MemoryActivity == "reading":
+		label = "正在读取记忆"
+	case snap.MemoryActivity == "writing":
+		label = "正在整理记忆"
+	case trace && !hasText:
 		label = "正在思考"
 	}
 	row := ui.Row(c).Key("org:" + m.ID).AlignItems(ui.Center).Gap(6).Height(20).IgnoreInput(true)

@@ -5,6 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+
 	"deepmac/internal/model"
 	"deepmac/internal/service"
 )
@@ -20,7 +23,8 @@ func TestComposerTokenBeforeCaret(t *testing.T) {
 		{"@", 1, "@", 0, true},
 		{"@旅行", 3, "@旅行", 0, true},
 		{"你好 @旅行", 6, "@旅行", 3, true},
-		{"你好@旅行", 5, "", 0, false},
+		{"你好@旅行", 5, "@旅行", 2, true},
+		{"mail a@b", 8, "", 0, false},
 		{"/trans", 6, "/trans", 0, true},
 		{"用 /summary", 10, "/summary", 2, true},
 		{"hello", 5, "", 0, false},
@@ -101,7 +105,7 @@ func TestMentionItems(t *testing.T) {
 		},
 	}
 	all := a.mentionItems(snap, "")
-	if len(all) != 2 || all[0].ID != "s1" || all[1].ID != "s2" {
+	if len(all) != 3 || all[0].ID != "cur" || all[1].ID != "s1" || all[2].ID != "s2" {
 		t.Fatalf("mentionItems(all) = %+v", all)
 	}
 	if got := a.mentionItems(snap, "旅行"); len(got) != 1 || got[0].ID != "s1" {
@@ -214,31 +218,23 @@ func TestIsShellLang(t *testing.T) {
 	}
 }
 
-func TestShellDescription(t *testing.T) {
-	code := "#!/bin/bash\n# 用途：查看当前目录占用\n# 列出最大的 10 项\ndu -sh ./* | sort -rh | head -10"
-	if got := shellDescription(code); got != "查看当前目录占用；列出最大的 10 项" {
-		t.Fatalf("shellDescription = %q", got)
+func TestShellLineHelpers(t *testing.T) {
+	code := "#!/bin/zsh\n# 说明\n\necho hi\nls -la"
+	lines := splitShellLines(code)
+	if len(lines) != 5 || lines[0] != "#!/bin/zsh" || lines[3] != "echo hi" {
+		t.Fatalf("splitShellLines = %#v", lines)
 	}
-	if got := shellDescription("echo hi"); got != "" {
-		t.Fatalf("no comment should yield empty, got %q", got)
+	want := []bool{false, false, false, true, true}
+	for i, line := range lines {
+		if got := shellRunnableLine(line); got != want[i] {
+			t.Errorf("shellRunnableLine(%q) = %v, want %v", line, got, want[i])
+		}
 	}
-	if got := shellDescription("# ---\n#\nls"); got != "" {
-		t.Fatalf("decorative comments should be skipped, got %q", got)
+	if got := shellLineRunKey("abc", 2); got != "abc:2" {
+		t.Fatalf("shellLineRunKey = %q", got)
 	}
-	if got := shellDescription("# Purpose: list files\nls"); got != "list files" {
-		t.Fatalf("Purpose prefix not stripped: %q", got)
-	}
-	if got := shellDescription("ls\n# 注释在代码后面"); got != "" {
-		t.Fatalf("comments after code must not count: %q", got)
-	}
-	three := "# 第一行\n# 第二行\n# 第三行\nls"
-	if got := shellDescription(three); got != "第一行；第二行" {
-		t.Fatalf("only first two comment lines should be used: %q", got)
-	}
-	long := "# " + strings.Repeat("说", 130) + "\nls"
-	got := shellDescription(long)
-	if n := len([]rune(got)); n != 111 || !strings.HasSuffix(got, "…") {
-		t.Fatalf("long description = %d runes, want 111 with ellipsis", n)
+	if n := shellLineCount("echo a\necho b\n"); n != 2 {
+		t.Fatalf("shellLineCount = %d", n)
 	}
 }
 
@@ -274,5 +270,107 @@ func TestShellStatusAndDuration(t *testing.T) {
 	}
 	if got := formatShellDur(1500 * time.Millisecond); got != "1.50 s" {
 		t.Fatalf("formatShellDur(1.5s) = %q", got)
+	}
+}
+
+func TestShortcutIcon(t *testing.T) {
+	cases := []struct {
+		sc   model.Shortcut
+		want *ui.SVG
+	}{
+		{model.Shortcut{Name: "translate"}, iconGlobe},
+		{model.Shortcut{Name: "x", Title: "总结一下"}, iconSliders},
+		{model.Shortcut{Name: "explain-code"}, iconCode},
+		{model.Shortcut{Name: "polish"}, iconPencil},
+		{model.Shortcut{Name: "plan"}, iconSpark},
+		{model.Shortcut{Name: "search"}, iconSearch},
+		{model.Shortcut{Name: "custom"}, iconTerminal},
+	}
+	for _, tc := range cases {
+		if got := shortcutIcon(tc.sc); got != tc.want {
+			t.Errorf("shortcutIcon(%+v) = %p, want %p", tc.sc, got, tc.want)
+		}
+	}
+}
+
+func TestAcceptShortcutCreatesChips(t *testing.T) {
+	a := &App{slashOpen: true, slashAnchor: 0, slashCaret: 4}
+	sc := model.Shortcut{Name: "translate", Title: "翻译", Body: "请翻译成英文"}
+	a.acceptShortcut(sc)
+	if a.slashOpen {
+		t.Fatal("acceptShortcut should close the slash panel")
+	}
+	if len(a.composerChips) != 1 {
+		t.Fatalf("chips = %+v", a.composerChips)
+	}
+	ch := a.composerChips[0]
+	if ch.Name != "translate" || ch.Title != "翻译" || ch.Icon != iconGlobe {
+		t.Fatalf("chip = %+v", ch)
+	}
+	if !a.pendingEdit.set || a.pendingEdit.start != 0 || a.pendingEdit.end != 4 || a.pendingEdit.insert != "" {
+		t.Fatalf("pendingEdit = %+v, want removal of the /query token", a.pendingEdit)
+	}
+	// Selecting the same shortcut again updates in place.
+	sc.Body = "请翻译成中文"
+	a.acceptShortcut(sc)
+	if len(a.composerChips) != 1 || a.composerChips[0].Body != "请翻译成中文" {
+		t.Fatalf("duplicate shortcut should replace the chip: %+v", a.composerChips)
+	}
+	// A second shortcut is appended and both bodies are joined in order.
+	a.slashAnchor, a.slashCaret = 2, 6
+	a.acceptShortcut(model.Shortcut{Name: "summary", Title: "总结", Body: "请总结要点"})
+	if len(a.composerChips) != 2 {
+		t.Fatalf("chips = %+v", a.composerChips)
+	}
+	if got := a.composerChipPrompt(); got != "请翻译成中文\n\n请总结要点" {
+		t.Fatalf("composerChipPrompt = %q", got)
+	}
+	a.removeComposerChip(0)
+	if got := a.composerChipPrompt(); got != "请总结要点" {
+		t.Fatalf("after remove: %q", got)
+	}
+	a.removeComposerChip(9)
+	if len(a.composerChips) != 1 {
+		t.Fatalf("out-of-range remove changed chips: %+v", a.composerChips)
+	}
+	if a.composerChipPrompt() == "" {
+		t.Fatal("remaining chip should still contribute its prompt")
+	}
+	var empty App
+	if empty.composerChipPrompt() != "" {
+		t.Fatal("no chips should yield an empty prompt")
+	}
+}
+
+func TestShellLineSpans(t *testing.T) {
+	lang := editor.LanguageNamed("bash")
+	if lang == nil {
+		t.Skip("bash tokenizer unavailable")
+	}
+	ct := editor.DefaultTheme(ui.LightTheme())
+	line := "echo hello | grep h"
+	toks, _ := lang.Tokenizer.Tokenize(line, 0, nil)
+	spans := shellLineSpans(line, toks, ct)
+	var b strings.Builder
+	for _, sp := range spans {
+		b.WriteString(sp.Text)
+	}
+	if b.String() != line {
+		t.Fatalf("spans reassemble to %q, want %q", b.String(), line)
+	}
+	if len(spans) == 0 {
+		t.Fatal("expected at least one span")
+	}
+	if got := shellLineSpans("", nil, ct); len(got) != 1 || got[0].Text != " " {
+		t.Fatalf("empty line spans = %+v", got)
+	}
+	// Tokens beyond the line length must not slice out of range.
+	short := shellLineSpans("ab", []editor.Token{{Kind: editor.TokenKeyword, End: 99}}, ct)
+	var sb strings.Builder
+	for _, sp := range short {
+		sb.WriteString(sp.Text)
+	}
+	if sb.String() != "ab" {
+		t.Fatalf("clamped spans = %q", sb.String())
 	}
 }

@@ -33,10 +33,14 @@ func initMarkdownOptions(opts *markdown.Options) {
 	opts.Extensions = parser.Default | parser.ExtDollarMath
 	mathrender.Bind(opts)
 	opts.Theme = mdLight
+	// Streamed text arrives in soft, overlapping waves: a short catch-up
+	// window keeps the pace tied closely to the network so it never lags in
+	// bursts, while a longer ease-out fade lets each word materialize like
+	// ink settling into paper instead of popping in.
 	opts.Reveal = &markdown.Reveal{
 		Unit:    markdown.ByWord,
-		CatchUp: 90 * time.Millisecond,
-		Fade:    110 * time.Millisecond,
+		CatchUp: 70 * time.Millisecond,
+		Fade:    240 * time.Millisecond,
 	}
 	opts.CodeBlock = func(c *ui.Context, b *markdown.CodeBlockView) { deepmacCodeBlock(c, b, false) }
 	// Citation chips, hover source cards and link handling. These read the
@@ -294,19 +298,10 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 			}
 		})
 		if shellLang {
-			if desc := shellDescription(code); desc != "" {
-				ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(7).Padding(0, 14, 8, 14).Children(func() {
-					ui.Icon(c, iconTerminal).Size(13, 13).TextColor(p.faint).Margin(1, 0, 0, 0)
-					ui.Column(c).Grow(1).Gap(1).Children(func() {
-						ui.Text(c, "用途").FontSize(10).FontWeight(600).LetterSpacing(0.3).TextColor(p.faint)
-						ui.Text(c, desc).FontSize(11.5).LineHeight(1.45).TextColor(p.muted)
-					})
-				})
-			}
-		}
-		b.Body(c)
-		if shellLang {
-			shellRunPanel(c, p, key)
+			shellCodeBody(c, p, b, key, code)
+			shellRunPanelLatest(c, p, key, shellLineCount(code))
+		} else {
+			b.Body(c)
 		}
 	})
 }

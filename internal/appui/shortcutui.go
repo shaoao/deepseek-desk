@@ -14,7 +14,7 @@ func (a *App) settingsShortcuts(c *ui.Context, p palette, snap service.Snapshot)
 		ui.Text(c, "输入框快捷指令").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
 		ui.Column(c).FillWidth().Background(p.surface).Border(1, p.border).Radius(14).
 			Padding(13, 16).Gap(4).Children(func() {
-			ui.Text(c, "在输入框中输入 / 即可打开快捷指令面板，选中后会把指令内容插入到输入框，可继续补充后发送。").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+			ui.Text(c, "在输入框中输入 / 即可打开快捷指令面板，选中后以图标标签的形式加入输入框，发送时会自动附带对应指令。").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 			ui.Text(c, "快捷指令只保存在本机，可随时新增、修改或删除。").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 		})
 

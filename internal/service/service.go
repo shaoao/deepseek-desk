@@ -48,6 +48,10 @@ type Snapshot struct {
 	LastSyncedAt time.Time
 	Memories     []model.Memory
 	Shortcuts    []model.Shortcut
+	// MemoryActivity is what the memory system is doing for the live turn:
+	// "reading" while stored memories are injected into the prompt, "writing"
+	// while the background model is distilling new memories. Empty when idle.
+	MemoryActivity string
 }
 
 // OutAttachment describes an attachment to send with the next message.
@@ -106,6 +110,13 @@ type Service struct {
 	memories     []model.Memory
 	shortcuts    []model.Shortcut
 
+	// Memory analysis runs in a hidden temporary conversation that never
+	// appears in the session list and is deleted once the analysis finishes.
+	memReading     bool
+	memAnalyzing   bool
+	memCancel      context.CancelFunc
+	hiddenSessions map[string]bool
+
 	// snapCache keeps the last immutable snapshot; it is rebuilt only after a
 	// state change (changed), so animation-only frames reuse it without
 	// cloning the transcript.
@@ -123,11 +134,12 @@ type Service struct {
 // the network; call Start for the silent verification pass.
 func New(st *store.Store, tr transport.Transport) *Service {
 	s := &Service{
-		st:          st,
-		tr:          tr,
-		msgs:        map[string][]model.Message{},
-		lastHistory: map[string]time.Time{},
-		auth:        AuthInfo{Status: model.AuthUnknown},
+		st:             st,
+		tr:             tr,
+		msgs:           map[string][]model.Message{},
+		lastHistory:    map[string]time.Time{},
+		hiddenSessions: map[string]bool{},
+		auth:           AuthInfo{Status: model.AuthUnknown},
 	}
 	if st != nil {
 		s.settings = st.LoadSettings()
@@ -345,7 +357,17 @@ func (s *Service) buildSnapshotLocked() Snapshot {
 		Draft:     true,
 		ModelType: s.settingsDefaultModel(),
 	})
-	snap.Sessions = append(snap.Sessions, s.sessions...)
+	for _, x := range s.sessions {
+		if s.hiddenSessions[x.ID] {
+			continue
+		}
+		snap.Sessions = append(snap.Sessions, x)
+	}
+	if s.memReading {
+		snap.MemoryActivity = "reading"
+	} else if s.memAnalyzing {
+		snap.MemoryActivity = "writing"
+	}
 
 	if list := s.msgs[s.current]; len(list) > 0 {
 		snap.Messages = make([]model.Message, len(list))
@@ -635,13 +657,16 @@ func (s *Service) SyncSessions(ctx context.Context) {
 		byID[x.ID] = x
 	}
 	for _, x := range page.Sessions {
-		if x.ID == "" {
+		if x.ID == "" || s.hiddenSessions[x.ID] {
 			continue
 		}
 		byID[x.ID] = x
 	}
 	list := make([]model.Session, 0, len(byID))
 	for _, x := range byID {
+		if s.hiddenSessions[x.ID] {
+			continue
+		}
 		list = append(list, x)
 	}
 	model.SortSessions(list)
@@ -652,9 +677,15 @@ func (s *Service) SyncSessions(ctx context.Context) {
 	if s.auth.Status == model.AuthAuthenticated {
 		s.syncing = false
 	}
+	visible := make([]model.Session, 0, len(page.Sessions))
+	for _, x := range page.Sessions {
+		if x.ID != "" && !s.hiddenSessions[x.ID] {
+			visible = append(visible, x)
+		}
+	}
 	s.mu.Unlock()
 	if s.st != nil {
-		_ = s.st.UpsertSessions(page.Sessions)
+		_ = s.st.UpsertSessions(visible)
 	}
 	s.changed()
 }
@@ -686,22 +717,31 @@ func (s *Service) LoadMoreSessions() {
 			byID[x.ID] = x
 		}
 		for _, x := range page.Sessions {
-			if x.ID == "" {
+			if x.ID == "" || s.hiddenSessions[x.ID] {
 				continue
 			}
 			byID[x.ID] = x
 		}
 		list := make([]model.Session, 0, len(byID))
 		for _, x := range byID {
+			if s.hiddenSessions[x.ID] {
+				continue
+			}
 			list = append(list, x)
 		}
 		model.SortSessions(list)
 		s.sessions = list
 		s.nextCursor = page.Next
 		s.hasMore = page.HasMore && page.Next != nil
+		visible := make([]model.Session, 0, len(page.Sessions))
+		for _, x := range page.Sessions {
+			if x.ID != "" && !s.hiddenSessions[x.ID] {
+				visible = append(visible, x)
+			}
+		}
 		s.mu.Unlock()
 		if s.st != nil {
-			_ = s.st.UpsertSessions(page.Sessions)
+			_ = s.st.UpsertSessions(visible)
 		}
 		s.changed()
 	}()
@@ -985,10 +1025,16 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 	// setting; a mid-conversation change injects the new setting (marked as a
 	// replacement) before the next message; repeating the active tone or
 	// choosing 默认 injects nothing.
-	addedMemories := s.extractMemoriesLocked(model.StripToneBlocks(text), s.settings.MemoryAuto)
+	// Only explicit "记住…" requests are stored synchronously; durable facts
+	// are distilled later by the background model analysis, so a message is
+	// never saved wholesale as a memory.
+	addedMemories := s.extractMemoriesLocked(model.StripToneBlocks(text), false)
 	prompt := text
 	if block := s.hiddenSendBlocksLocked(list); block != "" {
 		prompt = model.WithHiddenBlocks(block, text)
+	}
+	if s.settings.MemoryEnabled && len(s.memories) > 0 {
+		s.memReading = true
 	}
 	modelType := ""
 	if sessionID != "" {
@@ -1230,6 +1276,15 @@ func (s *Service) consumeStream(ctx context.Context, active *activeStream, strea
 			if !ok {
 				s.finalizeTurn(active, sessionID, lastErr)
 				return
+			}
+			// The first stream event means the model has the prompt (memory
+			// already read); clear the reading hint.
+			s.mu.Lock()
+			reading := s.memReading
+			s.memReading = false
+			s.mu.Unlock()
+			if reading {
+				s.changed()
 			}
 			switch ev.Kind {
 			case transport.EvReady:
@@ -1592,6 +1647,20 @@ func (s *Service) finalizeTurn(active *activeStream, sessionID string, turnErr e
 	if s.active == active {
 		s.active.running = false
 	}
+	s.memReading = false
+	var memUser, memAssist string
+	if turnErr == nil && !stopped && m != nil && m.Status == model.StatusOK {
+		memAssist = strings.TrimSpace(model.StripToneBlocks(m.Text()))
+		list := s.msgs[sessionID]
+		for i := len(list) - 1; i >= 0; i-- {
+			if list[i].Role == model.RoleUser {
+				if txt := strings.TrimSpace(model.StripToneBlocks(list[i].Text())); txt != "" {
+					memUser = txt
+					break
+				}
+			}
+		}
+	}
 	var usageRec *model.UsageRecord
 	if m != nil && sessionID != "" {
 		usageRec = s.usageRecordLocked(sessionID, m)
@@ -1613,6 +1682,23 @@ func (s *Service) finalizeTurn(active *activeStream, sessionID string, turnErr e
 		s.persistSession(sessionID)
 	}
 	s.changed()
+	if memUser != "" && memAssist != "" {
+		go s.maybeAnalyzeMemories(memUser, memAssist)
+	}
+}
+
+// CancelMemoryAnalysis stops any in-flight background memory analysis; called
+// on shutdown and logout.
+func (s *Service) CancelMemoryAnalysis() {
+	s.mu.Lock()
+	cancel := s.memCancel
+	s.memCancel = nil
+	s.memAnalyzing = false
+	s.memReading = false
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // usageRecordLocked builds a local daily-ledger record for a finished turn.

@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"deepmac/internal/model"
+	"deepmac/internal/service"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
@@ -131,7 +132,7 @@ func thinkTail(s string, maxRunes int) (string, bool) {
 	return s[cut:], true
 }
 
-func (a *App) renderTrace(c *ui.Context, p palette, m model.Message, live, hasAnswer bool) {
+func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m model.Message, live, hasAnswer bool) {
 	frags := m.Fragments
 	id := m.ID
 	open, ok := a.thinkOpen[id]
@@ -201,6 +202,17 @@ func (a *App) renderTrace(c *ui.Context, p palette, m model.Message, live, hasAn
 				ui.Column(c).Padding(1, 0, 2, 13).BorderWidth(0, 0, 0, 2).
 					BorderColor(p.borderStrong).Children(func() {
 					ui.Column(c).Padding(1, 0, 1, 10).Gap(10).Children(func() {
+						if live && snap.MemoryActivity != "" {
+							label := "正在读取记忆"
+							if snap.MemoryActivity == "writing" {
+								label = "正在整理记忆"
+							}
+							ui.Row(c).Key("mem-act:" + id).AlignItems(ui.Center).Gap(6).IgnoreInput(true).Children(func() {
+								ui.Icon(c, iconMemory).Size(12, 12).TextColor(p.accent)
+								breathingDot(c, p, 4, 4, 0, p.accent)
+								ui.Text(c, label).FontSize(12).FontWeight(520).TextColor(p.muted)
+							})
+						}
 						for i := 0; i < len(frags); i++ {
 							f := frags[i]
 							switch {

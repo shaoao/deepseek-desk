@@ -1,6 +1,7 @@
 package appui
 
 import (
+	"context"
 	"strings"
 	"time"
 	"unicode"
@@ -45,13 +46,28 @@ func composerTokenBeforeCaret(input string, caret int) (token string, start int,
 	if i == caret {
 		return "", 0, false
 	}
-	if r[i] != '@' && r[i] != '/' {
-		return "", 0, false
+	// The token starts at the first '@' or '/' in the word whose preceding
+	// character allows a trigger (start, whitespace, punctuation or CJK).
+	for j := i; j < caret; j++ {
+		if r[j] != '@' && r[j] != '/' {
+			continue
+		}
+		valid := true
+		if j > 0 {
+			prev := r[j-1]
+			if r[j] == '/' {
+				valid = unicode.IsSpace(prev)
+			} else if prev < 128 && (unicode.IsLetter(prev) || unicode.IsDigit(prev) || prev == '_' || prev == '@' || prev == '/') {
+				// An ASCII word before '@' reads as an email address; after a
+				// space, punctuation or Chinese text it opens the mention panel.
+				valid = false
+			}
+		}
+		if valid {
+			return string(r[j:caret]), j, true
+		}
 	}
-	if i > 0 && !unicode.IsSpace(r[i-1]) {
-		return "", 0, false
-	}
-	return string(r[i:caret]), i, true
+	return "", 0, false
 }
 
 // syncComposerTriggers inspects what is being typed before the caret and
@@ -78,6 +94,7 @@ func (a *App) syncComposerTriggers(input string, caret int) bool {
 			a.mentionCaret = caret
 			if changed {
 				a.mentionIdx = 0
+				a.composerPanelScroll.Y = 0
 			}
 		}
 		if a.slashOpen {
@@ -96,6 +113,7 @@ func (a *App) syncComposerTriggers(input string, caret int) bool {
 			a.slashCaret = caret
 			if changed {
 				a.slashIdx = 0
+				a.composerPanelScroll.Y = 0
 			}
 		}
 		if a.mentionOpen {
@@ -111,13 +129,13 @@ func (a *App) syncComposerTriggers(input string, caret int) bool {
 	return false
 }
 
-// mentionItems lists the conversations that can be referenced with @,
-// filtered by query and capped to the rows the panel shows.
+// mentionItems lists every conversation that can be referenced with @,
+// filtered by query. The panel scrolls, so all conversations are reachable.
 func (a *App) mentionItems(snap service.Snapshot, query string) []model.Session {
 	q := strings.ToLower(strings.TrimSpace(query))
-	out := make([]model.Session, 0, 8)
+	out := make([]model.Session, 0, len(snap.Sessions))
 	for _, s := range snap.Sessions {
-		if s.Draft || s.ID == "" || s.ID == snap.CurrentID {
+		if s.Draft || s.ID == "" {
 			continue
 		}
 		title := s.DisplayTitle()
@@ -125,9 +143,6 @@ func (a *App) mentionItems(snap service.Snapshot, query string) []model.Session 
 			continue
 		}
 		out = append(out, s)
-		if len(out) >= 8 {
-			break
-		}
 	}
 	return out
 }
@@ -170,130 +185,378 @@ func clampIdx(i, n int) int {
 	return i
 }
 
-// composerTriggerPanel renders the @-mention or /-command list above the
-// composer card.
-func (a *App) composerTriggerPanel(c *ui.Context, p palette, snap service.Snapshot) {
-	if a.mentionOpen {
-		items := a.mentionItems(snap, a.mentionQuery)
-		a.mentionIdx = clampIdx(a.mentionIdx, len(items))
-		panel := ui.Column(c).Key("mention-panel").FillWidth().Background(p.surface).
-			Border(1, p.borderStrong).Radius(16).Padding(6, 6, 6, 6).Gap(1).
-			Shadow(0, 12, 34, 0, shadowColor(p, 0.34)).Clip()
-		panel.Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(5, 10, 5, 10).Children(func() {
-				ui.Icon(c, iconChat).Size(12, 12).TextColor(p.faint)
-				ui.Text(c, "引用其他会话").FontSize(11).FontWeight(600).TextColor(p.faint).Grow(1)
-				ui.Text(c, "↑↓ 选择 · Enter 确认 · Esc 取消").FontSize(10.5).TextColor(p.faint)
-			})
-			if len(items) == 0 {
-				ui.Text(c, "没有匹配的会话").FontSize(12.5).TextColor(p.muted).Padding(8, 10)
-				return
-			}
-			for i, s := range items {
-				i, s := i, s
-				selected := i == a.mentionIdx
-				row := ui.Row(c).Key("mention:"+s.ID).FillWidth().Height(38).AlignItems(ui.Center).Gap(10).
-					Padding(0, 10).Radius(10).Cursor(ui.CursorPointer).Label(s.DisplayTitle()).
-					OnClick(func() {
-						a.acceptMention(s)
-					})
-				bg := ui.Transparent
-				if selected {
-					bg = p.accent.Alpha(0.14)
-				} else if row.Hovered() {
-					bg = p.surfaceHov
-				}
-				row.Background(row.AnimateColor("mention-bg", bg, motionHover))
-				row.Children(func() {
-					fg := p.muted
-					if selected {
-						fg = p.accent
-					}
-					ui.Icon(c, iconChat).Size(14, 14).TextColor(fg)
-					ui.Text(c, s.DisplayTitle()).FontSize(13).FontWeight(540).
-						TextColor(pickColor(selected, p.accent, p.text)).Grow(1).MaxLines(1)
-					ui.Text(c, shortTimeLabel(s.UpdatedAt)).FontSize(10.5).TextColor(p.faint)
-				})
-			}
-		})
-		return
-	}
-	if a.slashOpen {
-		items := a.slashItems(snap, a.slashQuery)
-		a.slashIdx = clampIdx(a.slashIdx, len(items))
-		panel := ui.Column(c).Key("slash-panel").FillWidth().Background(p.surface).
-			Border(1, p.borderStrong).Radius(16).Padding(6, 6, 6, 6).Gap(1).
-			Shadow(0, 12, 34, 0, shadowColor(p, 0.34)).Clip()
-		panel.Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(5, 10, 5, 10).Children(func() {
-				ui.Icon(c, iconTerminal).Size(12, 12).TextColor(p.faint)
-				ui.Text(c, "快捷指令").FontSize(11).FontWeight(600).TextColor(p.faint).Grow(1)
-				ui.Text(c, "↑↓ 选择 · Enter 插入 · Esc 取消").FontSize(10.5).TextColor(p.faint)
-			})
-			if len(items) == 0 {
-				ui.Text(c, "没有匹配的快捷指令，可在 设置 → 快捷指令 中添加").FontSize(12.5).TextColor(p.muted).Padding(8, 10)
-				return
-			}
-			for i, sc := range items {
-				i, sc := i, sc
-				selected := i == a.slashIdx
-				row := ui.Row(c).Key("slash:"+sc.Name).FillWidth().MinHeight(38).AlignItems(ui.Center).Gap(10).
-					Padding(5, 10).Radius(10).Cursor(ui.CursorPointer).Label("/" + sc.Name + " " + sc.Title).
-					OnClick(func() { a.acceptShortcut(sc) })
-				bg := ui.Transparent
-				if selected {
-					bg = p.accent.Alpha(0.14)
-				} else if row.Hovered() {
-					bg = p.surfaceHov
-				}
-				row.Background(row.AnimateColor("slash-bg", bg, motionHover))
-				row.Children(func() {
-					fg := p.muted
-					if selected {
-						fg = p.accent
-					}
-					ui.Text(c, "/"+sc.Name).Font(cardCodeFont(p)).FontSize(12.5).FontWeight(560).TextColor(fg)
-					ui.Text(c, sc.Title).FontSize(12.5).FontWeight(540).
-						TextColor(pickColor(selected, p.accent, p.text))
-					ui.Text(c, firstLine(sc.Body)).FontSize(11).TextColor(p.faint).Grow(1).MaxLines(1)
-				})
-			}
-		})
+// composerTriggerRowH is the height of one panel row, used to keep the
+// keyboard-highlighted row in view while scrolling long conversation lists.
+const composerTriggerRowH = 38
+
+// closeComposerTriggerPanel dismisses the @ / panel.
+func (a *App) closeComposerTriggerPanel() {
+	if a.mentionOpen || a.slashOpen {
+		a.mentionOpen, a.slashOpen = false, false
+		a.redraw()
 	}
 }
 
-// acceptMention queues the insertion of an @-mention for session s and keeps
-// its excerpt for the next send.
-func (a *App) acceptMention(s model.Session) {
-	ref, ok := a.svc.SessionRef(s.ID)
-	if !ok {
-		a.showToast("该会话没有可引用的内容")
+// ensureComposerSelectionVisible scrolls the panel so the highlighted row is
+// in view as the user moves with the arrow keys.
+func (a *App) ensureComposerSelectionVisible(idx int) {
+	const visibleRows = 7.5
+	y := a.composerPanelScroll.Y
+	top := float32(idx) * composerTriggerRowH
+	bottom := top + composerTriggerRowH
+	if top < y {
+		y = top
+	}
+	if bottom > y+visibleRows*composerTriggerRowH {
+		y = bottom - visibleRows*composerTriggerRowH
+	}
+	if y < 0 {
+		y = 0
+	}
+	if y != a.composerPanelScroll.Y {
+		a.composerPanelScroll.ScrollTo(0, y, motionHover)
+	}
+}
+
+// composerTriggerOverlay renders the @-mention or /-command list as a
+// floating panel above the composer card. It never takes layout space from
+// the transcript, so opening it cannot push the conversation upward; it rises
+// into place with a spring and fades out in place.
+func (a *App) composerTriggerOverlay(c *ui.Context, p palette, snap service.Snapshot) {
+	kind := a.composerPanelKind
+	if a.mentionOpen {
+		kind = "mention"
+	} else if a.slashOpen {
+		kind = "slash"
+	}
+	if kind == "" {
 		return
 	}
+	open := a.mentionOpen || a.slashOpen
+	if open {
+		a.composerPanelKind = kind
+	}
+	rect := a.composerCardRect
+	if rect.W <= 1 || rect.H <= 0 {
+		if !open {
+			a.composerPanelKind = ""
+		}
+		return
+	}
+	target := float32(0)
+	anim := motionModalOut
+	if open {
+		target = 1
+		anim = motionModalIn
+	}
+	layer := ui.Box(c).Key("composer-trigger-layer").Absolute().Left(0).Top(0).Right(0).Bottom(0)
+	layer.IgnoreInput(!open)
+	if open {
+		layer.OnClick(func() { a.closeComposerTriggerPanel() })
+	}
+	layer.Children(func() {
+		wh := float32(0)
+		if a.win != nil {
+			if _, h := a.win.Size(); h > 0 {
+				wh = float32(h)
+			}
+		}
+		bottom := wh - rect.Y + 8
+		if wh <= 0 || bottom < 0 {
+			bottom = 96
+		}
+		panel := ui.Column(c).Key("composer-trigger-panel").Absolute().Left(rect.X).Width(rect.W).
+			Bottom(bottom).Background(p.surface).Border(1, p.borderStrong).Radius(16).
+			Padding(6, 6, 6, 6).Gap(1).
+			Shadow(0, 12, 34, 0, shadowColor(p, 0.34)).Clip()
+		t := panel.AnimateTo("ct-open", target, anim)
+		panel.Opacity(clamp01(t)).Scale(0.97+0.03*t, 0.97+0.03*t).Translate(0, (1-t)*8).
+			IgnoreInput(t < 0.5)
+		if t <= 0.002 && !open {
+			a.composerPanelKind = ""
+			return
+		}
+		panel.OnClick(func() {})
+		if kind == "mention" {
+			a.mentionPanelContent(c, p, snap, panel)
+		} else {
+			a.slashPanelContent(c, p, snap, panel)
+		}
+	})
+}
+
+// mentionPanelContent fills the floating panel with matching conversations.
+func (a *App) mentionPanelContent(c *ui.Context, p palette, snap service.Snapshot, panel ui.Element) {
+	items := a.mentionItems(snap, a.mentionQuery)
+	a.mentionIdx = clampIdx(a.mentionIdx, len(items))
+	panel.Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(5, 10, 5, 10).Children(func() {
+			ui.Icon(c, iconChat).Size(12, 12).TextColor(p.faint)
+			ui.Text(c, "引用会话").FontSize(11).FontWeight(600).TextColor(p.faint)
+			if len(items) > 0 {
+				ui.Text(c, strconvItoa(len(items))).FontSize(10.5).TextColor(p.faint)
+			}
+			ui.Spacer(c)
+			ui.Text(c, "↑↓ 选择 · Enter 确认 · Esc 取消").FontSize(10.5).TextColor(p.faint)
+		})
+		if len(items) == 0 {
+			ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(3).Padding(16, 12).Children(func() {
+				ui.Text(c, "没有匹配的会话").FontSize(12.5).TextColor(p.muted)
+				if a.mentionQuery != "" {
+					ui.Text(c, "换个关键词，或清空 @ 后查看全部会话").FontSize(11).TextColor(p.faint)
+				}
+			})
+			return
+		}
+		ui.Scroll(c).Key("mention-scroll").FillWidth().MaxHeight(300).
+			TrackScroll(&a.composerPanelScroll).
+			ScrollbarStyle(ui.ScrollbarStyle{
+				ThumbWidth: 5, TrackWidth: 9, MinLength: 30, Flush: true,
+				Thumb: p.scrollThumb, Hover: p.scrollThumbActive, Active: p.scrollThumbActive,
+			}).Children(func() {
+			ui.Column(c).FillWidth().Gap(1).Children(func() {
+				for i, s := range items {
+					i, s := i, s
+					selected := i == a.mentionIdx
+					row := ui.Row(c).Key("mention:"+s.ID).FillWidth().Height(composerTriggerRowH).
+						AlignItems(ui.Center).Gap(10).Padding(0, 10).Radius(10).
+						Cursor(ui.CursorPointer).Label(s.DisplayTitle()).
+						OnClick(func() { a.acceptMention(s) })
+					bg := ui.Transparent
+					if selected {
+						bg = p.accent.Alpha(0.14)
+					} else if row.Hovered() {
+						bg = p.surfaceHov
+					}
+					row.Background(row.AnimateColor("mention-bg", bg, motionHover))
+					row.Children(func() {
+						fg := p.muted
+						if selected {
+							fg = p.accent
+						}
+						ui.Icon(c, iconChat).Size(14, 14).TextColor(fg)
+						ui.Text(c, s.DisplayTitle()).FontSize(13).FontWeight(540).
+							TextColor(pickColor(selected, p.accent, p.text)).Grow(1).MaxLines(1)
+						if s.ID == snap.CurrentID {
+							ui.Text(c, "当前").FontSize(10).FontWeight(560).TextColor(p.faint).
+								Background(p.surfaceHov).Padding(1, 6).Radius(6)
+						}
+						ui.Text(c, shortTimeLabel(s.UpdatedAt)).FontSize(10.5).TextColor(p.faint)
+					})
+				}
+			})
+		})
+	})
+}
+
+// slashPanelContent fills the floating panel with / shortcuts.
+func (a *App) slashPanelContent(c *ui.Context, p palette, snap service.Snapshot, panel ui.Element) {
+	items := a.slashItems(snap, a.slashQuery)
+	a.slashIdx = clampIdx(a.slashIdx, len(items))
+	panel.Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(5, 10, 5, 10).Children(func() {
+			ui.Icon(c, iconTerminal).Size(12, 12).TextColor(p.faint)
+			ui.Text(c, "快捷指令").FontSize(11).FontWeight(600).TextColor(p.faint).Grow(1)
+			ui.Text(c, "↑↓ 选择 · Enter 选择 · Esc 取消").FontSize(10.5).TextColor(p.faint)
+		})
+		if len(items) == 0 {
+			ui.Text(c, "没有匹配的快捷指令，可在 设置 → 快捷指令 中添加").FontSize(12.5).TextColor(p.muted).Padding(8, 10)
+			return
+		}
+		ui.Scroll(c).Key("slash-scroll").FillWidth().MaxHeight(300).
+			TrackScroll(&a.composerPanelScroll).
+			ScrollbarStyle(ui.ScrollbarStyle{
+				ThumbWidth: 5, TrackWidth: 9, MinLength: 30, Flush: true,
+				Thumb: p.scrollThumb, Hover: p.scrollThumbActive, Active: p.scrollThumbActive,
+			}).Children(func() {
+			ui.Column(c).FillWidth().Gap(1).Children(func() {
+				for i, sc := range items {
+					i, sc := i, sc
+					selected := i == a.slashIdx
+					row := ui.Row(c).Key("slash:"+sc.Name).FillWidth().MinHeight(composerTriggerRowH).
+						AlignItems(ui.Center).Gap(10).Padding(5, 10).Radius(10).
+						Cursor(ui.CursorPointer).Label("/" + sc.Name + " " + sc.Title).
+						OnClick(func() { a.acceptShortcut(sc) })
+					bg := ui.Transparent
+					if selected {
+						bg = p.accent.Alpha(0.14)
+					} else if row.Hovered() {
+						bg = p.surfaceHov
+					}
+					row.Background(row.AnimateColor("slash-bg", bg, motionHover))
+					row.Children(func() {
+						fg := p.muted
+						if selected {
+							fg = p.accent
+						}
+						ui.Text(c, "/"+sc.Name).Font(cardCodeFont(p)).FontSize(12.5).FontWeight(560).TextColor(fg)
+						ui.Text(c, sc.Title).FontSize(12.5).FontWeight(540).
+							TextColor(pickColor(selected, p.accent, p.text))
+						ui.Text(c, firstLine(sc.Body)).FontSize(11).TextColor(p.faint).Grow(1).MaxLines(1)
+					})
+				}
+			})
+		})
+	})
+}
+
+// acceptMention inserts an @-mention for session s and keeps its excerpt for
+// the next send. The token appears at once; when the conversation is not
+// cached locally its excerpt is fetched from the server in the background.
+func (a *App) acceptMention(s model.Session) {
 	title := s.DisplayTitle()
 	insert := "@" + title + " "
 	a.mentionOpen = false
 	a.triggerSuppress = "@" + title
-	dup := false
-	for i := range a.mentionRefs {
-		if a.mentionRefs[i].Title == ref.Title {
-			a.mentionRefs[i] = ref
-			dup = true
-			break
-		}
-	}
-	if !dup {
-		a.mentionRefs = append(a.mentionRefs, ref)
+	if ref, ok := a.svc.SessionRef(s.ID); ok {
+		a.upsertMentionRef(ref)
+	} else {
+		go a.resolveMentionRefAsync(s)
 	}
 	a.queueComposerEdit(a.mentionAnchor, a.mentionCaret, insert)
 }
 
-// acceptShortcut queues the insertion of a shortcut's body in place of the
-// /command token being typed.
+// upsertMentionRef adds or refreshes a referenced conversation.
+func (a *App) upsertMentionRef(ref model.RefSession) {
+	for i := range a.mentionRefs {
+		if a.mentionRefs[i].Title == ref.Title {
+			a.mentionRefs[i] = ref
+			return
+		}
+	}
+	a.mentionRefs = append(a.mentionRefs, ref)
+}
+
+// resolveMentionRefAsync fetches a referenced conversation's excerpt from the
+// server when it is not in the local cache yet.
+func (a *App) resolveMentionRefAsync(s model.Session) {
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	ref, ok := a.svc.FetchSessionRef(ctx, s.ID)
+	win := a.win
+	if win == nil || win.IsDestroyed() {
+		return
+	}
+	win.Update(func() {
+		if !ok {
+			a.showToast("无法读取该会话的内容，请先打开它一次")
+			return
+		}
+		if !strings.Contains(a.input, "@"+ref.Title) {
+			return
+		}
+		a.upsertMentionRef(ref)
+		a.redraw()
+	})
+}
+
+// composerChip is a /-command chosen into the composer: it sits inside the
+// input card as a compact icon + title token, and its instruction text is
+// prepended to the message only when the message is sent.
+type composerChip struct {
+	Name  string
+	Title string
+	Body  string
+	Icon  *ui.SVG
+}
+
+// shortcutIcon picks a quiet icon for a shortcut from its name or title, so
+// each chip reads at a glance without any configuration.
+func shortcutIcon(sc model.Shortcut) *ui.SVG {
+	key := strings.ToLower(sc.Name + " " + sc.Title)
+	switch {
+	case strings.Contains(key, "trans"), strings.Contains(key, "译"):
+		return iconGlobe
+	case strings.Contains(key, "summary"), strings.Contains(key, "总结"), strings.Contains(key, "摘要"):
+		return iconSliders
+	case strings.Contains(key, "explain"), strings.Contains(key, "解释"), strings.Contains(key, "code"):
+		return iconCode
+	case strings.Contains(key, "polish"), strings.Contains(key, "润色"), strings.Contains(key, "改写"):
+		return iconPencil
+	case strings.Contains(key, "plan"), strings.Contains(key, "计划"), strings.Contains(key, "拆解"):
+		return iconSpark
+	case strings.Contains(key, "search"), strings.Contains(key, "搜索"):
+		return iconSearch
+	}
+	return iconTerminal
+}
+
+// acceptShortcut removes the /command token being typed and adds the
+// shortcut as a chip inside the composer instead of inserting its body.
 func (a *App) acceptShortcut(sc model.Shortcut) {
 	a.slashOpen = false
-	a.triggerSuppress = "/" + sc.Name
-	a.queueComposerEdit(a.slashAnchor, a.slashCaret, sc.Body)
+	a.triggerSuppress = ""
+	title := strings.TrimSpace(sc.Title)
+	if title == "" {
+		title = sc.Name
+	}
+	chip := composerChip{Name: sc.Name, Title: title, Body: sc.Body, Icon: shortcutIcon(sc)}
+	found := false
+	for i := range a.composerChips {
+		if a.composerChips[i].Name == sc.Name {
+			a.composerChips[i] = chip
+			found = true
+			break
+		}
+	}
+	if !found {
+		a.composerChips = append(a.composerChips, chip)
+	}
+	// Drop the "/query" token from the input text; the chip represents it.
+	a.queueComposerEdit(a.slashAnchor, a.slashCaret, "")
+}
+
+// removeComposerChip drops one chip by index.
+func (a *App) removeComposerChip(i int) {
+	if i < 0 || i >= len(a.composerChips) {
+		return
+	}
+	a.composerChips = append(a.composerChips[:i], a.composerChips[i+1:]...)
+	a.redraw()
+}
+
+// composerChipPrompt returns the instructions of the active chips joined in
+// order, ready to prepend to the outgoing message.
+func (a *App) composerChipPrompt() string {
+	if len(a.composerChips) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(a.composerChips))
+	for _, ch := range a.composerChips {
+		if b := strings.TrimSpace(ch.Body); b != "" {
+			parts = append(parts, b)
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// composerChipsRow renders the chosen shortcut chips inside the composer
+// card, above the text input.
+func (a *App) composerChipsRow(c *ui.Context, p palette) {
+	if len(a.composerChips) == 0 {
+		return
+	}
+	ui.Row(c).Key("composer-chips").Wrap().Gap(6).FillWidth().Padding(4, 6, 2, 2).Children(func() {
+		for i, ch := range a.composerChips {
+			i, ch := i, ch
+			chip := ui.Row(c).Key("chip:"+ch.Name).Height(26).Padding(0, 4, 0, 9).Radius(13).
+				Gap(5).AlignItems(ui.Center).Background(p.accent.Alpha(0.10)).
+				Label("快捷指令：" + ch.Title)
+			chip.Children(func() {
+				ui.Icon(c, ch.Icon).Size(12, 12).TextColor(p.accent)
+				ui.Text(c, ch.Title).FontSize(11.5).FontWeight(540).TextColor(p.text).MaxLines(1)
+				x := ui.Box(c).Size(18, 18).Radius(9).Center().Cursor(ui.CursorPointer).
+					Label("移除快捷指令 " + ch.Title).OnClick(func() { a.removeComposerChip(i) })
+				xbg := ui.Transparent
+				if x.Hovered() {
+					xbg = p.surfaceHov
+				}
+				x.Background(x.AnimateColor("chip-x-bg", xbg, motionHover)).Children(func() {
+					ui.Icon(c, iconX).Size(9, 9).TextColor(p.muted)
+				})
+			})
+		}
+	})
 }
 
 // acceptComposerTrigger applies the highlighted panel item from the keyboard

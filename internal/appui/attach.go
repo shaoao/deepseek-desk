@@ -1,11 +1,16 @@
 package appui
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"deepmac/internal/model"
@@ -124,16 +129,35 @@ func (a *App) addAttachmentBytes(name, mime string, data []byte) {
 		Uploading: true,
 	}
 	if att.IsImage {
-		if src, err := ui.DecodeImage(data); err == nil {
-			att.Preview = src
-			if w, h := ui.ImageSize(src); w > 0 && h > 0 {
-				att.Width = int(w)
-				att.Height = int(h)
-			}
+		// Image dimensions are cheap to read without decoding pixels; the
+		// preview bitmap is decoded off the UI thread so the chip appears
+		// immediately and its thumbnail fills in a moment later.
+		if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
+			att.Width, att.Height = cfg.Width, cfg.Height
 		}
 	}
 	a.attachments = append(a.attachments, att)
 	a.redraw()
+	if att.IsImage {
+		raw := att.Data
+		go func() {
+			src, w, h := decodeAttachmentPreview(raw)
+			if src == nil {
+				return
+			}
+			win := a.win
+			if win == nil || win.IsDestroyed() {
+				return
+			}
+			win.Update(func() {
+				att.Preview = src
+				if att.Width == 0 && w > 0 {
+					att.Width, att.Height = w, h
+				}
+				a.redraw()
+			})
+		}()
+	}
 	go a.uploadAttachment(att)
 }
 
@@ -255,31 +279,46 @@ func (a *App) handleFileDrop(paths []string) {
 }
 
 func (a *App) importAttachmentPaths(paths []string) {
+	// Read and attach files concurrently (bounded) so a multi-file drop shows
+	// its chips right away instead of waiting for each file in turn.
+	sem := make(chan struct{}, 4)
+	var skippedMu sync.Mutex
 	var skipped []string
+	var wg sync.WaitGroup
 	for _, pth := range paths {
-		info, statErr := os.Stat(pth)
-		if statErr != nil || info.IsDir() {
-			continue
-		}
-		name := filepath.Base(pth)
-		if !isSupportedAttachName(name) {
-			skipped = append(skipped, name)
-			continue
-		}
-		if info.Size() > maxAttachBytes {
-			a.showToastOnUI("文件超过 100 MB，已跳过：" + name)
-			continue
-		}
-		data, readErr := os.ReadFile(pth)
-		if readErr != nil {
-			a.showToastOnUI("无法读取文件：" + name)
-			continue
-		}
-		nm := name
-		mime := mimeByName(name)
-		d := data
-		a.runOnUI(func() { a.addAttachmentBytes(nm, mime, d) })
+		pth := pth
+		wg.Add(1)
+		sem <- struct{}{}
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			info, statErr := os.Stat(pth)
+			if statErr != nil || info.IsDir() {
+				return
+			}
+			name := filepath.Base(pth)
+			if !isSupportedAttachName(name) {
+				skippedMu.Lock()
+				skipped = append(skipped, name)
+				skippedMu.Unlock()
+				return
+			}
+			if info.Size() > maxAttachBytes {
+				a.showToastOnUI("文件超过 100 MB，已跳过：" + name)
+				return
+			}
+			data, readErr := os.ReadFile(pth)
+			if readErr != nil {
+				a.showToastOnUI("无法读取文件：" + name)
+				return
+			}
+			nm := name
+			mime := mimeByName(name)
+			d := data
+			a.runOnUI(func() { a.addAttachmentBytes(nm, mime, d) })
+		}()
 	}
+	wg.Wait()
 	if len(skipped) > 0 {
 		a.showToastOnUI("不支持该文件格式：" + skipped[0] + "（支持 PDF、DOC、XLSX、PPT、图片、文本、代码）")
 	}
@@ -301,31 +340,61 @@ func (a *App) showToastOnUI(msg string) {
 }
 
 // handlePaste intercepts clipboard images: a pasted image becomes an
-// attachment preview instead of text. Returns true when consumed. The
-// services handle is captured while the frame is built because the paste
-// callback runs between frames.
+// attachment preview instead of text. It also accepts image files copied in
+// Finder (file URLs) and clipboard images in formats other than PNG (TIFF,
+// HEIC), converting them to PNG in the background when needed. Returns true
+// when consumed.
 func (a *App) handlePaste(c *ui.Context) func(string) bool {
 	svcs := c.Services()
 	return func(text string) bool {
 		formats := svcs.ClipboardFormats()
 		hasImage := false
+		hasFiles := false
 		for _, f := range formats {
-			if f == transfer.PNG || strings.HasPrefix(string(f), "image/") {
+			if f == transfer.PNG || f == transfer.FileList || f == transfer.URIList {
 				hasImage = true
-				break
+			}
+			if strings.HasPrefix(string(f), "image/") {
+				hasImage = true
+			}
+			if f == transfer.FileList || f == transfer.URIList {
+				hasFiles = true
 			}
 		}
 		if hasImage {
-			d := svcs.ReadClipboardData(transfer.PNG)
-			if len(d.Items()) != 0 {
-				data, err := d.Read(transfer.PNG)
-				if err == nil && len(data) > 0 {
-					a.addAttachmentBytes("粘贴的图片.png", "image/png", data)
-					// Keep typing right after pasting an image: the keyed text area keeps
-					// its identity across the attachment row insertion, and refocusing
-					// guards against losing focus when the upload redraw lands.
-					a.focusInput = true
-					a.redraw()
+			// Prefer PNG (macOS converts TIFF automatically), then any other
+			// image format the clipboard offers.
+			var data []byte
+			var mime, name string
+			tryFormats := []transfer.Format{transfer.PNG}
+			for _, f := range formats {
+				if f != transfer.PNG && strings.HasPrefix(string(f), "image/") {
+					tryFormats = append(tryFormats, f)
+				}
+			}
+			for _, f := range tryFormats {
+				d := svcs.ReadClipboardData(f)
+				if len(d.Items()) == 0 {
+					continue
+				}
+				if b, err := d.Read(f); err == nil && len(b) > 0 {
+					data = b
+					mime = string(f)
+					if f == transfer.PNG {
+						mime = "image/png"
+					}
+					name = "粘贴的图片"
+					break
+				}
+			}
+			if len(data) > 0 {
+				a.acceptPastedImage(data, mime, name)
+				return true
+			}
+			// Image formats we could not read as bytes: try copied files.
+			if hasFiles {
+				if paths := clipboardFilePaths(svcs); len(paths) > 0 {
+					go a.importAttachmentPaths(paths)
 					return true
 				}
 			}
@@ -352,6 +421,128 @@ func (a *App) handlePaste(c *ui.Context) func(string) bool {
 		}
 		return false
 	}
+}
+
+// acceptPastedImage turns pasted image bytes into an attachment. Standard
+// formats are added at once; formats the renderer cannot decode (HEIC, TIFF)
+// are converted to PNG in the background first, so the preview always shows.
+func (a *App) acceptPastedImage(data []byte, mime, name string) {
+	if len(data) == 0 {
+		return
+	}
+	if _, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
+		ext := ".png"
+		if mime != "" && mime != "image/png" {
+			ext = "." + strings.TrimPrefix(mime, "image/")
+		}
+		a.addAttachmentBytes(name+ext, mime, data)
+		a.focusInput = true
+		a.redraw()
+		return
+	}
+	// Unsupported encoding: transcode off the UI thread, then attach.
+	raw := append([]byte(nil), data...)
+	go func() {
+		png, ok := transcodeImageToPNG(raw, name)
+		if !ok {
+			a.showToastOnUI("无法读取剪贴板中的图片格式")
+			return
+		}
+		a.runOnUI(func() {
+			a.addAttachmentBytes(name+".png", "image/png", png)
+			a.focusInput = true
+			a.redraw()
+		})
+	}()
+}
+
+// clipboardFilePaths reads file URLs from the clipboard and returns local
+// absolute paths.
+func clipboardFilePaths(svcs ui.Services) []string {
+	d := svcs.ReadClipboardData(transfer.FileList, transfer.URIList)
+	if len(d.Items()) == 0 {
+		return nil
+	}
+	raw, err := d.Read(transfer.FileList)
+	if err != nil || len(raw) == 0 {
+		raw, err = d.Read(transfer.URIList)
+	}
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
+	var out []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		u, err := url.Parse(line)
+		if err != nil || u.Scheme != "file" {
+			continue
+		}
+		if p := u.Path; p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// transcodeImageToPNG converts an image the renderer cannot decode (HEIC,
+// TIFF…) into PNG using the system's sips tool. It runs off the UI thread.
+func transcodeImageToPNG(data []byte, name string) ([]byte, bool) {
+	sips := "/usr/bin/sips"
+	if _, err := os.Stat(sips); err != nil {
+		return nil, false
+	}
+	dir, err := os.MkdirTemp("", "deepmac-img-")
+	if err != nil {
+		return nil, false
+	}
+	defer os.RemoveAll(dir)
+	in := filepath.Join(dir, "in.img")
+	if strings.Contains(strings.ToLower(name), ".heic") {
+		in = filepath.Join(dir, "in.heic")
+	}
+	out := filepath.Join(dir, "out.png")
+	if err := os.WriteFile(in, data, 0o600); err != nil {
+		return nil, false
+	}
+	cmd := exec.Command(sips, "-s", "format", "png", in, "--out", out)
+	if err := cmd.Run(); err != nil {
+		return nil, false
+	}
+	png, err := os.ReadFile(out)
+	if err != nil || len(png) == 0 {
+		return nil, false
+	}
+	return png, true
+}
+
+// decodeAttachmentPreview decodes a fast, memory-light thumbnail for the
+// composer chip, transcoding unsupported formats (HEIC) when needed.
+func decodeAttachmentPreview(data []byte) (ui.ImageSource, int, int) {
+	if len(data) == 0 {
+		return nil, 0, 0
+	}
+	if bmp, err := ui.DecodeBitmapScaled(data, 640); err == nil {
+		if w, h := ui.ImageSize(bmp); w > 0 && h > 0 {
+			return bmp, int(w), int(h)
+		}
+		return bmp, 0, 0
+	}
+	if png, ok := transcodeImageToPNG(data, ""); ok {
+		if bmp, err := ui.DecodeBitmapScaled(png, 640); err == nil {
+			if w, h := ui.ImageSize(bmp); w > 0 && h > 0 {
+				return bmp, int(w), int(h)
+			}
+			return bmp, 0, 0
+		}
+	}
+	if src, err := ui.DecodeImage(data); err == nil {
+		w, h := ui.ImageSize(src)
+		return src, int(w), int(h)
+	}
+	return nil, 0, 0
 }
 
 func (a *App) clearAttachments() {

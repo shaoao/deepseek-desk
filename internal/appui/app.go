@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.16"
+const Version = "0.6.17"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -246,29 +246,33 @@ type App struct {
 	memTopID        string
 
 	// Composer @-mention and /-command panels.
-	mentionOpen      bool
-	mentionQuery     string
-	mentionAnchor    int
-	mentionCaret     int
-	mentionIdx       int
-	mentionRefs      []model.RefSession
-	slashOpen        bool
-	slashQuery       string
-	slashAnchor      int
-	slashCaret       int
-	slashIdx         int
-	pendingEdit      composerEdit
-	triggerSuppress  string
-	shortcutEditOpen bool
-	shortcutOrig     string
-	shortcutName     string
-	shortcutTitle    string
-	shortcutBody     string
-	shortcutNew      bool
-	shortcutFocus    bool
-	shortcutErr      string
-	shortcutDel      string
-	panelScrollSC    ui.ScrollState
+	mentionOpen         bool
+	mentionQuery        string
+	mentionAnchor       int
+	mentionCaret        int
+	mentionIdx          int
+	mentionRefs         []model.RefSession
+	composerChips       []composerChip
+	composerCardRect    ui.Rect
+	composerPanelKind   string // "mention" | "slash", kept through the close animation
+	composerPanelScroll ui.ScrollState
+	slashOpen           bool
+	slashQuery          string
+	slashAnchor         int
+	slashCaret          int
+	slashIdx            int
+	pendingEdit         composerEdit
+	triggerSuppress     string
+	shortcutEditOpen    bool
+	shortcutOrig        string
+	shortcutName        string
+	shortcutTitle       string
+	shortcutBody        string
+	shortcutNew         bool
+	shortcutFocus       bool
+	shortcutErr         string
+	shortcutDel         string
+	panelScrollSC       ui.ScrollState
 
 	// Temporary full-window image viewer (memory only).
 	lightboxOpen bool
@@ -554,23 +558,34 @@ func (a *App) resetInputFocus() {
 func (a *App) submit(text string) bool {
 	text = strings.TrimSpace(text)
 	visible := strings.TrimSpace(model.StripToneBlocks(text))
+	chipPrompt := a.composerChipPrompt()
 	atts, ok := a.readyAttachments()
 	if !ok {
 		a.showToast("附件仍在上传或上传失败，请稍候再发送")
 		return false
 	}
-	if visible == "" && len(atts) == 0 {
+	if visible == "" && chipPrompt == "" && len(atts) == 0 {
 		return false
 	}
+	// Chips chosen with "/" contribute their instructions ahead of the text.
+	combined := text
+	if chipPrompt != "" {
+		if combined != "" {
+			combined = chipPrompt + "\n\n" + combined
+		} else {
+			combined = chipPrompt
+		}
+	}
 	// Attach the excerpts of the conversations still referenced by @title.
-	sendText := text
+	sendText := combined
 	if refs := a.activeMentionRefs(visible); len(refs) > 0 {
 		if block := model.RefBlock(refs); block != "" {
-			sendText = model.WithHiddenBlocks(block, text)
+			sendText = model.WithHiddenBlocks(block, combined)
 		}
 	}
 	if a.svc.SendWithAttachments(sendText, atts) {
 		a.mentionRefs = nil
+		a.composerChips = nil
 		a.mentionOpen = false
 		a.slashOpen = false
 		if len(atts) > 0 {
@@ -620,6 +635,7 @@ func (a *App) Shutdown() {
 	a.loginWeb = nil
 	a.lmu.Unlock()
 	a.stopRead()
+	a.svc.CancelMemoryAnalysis()
 	resetShellRuns()
 	a.lightboxSrc = nil
 	a.lightboxKey = ""
@@ -769,6 +785,24 @@ func (a *App) SettingsTabDev(tab string) {
 		a.dataNeedInit = true
 	}
 	a.redraw()
+}
+
+// ComposerPanelDev opens a composer overlay or seeds shortcut chips so the
+// @ and / panels and the chip row can be previewed offline (dev preview flag).
+func (a *App) ComposerPanelDev(kind string) {
+	switch kind {
+	case "mention":
+		a.queueComposerEdit(0, 0, "@")
+	case "slash":
+		a.queueComposerEdit(0, 0, "/")
+	case "chips":
+		for _, sc := range a.svc.Shortcuts() {
+			a.composerChips = append(a.composerChips, composerChip{
+				Name: sc.Name, Title: sc.Title, Body: sc.Body, Icon: shortcutIcon(sc),
+			})
+		}
+		a.queueComposerEdit(0, 0, "帮我看看这段代码")
+	}
 }
 
 // SelectSessionDev selects a cached session before Start (dev preview flag).

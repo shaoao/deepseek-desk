@@ -47,7 +47,9 @@ const rendererDemoMarkdown = "## 一、Mermaid（离线打包渲染）\n\n" +
 	"### 4. 普通 html 运行按钮与 json 代码块\n\n" +
 	"```html\n<div style=\"font-family:-apple-system;padding:24px;background:#f5f5f7;border-radius:16px\"><h2 style=\"margin:0 0 8px\">右侧滑出预览</h2><p style=\"margin:0;color:#555\">点击代码块上方的运行按钮，网页会从右侧滑出，可拖动中间分割线调整宽度。</p></div>\n```\n\n" +
 	"```json\n{\"type\":\"bar\",\"title\":\"普通 json 不渲染\"}\n```\n\n" +
-	"### 5. 流式中断：未闭合代码块显示固定高度骨架\n\n"
+	"### 5. 流式中断：未闭合代码块显示固定高度骨架\n\n" +
+	"### 6. Shell 代码块（逐行运行）\n\n" +
+	"```bash\n# 演示：悬停任意命令行可单独运行，右上角可整块运行\necho \"Shell 运行示例\"\nsw_vers\npwd\n```\n\n"
 
 func (a *App) openRendererDemo() {
 	a.rend.demoOpen = true

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"deepmac/internal/model"
+	"deepmac/internal/transport"
 )
 
 func TestMemoryCRUDAndDedupe(t *testing.T) {
@@ -373,5 +374,52 @@ func TestMemoriesAndShortcutsSurviveRestart(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("shortcut missing after restart: %+v", svc2.Shortcuts())
+	}
+}
+
+func TestFetchSessionRefFallsBackToServerHistory(t *testing.T) {
+	ft := &fakeTransport{
+		history: map[string]transport.History{
+			"s-remote": {
+				Session: model.Session{ID: "s-remote", Title: "远程会话"},
+				Messages: []model.Message{
+					{ID: "1", Role: model.RoleUser, Status: model.StatusOK,
+						Fragments: []model.Fragment{{Type: model.FragRequest,
+							Content: model.WithHiddenBlocks(model.MemoryBlock([]string{"住在杭州"}), "远程提问")}}},
+					{ID: "2", ParentID: "1", Role: model.RoleAssistant, Status: model.StatusOK,
+						Fragments: []model.Fragment{{Type: model.FragResponse, Content: "远程回答"}}},
+				},
+			},
+		},
+	}
+	svc, _ := newTestService(t, ft)
+	// Local cache is empty, so the service must read the server history.
+	ref, ok := svc.FetchSessionRef(context.Background(), "s-remote")
+	if !ok {
+		t.Fatal("FetchSessionRef failed for a remote session")
+	}
+	if ref.Title != "远程会话" {
+		t.Fatalf("title = %q, want 远程会话", ref.Title)
+	}
+	if !strings.Contains(ref.Text, "用户：远程提问") || !strings.Contains(ref.Text, "助手：远程回答") {
+		t.Fatalf("excerpt = %q", ref.Text)
+	}
+	if strings.Contains(ref.Text, model.MemoryBlockStart) || strings.Contains(ref.Text, "长期记忆") {
+		t.Fatalf("hidden blocks leaked into remote excerpt: %q", ref.Text)
+	}
+	if _, ok := svc.FetchSessionRef(context.Background(), "missing"); ok {
+		t.Fatal("unknown session must fail")
+	}
+	if _, ok := svc.FetchSessionRef(context.Background(), ""); ok {
+		t.Fatal("empty id must fail")
+	}
+	// Cached local conversations are served without touching the transport.
+	seedSession(svc, "s-local",
+		model.Message{ID: "9", Role: model.RoleUser, Status: model.StatusOK,
+			Fragments: []model.Fragment{{Type: model.FragRequest, Content: "本地问题"}}},
+	)
+	local, ok := svc.FetchSessionRef(context.Background(), "s-local")
+	if !ok || !strings.Contains(local.Text, "本地问题") {
+		t.Fatalf("local ref = %+v ok=%v", local, ok)
 	}
 }

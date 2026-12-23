@@ -11,9 +11,10 @@ import (
 	"sync"
 	"syscall"
 	"time"
-	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/markdown"
 )
 
 const (
@@ -32,6 +33,7 @@ type shellRun struct {
 	Err       bool
 	Dur       time.Duration
 	Truncated bool
+	Started   time.Time
 	Cancel    context.CancelFunc
 	lastPush  time.Time
 }
@@ -51,43 +53,6 @@ func isShellLang(lang string) bool {
 		return true
 	}
 	return false
-}
-
-// shellDescription returns the purpose stated by the leading comment lines of
-// a shell block, so the card can show what the command does before the code.
-func shellDescription(code string) string {
-	var parts []string
-	for _, raw := range strings.Split(code, "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" {
-			if len(parts) == 0 {
-				continue
-			}
-			break
-		}
-		if strings.HasPrefix(line, "#!") {
-			continue
-		}
-		if !strings.HasPrefix(line, "#") {
-			break
-		}
-		t := strings.TrimSpace(strings.TrimLeft(line, "#"))
-		for _, prefix := range []string{"用途：", "用途:", "说明：", "说明:", "作用：", "作用:", "Purpose:", "purpose:"} {
-			t = strings.TrimSpace(strings.TrimPrefix(t, prefix))
-		}
-		if t == "" || strings.Trim(t, "-=*_ ") == "" {
-			continue
-		}
-		parts = append(parts, t)
-		if len(parts) >= 2 {
-			break
-		}
-	}
-	desc := strings.Join(parts, "；")
-	if utf8.RuneCountInString(desc) > 110 {
-		desc = string([]rune(desc)[:110]) + "…"
-	}
-	return desc
 }
 
 // shellRunning reports whether the block's command is still running.
@@ -115,7 +80,7 @@ func startShellRun(app *App, key, code string) {
 		return nil
 	}
 	cmd.WaitDelay = 2 * time.Second
-	run := &shellRun{Running: true, Cancel: cancel}
+	run := &shellRun{Running: true, Started: time.Now(), Cancel: cancel}
 	shellMu.Lock()
 	shellRuns[key] = run
 	shellMu.Unlock()
@@ -399,4 +364,195 @@ func formatShellDur(d time.Duration) string {
 		return fmt.Sprintf("%d ms", d.Milliseconds())
 	}
 	return fmt.Sprintf("%.2f s", d.Seconds())
+}
+
+// shellLineCount returns the number of lines in a shell block.
+func shellLineCount(code string) int {
+	return len(splitShellLines(code))
+}
+
+// splitShellLines splits a shell block into lines without the trailing
+// newline, keeping blank lines so line indices match the source.
+func splitShellLines(code string) []string {
+	code = strings.ReplaceAll(code, "\r\n", "\n")
+	code = strings.TrimSuffix(code, "\n")
+	if code == "" {
+		return []string{""}
+	}
+	return strings.Split(code, "\n")
+}
+
+// shellRunnableLine reports whether a line is a command that can run on its
+// own: non-empty and not a comment.
+func shellRunnableLine(line string) bool {
+	t := strings.TrimSpace(line)
+	if t == "" || strings.HasPrefix(t, "#") {
+		return false
+	}
+	return true
+}
+
+// shellLineRunKey is the run key for line i of a block keyed key, so each
+// line keeps its own terminal panel and running state.
+func shellLineRunKey(key string, i int) string {
+	return key + ":" + strconvItoa(i)
+}
+
+// shellCodeBody renders a shell block line by line so every command can be
+// run on its own: hovering a runnable line reveals a small 运行 control at
+// its right edge, while the header's single 运行 button still runs the whole
+// block. Syntax highlighting reuses the editor's shell tokenizer.
+func shellCodeBody(c *ui.Context, p palette, b *markdown.CodeBlockView, key, code string) {
+	base := ui.LightTheme()
+	if p.dark {
+		base = ui.DarkTheme()
+	}
+	ct := editor.DefaultTheme(base)
+	var tok editor.Tokenizer
+	if l := editor.LanguageNamed("bash"); l != nil {
+		tok = l.Tokenizer
+	}
+	lines := splitShellLines(code)
+	col := ui.Column(c).Key("shell-body:"+key).FillWidth().Padding(2, 7, 9, 7).Gap(1)
+	col.Children(func() {
+		state := uint64(0)
+		for i, line := range lines {
+			i, line := i, line
+			var toks []editor.Token
+			if tok != nil {
+				toks, state = tok.Tokenize(line, state, nil)
+			}
+			lineKey := shellLineRunKey(key, i)
+			runnable := shellRunnableLine(line)
+			running := runnable && shellRunning(lineKey)
+			row := ui.Row(c).Key("shline:"+key+":"+strconvItoa(i)).FillWidth().
+				AlignItems(ui.Center).Gap(6).Padding(2, 6, 2, 6).Radius(8)
+			hovered := row.Hovered()
+			bgT := ui.Transparent
+			if runnable && (hovered || running) {
+				bgT = p.surfaceHov
+				if running {
+					bgT = p.accent.Alpha(0.10)
+				}
+			}
+			row.Background(row.AnimateColor("shline-bg", bgT, motionHover))
+			row.Children(func() {
+				text := ui.Row(c).Grow(1).Font(cardCodeFont(p)).FontSize(12.5).LineHeight(1.55)
+				text.Children(func() {
+					if line == "" {
+						ui.Text(c, " ").Font(cardCodeFont(p)).FontSize(12.5).LineHeight(1.55)
+					} else {
+						ui.RichText(c, shellLineSpans(line, toks, ct)...)
+					}
+				})
+				slot := ui.Box(c).Width(54).Height(22).Center().Shrink(0)
+				slot.Children(func() {
+					if !runnable {
+						return
+					}
+					shellLineRunButton(c, p, lineKey, line, b.Open, hovered || running)
+				})
+			})
+		}
+	})
+}
+
+// shellLineSpans turns one line's tokens into colored rich-text spans.
+func shellLineSpans(line string, toks []editor.Token, ct *editor.Theme) []ui.Span {
+	var spans []ui.Span
+	start := 0
+	for _, t := range toks {
+		end := min(t.End, len(line))
+		if end > start {
+			sp := ui.Span{Text: line[start:end], Color: ct.TokenColor(t.Kind)}
+			if s := ct.Tokens[t.Kind]; s.Bold {
+				sp.Weight = 600
+			} else if s.Italic {
+				sp.Italic = true
+			}
+			spans = append(spans, sp)
+		}
+		start = max(start, end)
+	}
+	if start < len(line) {
+		spans = append(spans, ui.Span{Text: line[start:], Color: ct.Text})
+	}
+	if len(spans) == 0 {
+		spans = append(spans, ui.Span{Text: " "})
+	}
+	return spans
+}
+
+// shellLineRunButton is the per-line run control: a quiet icon+label that
+// fades in on hover, becomes 确认 on first click, and 停止 while running.
+func shellLineRunButton(c *ui.Context, p palette, key, line string, open, visible bool) {
+	running := shellRunning(key)
+	confirming := false
+	if v, ok := shellConfirm.Load(key); ok {
+		if t, ok := v.(time.Time); ok && c.Now().Sub(t) < shellConfirmWindow {
+			confirming = true
+		}
+	}
+	label, icon := "运行", iconPlay
+	if running {
+		label, icon = "停止", iconStop
+	} else if confirming {
+		label = "确认"
+	}
+	showT := float32(0)
+	if visible || running || confirming {
+		showT = 1
+	}
+	btn := ui.Row(c).Key("shrun:"+key).Height(22).Padding(0, 6).Radius(6).Gap(3).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label).
+		Tooltip("运行这一行命令").
+		Disabled(open)
+	t := btn.AnimateTo("show", showT, motionHover)
+	fg := p.muted
+	bgT := copyHoverColor(btn.Hovered(), p)
+	if confirming && !running {
+		fg = p.accent
+		bgT = p.accent.Alpha(0.14)
+	}
+	btn.Background(btn.AnimateColor("shrun-bg", bgT, motionHover)).
+		Opacity(t).IgnoreInput(t < 0.5)
+	btn.Children(func() {
+		ui.Icon(c, icon).Size(10, 10).TextColor(fg)
+		ui.Text(c, label).FontSize(10.5).FontWeight(540).TextColor(fg)
+	})
+	if btn.Clicked() && !open && current != nil {
+		switch {
+		case running:
+			stopShellRun(key)
+			current.redraw()
+		case confirming:
+			shellConfirm.Delete(key)
+			startShellRun(current, key, line)
+		default:
+			shellConfirm.Store(key, c.Now())
+			c.After(shellConfirmWindow)
+		}
+	}
+}
+
+// shellRunPanelLatest renders the terminal panel of the most recently
+// started run among a block and its lines.
+func shellRunPanelLatest(c *ui.Context, p palette, key string, lineCount int) {
+	keys := make([]string, 0, lineCount+1)
+	keys = append(keys, key)
+	for i := 0; i < lineCount; i++ {
+		keys = append(keys, shellLineRunKey(key, i))
+	}
+	shellMu.Lock()
+	best := ""
+	var bestAt time.Time
+	for _, k := range keys {
+		if r := shellRuns[k]; r != nil && (best == "" || r.Started.After(bestAt)) {
+			best, bestAt = k, r.Started
+		}
+	}
+	shellMu.Unlock()
+	if best != "" {
+		shellRunPanel(c, p, best)
+	}
 }

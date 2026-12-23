@@ -67,6 +67,72 @@ func shellRunning(key string) bool {
 	return r != nil && r.Running
 }
 
+var (
+	shellPathOnce sync.Once
+	shellLoginPAT string
+)
+
+// shellLoginPath reads PATH from the user's interactive login shell once.
+// A GUI app inherits a minimal PATH (no Homebrew / Go / nvm), so running
+// commands with a bare "/bin/zsh -c" failed with "command not found" even
+// though the same command worked in Terminal.
+func shellLoginPath() string {
+	shellPathOnce.Do(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "/bin/zsh", "-ilc", `print -r -- "__DMPATH__${PATH}__DMPATH__"`)
+		cmd.Stdin = nil
+		cmd.Env = append(os.Environ(), "TERM=dumb", "NO_COLOR=1", "DISABLE_AUTO_UPDATE=true")
+		out, err := cmd.Output()
+		if err != nil {
+			return
+		}
+		s := string(out)
+		const a, b = "__DMPATH__", "__DMPATH__"
+		i := strings.Index(s, a)
+		if i < 0 {
+			return
+		}
+		rest := s[i+len(a):]
+		j := strings.Index(rest, b)
+		if j < 0 {
+			return
+		}
+		shellLoginPAT = strings.TrimSpace(rest[:j])
+	})
+	return shellLoginPAT
+}
+
+// shellCommandEnv returns the process environment plus the login shell PATH,
+// so tools installed through Homebrew, Go, nvm, pyenv, cargo, etc. resolve
+// exactly as they do in Terminal.
+func shellCommandEnv() []string {
+	env := os.Environ()
+	path := shellLoginPath()
+	if path == "" {
+		home, _ := os.UserHomeDir()
+		parts := []string{"/opt/homebrew/bin", "/opt/homebrew/sbin", "/usr/local/bin"}
+		if home != "" {
+			parts = append(parts, home+"/go/bin", home+"/.local/bin")
+		}
+		path = strings.Join(parts, ":") + ":" + os.Getenv("PATH")
+	}
+	replaced := false
+	out := make([]string, 0, len(env)+4)
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "PATH=") {
+			out = append(out, "PATH="+path)
+			replaced = true
+			continue
+		}
+		out = append(out, kv)
+	}
+	if !replaced {
+		out = append(out, "PATH="+path)
+	}
+	return append(out, "TERM=dumb", "NO_COLOR=1", "CLICOLOR=0", "FORCE_COLOR=0")
+}
+
 // startShellRun executes the block's code with zsh in the user's home
 // directory, streaming output into the block's terminal panel.
 func startShellRun(app *App, key, code string) {
@@ -75,7 +141,7 @@ func startShellRun(app *App, key, code string) {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
 		cmd.Dir = home
 	}
-	cmd.Env = append(os.Environ(), "TERM=dumb", "NO_COLOR=1", "CLICOLOR=0", "FORCE_COLOR=0")
+	cmd.Env = shellCommandEnv()
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process != nil {

@@ -1,5 +1,13 @@
 # 更新内容
 
+## 2026-12-24 — Shell 运行环境、多列对比卡片、更新日志与引用角标（0.6.25）
+
+- Shell 运行：`internal/appui/shellrun.go` 新增 `shellLoginPath` / `shellCommandEnv`，首次运行通过 `/bin/zsh -ilc` 读取用户登录 Shell 的 PATH（3 秒超时，失败时回退追加 `/opt/homebrew/bin`、`/usr/local/bin`、`~/go/bin` 等常见目录），执行代码块时使用该环境。修复 GUI 启动继承精简 PATH 导致 `go clean -cache` 报 `zsh:1: command not found: go`。新增 `shellrun_test.go` 回归测试。
+- 对比卡片：`renderer_card.go` 将 compare 的 options 上限由 4 放宽到 6，5–6 列时自动把标签列宽 74→58、列间距 12→8、内边距 14→10、字号 12.5→11.5 并设等宽 `Basis(0)`；更新提示词与错误文案为 2–6 个 options。离线演示页新增 5 列“2027 年西藏旅行月份对比”示例。
+- 更新日志：`releaseNote` 移除 `Title` 字段及全部标题文案；`updatesModalOverlay` 中版本胶囊与日期同排，日期右对齐，下面直接显示修改条目。
+- 引用角标：`cite.go` 的 `refLinkIcon` 去掉主题色渐变，改为中性灰底（深色 `#2c2c2f` / 浅色 `#f1f1f3`）、细边框与柔和数字，字号 0.70、高度 0.88、圆角上限 4.5，与正文行内基线对齐。
+- 测试：`go build`、`go vet ./...`、`go test ./... -count=1` 全部通过。
+
 ## 2026-12-24 — 切换会话去重绘、转盘卡片升级与更强卡片触发（0.6.24）
 
 - 会话切换：恢复 per-session `listStates`（`App.listStates` / `syncListSession`），切换时保存旧会话 `ui.ListState` 并恢复目标会话已测行高，随后强制 `FollowEnd` 与 `ScrollToEnd()`；`forgetListSession` 同步清理。`third_party/mygo/ui/list.go` 在 `FollowEnd` 且无任何测量高度时将初始估算行高由 8 提高到 200，首帧只构建底部可见消息，消除数十条消息的过度排版与二次重排。

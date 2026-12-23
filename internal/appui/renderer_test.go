@@ -137,6 +137,7 @@ func TestCardParseAllTypesAndFallbacks(t *testing.T) {
 		`{"type":"quiz","title":"测","questions":[{"q":"1+1?","options":["1","2"],"answer":1,"explain":"2"}]}`,
 		`{"type":"flashcard","cards":[{"front":"a","back":"b"}]}`,
 		`{"type":"compare","options":["A","B"],"rows":[{"label":"价格","values":["1","2"]}]}`,
+		`{"type":"compare","title":"5 列对比","options":["3–4 月","5–6 月初","6 月底–8 月","9–10 月上中旬","11–3 月"],"rows":[{"label":"核心看点","values":["a","b","c","d","e"]},{"label":"天气/路况","values":["a","b","c","d","e"]}]}`,
 		`{"type":"recipe","time":"5 分钟","servings":"1 人","ingredients":[{"name":"蛋","amount":"1 个"}],"steps":["煮"]}`,
 		`{"type":"itinerary","days":[{"day":"D1","items":[{"time":"09:00","title":"出发"}]}]}`,
 		`{"type":"timer","seconds":60}`,
@@ -163,7 +164,7 @@ func TestCardParseAllTypesAndFallbacks(t *testing.T) {
 			t.Fatalf("expected valid card %s: %v", src, err)
 		}
 	}
-	if spec, err := cardParse(valid[6]); err != nil || spec.Current == nil || len(spec.WDays) != 1 {
+	if spec, err := cardParse(valid[7]); err != nil || spec.Current == nil || len(spec.WDays) != 1 {
 		t.Fatalf("weather days/current not parsed from answer JSON: %#v %v", spec, err)
 	}
 	bad := []string{

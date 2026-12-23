@@ -739,8 +739,8 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 									ui.Text(c, "v"+rel.Version).FontSize(11.5).FontWeight(650).TextColor(pillFg)
 								})
 								ui.Column(c).Grow(1).Gap(8).Children(func() {
-									ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-										ui.Text(c, rel.Title).FontSize(14).FontWeight(640).TextColor(p.text).Grow(1)
+									ui.Row(c).FillWidth().AlignItems(ui.Center).Height(24).Children(func() {
+										ui.Box(c).Grow(1)
 										ui.Text(c, rel.Date).FontSize(11).TextColor(p.faint)
 									})
 									for _, item := range rel.Items {

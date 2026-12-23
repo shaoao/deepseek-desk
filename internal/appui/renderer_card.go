@@ -216,8 +216,8 @@ func cardParse(source string) (*cardSpec, error) {
 			}
 		}
 	case "compare":
-		if len(spec.Options) < 2 || len(spec.Options) > 4 {
-			return nil, fmt.Errorf("compare 需要 2–4 个 options")
+		if len(spec.Options) < 2 || len(spec.Options) > 6 {
+			return nil, fmt.Errorf("compare 需要 2–6 个 options")
 		}
 		if len(spec.Rows) == 0 {
 			return nil, fmt.Errorf("compare 缺少 rows")
@@ -976,13 +976,25 @@ func boolInt(b bool) int {
 
 func (a *App) renderCardCompare(c *ui.Context, p palette, spec *cardSpec) {
 	cardTitleRow(c, p, spec.Title, fmt.Sprintf("%d 项对比", len(spec.Rows)))
+	// Wide comparisons (5–6 columns) tighten gutters and type slightly so all
+	// columns remain legible instead of overflowing or wrapping every word.
+	labelW := float32(74)
+	gap := float32(12)
+	padX := float32(14)
+	headSz := float32(12.5)
+	cellSz := float32(12.5)
+	labelSz := float32(12)
+	if len(spec.Options) >= 5 {
+		labelW, gap, padX = 58, 8, 10
+		headSz, cellSz, labelSz = 11.5, 11.5, 11
+	}
 	table := ui.Column(c).FillWidth().Border(1, p.hairline).Radius(16).Clip()
 	table.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Start).Background(p.surfaceHov).Padding(11, 14, 11, 14).Gap(12).Children(func() {
-			ui.Box(c).Width(74)
+		ui.Row(c).FillWidth().AlignItems(ui.Start).Background(p.surfaceHov).Padding(float32(11), padX, float32(11), padX).Gap(gap).Children(func() {
+			ui.Box(c).Width(labelW)
 			for i, opt := range spec.Options {
-				ui.Column(c).Key("cmp-h:" + strconv.Itoa(i)).Grow(1).Children(func() {
-					ui.Text(c, opt).FontSize(12.5).FontWeight(620).LineHeight(1.45).TextColor(p.text)
+				ui.Column(c).Key("cmp-h:" + strconv.Itoa(i)).Grow(1).Basis(0).Children(func() {
+					ui.Text(c, opt).FontSize(headSz).FontWeight(620).LineHeight(1.45).TextColor(p.text)
 				})
 			}
 		})
@@ -990,13 +1002,13 @@ func (a *App) renderCardCompare(c *ui.Context, p palette, spec *cardSpec) {
 			ri, row := ri, row
 			ui.Column(c).Key("cmp-r:" + strconv.Itoa(ri)).FillWidth().Children(func() {
 				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-				ui.Row(c).FillWidth().AlignItems(ui.Start).Padding(11, 14, 11, 14).Gap(12).Children(func() {
-					ui.Row(c).Width(74).Children(func() {
-						ui.Text(c, row.Label).FontSize(12).FontWeight(540).LineHeight(1.45).TextColor(p.muted)
+				ui.Row(c).FillWidth().AlignItems(ui.Start).Padding(float32(11), padX, float32(11), padX).Gap(gap).Children(func() {
+					ui.Row(c).Width(labelW).Children(func() {
+						ui.Text(c, row.Label).FontSize(labelSz).FontWeight(540).LineHeight(1.45).TextColor(p.muted)
 					})
 					for vi, val := range row.Values {
-						ui.Column(c).Key("cmp-v:" + strconv.Itoa(ri) + ":" + strconv.Itoa(vi)).Grow(1).Children(func() {
-							ui.Text(c, val).FontSize(12.5).LineHeight(1.55).TextColor(p.text)
+						ui.Column(c).Key("cmp-v:" + strconv.Itoa(ri) + ":" + strconv.Itoa(vi)).Grow(1).Basis(0).Children(func() {
+							ui.Text(c, val).FontSize(cellSz).LineHeight(1.55).TextColor(p.text)
 						})
 					}
 				})

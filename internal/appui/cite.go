@@ -299,7 +299,7 @@ func cleanCopyText(m model.Message) string {
 }
 
 // refLinkIcon draws the inline citation chip in place of the marker text: a
-// soft gradient rounded badge with the numeral optically centered on its cap
+// quiet neutral rounded badge with the numeral optically centered on its cap
 // height (measured from the real text layout, not estimated). There is
 // deliberately no underline in either the resting or hovered state: the
 // markdown link is built with a zero-width label, and the icon paints over the
@@ -310,19 +310,19 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 		return markdown.InlineObject{}, false
 	}
 	label := strconv.Itoa(n + 1)
-	fontSz := size * 0.68
+	fontSz := size * 0.70
 	if fontSz < 8.5 {
 		fontSz = 8.5
 	}
-	const fontW = 650
+	const fontW = 520
 	spans := []ui.Span{{Text: label, Size: fontSz, Weight: fontW}}
 	m := ui.ShapeRichText(spans, ui.Font{Size: fontSz, Weight: fontW}, 0)
 	tw, _ := m.Size()
 	// Height above the baseline plus Depth below it sum to the body size, so
 	// the badge stays level with the surrounding glyphs at every reading size.
-	boxH := size * 0.78
-	boxD := size * 0.22
-	boxW := tw + size*0.52
+	boxH := size * 0.88
+	boxD := size * 0.12
+	boxW := tw + size*0.46
 	if minW := size * 0.96; boxW < minW {
 		boxW = minW
 	}
@@ -332,9 +332,9 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 	if boxW > size*2 {
 		boxW = size * 2
 	}
-	radius := boxH * 0.36
-	if radius > 5.5 {
-		radius = 5.5
+	radius := boxH * 0.28
+	if radius > 4.5 {
+		radius = 4.5
 	}
 	capH := fontSz * 0.71 // SF Pro digit cap height
 	baseline := fontSz * 0.80
@@ -355,20 +355,29 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 			// out under the pill. Extending the painted fill a little downward
 			// keeps the badge clean with no line beneath it.
 			rr := r
-			rr.H += size * 0.18
-			top := pal.accent.Mix(ui.Hex("#ffffff"), 0.10)
-			p.FillGradient(rr, ui.LinearGradient{
-				Angle: 180,
-				Stops: []ui.GradientStop{
-					{Color: top, At: 0},
-					{Color: pal.accent, At: 1},
-				},
-			}, radius)
+			rr.H += size * 0.12
+			// Neutral inline reference chip matching the original reading style:
+			// quiet grey fill, hairline border and muted numeral — no accent
+			// gradient so citations never compete with the answer text.
+			fill := pal.surfaceHov
+			border := pal.borderStrong
+			ink := pal.muted
+			if dark {
+				fill = ui.Hex("#2c2c2f")
+				border = ui.RGBA(255, 255, 255, 0.11)
+				ink = ui.Hex("#a0a0a8")
+			} else {
+				fill = ui.Hex("#f1f1f3")
+				border = ui.RGBA(0, 0, 0, 0.10)
+				ink = ui.Hex("#77777f")
+			}
+			p.Fill(rr, fill, radius)
+			p.Stroke(rr, border, radius, 1)
 			x := r.X + (r.W-tw)/2
 			// Put the digit's visual centre (baseline - capH/2) on the badge's
 			// vertical centre, so it reads centered instead of riding high.
 			y := rr.Y + rr.H/2 + capH/2 - baseline
-			p.TextLayout(m, x, y, pal.accentInk)
+			p.TextLayout(m, x, y, ink)
 		},
 	}, true
 }

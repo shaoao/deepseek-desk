@@ -439,14 +439,15 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 		panel.Scale(sc, sc)
 		panel.OnClick(func() {})
 		panel.Children(func() {
-			// Search input header.
-			ui.Row(c).Height(58).FillWidth().AlignItems(ui.Center).Gap(10).
-				Padding(0, 16, 0, 16).Children(func() {
-				ui.Icon(c, iconSearch).Size(16, 16).TextColor(p.muted)
-				field := ui.Row(c).Key("search-field").Grow(1).Height(36).
-					AlignItems(ui.Center).Gap(6).Padding(0, 10, 0, 10).
+			// Search input header: the field spans the same width as the
+			// results below (equal 12pt insets on both sides).
+			ui.Row(c).Height(58).FillWidth().AlignItems(ui.Center).
+				Padding(0, 12, 0, 12).Children(func() {
+				field := ui.Row(c).Key("search-field").Grow(1).Height(38).
+					AlignItems(ui.Center).Gap(8).Padding(0, 10, 0, 10).
 					Border(1, p.border).Radius(10)
 				field.Children(func() {
+					ui.Icon(c, iconSearch).Size(16, 16).TextColor(p.muted).Shrink(0)
 					input := ui.TextInputBase(c, &a.searchQuery).Grow(1).Height(26).
 						FontSize(15.5).TextColor(p.text).Placeholder("搜索全部对话").
 						PlaceholderColor(p.faint).CaretWidth(2).CaretColor(p.accent)
@@ -507,8 +508,8 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 						borderTarget = p.accent.Alpha(clamp01(0.28 + 0.10*kb))
 					}
 					field.BorderColor(field.AnimateColor("search-border", borderTarget, motionInputFocus))
+					iconButton(c, p, iconX, 26, "关闭搜索", func() { a.closeSearch() })
 				})
-				iconButton(c, p, iconX, 28, "关闭搜索", func() { a.closeSearch() })
 			})
 			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 			// Trigger a debounced query when the input text changes.
@@ -546,7 +547,7 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 			}
 			ui.Scroll(c).Key("search-results-scroll").Grow(1).FillWidth().
 				TrackScroll(&a.searchScroll).Children(func() {
-				ui.Column(c).FillWidth().Padding(6, 12, 12, 10).Gap(2).Children(func() {
+				ui.Column(c).FillWidth().Padding(6, 12, 12, 12).Gap(2).Children(func() {
 					for i := range a.searchResults {
 						a.searchResultRow(c, p, snap, i, a.searchResults[i])
 					}

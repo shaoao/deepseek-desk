@@ -1,6 +1,7 @@
 package appui
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -154,6 +155,9 @@ func (a *App) ensureInlineHTMLView(key, doc string, p palette) inlineHTMLSnapsho
 	if needReload && web != nil && !web.IsDestroyed() {
 		_ = web.SetBackgroundColor(colorHex(rendererSurfaceColor(p)))
 		web.Page().LoadHTML(doc, "")
+		if a.modalBlurState() {
+			time.AfterFunc(120*time.Millisecond, func() { a.blurWebView(web, true) })
+		}
 	}
 	return inlineHTMLSnapshot{web: web}
 }
@@ -194,11 +198,99 @@ func (a *App) createInlineHTMLView(key, doc string, p palette) {
 	v.lastFrame = r.frame
 	r.inlineMu.Unlock()
 	web.Page().LoadHTML(doc, "")
-	web.Page().OnDidFinishLoad(func() { a.redraw() })
+	web.Page().OnDidFinishLoad(func() {
+		if a.modalBlurState() {
+			a.blurWebView(web, true)
+		}
+		a.redraw()
+	})
 	web.Page().OnDidFailLoad(func(e *mygo.LoadError) {
 		a.setInlineHTMLViewErr(key, "HTML 组件加载失败")
 	})
 	a.redraw()
+}
+
+// anyModalOpen reports whether a full-window frosted modal is currently up.
+func (a *App) anyModalOpen() bool {
+	return a.searchOpen || a.settingsOpen || a.usageOpenID != "" || a.capOpen ||
+		a.lightboxOpen || a.updatesOpen || a.sharesOpen || a.memNewOpen ||
+		a.confirmDelete != ""
+}
+
+func (a *App) modalBlurState() bool {
+	a.blurMu.Lock()
+	defer a.blurMu.Unlock()
+	return a.modalBlurOn
+}
+
+// syncModalWebViewBlur frosts inline sandboxed WebViews while a modal is open.
+// glass.Blur reads the scene's own backdrop, which does not include WKWebView
+// content living in a native layer below the scene; blurring the page itself
+// makes HTML components and their headings fade behind modals like everything
+// else. Called once per frame from view(), so every modal is covered.
+func (a *App) syncModalWebViewBlur() {
+	want := a.anyModalOpen()
+	a.blurMu.Lock()
+	changed := want != a.modalBlurOn
+	if changed {
+		a.modalBlurOn = want
+	}
+	a.blurMu.Unlock()
+	if !changed {
+		return
+	}
+	if want {
+		a.applyModalBlur(true)
+		return
+	}
+	// Hold the frost through the modal's exit animation.
+	time.AfterFunc(240*time.Millisecond, func() {
+		if a.anyModalOpen() || !a.modalBlurState() {
+			return
+		}
+		a.applyModalBlur(false)
+	})
+}
+
+func (a *App) applyModalBlur(on bool) {
+	r := a.rend
+	if r == nil {
+		return
+	}
+	var webs []*mygo.WebView
+	r.inlineMu.Lock()
+	for _, v := range r.inlineWebs {
+		if v.web != nil {
+			webs = append(webs, v.web)
+		}
+	}
+	r.inlineMu.Unlock()
+	r.htmlMu.Lock()
+	preview := r.htmlWeb
+	r.htmlMu.Unlock()
+	if preview != nil {
+		webs = append(webs, preview)
+	}
+	for _, web := range webs {
+		a.blurWebView(web, on)
+	}
+}
+
+func (a *App) blurWebView(web *mygo.WebView, on bool) {
+	if web == nil || web.IsDestroyed() || web.Page() == nil {
+		return
+	}
+	js := "try{document.documentElement.style.transition='filter 180ms ease-out';" +
+		"document.documentElement.style.filter='blur(22px)';}catch(e){}'ok'"
+	if !on {
+		js = "try{document.documentElement.style.transition='filter 160ms ease-out';" +
+			"document.documentElement.style.filter='';}catch(e){}'ok'"
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, _ = web.Page().EvalContext(ctx, js)
+	}()
 }
 
 // pruneInlineHTMLViews destroys inline component WebViews whose cards were
@@ -250,13 +342,15 @@ func (r *rendererRuntime) destroyInlineHTMLViews() {
 	}
 }
 
-// renderCardHTML shows a custom HTML component inside the shared card frame.
+// renderCardHTML shows a custom HTML component in a single card: the title
+// sits directly above the sandboxed view inside one frame, with no nested
+// border or "HTML 组件" badge.
 func (a *App) renderCardHTML(c *ui.Context, p palette, spec *cardSpec, e *rendererEntry, uiKey string) {
 	viewKey := e.key + ":" + uiKey
 	doc := htmlCardDocument(spec.HTML, p)
 	snap := a.ensureInlineHTMLView(viewKey, doc, p)
 	card := ui.Column(c).Key("card:html:"+e.key+":"+uiKey).FillWidth().
-		Padding(20, 22, 20, 22).Gap(12)
+		Padding(16, 18, 14, 18).Gap(12)
 	rendererCardFrame(card, p, 22).Clip()
 	if !rendererReduceMotion(c) {
 		card.Transition(ui.ElementTransition{
@@ -265,11 +359,12 @@ func (a *App) renderCardHTML(c *ui.Context, p palette, spec *cardSpec, e *render
 		})
 	}
 	card.Children(func() {
-		cardTitleRow(c, p, spec.Title, "HTML 组件")
-		box := ui.Column(c).Key("html-card-body:"+e.key+":"+uiKey).FillWidth().
-			Height(float32(spec.Height)).Radius(14).Clip().
-			Background(rendererSurfaceColor(p)).Border(1, p.hairline)
-		box.Children(func() {
+		if strings.TrimSpace(spec.Title) != "" {
+			cardTitleRow(c, p, spec.Title, "")
+			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+		}
+		ui.Box(c).Key("html-card-body:" + e.key + ":" + uiKey).FillWidth().
+			Height(float32(spec.Height)).Clip().Children(func() {
 			switch {
 			case snap.err != "":
 				ui.Column(c).Fill().Center().Gap(8).Padding(20, 20, 20, 20).Children(func() {
@@ -277,7 +372,7 @@ func (a *App) renderCardHTML(c *ui.Context, p palette, spec *cardSpec, e *render
 					ui.Text(c, snap.err).FontSize(12).TextColor(p.muted).TextAlign(ui.Center).MaxWidth(320)
 				})
 			case snap.web != nil && !snap.web.IsDestroyed():
-				ui.WebView(c, snap.web).Key("html-card-web:" + e.key + ":" + uiKey).Fill().Radius(14).Clip()
+				ui.WebView(c, snap.web).Key("html-card-web:" + e.key + ":" + uiKey).Fill().Clip()
 			default:
 				ui.Column(c).Fill().Center().Children(func() {
 					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {

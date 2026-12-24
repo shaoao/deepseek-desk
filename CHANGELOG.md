@@ -1,5 +1,17 @@
 # 更新内容
 
+## 2026-12-24 — HTML 组件单层化、渲染协议 v6、代码输出防抖与弹窗模糊修复（0.6.36）
+
+- HTML 组件单层化：`renderCard` 对 `type:"html"` 直接交由 `renderCardHTML` 绘制，不再套通用卡片外框；`renderCardHTML` 内部去掉内层带边框的 `box` 与右上角「HTML 组件」标签，标题与内联沙盒共处于一张卡片（`rendererCardFrame`），以细分隔线区分。
+- 渲染提示词 v6（`internal/model/renderprompt.go`）：`RendererPromptMarker` 升级为 `【内容渲染协议 v6】`，旧会话在下次发送时自动注入新协议；新增「均衡覆盖，雨露均沾」原则，避免长期只输出 quiz/compare/stats；明确 html 在「无合适原生组件」及「问题天然更适合可调参数模拟、专用计算、定制交互可视化」两种情况下主动使用，原生能准确表达时优先原生。
+- 代码输出防抖（`chat.go` `transcript`）：流式期间 `snap.Streaming` 为真时将 `FollowAnimation` 置空，列表逐帧即时贴底，避免 `followLag` 被每个 token 重设 spring 目标造成代码块上下跳动；非流式仍保留 `ui.Smooth` 跟随。
+- 新对话按钮（`chat.go` `sessionRow`）：草稿行恢复旧版主题色实心胶囊（`p.accent` / `p.accentHover` / `p.accentInk`），带 `⌘N` 提示、悬停变色与按压弹簧；选中该行时隐藏下方半透明滑动指示器，避免圆角处透出底色。
+- 品牌栏（`chat.go` `brandHeader`）：移除 `brand-bob`、`brand-sheen`、`brand-dot` 动画与右侧圆点，保留静态应用图标与文字。
+- 弹窗模糊覆盖原生 WebView（`renderer_htmlcard.go`）：`glass.Blur` 只读取 scene 内部 backdrop，无法模糊位于 scene 下方的 WKWebView；新增 `anyModalOpen` / `syncModalWebViewBlur` / `applyModalBlur` / `blurWebView`，在任意模态弹窗开启时对所有内联 HTML WebView 与 HTML 预览 WebView 注入等价 CSS `blur(22px)`，关闭时延迟 240ms 恢复，新创建与重载的组件自动继承当前模糊状态。
+- 搜索弹窗等宽对齐（`overlays.go` `searchOverlay`）：放大镜与关闭按钮移入 `search-field` 内部，header 与结果列统一 12pt 左右内边距。
+- 设置搜索右侧分区（`settings.go`）：左侧始终显示完整设置分类列表，搜索结果改由 `settingsSearchResults` 在右侧按 `settingsTabs` 分区列出全部匹配项（含数量与所属分区），点击跳转并高亮对应设置；输入或清空时重置右侧滚动位置。
+- 验证：`gofmt -l internal/ main.go`、`go vet ./...`、`go test ./...` 全通过；离屏截图核对单层 HTML 卡片、主题色新对话按钮、静止 logo、搜索框等宽、弹窗对 WebView 的模糊以及设置搜索右侧分区显示。
+
 ## 2026-12-24 — 修复验证码遮罩拦截点击、指示器首次不跳动、全新应用图标与侧栏细节（0.6.35）
 
 - 修复 0.6.34 引入的点击失效：`captchaOverlay` 在 `!open && t<=0.002` 提前返回前未调用 `IgnoreInput(true)`，导致关闭状态的全屏透明层仍留在视图树顶层拦截所有指针事件；现改为创建图层后立即 `IgnoreInput(!open)`（与 `settingsOverlay` 一致），并保留关闭动画期间的穿透。

@@ -698,6 +698,13 @@ func (a *App) renderCardPreview(c *ui.Context, p palette, st *rendererUIState, e
 		a.renderCardWeather(c, p, st, e, spec, expanded, uiKey)
 		return
 	}
+	// HTML components paint their own single-layer frame (heading + sandbox
+	// inside one card); wrapping them in the generic card frame would produce
+	// three nested borders.
+	if spec.Type == "html" {
+		a.renderCardHTML(c, p, spec, e, uiKey)
+		return
+	}
 	card := ui.Column(c).Key("card:"+spec.Type+":"+e.key+":"+uiKey).FillWidth().
 		Padding(20, 22, 20, 22).Gap(14)
 	rendererCardFrame(card, p, 22).Clip()

@@ -3,6 +3,7 @@ package appui
 import (
 	"context"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -316,6 +317,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 			inp.OnTextKey(func(k ui.TextKey) bool {
 				if k.Key == ui.KeyEscape {
 					a.settingsQuery = ""
+					a.settingsRight = ui.ScrollState{}
 					a.redraw()
 					return true
 				}
@@ -326,6 +328,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 					}
 					return true
 				}
+				a.settingsRight = ui.ScrollState{}
 				return false
 			})
 			if strings.TrimSpace(a.settingsQuery) != "" {
@@ -341,53 +344,8 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 			}
 		})
 
-		q := strings.TrimSpace(a.settingsQuery)
-		if q != "" {
-			a.settingsValid = false
-			results := settingsSearchMatch(q)
-			ui.Scroll(c).Key("settings-search-results").FillWidth().Grow(1).Children(func() {
-				ui.Column(c).FillWidth().Gap(2).Padding(0, 0, 4, 0).Children(func() {
-					if len(results) == 0 {
-						ui.Column(c).FillWidth().Center().Gap(4).Padding(20, 8).Children(func() {
-							ui.Text(c, "无匹配设置").FontSize(12.5).FontWeight(540).TextColor(p.muted)
-							ui.Text(c, "试试其他关键词").FontSize(11).TextColor(p.faint)
-						})
-						return
-					}
-					for _, it := range results {
-						it := it
-						tabLabel := ""
-						var tabIcon *ui.SVG = iconGear
-						for _, t := range settingsTabs {
-							if t.id == it.Tab {
-								tabLabel = t.label
-								tabIcon = t.icon
-							}
-						}
-						row := ui.Row(c).Key("srch:"+it.Tab+":"+it.Title).Height(44).FillWidth().
-							Padding(0, 9).Radius(9).AlignItems(ui.Center).Gap(9).
-							Cursor(ui.CursorPointer).Label(it.Title + "（" + tabLabel + "）").
-							OnClick(func() {
-								a.selectSettingsTab(it.Tab, it.Title, true)
-							})
-						bgT := ui.Transparent
-						if row.Hovered() {
-							bgT = p.surfaceHov
-						}
-						row.Background(row.AnimateColor("sr-bg", bgT, motionHover))
-						row.Children(func() {
-							ui.Icon(c, tabIcon).Size(15, 15).TextColor(p.muted).Shrink(0)
-							ui.Column(c).Grow(1).Gap(1).Children(func() {
-								ui.Text(c, it.Title).FontSize(12.5).FontWeight(540).TextColor(p.text).MaxLines(1)
-								ui.Text(c, tabLabel).FontSize(10.5).TextColor(p.faint).MaxLines(1)
-							})
-						})
-					}
-				})
-			})
-			return
-		}
-
+		// Search results render in the right pane by section; the left pane
+		// always keeps the full category list so navigation never jumps.
 		a.settingsPrev = ui.Rect{}
 		for _, tab := range settingsTabs {
 			tab := tab
@@ -429,18 +387,79 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 }
 
 func (a *App) settingsMain(c *ui.Context, p palette, snap service.Snapshot) {
+	q := strings.TrimSpace(a.settingsQuery)
+	title := a.settingsTabLabel()
+	if q != "" {
+		title = "搜索设置"
+	}
 	ui.Column(c).Key("settings-main").Grow(1).FillHeight().Children(func() {
 		ui.Row(c).FillWidth().Padding(20, 20, 12, 20).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, a.settingsTabLabel()).FontSize(17).FontWeight(640).TextColor(p.text).Grow(1)
+			ui.Text(c, title).FontSize(17).FontWeight(640).TextColor(p.text).Grow(1)
 			iconButton(c, p, iconX, 28, "关闭设置", func() { a.closeSettings() })
 		})
 		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 		ui.Scroll(c).Key("settings-main-scroll").FillWidth().Grow(1).
 			TrackScroll(&a.settingsRight).Children(func() {
 			ui.Column(c).FillWidth().Padding(18, 12, 20, 20).Gap(14).Children(func() {
-				a.settingsBody(c, p, snap)
+				if q != "" {
+					a.settingsSearchResults(c, p)
+				} else {
+					a.settingsBody(c, p, snap)
+				}
 			})
 		})
+	})
+}
+
+// settingsSearchResults shows every matching setting in the right pane,
+// grouped under its section heading, so all compound hits stay visible at once.
+func (a *App) settingsSearchResults(c *ui.Context, p palette) {
+	results := settingsSearchMatch(a.settingsQuery)
+	if len(results) == 0 {
+		ui.Column(c).FillWidth().Center().Gap(5).Padding(60, 20).Children(func() {
+			ui.Text(c, "无匹配设置").FontSize(13.5).FontWeight(560).TextColor(p.muted)
+			ui.Text(c, "试试其他关键词").FontSize(11.5).TextColor(p.faint)
+		})
+		return
+	}
+	ui.Column(c).FillWidth().Gap(18).Children(func() {
+		for _, tab := range settingsTabs {
+			var items []settingsSearchItem
+			for _, it := range results {
+				if it.Tab == tab.id {
+					items = append(items, it)
+				}
+			}
+			if len(items) == 0 {
+				continue
+			}
+			ui.Column(c).FillWidth().Gap(7).Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Padding(0, 2).Children(func() {
+					ui.Icon(c, tab.icon).Size(14, 14).TextColor(p.accent)
+					ui.Text(c, tab.label).FontSize(12.5).FontWeight(600).TextColor(p.muted)
+					ui.Text(c, strconv.Itoa(len(items))+" 项").FontSize(11).TextColor(p.faint)
+				})
+				for _, it := range items {
+					it := it
+					row := ui.Row(c).Key("srch:"+it.Tab+":"+it.Title).FillWidth().
+						Padding(10, 12).Radius(10).AlignItems(ui.Center).Gap(10).
+						Cursor(ui.CursorPointer).Label(it.Title + "（" + tab.label + "）").
+						OnClick(func() { a.selectSettingsTab(it.Tab, it.Title, true) })
+					bgT := p.surface
+					if row.Hovered() {
+						bgT = p.surfaceHov
+					}
+					row.Background(row.AnimateColor("sr-bg", bgT, motionHover)).Border(1, p.hairline)
+					row.Children(func() {
+						ui.Column(c).Grow(1).Gap(2).Children(func() {
+							ui.Text(c, it.Title).FontSize(13.5).FontWeight(540).TextColor(p.text).MaxLines(1)
+							ui.Text(c, "在「"+tab.label+"」中打开").FontSize(11).TextColor(p.faint)
+						})
+						ui.Icon(c, iconChevron).Size(14, 14).TextColor(p.faint)
+					})
+				}
+			})
+		}
 	})
 }
 

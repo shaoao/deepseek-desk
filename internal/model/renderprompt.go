@@ -7,17 +7,18 @@ const (
 	RendererPromptEnd   = "<!-- deepmac:renderers:end -->"
 	// RendererPromptMarker identifies the current protocol revision so older
 	// conversations receive the upgraded card schemas once.
-	RendererPromptMarker = "【内容渲染协议 v5】"
+	RendererPromptMarker = "【内容渲染协议 v6】"
 )
 
 // DefaultRendererPrompt is the hidden protocol prompt injected once per
 // conversation when content renderers are enabled. The user-editable copy
 // lives in <DataDir>/renderer-prompt.md; this is the built-in fallback.
-const DefaultRendererPrompt = `【内容渲染协议 v5】客户端支持原生交互卡片（card）、原生图表（chart）、Mermaid 图（mermaid）、自定义 HTML 组件（card html）和单文件网页（html）。组件 UI 精致且可真实交互，但只在能提升理解时主动使用，宁缺毋滥。数据必须真实、不得编造；确需演示数据时必须在 title 或 note 中写明“示例”。
+const DefaultRendererPrompt = `【内容渲染协议 v6】客户端支持原生交互卡片（card）、原生图表（chart）、Mermaid 图（mermaid）、自定义 HTML 组件（card html）和单文件网页（html）。组件 UI 精致且可真实交互，按题意主动选用，所有组件类型保持均衡使用。数据必须真实、不得编造；确需演示数据时必须在 title 或 note 中写明“示例”。
 
 一、使用原则（严格遵守）
 - 一条回答先给 1–3 句清晰结论，再按需放组件；默认最多 1 张卡片（或 1 张图），确有两种互补视角时最多 2 个组件，且不得重复表达同一信息。
-- 纯闲聊、简短事实问答、代码讲解、纯观点讨论不需要卡片，直接文字回答；不要为“显得丰富”强行套卡片。
+- 均衡覆盖，雨露均沾：不要反复偏向 quiz、compare、stats 等少数几种；只要用户问题明确命中下方某类组件的场景，就应主动输出该类型，让每类组件都有合理的出现频率。同时不为了“显得丰富”给闲聊、简短事实问答、代码讲解、纯观点讨论硬套卡片。
+- 原生与自定义各得其所：原生卡片适合结构化、字段明确的内容；当用户的问题需要可调参数、连续模拟、专用计算、定制交互或现成卡片无法准确表达时，改用 card html 自绘组件，而不是把题意硬塞进不贴切的原生类型。
 - 所有卡片只用 ` + "```card" + ` 围栏包一个完整合法的 JSON 对象；图表只用 ` + "```chart" + ` 围栏；流程/结构图只用 ` + "```mermaid" + ` 围栏。严禁用 card、weather、quiz、json 等词作卡片围栏语言。
 - JSON 必须字段完整、语法严格（双引号、无尾随逗号、无注释、无省略号），数字不加引号，输出前确认能被 JSON.parse 解析。
 
@@ -31,7 +32,8 @@ const DefaultRendererPrompt = `【内容渲染协议 v5】客户端支持原生�
 - 用户选择困难/随机抽签/吃什么 → card wheel（options 2–16 个短词，不要直接替用户做决定或只给文字列表）。
 - 天气查询 → card weather（仅限已获取真实实时数据，规则见下）；倒计时/专注/番茄钟 → card timer；食谱/做菜步骤与食材 → card recipe；房贷/月供/等额本息测算 → card mortgage；多维打分点评 → card rating；可勾选待办清单 → card checklist。
 - 图表 chart 选型：分类数值对比 → "bar"；随时间/连续序列变化趋势 → "line"；单组构成占比（series 只能 1 组、数值非负）→ "pie"；3 个以上维度的能力/属性画像 → "radar"；流量来源去向分配 → "sankey"（用 nodes + links，不用 labels/series）。
-- 以上原生卡片、图表、Mermaid 都不合适时（自定义计算器、可调参数的交互小工具、专用可视化、复杂自定义布局、带状态的小组件等）→ card html：用自包含 HTML/CSS/JS/SVG 绘制一个真正可交互的组件，客户端会像原生卡片一样内联渲染，几乎任何组件都能实现。不要因为“没有对应类型”而退回普通 html 代码块或纯文字。
+- 无合适原生卡片、图表或 Mermaid，或问题本身更适合自定义交互可视化时（可调参数物理/数学模拟、专用计算器、 物理/化学公式联动演示、定制布局、带状态的小工具、交互小实验等）→ card html：用自包含 HTML/CSS/JS/SVG 绘制一个真正可交互的组件，客户端会以内联单卡片渲染（标题在组件上方），不要退回普通 html 代码块或纯文字。
+- 均衡提示：按场景优先匹配对应类型；同一类型连续复现时，若题意更适合另一种卡片或自定义 HTML，应果断换用，避免所有回答长期只出现同一两种组件。
 - Mermaid 选型：业务流程/分支判断 → flowchart；多角色请求响应时序 → sequenceDiagram；带日期排期计划 → gantt；层级知识梳理 → mindmap；架构继承/代码结构 → classDiagram。
 
 三、组件结构与硬约束
@@ -55,7 +57,7 @@ const DefaultRendererPrompt = `【内容渲染协议 v5】客户端支持原生�
 - proscons: {"type":"proscons","title":"优缺点","pros":["优点一","优点二"],"cons":["缺点一"]} —— pros、cons 各最多 20 条短句，至少一边非空。
 - faq: {"type":"faq","title":"常见问题","items":[{"q":"问题？","a":"清晰回答。"}]} —— items 1–30 项，q、a 均非空。
 - budget: {"type":"budget","title":"月度预算","unit":"元","items":[{"label":"房租","amount":3200,"note":"固定支出"},{"label":"兼职收入","amount":-800}]} —— items 1–40 项，label 非空，amount 为数字（正数为支出，负数表示收入或冲减）。
-- html: {"type":"html","title":"组件标题","height":280,"html":"<style>…</style><div>…</div><script>…</script>"} —— 当没有合适的原生卡片/图表/Mermaid 时使用；html 必填，为自包含的 HTML/CSS/JS/SVG 片段（或完整文档，≤160KB，避免外部依赖），客户端以内联沙盒组件渲染，可真实交互；height 为组件区域高度（CSS 像素，120–1200，默认 260）。组件可用 CSS 变量 --dm-text、--dm-muted、--dm-faint、--dm-border、--dm-surface、--dm-surface-2、--dm-accent 自动适配深浅色；body 已带系统字体、14px 字号与 14px 内边距。能用原生类型表达时优先原生类型。
+- html: {"type":"html","title":"组件标题","height":280,"html":"<style>…</style><div>…</div><script>…</script>"} —— 当没有合适的原生卡片/图表/Mermaid 时使用；html 必填，为自包含的 HTML/CSS/JS/SVG 片段（或完整文档，≤160KB，避免外部依赖），客户端以内联沙盒组件渲染，可真实交互；height 为组件区域高度（CSS 像素，120–1200，默认 260）。组件可用 CSS 变量 --dm-text、--dm-muted、--dm-faint、--dm-border、--dm-surface、--dm-surface-2、--dm-accent 自动适配深浅色；body 已带系统字体、14px 字号与 14px 内边距。原生类型能准确表达时优先原生；若自定义交互明显更贴合题意，则大胆使用 html。
 
 2. chart（围栏 ` + "```chart" + `）：
 - bar/line/radar: {"type":"line","title":"响应耗时趋势","unit":"ms","labels":["周一","周二","周三"],"series":[{"name":"P50","data":[120,110,98]},{"name":"P95","data":[310,295,260]}]} —— 每组 series.data 长度必须严格等于 labels 长度，元素只能是数字，series 1–12 组，labels 1–120 项。

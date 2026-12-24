@@ -47,6 +47,7 @@ func (a *App) view(c *ui.Context) {
 	if a.rend != nil {
 		a.rend.frame++
 		a.pruneInlineHTMLViews()
+		a.syncModalWebViewBlur()
 	}
 	if a.bootFrame {
 		a.bootFrame = false
@@ -265,9 +266,16 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 						listCol := ui.Column(c).Key("sess-list-col").Gap(1).Padding(0, 10, 12, 10)
 						listPrev := listCol.Bounds()
 						a.sessSelPrev = ui.Rect{}
+						// The draft row paints its own solid accent fill; hide
+						// the translucent selection pill underneath it so no
+						// tinted edge peeks out around the button.
+						indVisible := a.sessIndValid
+						if snap.CurrentID == "" {
+							indVisible = false
+						}
 						listCol.Children(func() {
 							a.slidingIndicator(c, p, "sess-indicator",
-								a.sessIndY, a.sessIndH, a.sessIndValid, a.sessIndSnap, 10, 10)
+								a.sessIndY, a.sessIndH, indVisible, a.sessIndSnap, 10, 10)
 							a.sessIndSnap = false
 							for i := range snap.Sessions {
 								if snap.Sessions[i].Draft {
@@ -415,59 +423,22 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 	})
 }
 
-// brandHeader replaces the old top "新对话" button: the session list already
-// starts with the draft row for a new chat, so that slot now carries the app
-// identity with the embedded app icon, gently floating with a slow sheen.
+// brandHeader carries the app identity above the session list. The icon and
+// wordmark stay still (no floating, sheen or breathing dot) so the sidebar
+// reads calm and smooth while switching conversations.
 func (a *App) brandHeader(c *ui.Context, p palette) {
-	reduce := rendererReduceMotion(c)
 	row := ui.Row(c).Height(42).FillWidth().AlignItems(ui.Center).Gap(10).Padding(0, 2, 0, 4)
 	row.Children(func() {
 		mark := ui.Box(c).Key("brand-mark").Size(30, 30).Radius(9).Clip().
 			Shadow(0, 4, 12, 0, p.accent.Alpha(0.30))
-		if !reduce {
-			v := mark.Keyframes("brand-bob", []ui.Keyframe{
-				{At: 0, Value: 0},
-				{At: 1600 * time.Millisecond, Value: 1, Ease: ui.EaseInOut},
-				{At: 3200 * time.Millisecond, Value: 0, Ease: ui.EaseInOut},
-			}, ui.KeyframeOptions{Repeat: ui.RepeatForever, NonMotion: true})
-			mark.Translate(0, -0.9+1.8*v)
-			sc := 0.975 + 0.05*v
-			mark.Scale(sc, sc)
-		}
 		mark.Children(func() {
 			if src := appIconSource(); src != nil {
 				ui.Image(c, src).Size(30, 30).Fit(ui.Cover)
 			} else {
 				ui.Box(c).Size(30, 30).Background(p.accent)
 			}
-			if !reduce {
-				sheen := ui.Box(c).Key("brand-sheen").Absolute().Top(0).Left(-18).
-					Width(14).Height(30).LinearGradient(ui.LinearGradient{
-					Angle: 90,
-					Stops: []ui.GradientStop{
-						{Color: ui.RGBA(255, 255, 255, 0), At: 0},
-						{Color: ui.RGBA(255, 255, 255, 0.30), At: 0.5},
-						{Color: ui.RGBA(255, 255, 255, 0), At: 1},
-					},
-				})
-				sx := sheen.Keyframes("brand-sheen-x", []ui.Keyframe{
-					{At: 0, Value: -18},
-					{At: 1100 * time.Millisecond, Value: 34, Ease: ui.EaseInOut},
-					{At: 4200 * time.Millisecond, Value: 34},
-				}, ui.KeyframeOptions{Repeat: ui.RepeatForever, NonMotion: true})
-				sheen.Left(sx)
-			}
 		})
 		ui.Text(c, "DeepMac").FontSize(15).FontWeight(660).LetterSpacing(0.2).TextColor(p.text)
-		dot := ui.Box(c).Size(5, 5).Radius(2.5).Background(p.accent)
-		if reduce {
-			dot.Opacity(0.85)
-		} else {
-			v := dot.Keyframes("brand-dot", breathingFrames, ui.KeyframeOptions{
-				Repeat: ui.RepeatForever, NonMotion: true,
-			})
-			dot.Opacity(0.35 + 0.55*v)
-		}
 	})
 }
 
@@ -503,19 +474,39 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 	if key == "" {
 		key = "draft"
 	}
+	rowH, rowPad := float32(34), float32(4)
+	if s.Draft {
+		rowH, rowPad = 36, 10
+	}
 	row := ui.Row(c).Key(key).Transition(ui.ElementTransition{
 		Duration: 250 * time.Millisecond, Ease: ui.EaseOut,
 		Position: true, Size: true,
 		Enter: &ui.Motion{Collapse: true, Opacity: 0},
 		Exit:  &ui.Motion{Collapse: true, Opacity: 0},
-	}).FillWidth().Height(34).Radius(9).AlignItems(ui.Center).Padding(0, 4, 0, 4)
+	}).FillWidth().Height(rowH).Radius(10).AlignItems(ui.Center).Padding(0, rowPad, 0, rowPad)
 	hovered := row.Hovered()
 	bgTarget := ui.Transparent
-	if hovered && !selected {
+	fg := p.muted
+	if selected {
+		fg = p.text
+	}
+	if s.Draft {
+		// Restore the previous accent-filled "新对话" button: solid theme
+		// color, readable ink, hover lift and a quiet press spring.
+		bgTarget = p.accent
+		if hovered {
+			bgTarget = p.accentHover
+		}
+		fg = p.accentInk
+	} else if hovered && !selected {
 		bgTarget = p.hoverRow
 	}
 	bg := row.AnimateColor("row-bg", bgTarget, motionHover)
 	row.Background(bg)
+	if s.Draft {
+		ps := row.AnimateTo("draft-press", pressScale(row.Pressed()), motionPress)
+		row.Scale(ps, ps)
+	}
 	row.Children(func() {
 		if !s.Draft && a.renameID == s.ID {
 			a.sessionRenameInput(c, p, s)
@@ -523,7 +514,7 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 		}
 		// Main click area: icon + title.
 		main := ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center).Gap(7).
-			Padding(0, 5, 0, 5).Cursor(ui.CursorPointer)
+			Padding(0, 2, 0, 2).Cursor(ui.CursorPointer)
 		main.OnClick(func() {
 			a.confirmDelete = ""
 			a.menuSession = ""
@@ -543,14 +534,20 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 		})
 		main.Children(func() {
 			if s.Draft {
-				ui.Icon(c, iconCompose).Size(13, 13).TextColor(p.muted)
+				ui.Icon(c, iconCompose).Size(15, 15).TextColor(fg)
 			}
 			title := s.DisplayTitle()
 			col := p.text
 			if !selected {
 				col = p.muted
 			}
+			if s.Draft {
+				col = fg
+			}
 			ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(col).MaxLines(1).Grow(1)
+			if s.Draft {
+				ui.Text(c, "⌘N").FontSize(11).FontWeight(500).TextColor(col).Opacity(0.55)
+			}
 			if !s.Draft && s.Pinned {
 				ui.Icon(c, iconPin).Size(11, 11).TextColor(p.accent)
 			}
@@ -871,10 +868,11 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 	if !jumped && a.readDemoMsg == "" && !a.readingLocked() {
 		a.list.FollowEnd = true
 	}
-	if time.Now().Before(a.listNoGlideUntil) {
+	if time.Now().Before(a.listNoGlideUntil) || snap.Streaming {
 		// A freshly switched transcript lands at its reading position on the
-		// first layout. Letting it glide while the rows are measured moved
-		// the content up and then back down, reading like a page refresh.
+		// first layout, and a streaming answer (especially a growing code
+		// block) stays pinned to the bottom without a spring lag: letting
+		// followLag retarget on every token made the code bounce up and down.
 		a.list.FollowAnimation = nil
 	} else {
 		a.list.FollowAnimation = &ui.Smooth

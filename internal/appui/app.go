@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.35"
+const Version = "0.6.36"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -373,6 +373,10 @@ type App struct {
 	verifyAutoArmed bool
 	verifyPrompting bool
 	verifyGen       int
+	// modalBlurOn tracks whether inline WebViews have been frosted to match
+	// the backdrop blur of an open modal (scene blur cannot reach native views).
+	blurMu      sync.Mutex
+	modalBlurOn bool
 	// Risk-control captcha modal (Shumei widget in its own sandboxed WebView).
 	capMu        sync.Mutex
 	capOpen      bool

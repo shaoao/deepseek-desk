@@ -2,6 +2,7 @@ package model
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"time"
 )
@@ -56,5 +57,23 @@ func TestRendererPromptBlocksRemainHidden(t *testing.T) {
 	}
 	if got := StripToneBlocks(msg); got != "用户正文结尾" {
 		t.Fatalf("StripToneBlocks = %q", got)
+	}
+}
+
+func TestRendererPromptV6BalancedComponents(t *testing.T) {
+	if RendererPromptMarker != "【内容渲染协议 v6】" {
+		t.Fatalf("marker = %q, want v6", RendererPromptMarker)
+	}
+	p := DefaultRendererPrompt
+	for _, want := range []string{
+		RendererPromptMarker, "均衡覆盖", "雨露均沾", " card html", "可调参数", "自定义交互",
+	} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("prompt missing %q", want)
+		}
+	}
+	old := "用户正文" + RendererPromptBlock("【内容渲染协议 v5】旧协议") + "结尾"
+	if strings.Contains(ExtractRendererBlocks(old), RendererPromptMarker) {
+		t.Fatal("old v5 conversation should not match v6 marker")
 	}
 }

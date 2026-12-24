@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"math"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -268,7 +267,8 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 						a.sessSelPrev = ui.Rect{}
 						listCol.Children(func() {
 							a.slidingIndicator(c, p, "sess-indicator",
-								a.sessIndY, a.sessIndH, a.sessIndValid, 10, 10)
+								a.sessIndY, a.sessIndH, a.sessIndValid, a.sessIndSnap, 10, 10)
+							a.sessIndSnap = false
 							for i := range snap.Sessions {
 								if snap.Sessions[i].Draft {
 									a.sessionRow(c, p, snap, snap.Sessions[i])
@@ -295,6 +295,12 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 							}
 						})
 						if a.sessSelPrev.H > 0 && listPrev.H > 0 {
+							if !a.sessIndValid {
+								// First placement (page open): appear directly
+								// at the selected row instead of springing up
+								// from the top of the list.
+								a.sessIndSnap = true
+							}
 							a.sessIndY = a.sessSelPrev.Y - listPrev.Y
 							a.sessIndH = a.sessSelPrev.H
 							a.sessIndValid = true
@@ -347,7 +353,7 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 				// Footer: profile (avatar + name + connection) and settings
 				// gear, sitting directly on the sidebar surface — no divider
 				// line, just a quiet hover pill that lifts the profile row.
-				ui.Column(c).Padding(0, 10, 10, 10).Children(func() {
+				ui.Column(c).Padding(0, 10, 4, 10).Children(func() {
 					row := ui.Row(c).FillWidth().Height(46).Radius(12).
 						AlignItems(ui.Center).Gap(9).Padding(0, 8, 0, 6)
 					label, dot := statusInfo(snap)
@@ -411,62 +417,46 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 
 // brandHeader replaces the old top "新对话" button: the session list already
 // starts with the draft row for a new chat, so that slot now carries the app
-// identity with a small living orbit mark.
+// identity with the embedded app icon, gently floating with a slow sheen.
 func (a *App) brandHeader(c *ui.Context, p palette) {
 	reduce := rendererReduceMotion(c)
 	row := ui.Row(c).Height(42).FillWidth().AlignItems(ui.Center).Gap(10).Padding(0, 2, 0, 4)
 	row.Children(func() {
-		mark := ui.Box(c).Key("brand-mark").Size(30, 30).Radius(9).Clip()
-		mark.Background(p.accent).Gradient(p.accentHover, p.accent, 140)
-		mark.Draw(func(pt *ui.Painter, r ui.Rect) {
-			t := 0.6
+		mark := ui.Box(c).Key("brand-mark").Size(30, 30).Radius(9).Clip().
+			Shadow(0, 4, 12, 0, p.accent.Alpha(0.30))
+		if !reduce {
+			v := mark.Keyframes("brand-bob", []ui.Keyframe{
+				{At: 0, Value: 0},
+				{At: 1600 * time.Millisecond, Value: 1, Ease: ui.EaseInOut},
+				{At: 3200 * time.Millisecond, Value: 0, Ease: ui.EaseInOut},
+			}, ui.KeyframeOptions{Repeat: ui.RepeatForever, NonMotion: true})
+			mark.Translate(0, -0.9+1.8*v)
+			sc := 0.975 + 0.05*v
+			mark.Scale(sc, sc)
+		}
+		mark.Children(func() {
+			if src := appIconSource(); src != nil {
+				ui.Image(c, src).Size(30, 30).Fit(ui.Cover)
+			} else {
+				ui.Box(c).Size(30, 30).Background(p.accent)
+			}
 			if !reduce {
-				pt.After(16 * time.Millisecond)
-				t = float64(pt.Now().UnixNano()) / 1e9
+				sheen := ui.Box(c).Key("brand-sheen").Absolute().Top(0).Left(-18).
+					Width(14).Height(30).LinearGradient(ui.LinearGradient{
+					Angle: 90,
+					Stops: []ui.GradientStop{
+						{Color: ui.RGBA(255, 255, 255, 0), At: 0},
+						{Color: ui.RGBA(255, 255, 255, 0.30), At: 0.5},
+						{Color: ui.RGBA(255, 255, 255, 0), At: 1},
+					},
+				})
+				sx := sheen.Keyframes("brand-sheen-x", []ui.Keyframe{
+					{At: 0, Value: -18},
+					{At: 1100 * time.Millisecond, Value: 34, Ease: ui.EaseInOut},
+					{At: 4200 * time.Millisecond, Value: 34},
+				}, ui.KeyframeOptions{Repeat: ui.RepeatForever, NonMotion: true})
+				sheen.Left(sx)
 			}
-			cx, cy := r.X+r.W/2, r.Y+r.H/2
-			// Soft glass sheen across the upper-left corner.
-			pt.FillPathGradient(new(ui.Path).Circle(cx-6, cy-8, 20), ui.LinearGradient{
-				Angle: 135,
-				Stops: []ui.GradientStop{
-					{Color: ui.Hex("#FFFFFF").Alpha(0.28), At: 0},
-					{Color: ui.Hex("#FFFFFF").Alpha(0), At: 0.62},
-				},
-			})
-			ink := p.accentInk
-			ring := func(rx, ry, rot, alpha float32) {
-				pth := &ui.Path{}
-				for i := 0; i <= 36; i++ {
-					ang := float64(i) / 36 * 2 * math.Pi
-					x := float64(rx) * math.Cos(ang)
-					y := float64(ry) * math.Sin(ang)
-					px := cx + float32(x*math.Cos(float64(rot))-y*math.Sin(float64(rot)))
-					py := cy + float32(x*math.Sin(float64(rot))+y*math.Cos(float64(rot)))
-					if i == 0 {
-						pth.MoveTo(px, py)
-					} else {
-						pth.LineTo(px, py)
-					}
-				}
-				pth.Close()
-				pt.StrokePath(pth, 1, ink.Alpha(alpha))
-			}
-			ring(10.4, 4.3, -0.52, 0.30)
-			ring(10.4, 4.3, 0.62, 0.20)
-			dotAt := func(rx, ry, rot, ang, rad, alpha float32) {
-				x := rx * float32(math.Cos(float64(ang)))
-				y := ry * float32(math.Sin(float64(ang)))
-				px := cx + x*float32(math.Cos(float64(rot))) - y*float32(math.Sin(float64(rot)))
-				py := cy + x*float32(math.Sin(float64(rot))) + y*float32(math.Cos(float64(rot)))
-				pt.FillPath(new(ui.Path).Circle(px, py, rad), ink.Alpha(alpha))
-			}
-			ph := float32(t * 1.55)
-			dotAt(10.4, 4.3, -0.52, ph, 2.0, 0.95)
-			dotAt(10.4, 4.3, -0.52, ph+float32(math.Pi), 1.6, 0.58)
-			dotAt(10.4, 4.3, 0.62, -ph*0.82, 1.8, 0.88)
-			pulse := 0.5 + 0.5*float32(math.Sin(float64(t*2.6)))
-			pt.FillPath(new(ui.Path).Circle(cx, cy, 5.4+0.7*pulse), ink.Alpha(0.14+0.10*pulse))
-			pt.FillPath(new(ui.Path).Circle(cx, cy, 2.7), ink.Alpha(0.96))
 		})
 		ui.Text(c, "DeepMac").FontSize(15).FontWeight(660).LetterSpacing(0.2).TextColor(p.text)
 		dot := ui.Box(c).Size(5, 5).Radius(2.5).Background(p.accent)
@@ -485,16 +475,26 @@ func (a *App) brandHeader(c *ui.Context, p palette) {
 // position and height spring toward the measured bounds of the active row,
 // so changing selection glides the block across the list instead of
 // cross-fading each row's background in place.
-func (a *App) slidingIndicator(c *ui.Context, p palette, key string, top, height float32, visible bool, insetL, insetR float32) {
+func (a *App) slidingIndicator(c *ui.Context, p palette, key string, top, height float32, visible, snap bool, insetL, insetR float32) {
 	ind := ui.Box(c).Key(key).Absolute().Left(insetL).Right(insetR).Radius(9).
 		Background(p.accent.Alpha(0.14)).IgnoreInput(true)
-	y := ind.AnimateTo("ind-y", top, motionIndicator)
-	h := ind.AnimateTo("ind-h", height, motionIndicator)
 	alpha := float32(0)
 	if visible {
 		alpha = 1
 	}
-	ind.Top(y).Height(h).Opacity(ind.AnimateTo("ind-a", alpha, motionHover))
+	var y, h, al float32
+	if snap {
+		// First valid placement jumps straight to the row, so opening the
+		// page never animates the pill in from a stale position.
+		y = ind.Jump("ind-y", top)
+		h = ind.Jump("ind-h", height)
+		al = ind.Jump("ind-a", alpha)
+	} else {
+		y = ind.AnimateTo("ind-y", top, motionIndicator)
+		h = ind.AnimateTo("ind-h", height, motionIndicator)
+		al = ind.AnimateTo("ind-a", alpha, motionHover)
+	}
+	ind.Top(y).Height(h).Opacity(al)
 }
 
 func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s model.Session) {

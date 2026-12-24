@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="0.6.34"
+VERSION="0.6.35"
 ARCH="$(uname -m)"
 APP="dist/DeepMac.app"
 DMG="dist/DeepMac-${VERSION}-${ARCH}.dmg"
@@ -24,7 +24,11 @@ go build -trimpath -ldflags "-s -w" -o bin/deepmac .
 
 echo "==> generating icon"
 mkdir -p "$TMP/AppIcon.iconset"
-go run ./cmd/icongen "$TMP/icon-1024.png"
+if [ -f internal/appui/renderassets/appicon.png ]; then
+  cp internal/appui/renderassets/appicon.png "$TMP/icon-1024.png"
+else
+  go run ./cmd/icongen "$TMP/icon-1024.png"
+fi
 for size in 16 32 128 256 512; do
   sips -z $size $size "$TMP/icon-1024.png" --out "$TMP/AppIcon.iconset/icon_${size}x${size}.png" >/dev/null
   dbl=$((size * 2))

@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.34"
+const Version = "0.6.35"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -86,10 +86,12 @@ type App struct {
 	sessIndY      float32
 	sessIndH      float32
 	sessIndValid  bool
+	sessIndSnap   bool
 	sessSelPrev   ui.Rect
 	settingsIndY  float32
 	settingsIndH  float32
 	settingsValid bool
+	settingsSnap  bool
 	settingsPrev  ui.Rect
 	thinkOpen     map[string]bool
 	thinkAll      map[string]bool

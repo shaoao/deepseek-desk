@@ -1,5 +1,13 @@
 # 更新内容
 
+## 2026-12-24 — 修复验证码遮罩拦截点击、指示器首次不跳动、全新应用图标与侧栏细节（0.6.35）
+
+- 修复 0.6.34 引入的点击失效：`captchaOverlay` 在 `!open && t<=0.002` 提前返回前未调用 `IgnoreInput(true)`，导致关闭状态的全屏透明层仍留在视图树顶层拦截所有指针事件；现改为创建图层后立即 `IgnoreInput(!open)`（与 `settingsOverlay` 一致），并保留关闭动画期间的穿透。
+- 滑动指示器首次定位不跳动（`chat.go` / `settings.go` / `app.go`）：新增 `sessIndSnap`、`settingsSnap` 状态，在 `valid` 由 false→true 的首帧调用 `slidingIndicator` 的 `Jump` 分支直接落到目标位置与透明度，后续切换仍用 `AnimateTo(motionIndicator)` 弹簧滑动。
+- 侧栏品牌栏（`chat.go` `brandHeader`）：移除会溢出到 30×30 区域外（`Draw` 不受自身 `Clip` 裁剪）的旧轨道图标绘制，改为嵌入新的应用图标 `internal/appui/renderassets/appicon.png`（`brandicon.go` 通过 `go:embed` + `ui.DecodeImage` 单例解码），并加入 3.2s 轻微上下浮动 + 缩放呼吸、4.2s 循环扫光、原呼吸圆点动画，支持减少动态效果；`scripts/package.sh` 的图标生成改用该 1024px 透明圆角 PNG（仍保留 `cmd/icongen` 兜底）。
+- 侧栏底部用户区（`chat.go`）：`Padding(0,10,10,10)` → `Padding(0,10,4,10)`，整体下移 6px。
+- 验证：`gofmt -l internal/ main.go` 无输出、`go vet ./...`、`go test -count=1 ./internal/...` 全部通过；截图确认新品牌图标渲染干净、无溢出光晕、底部用户区下移、选中指示器位置正确。
+
 ## 2026-12-24 — HTML 自定义组件、侧栏焕新与滑动指示器、转盘/时间线精修、点阵球动画、应用内验证码弹窗（0.6.34）
 
 - HTML 自定义组件（`renderer.go` / `renderer_card.go` / 新增 `renderer_htmlcard.go`）：卡片新增 `html` 类型，模型可在没有合适内置组件时直接输出一份自包含 HTML（含 CSS/JS 交互），由沙盒 WebView（`Untrusted + NoBridge + EphemeralSession`）内联渲染在卡片中；`rendererRuntime.inlineWebs` 按卡片 key 复用与清理（`pruneInlineHTMLViews` 每帧调用、`destroyInlineHTMLViews` 退出清理），浅/深色背景随主题同步；`internal/model/renderprompt.go` 升级为「内容渲染协议 v5」（`RendererPromptMarker` 更新触发老会话平滑再注入），补充 html 组件的使用原则、字段与安全约束；`renderer_demo.go` 增加演示卡片。

@@ -421,12 +421,14 @@ func (a *App) captchaOverlay(c *ui.Context, p palette) {
 		target = 1
 		anim = motionModalIn
 	}
+	// A closed overlay must never take pointer events from the UI beneath
+	// it, even while it lingers in the tree for its close animation.
+	layer.IgnoreInput(!open)
 	t := layer.AnimateTo("captcha-modal", target, anim)
 	if !open && t <= 0.002 {
 		a.reapCaptchaWeb()
 		return
 	}
-	layer.IgnoreInput(!open)
 	if open {
 		layer.OnClick(func() { a.closeCaptcha() })
 	}

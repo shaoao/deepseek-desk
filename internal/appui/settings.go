@@ -296,7 +296,8 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 	side.Children(func() {
 		if strings.TrimSpace(a.settingsQuery) == "" {
 			a.slidingIndicator(c, p, "settings-indicator",
-				a.settingsIndY, a.settingsIndH, a.settingsValid, 8, 8)
+				a.settingsIndY, a.settingsIndH, a.settingsValid, a.settingsSnap, 8, 8)
+			a.settingsSnap = false
 		}
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(4, 10, 10, 10).Children(func() {
 			ui.Icon(c, iconGear).Size(15, 15).TextColor(p.muted)
@@ -415,6 +416,9 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 			}
 		}
 		if a.settingsPrev.H > 0 && sidePrev.H > 0 {
+			if !a.settingsValid {
+				a.settingsSnap = true
+			}
 			a.settingsIndY = a.settingsPrev.Y - sidePrev.Y
 			a.settingsIndH = a.settingsPrev.H
 			a.settingsValid = true

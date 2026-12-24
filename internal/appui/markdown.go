@@ -50,6 +50,10 @@ func initMarkdownOptions(opts *markdown.Options) {
 	// Citation chips, hover source cards and link handling. These read the
 	// message / context the view is currently building (nil-safe in tests).
 	opts.LinkIcon = refLinkIcon
+	opts.LinkNoHoverUnderline = func(dest string) bool {
+		_, _, ok := parseRefDest(dest)
+		return ok
+	}
 	opts.Preview = refPreview
 	opts.OnLink = refLinkClick
 	opts.LoadImage = loadMarkdownImage
@@ -257,7 +261,7 @@ func buildMDThemeWith(dark bool, fontSize, lineHeight float32) *markdown.Theme {
 	th.Text = p.text
 	th.Muted = p.muted
 	th.Link = markdownLinkColor(dark)
-	th.LinkWeight = 500
+	th.LinkWeight = 0
 	th.Strong = p.text
 	th.StrongWeight = 640
 	th.Code = p.text

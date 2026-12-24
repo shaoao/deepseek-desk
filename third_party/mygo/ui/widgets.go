@@ -210,7 +210,7 @@ func coreLink(c *context, label, url string) *node {
 				c.rt.host.openURL(url, nil)
 			}
 		}
-		if e.Hovered() {
+		if e.Hovered() && !e.noLinkHoverUnderline {
 			// Whole, through descenders: a link's URL is mostly slashes
 			// and letters below the baseline, which skipping ink cuts up.
 			e.Underline()

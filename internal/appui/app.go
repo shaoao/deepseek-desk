@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.42"
+const Version = "0.6.43"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -60,6 +60,7 @@ type App struct {
 	mdThinkLight   *markdown.Theme
 	mdThinkDark    *markdown.Theme
 	mdSrcCache     map[string]mdSrcEntry
+	mdRefMapCache  map[string]mdRefMapEntry
 	settingsOpen   bool
 	settingsScroll ui.ScrollState
 	settingsRight  ui.ScrollState
@@ -79,8 +80,14 @@ type App struct {
 	settingsSpeedIdx    int    // read-aloud speed preset index
 	settingsWidthIdx    int    // content width preset index
 	sidebarOpen         bool
-	sessScroll          ui.ScrollState // sidebar session list scroll position
-	sessMoreAt          time.Time      // last lazy-load request (throttles retries)
+	// Responsive shell state: below collapseWidth the sidebar retracts on its
+	// own (and comes back above expandWidth unless the user changed it);
+	// mainW is the current conversation pane width for adaptive spacing.
+	narrowLayout      bool
+	sidebarAutoHidden bool
+	mainW             float32
+	sessScroll        ui.ScrollState // sidebar session list scroll position
+	sessMoreAt        time.Time      // last lazy-load request (throttles retries)
 	// Sliding selection indicators. The bounds measured during a frame feed
 	// the spring target of the next frame, so the highlight glides between
 	// rows instead of cross-fading in place.
@@ -460,6 +467,7 @@ func NewApp() (*App, error) {
 		editPreviews:  map[string]ui.ImageSource{},
 		panelRefs:     map[string]int{},
 		mdSrcCache:    map[string]mdSrcEntry{},
+		mdRefMapCache: map[string]mdRefMapEntry{},
 		settingsTab:   "account",
 		bootFrame:     true,
 		rend:          newRendererRuntime(dir),
@@ -515,7 +523,7 @@ func (a *App) Start() {
 		Title:                "DeepMac",
 		Width:                1120,
 		Height:               780,
-		MinWidth:             860,
+		MinWidth:             780,
 		MinHeight:            560,
 		TitleBarStyle:        mygo.TitleBarHidden,
 		TrafficLightPosition: &mygo.Point{X: 14, Y: 14},
@@ -747,6 +755,7 @@ func (a *App) Shutdown() {
 	a.statStart = map[string]time.Time{}
 	a.readSegCache = map[string]readSegCacheEntry{}
 	a.mdSrcCache = map[string]mdSrcEntry{}
+	a.mdRefMapCache = map[string]mdRefMapEntry{}
 	a.thinkH = map[string]float32{}
 	a.previews = map[string]ui.ImageSource{}
 	a.editPreviews = map[string]ui.ImageSource{}
@@ -761,6 +770,23 @@ func (a *App) Shutdown() {
 // OverrideThemeDev switches the persisted appearance (dev preview flag).
 func (a *App) OverrideThemeDev(mode string) {
 	a.svc.PatchSettings(func(s *model.Settings) { s.Theme = model.ThemeMode(mode) })
+	a.redraw()
+}
+
+// SetWindowSizeDev resizes the main window to the given content size for
+// responsive visual checks (dev preview flag).
+func (a *App) SetWindowSizeDev(w, h int) {
+	if a.win == nil || w <= 0 || h <= 0 {
+		return
+	}
+	r := a.win.ContentBounds()
+	a.win.SetContentBounds(mygo.Rectangle{X: r.X, Y: r.Y, Width: w, Height: h})
+	a.redraw()
+}
+
+// NewChatDev opens the empty composer state (dev preview flag).
+func (a *App) NewChatDev() {
+	a.svc.NewChat()
 	a.redraw()
 }
 

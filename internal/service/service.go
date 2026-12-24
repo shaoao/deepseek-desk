@@ -947,6 +947,20 @@ func (s *Service) SelectSession(id string) {
 		// stall for hundreds of milliseconds; the transcript is already on
 		// screen by the time it runs, and it never changes the visible list.
 		go s.backfillUsageFromMessages(id)
+		// Older builds replaced references[] on each streamed APPEND patch,
+		// leaving a truncated citation table in cache. Refresh that transcript
+		// once in the background (the server copy is complete) so citation
+		// numbering and previews heal without the user re-opening the chat.
+		s.mu.RLock()
+		needsRefs := messagesNeedRefRepair(s.msgs[id])
+		s.mu.RUnlock()
+		if needsRefs {
+			go func() {
+				ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+				defer cancel()
+				s.RefreshHistory(ctx, id, false)
+			}()
+		}
 	}
 	if needHistory {
 		// Only conversations with no local transcript need a network fetch
@@ -2246,4 +2260,53 @@ func (s *Service) Streaming() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.active != nil && s.active.running
+}
+
+// maxReferenceMarker returns the largest N in [reference:N] text markers, or
+// -1 when the text has none.
+func maxReferenceMarker(text string) int {
+	const marker = "[reference:"
+	maxN := -1
+	for i := 0; i < len(text); {
+		j := strings.Index(text[i:], marker)
+		if j < 0 {
+			break
+		}
+		j += i + len(marker)
+		k := j
+		n := 0
+		for k < len(text) && text[k] >= '0' && text[k] <= '9' {
+			n = n*10 + int(text[k]-'0')
+			k++
+		}
+		if k > j && k < len(text) && text[k] == ']' && n > maxN {
+			maxN = n
+		}
+		i = k
+	}
+	return maxN
+}
+
+// messagesNeedRefRepair reports whether any cached answer cites an index
+// outside its stored references table — the signature of the old streaming
+// APPEND bug that kept only the last reference entry.
+func messagesNeedRefRepair(list []model.Message) bool {
+	for i := range list {
+		m := &list[i]
+		if m.Role != model.RoleAssistant {
+			continue
+		}
+		for _, f := range m.Fragments {
+			if f.Type != model.FragResponse && f.Type != model.FragTemplate {
+				continue
+			}
+			if len(f.References) == 0 {
+				continue
+			}
+			if maxReferenceMarker(f.Content) >= len(f.References) {
+				return true
+			}
+		}
+	}
+	return false
 }

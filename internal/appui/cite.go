@@ -245,8 +245,46 @@ func resolveRef(m model.Message, n int) (model.SearchResult, bool) {
 	return model.SearchResult{}, false
 }
 
+// referenceOrderMap numbers web results the way the official DeepSeek page
+// does: every unique URL from TOOL_SEARCH results followed by each TOOL_OPEN
+// page, counted in fragment order from 1. The citation marker's own N is a
+// references[] slot index, not the number shown to the reader: a marker
+// [reference:0] can point at the 10th collected source, so the badge must use
+// the URL's position in this map.
+func referenceOrderMap(m model.Message) map[string]int {
+	out := map[string]int{}
+	next := 1
+	add := func(u string) {
+		if u == "" {
+			return
+		}
+		if _, exists := out[u]; exists {
+			return
+		}
+		out[u] = next
+		next++
+	}
+	for _, f := range m.Fragments {
+		switch f.Type {
+		case "TOOL_SEARCH":
+			for _, r := range f.Results {
+				add(r.URL)
+			}
+		case "TOOL_OPEN":
+			if f.Result != nil {
+				add(f.Result.URL)
+			}
+		}
+	}
+	return out
+}
+
 // buildRefsMap maps result URLs to their 1-based citation numbers.
 func buildRefsMap(m model.Message) map[string]int {
+	if out := referenceOrderMap(m); len(out) > 0 {
+		return out
+	}
+	// Older payloads without tool fragments: fall back to references[] order.
 	out := map[string]int{}
 	for _, f := range m.Fragments {
 		if f.Type != model.FragResponse && f.Type != model.FragTemplate {
@@ -267,6 +305,72 @@ func buildRefsMap(m model.Message) map[string]int {
 		}
 	}
 	return out
+}
+
+// mdRefMapEntry caches the URL -> citation number map of one message. The
+// signature changes whenever tool fragments collect new results, so streaming
+// refreshes it in place without rebuilding on every frame.
+type mdRefMapEntry struct {
+	sig  string
+	nums map[string]int
+}
+
+func refOrderSignature(m model.Message) string {
+	var b strings.Builder
+	for _, f := range m.Fragments {
+		if f.Type != "TOOL_SEARCH" && f.Type != "TOOL_OPEN" {
+			continue
+		}
+		b.WriteString(string(f.ID))
+		b.WriteByte(':')
+		b.WriteString(strconv.Itoa(len(f.Results)))
+		b.WriteByte(':')
+		if f.Result != nil {
+			b.WriteString(f.Result.URL)
+		}
+		b.WriteByte('|')
+	}
+	return b.String()
+}
+
+func (a *App) refNumberMap(m model.Message) map[string]int {
+	sig := refOrderSignature(m)
+	if a.mdRefMapCache != nil {
+		if e, ok := a.mdRefMapCache[m.ID]; ok && e.sig == sig {
+			return e.nums
+		}
+	}
+	nums := referenceOrderMap(m)
+	if len(nums) == 0 {
+		return nil
+	}
+	if a.mdRefMapCache == nil || len(a.mdRefMapCache) > 80 {
+		a.mdRefMapCache = map[string]mdRefMapEntry{}
+	}
+	a.mdRefMapCache[m.ID] = mdRefMapEntry{sig: sig, nums: nums}
+	return nums
+}
+
+// refDisplayNumber returns the number the citation badge should show for
+// [reference:n] inside message msgID, matching the official web page.
+func (a *App) refDisplayNumber(msgID string, n int) int {
+	m, ok := messageByID(msgID)
+	if !ok && a.mdRefMsg.ID == msgID && msgID != "" {
+		m, ok = a.mdRefMsg, true
+	}
+	if !ok {
+		return n + 1
+	}
+	r, found := resolveRef(m, n)
+	if !found || r.URL == "" {
+		return n + 1
+	}
+	if nums := a.refNumberMap(m); nums != nil {
+		if v, ok := nums[r.URL]; ok {
+			return v
+		}
+	}
+	return n + 1
 }
 
 // webCount returns how many cited/collected web pages a message has.
@@ -304,16 +408,19 @@ func cleanCopyText(m model.Message) string {
 
 // refLinkIcon draws the inline citation chip in place of the marker text: a
 // quiet neutral rounded badge with the numeral optically centered on its cap
-// height (measured from the real text layout, not estimated). There is
-// deliberately no underline in either the resting or hovered state: the
-// markdown link is built with a zero-width label, and the icon paints over the
-// whole line box so no decoration can show through.
+// height (measured from the real text layout, not estimated). The link's
+// hover underline is disabled by Options.LinkNoHoverUnderline, so the badge
+// stays clean in both resting and hovered states.
 func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
-	_, n, ok := parseRefDest(dest)
+	msgID, n, ok := parseRefDest(dest)
 	if !ok {
 		return markdown.InlineObject{}, false
 	}
-	label := strconv.Itoa(n + 1)
+	num := n + 1
+	if current != nil {
+		num = current.refDisplayNumber(msgID, n)
+	}
+	label := strconv.Itoa(num)
 	fontSz := size * 0.70
 	if fontSz < 8.5 {
 		fontSz = 8.5

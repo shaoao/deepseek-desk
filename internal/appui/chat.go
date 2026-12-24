@@ -103,9 +103,57 @@ func (a *App) view(c *ui.Context) {
 	a.captchaOverlay(c, p)
 }
 
+// Responsive breakpoints with hysteresis so resizing near the threshold never
+// flaps the sidebar. They are applied from the real window content width.
+const (
+	sidebarCollapseWidth float32 = 950
+	sidebarExpandWidth   float32 = 1030
+)
+
+// nextResponsiveSidebar computes the next narrow/open/autoHidden state for a
+// window width. Kept pure so the breakpoint behaviour is unit-tested without
+// a real window.
+func nextResponsiveSidebar(winW float32, narrow, open, autoHidden bool) (bool, bool, bool) {
+	if winW <= 0 {
+		return narrow, open, autoHidden
+	}
+	if !narrow && winW < sidebarCollapseWidth {
+		narrow = true
+		if open {
+			open = false
+			autoHidden = true
+		}
+	} else if narrow && winW > sidebarExpandWidth {
+		narrow = false
+		if autoHidden {
+			open = true
+			autoHidden = false
+		}
+	}
+	return narrow, open, autoHidden
+}
+
+// updateResponsiveLayout adapts the shell to the current window width. A
+// sidebar the user opened/closed manually is never overridden by resizing;
+// only an automatic collapse is undone once the window widens again.
+func (a *App) updateResponsiveLayout() {
+	winW := float32(0)
+	if a.win != nil {
+		if wi, _ := a.win.ContentSize(); wi > 0 {
+			winW = float32(wi)
+		}
+	}
+	if winW <= 0 {
+		return
+	}
+	a.narrowLayout, a.sidebarOpen, a.sidebarAutoHidden = nextResponsiveSidebar(
+		winW, a.narrowLayout, a.sidebarOpen, a.sidebarAutoHidden)
+}
+
 // appShell is the native chat page: sidebar + conversation + floating
 // controls. It enters with a fade and subtle scale after login.
 func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
+	a.updateResponsiveLayout()
 	root := ui.Column(c).Key("app-ui").Fill().Background(p.bg)
 	if !a.bootPaint {
 		root.Transition(ui.ElementTransition{
@@ -748,6 +796,8 @@ func (a *App) forgetListSession(sessionID string) {
 
 func (a *App) toggleSidebar() {
 	a.sidebarOpen = !a.sidebarOpen
+	// A manual choice wins over the automatic narrow-width collapse.
+	a.sidebarAutoHidden = false
 	a.redraw()
 }
 
@@ -759,6 +809,7 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 		Label("展开侧边栏").OnClick(func() {
 		if !a.sidebarOpen {
 			a.sidebarOpen = true
+			a.sidebarAutoHidden = false
 			a.redraw()
 		}
 	})
@@ -785,6 +836,16 @@ func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 	a.syncDraftSession(snap.CurrentID)
 	a.syncListSession(snap.CurrentID)
 	a.pruneMemory(snap)
+	winW := float32(1120)
+	if a.win != nil {
+		if wi, _ := a.win.ContentSize(); wi > 0 {
+			winW = float32(wi)
+		}
+	}
+	a.mainW = winW - clampFloat(a.sidebarAnimW, 0, sidebarWidth)
+	if a.mainW < 1 {
+		a.mainW = 1
+	}
 	ui.Column(c).Grow(1).FillHeight().Background(p.bg).Children(func() {
 		// Drag strip of the conversation pane with the current conversation
 		// title centered as a quiet header.
@@ -797,8 +858,14 @@ func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 					break
 				}
 			}
+			titleMax := float32(72)
+			if !a.sidebarOpen {
+				// Keep the centered title clear of the floating reveal button
+				// sitting beside the traffic lights.
+				titleMax = 60
+			}
 			ui.Text(c, title).FontSize(13).FontWeight(560).TextColor(p.text).
-				MaxLines(1).MaxWidthPercent(72)
+				MaxLines(1).MaxWidthPercent(titleMax)
 		})
 
 		if kind, text, action := a.bannerFor(snap); text != "" {
@@ -819,6 +886,7 @@ func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 // mainSized is main constrained to an exact width (used beside the split
 // HTML preview so flex layout can never push the preview off-window).
 func (a *App) mainSized(c *ui.Context, p palette, snap service.Snapshot, width float32) {
+	a.mainW = width
 	a.syncDraftSession(snap.CurrentID)
 	a.syncListSession(snap.CurrentID)
 	a.pruneMemory(snap)
@@ -832,8 +900,14 @@ func (a *App) mainSized(c *ui.Context, p palette, snap service.Snapshot, width f
 					break
 				}
 			}
+			titleMax := float32(72)
+			if !a.sidebarOpen {
+				// Keep the centered title clear of the floating reveal button
+				// sitting beside the traffic lights.
+				titleMax = 60
+			}
 			ui.Text(c, title).FontSize(13).FontWeight(560).TextColor(p.text).
-				MaxLines(1).MaxWidthPercent(72)
+				MaxLines(1).MaxWidthPercent(titleMax)
 		})
 		if kind, text, action := a.bannerFor(snap); text != "" {
 			a.banner(c, p, kind, text, action)
@@ -906,7 +980,11 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 			// each message stays in a centered reading column.
 			ui.List(c, &a.list, len(snap.Messages), func(i int) {
 				ui.Row(c).Key(fmt.Sprintf("mrow:%d", i)).WidthPercent(100).Justify(ui.Center).Children(func() {
-					ui.Column(c).WidthPercent(100).MaxWidth(listMax).Padding(0, 28, 0, 28).Children(func() {
+					xpad := float32(28)
+					if a.mainW > 0 && a.mainW < 700 {
+						xpad = 16
+					}
+					ui.Column(c).WidthPercent(100).MaxWidth(listMax).Padding(0, xpad, 0, xpad).Children(func() {
 						a.renderMessageSafe(c, p, snap, snap.Messages[i], i)
 					})
 				})
@@ -1040,16 +1118,26 @@ func (a *App) welcome(c *ui.Context, p palette, snap service.Snapshot) {
 			ui.Text(c, "原生 macOS 客户端 · 公式与代码原生排版").
 				FontSize(13.5).LetterSpacing(0.1).TextColor(p.muted)
 
-			ui.Row(c).Gap(10).Margin(18, 0, 0, 0).AlignItems(ui.Stretch).Children(func() {
-				for i, q := range suggestions {
-					a.suggestionCard(c, p, q, i)
-				}
-			})
+			if a.mainW > 0 && a.mainW < 720 {
+				// Narrow conversation pane: stack the prompt cards so three
+				// fixed-width cards can never overflow the window.
+				ui.Column(c).Gap(8).Margin(14, 0, 0, 0).FillWidth().MaxWidth(420).Children(func() {
+					for i, q := range suggestions {
+						a.suggestionCard(c, p, q, i, true)
+					}
+				})
+			} else {
+				ui.Row(c).Gap(10).Margin(18, 0, 0, 0).AlignItems(ui.Stretch).Children(func() {
+					for i, q := range suggestions {
+						a.suggestionCard(c, p, q, i, false)
+					}
+				})
+			}
 		})
 	})
 }
 
-func (a *App) suggestionCard(c *ui.Context, p palette, q string, idx int) {
+func (a *App) suggestionCard(c *ui.Context, p palette, q string, idx int, fullWidth bool) {
 	card := ui.Column(c).Key(idx)
 	if !a.bootPaint {
 		card.Transition(ui.ElementTransition{
@@ -1059,8 +1147,12 @@ func (a *App) suggestionCard(c *ui.Context, p palette, q string, idx int) {
 			Position: true, Size: true, Colors: true,
 		})
 	}
-	card.Width(204).Height(96).Padding(14).Radius(16).Gap(6).
-		Cursor(ui.CursorPointer).Label(q).OnClick(func() {
+	if fullWidth {
+		card.FillWidth().Height(72).Padding(14, 14, 12, 14).Radius(16).Gap(6)
+	} else {
+		card.Width(204).Height(96).Padding(14).Radius(16).Gap(6)
+	}
+	card.Cursor(ui.CursorPointer).Label(q).OnClick(func() {
 		a.input = q
 		a.resetInputFocus()
 	})
@@ -1099,8 +1191,12 @@ func pickF(cond bool, a, b float32) float32 {
 // composer is the floating glass input card. It stays anchored to the bottom
 // of the conversation pane in both welcome and transcript states.
 func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
+	sidePad := float32(24)
+	if a.mainW > 0 && a.mainW < 700 {
+		sidePad = 12
+	}
 	ui.Column(c).Key("composer").FillWidth().AlignItems(ui.Center).
-		Padding(0, 24, 12, 24).Children(func() {
+		Padding(0, sidePad, 12, sidePad).Children(func() {
 		composerMax := float32(780)
 		if snap.Settings.ContentWidth >= 640 && snap.Settings.ContentWidth <= 1040 {
 			composerMax = float32(snap.Settings.ContentWidth)

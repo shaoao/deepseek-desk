@@ -392,7 +392,10 @@ type node struct {
 	// The layout reads it of every child it walks, next to the flags it
 	// reads there too, so that the walk reads one cache line.
 	hidden bool
-	laid   uint64
+	// noLinkHoverUnderline keeps a Link from drawing its hover underline, as
+	// a citation badge whose icon already paints the whole link box.
+	noLinkHoverUnderline bool
+	laid                 uint64
 
 	parent *node
 	first  *node

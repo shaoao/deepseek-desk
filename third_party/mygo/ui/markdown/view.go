@@ -35,6 +35,10 @@ type Options struct {
 	// router around the view, a link to #a-heading scrolls to that
 	// heading, and links of other schemes do nothing.
 	OnLink func(url string)
+	// LinkNoHoverUnderline, when set, suppresses the Link hover underline
+	// for destinations it returns true for, as badges whose icon paints the
+	// whole link line box and would otherwise show a line under the pill.
+	LinkNoHoverUnderline func(dest string) bool
 	// LinkIcon, when set, makes an object at the start of a link's text,
 	// from its destination and the size of the text around it in DIPs:
 	// one on the baseline, inside the link, which stays on the line of
@@ -744,6 +748,9 @@ func (st *viewState) link(c *ui.Context, in *parser.Inline, children func()) {
 		l = ui.Link(c, "", dest)
 	default:
 		l = ui.Link(c, "", "")
+	}
+	if st.o.LinkNoHoverUnderline != nil && !in.Pending && dest != "" && st.o.LinkNoHoverUnderline(dest) {
+		l.LinkHoverUnderline(false)
 	}
 	if st.o.LinkMenu != nil && !in.Pending && dest != "" && !strings.HasPrefix(dest, "#") {
 		l.ContextMenu(func(m *ui.Menu) { st.o.LinkMenu(m, dest) })

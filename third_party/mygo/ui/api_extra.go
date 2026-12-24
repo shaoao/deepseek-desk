@@ -10,3 +10,15 @@ func (e Element) TextContent() string {
 	}
 	return n.st.editor.String()
 }
+
+// LinkHoverUnderline turns the Link hover underline on or off. A link whose
+// leading InlineObject already paints its own badge sets it off so the line
+// never peeks out beneath the badge.
+func (e Element) LinkHoverUnderline(on bool) Element {
+	n := e.node()
+	if n == nil {
+		return e
+	}
+	n.noLinkHoverUnderline = !on
+	return e
+}

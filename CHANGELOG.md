@@ -1,5 +1,17 @@
 # 更新内容
 
+## 2026-12-25 — 引用序号与悬停修复、响应式布局、新 Logo（0.6.43）
+
+- 引用角标悬停蓝线：markdown 链接统一由 `coreLink` 在 hover 时给整段文本加实线/下划线，角标虽用 `InlineObject` 覆盖了文字，下划线仍画在角标下方。`third_party/mygo/ui/element.go` 新增 `noLinkHoverUnderline` 字段与 `api_extra.go` 的 `Element.LinkHoverUnderline(bool)`；`coreLink` hover 下划线增加该开关判断；markdown `Options` 新增 `LinkNoHoverUnderline func(dest string) bool`，`internal/appui/markdown.go` 对 `deepmac-ref:` 引用链接返回 true，普通超链接仍保留下划线反馈。
+- 引用角标序号：`internal/appui/cite.go` 新增 `referenceOrderMap(m)`，按官方前端规则遍历片段：TOOL_SEARCH 的 results URL 依次编号，再追加 TOOL_OPEN 的 result.url，去重保序并从 1 开始。`buildRefsMap` 优先使用该顺序；新增 `refNumberMap` 缓存（以 tool 片段签名失效）与 `refDisplayNumber(msgID, n)`，角标显示所解析 URL 的全局序号，而非 `[reference:N]` 的槽位 `N+1`。`cite_test.go` 覆盖“9 条搜索 + 第 10 个打开页面 + `[reference:0]`”应显示 10。
+- 流式引用列表截断：`internal/transport/bridge_helper.go` 的 APPEND 补丁原先直接覆盖数组字段（导致流式 citations 只留最后一条），helper 升至 v12 强制已登录页面重装；新增 `applyArrayPatch` 正确支持 SET / APPEND / 索引 patch，并统一用于 queries / results / references / files（保留数量上限）。
+- 旧缓存引用自愈：`internal/service/service.go` 新增 `maxReferenceMarker` / `messagesNeedRefRepair`，选中缓存会话时若发现引用了超出 `references[]` 范围的索引（旧版截断特征），后台静默 `RefreshHistory` 拉取完整引用表；新增 `refrepair_test.go`。
+- 响应式布局：`internal/appui/chat.go` 新增 `sidebarCollapseWidth = 950`、`sidebarExpandWidth = 1030` 与 `nextResponsiveSidebar` 状态机（滞后避免抖动，手动开关清掉自动标记），`updateResponsiveLayout` 在 `appShell` 开头计算；App 增加 `narrowLayout`、`sidebarAutoHidden`、`mainW`；最小窗口宽度 860→780。`transcript` / `composer` 在 `mainW < 700` 收紧横向边距；欢迎页推荐卡片在 `mainW < 720` 由横排三张改为纵向堆叠（`suggestionCard` 新增 `fullWidth`）。新增 `responsive_test.go` 覆盖自动收起/恢复与手动优先。
+- 超链接字重：`internal/appui/markdown.go` 将 `th.LinkWeight = 500` 改为 `0`，取消链接最小字重抬升，表格内链接与正文同字号同字重。
+- 思考状态闪光：`internal/appui/message.go` 在非记忆/非 reduced-motion 的「正在梳理回答」上叠加 `org-status-shine` 扫光层，`shimmerFrames` 以 10 步 × 190ms 从左到右扫过、停驻至 2800ms 循环；`MaskLinearGradient` 动态三段 alpha（峰值 0.62）让柔光克制不刺眼。
+- 新 Logo：重写 `cmd/icongen/main.go` 为纯程序化 SDF 绘制 1024×1024 PNG（石墨蓝渐变圆角底、顶部高光描边、白色圆角「D」、蓝紫发光内核），替换 `internal/appui/renderassets/appicon.png`（原 1.3MB AI 鲸鱼图 → 约 184KB），侧栏品牌栏与打包 AppIcon 同步生效。
+- dev 预览参数：`main.go` 增加 `-win-size WxH`、`-new-chat`，`App` 增加 `SetWindowSizeDev`、`NewChatDev`，便于离屏截图验证响应式布局。
+
 ## 2026-12-25 — 修复续写消息业务码 2 与发送路径性能优化（0.6.42）
 
 - 用户反馈：在本机 App 对已有会话发送“不够直观”时提示“请求被服务端拒绝（业务码 2），请稍后重试”，网页端发送同一问题可以正常进入思考并回答。

@@ -387,13 +387,70 @@ func (a *App) organizingLine(c *ui.Context, p palette, snap service.Snapshot, m 
 			// three breathing dots as the leading animation.
 			thinkingOrb(c, p, 20, reduce)
 		}
-		ui.Text(c, label).FontSize(11.5).FontWeight(520).LetterSpacing(0.2).
-			LineHeight(1).TextColor(p.muted).MaxLines(1)
+		if !memory && !reduce {
+			shimmeringStatusText(c, p, label)
+		} else {
+			ui.Text(c, label).FontSize(11.5).FontWeight(520).LetterSpacing(0.2).
+				LineHeight(1).TextColor(p.muted).MaxLines(1)
+		}
 	})
 	// Re-render periodically so the wording cycles while waiting.
 	if live {
 		c.After(2600 * time.Millisecond)
 	}
+}
+
+// shimmerFrames sweeps a soft highlight left→right in 2 s, then rests for a
+// beat before repeating, so the status line feels alive without demanding
+// attention.
+var shimmerFrames = func() []ui.Keyframe {
+	frames := make([]ui.Keyframe, 0, 13)
+	for i := 0; i <= 10; i++ {
+		frames = append(frames, ui.Keyframe{
+			At:    time.Duration(i) * 190 * time.Millisecond,
+			Value: float32(i) / 10,
+		})
+	}
+	frames = append(frames, ui.Keyframe{At: 2800 * time.Millisecond, Value: 1})
+	return frames
+}()
+
+// shimmeringStatusText draws the quiet "正在梳理回答" label with a subtle
+// light band travelling across the glyphs. The base text stays muted; a second
+// copy in the primary ink colour is revealed only through a moving gradient
+// mask, so the sweep reads as a glint on the same text and never changes the
+// baseline or width.
+func shimmeringStatusText(c *ui.Context, p palette, label string) {
+	// "正在梳理回答" is always six full-width glyphs at 11.5 pt + 0.2 tracking.
+	const boxW, boxH = float32(73), float32(14)
+	box := ui.Box(c).Key("org-status-shimmer").Width(boxW).Height(boxH).Clip().IgnoreInput(true)
+	box.Children(func() {
+		ui.Text(c, label).FontSize(11.5).FontWeight(520).LetterSpacing(0.2).
+			LineHeight(1).TextColor(p.muted).MaxLines(1)
+		shine := ui.Box(c).Key("org-status-shine").Absolute().Left(0).Top(0).
+			Width(boxW).Height(boxH).IgnoreInput(true)
+		v := shine.Keyframes("org-status-sweep", shimmerFrames, ui.KeyframeOptions{
+			Repeat: ui.RepeatForever,
+		})
+		center := -0.24 + 1.48*v
+		a := clamp01(center - 0.17)
+		b := clamp01(center)
+		d := clamp01(center + 0.17)
+		shine.MaskLinearGradient(ui.LinearGradient{
+			Angle: 90,
+			Stops: []ui.GradientStop{
+				{Color: ui.RGBA(0, 0, 0, 0), At: 0},
+				{Color: ui.RGBA(0, 0, 0, 0), At: a},
+				{Color: ui.RGBA(0, 0, 0, 0.62), At: b},
+				{Color: ui.RGBA(0, 0, 0, 0), At: d},
+				{Color: ui.RGBA(0, 0, 0, 0), At: 1},
+			},
+		})
+		shine.Children(func() {
+			ui.Text(c, label).FontSize(11.5).FontWeight(520).LetterSpacing(0.2).
+				LineHeight(1).TextColor(p.text).MaxLines(1)
+		})
+	})
 }
 
 // renderAssistantStatus shows one unambiguous phase capsule in the identity

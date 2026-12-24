@@ -6,8 +6,8 @@ package transport
 // returns a JSON string; raw response bodies, cookies and headers are never
 // returned except the parsed API payload the caller needs.
 const bridgeHelperJS = `(function () {
-  if (window.__deepmac && window.__deepmac.v === 11) return "ok";
-  const dm = { v: 11, streams: {}, seq: 0, challengeResponse: "" };
+  if (window.__deepmac && window.__deepmac.v === 12) return "ok";
+  const dm = { v: 12, streams: {}, seq: 0, challengeResponse: "" };
 
   function jstr(x) { return JSON.stringify(x); }
 
@@ -448,7 +448,36 @@ const bridgeHelperJS = `(function () {
     if (st.fragSig) delete st.fragSig[idx];
   }
 
-  function setFragField(st, rawIdx, field, op, value) {
+  // applyArrayPatch mirrors the server's JSON-patch semantics for list fields:
+  // SET replaces, APPEND appends (an array value contributes all its items),
+  // and a trailing index (or "-") addresses one position. DeepSeek streams
+  // each citation with APPEND on response/fragments/N/references; replacing
+  // the list kept only the last reference, which broke numbering and previews.
+  function applyArrayPatch(frag, field, op, items, sub) {
+    const cur = Array.isArray(frag[field]) ? frag[field] : [];
+    if (sub && sub.length > 0 && (sub[0] === "-" || /^\d+$/.test(sub[0]))) {
+      const pos = sub[0] === "-" ? cur.length : Number(sub[0]);
+      if (!isFinite(pos) || pos < 0) return false;
+      if (op === "APPEND") {
+        if (pos >= cur.length) cur.push.apply(cur, items);
+        else cur.splice.apply(cur, [pos, 0].concat(items));
+      } else if (pos >= cur.length) {
+        cur.push.apply(cur, items);
+      } else {
+        cur.splice.apply(cur, [pos, Math.max(1, items.length)].concat(items));
+      }
+    } else if (op === "APPEND") {
+      cur.push.apply(cur, items);
+    } else {
+      frag[field] = items.slice();
+      return true;
+    }
+    frag[field] = cur;
+    return true;
+  }
+
+  function setFragField(st, rawIdx, field, op, value, sub) {
+    sub = sub || [];
     const msg = ensureMsg(st);
     let idx = resolveIdx(st, rawIdx);
     if (idx < 0) return;
@@ -465,18 +494,28 @@ const bridgeHelperJS = `(function () {
         if (typeof value === "number" && isFinite(value)) frag.elapsed_secs = value;
         pushFragMeta(st, idx);
         return;
-      case "queries":
-        if (Array.isArray(value)) {
-          frag.queries = value.slice(0, 12).map(function (q) { return { query: String((q && q.query) || "") }; }).filter(function (q) { return q.query !== ""; });
-          pushFragMeta(st, idx);
+      case "queries": {
+        const arr = Array.isArray(value) ? value : (value && typeof value === "object" ? [value] : []);
+        const items = arr.map(function (q) { return { query: String((q && q.query) || "") }; }).filter(function (q) { return q.query !== ""; });
+        if ((op === "APPEND" && arr.length) || (Array.isArray(value) && op !== "APPEND") || (sub.length && arr.length)) {
+          if (applyArrayPatch(frag, "queries", op, items, sub)) {
+            frag.queries = (frag.queries || []).slice(0, 12);
+            pushFragMeta(st, idx);
+          }
         }
         return;
-      case "results":
-        if (Array.isArray(value)) {
-          frag.results = value.slice(0, 24).map(toResult).filter(Boolean);
-          pushFragMeta(st, idx);
+      }
+      case "results": {
+        const arr = Array.isArray(value) ? value : (value && typeof value === "object" ? [value] : []);
+        const items = arr.map(toResult).filter(Boolean);
+        if ((op === "APPEND" && arr.length) || (Array.isArray(value) && op !== "APPEND") || (sub.length && arr.length)) {
+          if (applyArrayPatch(frag, "results", op, items, sub)) {
+            frag.results = (frag.results || []).slice(0, 24);
+            pushFragMeta(st, idx);
+          }
         }
         return;
+      }
       case "result":
         if (value && typeof value === "object") {
           if (typeof value.url === "string" || typeof value.title === "string") {
@@ -486,20 +525,28 @@ const bridgeHelperJS = `(function () {
           pushFragMeta(st, idx);
         }
         return;
-      case "references":
-        if (Array.isArray(value)) {
-          const refs = normRefs(value);
-          if (refs) frag.references = refs;
-          pushFragMeta(st, idx);
+      case "references": {
+        const arr = Array.isArray(value) ? value : (value && typeof value === "object" ? [value] : []);
+        const items = normRefs(arr) || [];
+        if ((op === "APPEND" && arr.length) || (Array.isArray(value) && op !== "APPEND") || (sub.length && arr.length)) {
+          if (applyArrayPatch(frag, "references", op, items, sub)) {
+            frag.references = (frag.references || []).slice(0, 64);
+            pushFragMeta(st, idx);
+          }
         }
         return;
-      case "files":
-        if (Array.isArray(value)) {
-          const files = normFiles(value);
-          if (files) frag.files = files;
-          pushFragMeta(st, idx);
+      }
+      case "files": {
+        const arr = Array.isArray(value) ? value : (value && typeof value === "object" ? [value] : []);
+        const items = normFiles(arr) || [];
+        if ((op === "APPEND" && arr.length) || (Array.isArray(value) && op !== "APPEND") || (sub.length && arr.length)) {
+          if (applyArrayPatch(frag, "files", op, items, sub)) {
+            frag.files = (frag.files || []).slice(0, 32);
+            pushFragMeta(st, idx);
+          }
         }
         return;
+      }
       case "id":
         if (value !== undefined && value !== null && value !== "") frag.id = String(value);
         pushFragMeta(st, idx);
@@ -600,7 +647,7 @@ const bridgeHelperJS = `(function () {
         return;
       }
       const field = rest[1] || "content";
-      setFragField(st, rawIdx, field, op, value);
+      setFragField(st, rawIdx, field, op, value, rest.slice(2));
       return;
     }
     // Legacy path variants: response/content or response/thinking_content.

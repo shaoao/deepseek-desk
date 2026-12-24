@@ -223,3 +223,27 @@ func TestGenerationStatsRetentionAndSharedLinks(t *testing.T) {
 		t.Fatalf("shared links after delete = %+v", links)
 	}
 }
+
+func TestLoadMessagesKeepsInsertionOrderWhenTimestampsInvert(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	// Server timestamps can place the assistant a few ms before its user
+	// message. Transcript order must follow insertion/tree order, not created_at.
+	msgs := []model.Message{
+		{ID: "1", Role: model.RoleUser, Status: model.StatusOK, Fragments: []model.Fragment{{Type: model.FragRequest, Content: "问"}}, CreatedAt: 2000},
+		{ID: "2", ParentID: "1", Role: model.RoleAssistant, Status: model.StatusOK, Fragments: []model.Fragment{{Type: model.FragResponse, Content: "答"}}, CreatedAt: 1000},
+	}
+	if err := st.ReplaceMessages("s1", msgs); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.LoadMessages("s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != "1" || got[1].ID != "2" {
+		t.Fatalf("message order = %+v", got)
+	}
+}

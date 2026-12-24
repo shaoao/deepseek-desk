@@ -242,11 +242,21 @@ func (s *Service) hiddenSendBlocksLocked(list []model.Message) string {
 	if s.settings.ContentRenderers && s.rendererPrompt != nil {
 		if text := strings.TrimSpace(s.rendererPrompt()); text != "" {
 			has := false
-			for _, m := range list {
-				if m.Role == model.RoleUser && model.HasRendererPrompt(m.Text()) &&
-					strings.Contains(m.Text(), model.RendererPromptMarker) {
-					has = true
-					break
+			// Scan request fragments directly (newest first) so long histories do
+			// not allocate a joined copy of every user message on each send.
+			for i := len(list) - 1; i >= 0 && !has; i-- {
+				m := &list[i]
+				if m.Role != model.RoleUser {
+					continue
+				}
+				for _, f := range m.Fragments {
+					if f.Type != model.FragRequest {
+						continue
+					}
+					if strings.Contains(f.Content, model.RendererPromptMarker) && model.HasRendererPrompt(f.Content) {
+						has = true
+						break
+					}
 				}
 			}
 			if !has {
@@ -1162,13 +1172,23 @@ func toneSendBlockLocked(list []model.Message, selected string) string {
 	}
 	hasUser := false
 	active := ""
-	for _, m := range list {
+	for i := len(list) - 1; i >= 0; i-- {
+		m := &list[i]
 		if m.Role != model.RoleUser {
 			continue
 		}
 		hasUser = true
-		if id := model.ToneIDFromMessage(m.Text()); id != "" {
+		id := ""
+		for _, f := range m.Fragments {
+			if f.Type == model.FragRequest {
+				if v := model.ToneIDFromMessage(f.Content); v != "" {
+					id = v
+				}
+			}
+		}
+		if id != "" {
 			active = id
+			break
 		}
 	}
 	if !hasUser {
@@ -1220,9 +1240,14 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 	sessionID := s.current
 	parentID := ""
 	list := s.msgs[sessionID]
+	// DeepSeek validates that parent_message_id belongs to an ASSISTANT message
+	// (otherwise it returns biz_code 2 PARENT_ROLE_NOT_ASSISTANT). Pick the last
+	// server-backed assistant message explicitly instead of trusting slice order
+	// or timestamp ordering in cached transcripts.
 	for i := len(list) - 1; i >= 0; i-- {
-		if list[i].ID != "" && !isLocalID(list[i].ID) {
-			parentID = list[i].ID
+		m := list[i]
+		if m.Role == model.RoleAssistant && m.ID != "" && !isLocalID(m.ID) {
+			parentID = m.ID
 			break
 		}
 	}

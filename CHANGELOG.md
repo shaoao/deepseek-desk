@@ -1,5 +1,14 @@
 # 更新内容
 
+## 2026-12-25 — 修复续写消息业务码 2 与发送路径性能优化（0.6.42）
+
+- 用户反馈：在本机 App 对已有会话发送“不够直观”时提示“请求被服务端拒绝（业务码 2），请稍后重试”，网页端发送同一问题可以正常进入思考并回答。
+- 根因：服务端历史中 user / assistant 的 `created_at` 存在几毫秒倒置（助手早于用户 4ms），`store.LoadMessages` 原先按 `ORDER BY created_at, rowid` 读取，缓存重载后会话内存顺序变成 `[assistant, user]`；`Service.SendWithAttachments` 仅从列表末尾取最后一个非本地消息作为 `parent_message_id`，取到了 USER 消息。核验 DeepSeek 前端枚举 `COMPLETION_ERROR_CODE.PARENT_ROLE_NOT_ASSISTANT = 2`，服务端拒绝父消息角色不是 ASSISTANT 的续写请求，因此返回业务码 2；网页端按会话树选择父节点，不受本地排序影响。
+- 修复 `internal/store/store.go`：`LoadMessages` 改为 `ORDER BY rowid`，按真实插入（转录）顺序还原缓存，`ReplaceMessages` 按切片顺序重建 rowid，恢复与重启后保持 user → assistant 顺序。
+- 修复 `internal/service/service.go`：`SendWithAttachments` 选择 `parentID` 时强制要求 `Role == model.RoleAssistant` 且非 `local-` 本地 ID，再向前回退；即使历史顺序异常或上一轮失败留下本地消息，也始终续写到合法的助手消息上。
+- 回归测试：新增 `TestLoadMessagesKeepsInsertionOrderWhenTimestampsInvert`（时间戳倒置仍按插入顺序读取）与 `TestFollowUpParentIgnoresReorderedTranscript`（乱序 `[assistant, user]` 会话续写时 `parent_message_id` 必须为 assistant ID）。
+- 性能优化：`hiddenSendBlocksLocked` 检测渲染协议、`toneSendBlockLocked` 检测当前语气、`memorySendBlockLocked` 检测上轮记忆块均改为直接扫描请求片段并倒序命中即停，去掉对整段历史 `m.Text()` 的重复拼接分配；`normalizeThinkMarkdown` 在对白无围栏时直接返回，避免流式思考每帧做正则与分行。`go test ./... -count=1` 全通过。
+
 ## 2026-12-25 — 卡片 JSON 容错、渲染提示词 v7 与思考 text 围栏修复（0.6.41）
 
 - 卡片渲染失败根因：真实会话中模型把 `card html` 的 HTML 字符串直接写成多行（字符串内有裸换行）且 HTML 属性使用未转义双引号，严格 `json.Unmarshal` 报“出现了非法字符”；同时 v6 提示词自相矛盾地写着“严禁用 card…作卡片围栏语言”。

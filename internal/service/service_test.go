@@ -586,3 +586,40 @@ func TestRefreshHistorySilentWhenUnchanged(t *testing.T) {
 		t.Fatalf("title change notified %d times, want 1", n)
 	}
 }
+
+func TestFollowUpParentIgnoresReorderedTranscript(t *testing.T) {
+	ft := &fakeTransport{user: model.User{ID: "u1"}}
+	svc, _ := newTestService(t, ft)
+	if got := svc.CheckAuth(context.Background()); got != model.AuthAuthenticated {
+		t.Fatalf("auth = %v", got)
+	}
+	// Simulate a cached transcript loaded in inverted timestamp order: the
+	// trailing server id is the USER message. The request must still use the
+	// assistant id, otherwise the server returns biz_code 2.
+	svc.mu.Lock()
+	svc.sessions = []model.Session{{ID: "s1", Title: "已有", UpdatedAt: 1000}}
+	svc.msgs["s1"] = []model.Message{
+		{ID: "a0", ParentID: "u0", Role: model.RoleAssistant, Status: model.StatusOK, Fragments: []model.Fragment{{Type: model.FragResponse, Content: "答"}}, CreatedAt: 1000},
+		{ID: "u0", Role: model.RoleUser, Status: model.StatusOK, Fragments: []model.Fragment{{Type: model.FragRequest, Content: "问"}}, CreatedAt: 2000},
+	}
+	svc.current = "s1"
+	svc.mu.Unlock()
+	if !svc.Send("继续") {
+		t.Fatal("send refused")
+	}
+	waitFor(t, "completion started", func() bool {
+		ft.mu.Lock()
+		defer ft.mu.Unlock()
+		return ft.lastStream != nil
+	})
+	ft.mu.Lock()
+	req := ft.lastReq
+	fs := ft.lastStream
+	ft.mu.Unlock()
+	if req.ParentMessageID != "a0" {
+		t.Fatalf("parent_message_id = %q, want assistant a0", req.ParentMessageID)
+	}
+	// Drain the fake stream so the test does not leave a goroutine active.
+	close(fs.ch)
+	waitFor(t, "turn finalized", func() bool { return !svc.Streaming() })
+}

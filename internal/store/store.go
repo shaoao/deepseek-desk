@@ -268,7 +268,7 @@ func (s *Store) DeleteSession(id string) error {
 // LoadMessages returns messages of a session in chronological order.
 func (s *Store) LoadMessages(sessionID string) ([]model.Message, error) {
 	rows, err := s.db.Query(`SELECT id, parent_id, role, status, fragments, created_at, error, meta
-		FROM messages WHERE session_id=? ORDER BY created_at, rowid`, sessionID)
+		FROM messages WHERE session_id=? ORDER BY rowid`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("store: load messages: %w", err)
 	}

@@ -16,7 +16,7 @@ var (
 // thinking we unwrap text/plain/bare fences, drop stray fence lines, and close
 // any still-open real code fence at the end so it can never swallow later text.
 func normalizeThinkMarkdown(s string) string {
-	if s == "" {
+	if s == "" || (!strings.Contains(s, "```") && !strings.Contains(s, "~~~")) {
 		return s
 	}
 	lines := strings.Split(s, "\n")

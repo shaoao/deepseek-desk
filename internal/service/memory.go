@@ -284,7 +284,15 @@ func (s *Service) memorySendBlockLocked(list []model.Message) string {
 		if list[i].Role != model.RoleUser {
 			continue
 		}
-		if prev := model.ExtractMemoryBlocks(list[i].Text()); prev != "" && prev == block {
+		prev := ""
+		for _, f := range list[i].Fragments {
+			if f.Type == model.FragRequest {
+				if v := model.ExtractMemoryBlocks(f.Content); v != "" {
+					prev = v
+				}
+			}
+		}
+		if prev != "" && prev == block {
 			return ""
 		}
 		break

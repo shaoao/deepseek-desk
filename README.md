@@ -33,7 +33,7 @@ go vet ./...
 ./scripts/package.sh
 ```
 
-产物：`dist/DeepMac.app`、`dist/DeepMac-0.6.41-arm64.dmg`。脚本使用 ad-hoc 签名，未公证；跨机器分发需开发者证书重签并公证。
+产物：`dist/DeepMac.app`、`dist/DeepMac-0.6.42-arm64.dmg`。脚本使用 ad-hoc 签名，未公证；跨机器分发需开发者证书重签并公证。
 
 ## 文档
 

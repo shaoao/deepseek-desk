@@ -53,10 +53,21 @@ func (a *App) openVerify() {
 	}()
 }
 
-// maybeAutoOpenVerify opens the verification pane once per new refusal: it
+// openVerificationFlow picks the lightest way to complete a server refusal:
+// when the refusal carried a Shumei challenge, show the same captcha modal
+// the web client uses; otherwise fall back to the embedded verification page.
+func (a *App) openVerificationFlow(p palette) {
+	if ch := a.svc.VerifyChallenge(); ch != nil && ch.Provider == "shumei" && ch.ID != "" {
+		a.openCaptcha(ch, p)
+		return
+	}
+	a.openVerify()
+}
+
+// maybeAutoOpenVerify opens the verification UI once per new refusal: it
 // triggers on the rising edge of snap.VerifyRequired, so a manual close is
 // respected until the next refusal arrives. Call from the UI frame builder.
-func (a *App) maybeAutoOpenVerify(snap service.Snapshot) {
+func (a *App) maybeAutoOpenVerify(snap service.Snapshot, p palette) {
 	if a.perfMode {
 		return
 	}
@@ -70,20 +81,36 @@ func (a *App) maybeAutoOpenVerify(snap service.Snapshot) {
 		a.lmu.Unlock()
 		return
 	}
+	a.capMu.Lock()
+	capOpen := a.capOpen
+	a.capMu.Unlock()
+	if capOpen {
+		a.lmu.Unlock()
+		return
+	}
 	a.verifyAutoArmed = false
 	a.verifyPrompting = true
 	a.lmu.Unlock()
 	go func() {
-		// Short delay lets the error state paint first so the pane does not
+		// Short delay lets the error state paint first so the modal does not
 		// replace the conversation mid-frame.
 		time.Sleep(260 * time.Millisecond)
 		need := a.svc.Snapshot().VerifyRequired && !a.verifyOpenState() && !a.perfMode
 		a.lmu.Lock()
 		a.verifyPrompting = false
 		a.lmu.Unlock()
-		if need {
-			a.openVerify()
+		if !need {
+			return
 		}
+		win := a.win
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		win.Update(func() {
+			if a.svc.Snapshot().VerifyRequired && !a.verifyOpenState() {
+				a.openVerificationFlow(p)
+			}
+		})
 	}()
 }
 
@@ -191,7 +218,7 @@ func (a *App) verifyPane(c *ui.Context, p palette, _ service.Snapshot) {
 			ui.Icon(c, iconAlert).Size(15, 15).TextColor(p.warn)
 			ui.Column(c).Gap(1).Children(func() {
 				ui.Text(c, "安全验证").FontSize(13).FontWeight(600).TextColor(p.text)
-				ui.Text(c, "服务端拒绝了上一条请求（业务码 1），需要完成安全验证").FontSize(11).TextColor(p.muted)
+				ui.Text(c, "服务端拒绝了上一条请求，需要完成安全验证").FontSize(11).TextColor(p.muted)
 			})
 			ui.Spacer(c)
 			iconButton(c, p, iconGlobe, 28, "在浏览器中打开验证页", func() {
@@ -254,6 +281,7 @@ const verifyWatchJS = `(function () {
     var w = window.__deepmacVerifyWatch || (window.__deepmacVerifyWatch = { seen: false, goneSince: 0 });
     var sels = [
       'iframe[src*="captcha" i]', 'iframe[src*="geetest" i]', 'iframe[src*="hcaptcha" i]', 'iframe[src*="challenge" i]',
+      'iframe[src*="fengkongcloud" i]', '[id^="sm-captcha"]', '[class*="shumei" i]',
       '[id*="captcha" i]', '[class*="captcha" i]', '[class*="geetest" i]', '[id*="geetest" i]',
       '[class*="slider-verify" i]', '[class*="verify-slider" i]', '[class*="drag-verify" i]', '[class*="captcha-verify" i]'
     ];

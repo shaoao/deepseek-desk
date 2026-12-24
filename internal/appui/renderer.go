@@ -180,6 +180,11 @@ type rendererRuntime struct {
 	previewSource    string
 	previewHash      string
 
+	// Inline HTML component cards ({"type":"html"}): one sandboxed WebView per
+	// visible card, created lazily and destroyed once scrolled away.
+	inlineMu   sync.Mutex
+	inlineWebs map[string]*inlineHTMLView
+
 	htmlSrvMu sync.Mutex
 	htmlSrv   *previewServer
 
@@ -392,7 +397,7 @@ var cardFenceAliases = []string{"weather", "quiz", "flashcard", "compare", "reci
 
 func isKnownCardType(t string) bool {
 	switch strings.ToLower(strings.TrimSpace(t)) {
-	case "weather", "quiz", "flashcard", "compare", "recipe", "itinerary", "timer", "stats", "checklist", "wheel", "mortgage", "word", "tutorial", "poll", "rating", "timeline", "proscons", "faq", "budget":
+	case "weather", "quiz", "flashcard", "compare", "recipe", "itinerary", "timer", "stats", "checklist", "wheel", "mortgage", "word", "tutorial", "poll", "rating", "timeline", "proscons", "faq", "budget", "html", "custom", "component", "html-component":
 		return true
 	}
 	return false
@@ -1247,6 +1252,7 @@ func (r *rendererRuntime) shutdown() {
 	}
 	r.previewOpen = false
 	r.previewAnimating = false
+	r.destroyInlineHTMLViews()
 	if r.htmlSrv != nil {
 		r.htmlSrv.stop()
 		r.htmlSrv = nil

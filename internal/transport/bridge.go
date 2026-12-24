@@ -156,41 +156,45 @@ func (b *BridgeTransport) inject(ctx context.Context, op string) error {
 
 // jsReply is the common envelope returned by every window.__deepmac call.
 type jsReply struct {
-	Status    int             `json:"status"`
-	Net       bool            `json:"net"`
-	Code      int             `json:"code"`
-	ID        string          `json:"id"`
-	Name      string          `json:"name"`
-	Picture   string          `json:"picture"`
-	Data      json.RawMessage `json:"data"`
-	Challenge json.RawMessage `json:"challenge"`
-	Events    []jsEvent       `json:"events"`
-	Done      bool            `json:"done"`
-	Missing   bool            `json:"missing"`
-	Verify    bool            `json:"verify"`
+	Status          int             `json:"status"`
+	Net             bool            `json:"net"`
+	Code            int             `json:"code"`
+	ID              string          `json:"id"`
+	Name            string          `json:"name"`
+	Picture         string          `json:"picture"`
+	Data            json.RawMessage `json:"data"`
+	Challenge       json.RawMessage `json:"challenge"`
+	VerifyChallenge *Challenge      `json:"verify_challenge"`
+	Events          []jsEvent       `json:"events"`
+	Done            bool            `json:"done"`
+	Missing         bool            `json:"missing"`
+	Verify          bool            `json:"verify"`
+	WAF             string          `json:"waf"`
 }
 
 type jsEvent struct {
-	T          string           `json:"t"`
-	I          int              `json:"i"`
-	Typ        string           `json:"typ"`
-	Op         string           `json:"op"`
-	V          json.RawMessage  `json:"v"`
-	ResponseID string           `json:"response_id"`
-	RequestID  string           `json:"request_id"`
-	ModelType  string           `json:"model_type"`
-	ID         string           `json:"id"`
-	ParentID   string           `json:"parent_id"`
-	Fragments  []model.Fragment `json:"fragments"`
-	Status     int              `json:"status"`
-	Code       int              `json:"code"`
-	Net        bool             `json:"net"`
-	Click      string           `json:"click"`
-	Reason     string           `json:"reason"`
-	Fin        string           `json:"fin"`
-	Clear      bool             `json:"clear"`
-	Verify     bool             `json:"verify"`
-	F          json.RawMessage  `json:"f"`
+	T               string           `json:"t"`
+	I               int              `json:"i"`
+	Typ             string           `json:"typ"`
+	Op              string           `json:"op"`
+	V               json.RawMessage  `json:"v"`
+	ResponseID      string           `json:"response_id"`
+	RequestID       string           `json:"request_id"`
+	ModelType       string           `json:"model_type"`
+	ID              string           `json:"id"`
+	ParentID        string           `json:"parent_id"`
+	Fragments       []model.Fragment `json:"fragments"`
+	Status          int              `json:"status"`
+	Code            int              `json:"code"`
+	Net             bool             `json:"net"`
+	Click           string           `json:"click"`
+	Reason          string           `json:"reason"`
+	Fin             string           `json:"fin"`
+	Clear           bool             `json:"clear"`
+	Verify          bool             `json:"verify"`
+	VerifyChallenge *Challenge       `json:"verify_challenge"`
+	WAF             string           `json:"waf"`
+	F               json.RawMessage  `json:"f"`
 }
 
 // callOnce injects the helper (if needed) and invokes one helper expression.
@@ -283,12 +287,10 @@ func envelopeError(op string, r jsReply) error {
 	if r.Net || r.Status == 0 {
 		return &Error{Kind: ErrNetwork, Op: op}
 	}
+	verify := r.Verify || r.VerifyChallenge != nil || r.WAF != "" || r.Code == 40303 || r.Code == 40304
 	if r.Status >= 200 && r.Status < 300 {
 		switch {
-		case r.Code == 0:
-			if r.Verify {
-				return &Error{Kind: ErrVerify, Op: op, Status: r.Status, Code: r.Code, Verify: true}
-			}
+		case r.Code == 0 && !verify:
 			return nil
 		case op == "fetch_history" && r.Code == 1:
 			// HistoryMessagesErrorCode.INVALID_SESSION_ID is handled by the
@@ -296,15 +298,16 @@ func envelopeError(op string, r jsReply) error {
 			return nil
 		case AuthCodeSet[r.Code]:
 			return &Error{Kind: ErrAuth, Op: op, Status: r.Status, Code: r.Code}
-		case r.Verify:
-			return &Error{Kind: ErrVerify, Op: op, Status: r.Status, Code: r.Code, Verify: true}
+		case verify:
+			return &Error{Kind: ErrVerify, Op: op, Status: r.Status, Code: r.Code, Verify: true, Challenge: r.VerifyChallenge}
 		default:
 			return &Error{Kind: ErrProtocol, Op: op, Status: r.Status, Code: r.Code, Detail: "business error"}
 		}
 	}
 	e := ClassifyHTTP(op, r.Status, r.Code)
-	if r.Verify {
+	if verify {
 		e.Verify = true
+		e.Challenge = r.VerifyChallenge
 	}
 	return e
 }
@@ -682,6 +685,21 @@ func (b *BridgeTransport) PoWChallenge(ctx context.Context, targetPath string) (
 	return c, nil
 }
 
+// SetChallengeResponse stores the encoded x-ds-challenge-response produced by
+// a completed captcha in the page helper. The next stream request consumes it
+// once, matching the web client's replay of the refused request.
+func (b *BridgeTransport) SetChallengeResponse(ctx context.Context, token string) error {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return nil
+	}
+	if err := b.inject(ctx, "challenge_response"); err != nil {
+		return err
+	}
+	_, err := b.evalString(ctx, "challenge_response", "return await window.__deepmac.setChallengeResponse("+jsStringLit(token)+")")
+	return err
+}
+
 // completionBody builds the JSON object posted to /api/v0/chat/completion.
 func completionBody(req CompletionRequest) ([]byte, error) {
 	refIDs := req.RefFileIDs
@@ -1019,18 +1037,20 @@ func classifyStreamError(je jsEvent) *Error {
 	if je.Net || je.Status == 0 {
 		return &Error{Kind: ErrNetwork, Op: "stream", Detail: "connection lost"}
 	}
+	verify := je.Verify || je.VerifyChallenge != nil || je.WAF != "" || je.Code == 40303 || je.Code == 40304
 	if je.Status >= 200 && je.Status < 300 {
 		if AuthCodeSet[je.Code] {
 			return &Error{Kind: ErrAuth, Op: "stream", Status: je.Status, Code: je.Code}
 		}
-		if je.Verify {
-			return &Error{Kind: ErrVerify, Op: "stream", Status: je.Status, Code: je.Code, Verify: true, Detail: "verification required"}
+		if verify {
+			return &Error{Kind: ErrVerify, Op: "stream", Status: je.Status, Code: je.Code, Verify: true, Challenge: je.VerifyChallenge, Detail: "verification required"}
 		}
 		return &Error{Kind: ErrProtocol, Op: "stream", Status: je.Status, Code: je.Code, Detail: "request rejected"}
 	}
 	e := ClassifyHTTP("stream", je.Status, je.Code)
-	if je.Verify {
+	if verify {
 		e.Verify = true
+		e.Challenge = je.VerifyChallenge
 	}
 	return e
 }

@@ -151,6 +151,10 @@ type cardSpec struct {
 	Pros []string `json:"pros"`
 	Cons []string `json:"cons"`
 
+	// html: custom component rendered by an inline sandboxed WebView.
+	HTML   string  `json:"html"`
+	Height float64 `json:"height"`
+
 	Current *weatherCurrent `json:"current,omitempty"`
 	WDays   []weatherDay    `json:"days_fallback,omitempty"`
 	Source  string          `json:"source,omitempty"`
@@ -183,6 +187,8 @@ func cardParse(source string) (*cardSpec, error) {
 		spec.Type = "faq"
 	case "expense", "expenses", "cost", "costs":
 		spec.Type = "budget"
+	case "custom", "component", "html-component", "html_component", "custom-html", "widget":
+		spec.Type = "html"
 	}
 	switch spec.Type {
 	case "quiz":
@@ -529,8 +535,25 @@ func cardParse(source string) (*cardSpec, error) {
 		if strings.TrimSpace(spec.Unit) == "" {
 			spec.Unit = "元"
 		}
+	case "html":
+		spec.HTML = stripHTMLCardFence(spec.HTML)
+		if strings.TrimSpace(spec.HTML) == "" {
+			return nil, fmt.Errorf("html 缺少 html 字段（请提供自包含的 HTML/CSS/JS 组件片段）")
+		}
+		if len(spec.HTML) > 160*1024 {
+			return nil, fmt.Errorf("html 组件代码过长（最多 160KB）")
+		}
+		if spec.Height <= 0 {
+			spec.Height = 260
+		}
+		if spec.Height < 120 {
+			spec.Height = 120
+		}
+		if spec.Height > 1200 {
+			spec.Height = 1200
+		}
 	default:
-		return nil, fmt.Errorf("未知的卡片类型 %q（支持 quiz、flashcard、compare、recipe、itinerary、timer、weather、stats、checklist、wheel、mortgage、word、tutorial、poll、rating、timeline、proscons、faq、budget）", spec.Type)
+		return nil, fmt.Errorf("未知的卡片类型 %q（支持 quiz、flashcard、compare、recipe、itinerary、timer、weather、stats、checklist、wheel、mortgage、word、tutorial、poll、rating、timeline、proscons、faq、budget、html）", spec.Type)
 	}
 	if strings.TrimSpace(spec.Title) == "" {
 		spec.Title = map[string]string{
@@ -540,7 +563,7 @@ func cardParse(source string) (*cardSpec, error) {
 			"wheel": "转盘抽签", "mortgage": "房贷计算", "word": "单词卡片",
 			"tutorial": "分步教程", "poll": "投票", "rating": "评分",
 			"timeline": "时间线", "proscons": "优缺点", "faq": "常见问题",
-			"budget": "预算明细",
+			"budget": "预算明细", "html": "自定义组件",
 		}[spec.Type]
 	}
 	return &spec, nil
@@ -722,6 +745,8 @@ func (a *App) renderCardPreview(c *ui.Context, p palette, st *rendererUIState, e
 			a.renderCardFaq(c, p, st, spec)
 		case "budget":
 			a.renderCardBudget(c, p, spec)
+		case "html":
+			a.renderCardHTML(c, p, spec, e, uiKey)
 		}
 	})
 }

@@ -1,0 +1,292 @@
+package appui
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+)
+
+// ---- HTML custom component card --------------------------------------------
+//
+// Some things simply have no native card: a custom calculator, an interactive
+// diagram, a bespoke visual. For those the model can emit
+// {"type":"html","title":"…","height":280,"html":"…"} and the card renders
+// that HTML inline in a sandboxed WebView, so "any component" becomes
+// possible while staying visually native (same frame, heading and spacing as
+// every other card).
+//
+// Inline views live only while their card is on screen: the transcript list
+// virtualizes rows, and pruneInlineHTMLViews destroys any view that was not
+// painted in the latest frames, keeping memory bounded to the visible cards.
+
+type inlineHTMLView struct {
+	web       *mygo.WebView
+	docHash   string
+	creating  bool
+	err       string
+	lastFrame uint64
+}
+
+type inlineHTMLSnapshot struct {
+	web      *mygo.WebView
+	creating bool
+	err      string
+}
+
+// stripHTMLCardFence removes a stray markdown code fence the model may have
+// wrapped around the html field.
+func stripHTMLCardFence(s string) string {
+	t := strings.TrimSpace(s)
+	if !strings.HasPrefix(t, "```") {
+		return t
+	}
+	if nl := strings.IndexByte(t, '\n'); nl >= 0 {
+		t = t[nl+1:]
+	} else {
+		return ""
+	}
+	t = strings.TrimSpace(t)
+	t = strings.TrimSuffix(t, "```")
+	return strings.TrimSpace(t)
+}
+
+func colorHex(c ui.Color) string {
+	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
+}
+
+// htmlCardDocument wraps the model's HTML in a theme-aware document with the
+// app's typography and palette exposed as CSS variables, so custom components
+// sit naturally beside native cards in both light and dark mode.
+func htmlCardDocument(source string, p palette) string {
+	body := stripHTMLCardFence(source)
+	accent := colorHex(p.accent)
+	theme := "light"
+	text, muted, faint := "#1a1a1e", "#6b7280", "#9ca3af"
+	border, surface, surface2 := "rgba(15,23,42,.10)", "#ffffff", "#f3f4f8"
+	scheme := "light"
+	if p.dark {
+		theme = "dark"
+		scheme = "dark"
+		accent = colorHex(p.accentHover)
+		text, muted, faint = "#f5f5f7", "#a1a1aa", "#71717a"
+		border, surface, surface2 = "rgba(255,255,255,.12)", "#1c1c20", "#26262b"
+	}
+	css := ":root{color-scheme:" + scheme + ";" +
+		"--dm-bg:transparent;--dm-text:" + text + ";--dm-muted:" + muted + ";--dm-faint:" + faint + ";" +
+		"--dm-border:" + border + ";--dm-surface:" + surface + ";--dm-surface-2:" + surface2 + ";" +
+		"--dm-accent:" + accent + ";}" +
+		"*{box-sizing:border-box}" +
+		"html,body{margin:0;padding:0;background:transparent;}" +
+		"body{font-family:-apple-system,BlinkMacSystemFont,\"SF Pro Text\",\"PingFang SC\",\"Helvetica Neue\",Arial,sans-serif;" +
+		"color:var(--dm-text);font-size:14px;line-height:1.55;padding:14px;-webkit-font-smoothing:antialiased;overflow-x:hidden;}" +
+		"button,input,select,textarea{font:inherit;color:inherit;}" +
+		"a{color:var(--dm-accent);}"
+	lower := strings.ToLower(body)
+	if strings.Contains(lower, "<html") || strings.Contains(lower, "<!doctype") {
+		// Full document: inject our base styles into its head (or prepend).
+		if i := strings.Index(lower, "</head>"); i >= 0 {
+			return body[:i] + "<style>" + css + "</style>" + body[i:]
+		}
+		if i := strings.Index(lower, "<body"); i >= 0 {
+			return body[:i] + "<style>" + css + "</style>" + body[i:]
+		}
+		return "<style>" + css + "</style>" + body
+	}
+	return "<!doctype html><html data-theme=\"" + theme + "\"><head><meta charset=\"utf-8\">" +
+		"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+		"<style>" + css + "</style></head><body>" + body + "</body></html>"
+}
+
+func (a *App) setInlineHTMLViewErr(key, msg string) {
+	r := a.rend
+	if r == nil {
+		return
+	}
+	r.inlineMu.Lock()
+	if v := r.inlineWebs[key]; v != nil {
+		v.err = msg
+		v.creating = false
+	}
+	r.inlineMu.Unlock()
+	a.redraw()
+}
+
+// ensureInlineHTMLView returns the sandboxed WebView for a card, creating it
+// on first use. Creation happens off the UI thread so the frame never stalls
+// on WebKit startup.
+func (a *App) ensureInlineHTMLView(key, doc string, p palette) inlineHTMLSnapshot {
+	r := a.rend
+	if r == nil {
+		return inlineHTMLSnapshot{err: "渲染器不可用"}
+	}
+	docHash := rendererHash("htmlcard", doc)
+	r.inlineMu.Lock()
+	v := r.inlineWebs[key]
+	if v == nil {
+		if r.inlineWebs == nil {
+			r.inlineWebs = map[string]*inlineHTMLView{}
+		}
+		v = &inlineHTMLView{creating: true, docHash: docHash, lastFrame: r.frame}
+		r.inlineWebs[key] = v
+		r.inlineMu.Unlock()
+		go a.createInlineHTMLView(key, doc, p)
+		return inlineHTMLSnapshot{creating: true}
+	}
+	v.lastFrame = r.frame
+	if v.creating {
+		r.inlineMu.Unlock()
+		return inlineHTMLSnapshot{creating: true}
+	}
+	if v.err != "" {
+		msg := v.err
+		r.inlineMu.Unlock()
+		return inlineHTMLSnapshot{err: msg}
+	}
+	web := v.web
+	needReload := v.docHash != docHash
+	if needReload {
+		v.docHash = docHash
+	}
+	r.inlineMu.Unlock()
+	if needReload && web != nil && !web.IsDestroyed() {
+		_ = web.SetBackgroundColor(colorHex(rendererSurfaceColor(p)))
+		web.Page().LoadHTML(doc, "")
+	}
+	return inlineHTMLSnapshot{web: web}
+}
+
+func (a *App) createInlineHTMLView(key, doc string, p palette) {
+	win := a.win
+	if win == nil || win.IsDestroyed() {
+		a.setInlineHTMLViewErr(key, "窗口不可用")
+		return
+	}
+	web, err := win.NewWebView(mygo.WebViewOptions{
+		BackgroundColor: colorHex(rendererSurfaceColor(p)),
+		Page: mygo.PageOptions{
+			Session:   mygo.NewEphemeralSession(),
+			Untrusted: true,
+			NoBridge:  true,
+		},
+		// Let the wheel scroll the conversation even over the component.
+		ScrollToContainer: true,
+	})
+	if err != nil {
+		a.setInlineHTMLViewErr(key, "无法创建 HTML 组件："+err.Error())
+		return
+	}
+	r := a.rend
+	r.inlineMu.Lock()
+	v := r.inlineWebs[key]
+	if v == nil {
+		// Card scrolled away or was pruned while creating: drop the view.
+		r.inlineMu.Unlock()
+		if !web.IsDestroyed() {
+			web.Destroy()
+		}
+		return
+	}
+	v.web = web
+	v.creating = false
+	v.lastFrame = r.frame
+	r.inlineMu.Unlock()
+	web.Page().LoadHTML(doc, "")
+	web.Page().OnDidFinishLoad(func() { a.redraw() })
+	web.Page().OnDidFailLoad(func(e *mygo.LoadError) {
+		a.setInlineHTMLViewErr(key, "HTML 组件加载失败")
+	})
+	a.redraw()
+}
+
+// pruneInlineHTMLViews destroys inline component WebViews whose cards were
+// not painted in the latest frames.
+func (a *App) pruneInlineHTMLViews() {
+	r := a.rend
+	if r == nil {
+		return
+	}
+	r.inlineMu.Lock()
+	var dead []*mygo.WebView
+	for k, v := range r.inlineWebs {
+		if v.creating {
+			continue
+		}
+		if v.lastFrame+1 < r.frame {
+			if v.web != nil {
+				dead = append(dead, v.web)
+			}
+			delete(r.inlineWebs, k)
+		}
+	}
+	r.inlineMu.Unlock()
+	for _, w := range dead {
+		if w != nil && !w.IsDestroyed() {
+			w.Destroy()
+		}
+	}
+}
+
+// destroyInlineHTMLViews tears every inline component WebView down (shutdown).
+func (r *rendererRuntime) destroyInlineHTMLViews() {
+	if r == nil {
+		return
+	}
+	r.inlineMu.Lock()
+	webs := make([]*mygo.WebView, 0, len(r.inlineWebs))
+	for _, v := range r.inlineWebs {
+		if v.web != nil {
+			webs = append(webs, v.web)
+		}
+	}
+	r.inlineWebs = map[string]*inlineHTMLView{}
+	r.inlineMu.Unlock()
+	for _, w := range webs {
+		if w != nil && !w.IsDestroyed() {
+			w.Destroy()
+		}
+	}
+}
+
+// renderCardHTML shows a custom HTML component inside the shared card frame.
+func (a *App) renderCardHTML(c *ui.Context, p palette, spec *cardSpec, e *rendererEntry, uiKey string) {
+	viewKey := e.key + ":" + uiKey
+	doc := htmlCardDocument(spec.HTML, p)
+	snap := a.ensureInlineHTMLView(viewKey, doc, p)
+	card := ui.Column(c).Key("card:html:"+e.key+":"+uiKey).FillWidth().
+		Padding(20, 22, 20, 22).Gap(12)
+	rendererCardFrame(card, p, 22).Clip()
+	if !rendererReduceMotion(c) {
+		card.Transition(ui.ElementTransition{
+			Duration: 260 * time.Millisecond, Ease: ui.EaseOut,
+			Enter: &ui.Motion{Opacity: 0, Y: 8},
+		})
+	}
+	card.Children(func() {
+		cardTitleRow(c, p, spec.Title, "HTML 组件")
+		box := ui.Column(c).Key("html-card-body:"+e.key+":"+uiKey).FillWidth().
+			Height(float32(spec.Height)).Radius(14).Clip().
+			Background(rendererSurfaceColor(p)).Border(1, p.hairline)
+		box.Children(func() {
+			switch {
+			case snap.err != "":
+				ui.Column(c).Fill().Center().Gap(8).Padding(20, 20, 20, 20).Children(func() {
+					ui.Icon(c, iconAlert).Size(18, 18).TextColor(p.warn)
+					ui.Text(c, snap.err).FontSize(12).TextColor(p.muted).TextAlign(ui.Center).MaxWidth(320)
+				})
+			case snap.web != nil && !snap.web.IsDestroyed():
+				ui.WebView(c, snap.web).Key("html-card-web:" + e.key + ":" + uiKey).Fill().Radius(14).Clip()
+			default:
+				ui.Column(c).Fill().Center().Children(func() {
+					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+						for i := 0; i < 3; i++ {
+							breathingDot(c, p, 5, 5, time.Duration(i)*150*time.Millisecond, p.muted)
+						}
+					})
+				})
+			}
+		})
+	})
+}

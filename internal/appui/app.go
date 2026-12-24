@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.33"
+const Version = "0.6.34"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -80,18 +80,29 @@ type App struct {
 	sidebarOpen       bool
 	sessScroll        ui.ScrollState // sidebar session list scroll position
 	sessMoreAt        time.Time      // last lazy-load request (throttles retries)
-	thinkOpen         map[string]bool
-	thinkAll          map[string]bool
-	thinkH            map[string]float32 // measured natural height of each thinking body
-	copiedID          string
-	confirmDelete     string
-	confirmLogout     bool
-	focusInput        bool
-	inputKickAt       time.Time // last typing instant; drives the composer spring micro-bounce
-	sidebarAnimW      float32   // sidebar width measured during the last shell build
-	toneSel           string    // live dropdown value for Settings → 回答语气
-	settingsTheme     int       // 0 system, 1 light, 2 dark
-	accentID          string    // current theme accent id (also read by markdown paint callbacks)
+	// Sliding selection indicators. The bounds measured during a frame feed
+	// the spring target of the next frame, so the highlight glides between
+	// rows instead of cross-fading in place.
+	sessIndY      float32
+	sessIndH      float32
+	sessIndValid  bool
+	sessSelPrev   ui.Rect
+	settingsIndY  float32
+	settingsIndH  float32
+	settingsValid bool
+	settingsPrev  ui.Rect
+	thinkOpen     map[string]bool
+	thinkAll      map[string]bool
+	thinkH        map[string]float32 // measured natural height of each thinking body
+	copiedID      string
+	confirmDelete string
+	confirmLogout bool
+	focusInput    bool
+	inputKickAt   time.Time // last typing instant; drives the composer spring micro-bounce
+	sidebarAnimW  float32   // sidebar width measured during the last shell build
+	toneSel       string    // live dropdown value for Settings → 回答语气
+	settingsTheme int       // 0 system, 1 light, 2 dark
+	accentID      string    // current theme accent id (also read by markdown paint callbacks)
 
 	// Settings → Appearance popovers, local font catalogue and About updates.
 	accentPopOpen   bool
@@ -360,6 +371,18 @@ type App struct {
 	verifyAutoArmed bool
 	verifyPrompting bool
 	verifyGen       int
+	// Risk-control captcha modal (Shumei widget in its own sandboxed WebView).
+	capMu        sync.Mutex
+	capOpen      bool
+	capGen       int
+	capChallenge transport.Challenge
+	capDoc       string
+	capBg        string
+	capWeb       *mygo.WebView
+	capCreating  bool
+	capErr       string
+	capStatus    string
+	capToken     string
 	// bridgeSilentReauth is set while a recycled bridge page signs back in:
 	// the account is already authenticated, so the probe only confirms the
 	// page is ready and skips the session/history resync (which would redraw
@@ -711,6 +734,7 @@ func (a *App) Shutdown() {
 	a.svc.CancelMemoryAnalysis()
 	resetShellRuns()
 	a.clearLightbox()
+	a.destroyCaptchaWeb()
 	if a.rend != nil {
 		a.rend.shutdown()
 	}

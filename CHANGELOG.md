@@ -1,5 +1,15 @@
 # 更新内容
 
+## 2026-12-24 — HTML 自定义组件、侧栏焕新与滑动指示器、转盘/时间线精修、点阵球动画、应用内验证码弹窗（0.6.34）
+
+- HTML 自定义组件（`renderer.go` / `renderer_card.go` / 新增 `renderer_htmlcard.go`）：卡片新增 `html` 类型，模型可在没有合适内置组件时直接输出一份自包含 HTML（含 CSS/JS 交互），由沙盒 WebView（`Untrusted + NoBridge + EphemeralSession`）内联渲染在卡片中；`rendererRuntime.inlineWebs` 按卡片 key 复用与清理（`pruneInlineHTMLViews` 每帧调用、`destroyInlineHTMLViews` 退出清理），浅/深色背景随主题同步；`internal/model/renderprompt.go` 升级为「内容渲染协议 v5」（`RendererPromptMarker` 更新触发老会话平滑再注入），补充 html 组件的使用原则、字段与安全约束；`renderer_demo.go` 增加演示卡片。
+- 转盘抽奖（`renderer_card_extra.go`）：结果区改为固定 34px 占位槽 `wheel-result-slot`，未抽中时显示弱化提示「结果将在这里揭晓 / 正在抽取结果…」，抽中后原地显示「抽中「结果」」，卡片高度全程不变；占位槽背景与描边用 `AnimateColor` 过渡。
+- 时间线卡片（`renderer_card_more.go`）：`renderCardTimeline` 重写为自绘轨道、节点光晕与时间胶囊，替代原有的简单列表。
+- 侧栏（`chat.go`）：顶部 `brandHeader` 以自绘品牌徽标 + 呼吸/星点小动画取代重复的「新对话」；底部用户区去掉横线，改为 46px 高的安静悬浮胶囊行；会话列表与设置侧栏新增滑动胶囊选中指示器（`slidingIndicator`、`motionIndicator` spring 380ms bounce .10，`sessIndY/H/Valid/SelPrev`、`settingsIndY/H/Valid/Prev` 记录位置，选中行不再自设背景）。
+- 思考动画（新增 `orbs.go`、`message.go`）：移植 thinking-orbs 的 `solving` 点阵球（20px），用于「正在梳理回答」等非记忆状态行，支持减少动态效果。
+- 应用内验证码弹窗（新增 `internal/appui/captcha.go`，改 `transport` / `bridge` / `bridge_helper` / `service` / `verify.go` / `chat.go` / `app.go` / `main.go`）：识别 40303 风控挑战（`transport.Challenge`，shumei/hcaptcha、mode 白名单、rqdata、trace id）与 WAF 信号（`x-amzn-waf-action`、`cf-mitigated`、429/403）；在独立沙盒 WebView 中加载数美验证码组件页面（透明背景、设备指纹 `/static/fp.min.js`、`window.__dmCaptcha` 回报状态），以原生模态卡片呈现（标题、刷新/关闭、验证码区、ID、底部说明，深浅主题与暗色遮罩）；通过后 `SetChallengeResponse` 将编码凭据存入桥接页，`RetryAfterVerify` 删除失败消息并自动携带 `x-ds-challenge-response` 重试；新增 `-open-captcha` 开发预览参数与 `OpenCaptchaDev`；补充 `transport` / `service` 单元测试。
+- 验证：`gofmt -l internal/ main.go`、`go vet ./...`、`go test -count=1 ./internal/...` 全部通过；截图核验转盘占位槽、时间线、侧栏品牌栏与底部用户区、设置滑块、HTML 组件、点阵球动画与验证码弹窗（深/浅色）。
+
 ## 2026-12-24 — 组件做减法、小测翻页、对比重设计、天气恢复旧版、设置搜索聚焦修复（0.6.33）
 
 - 按反馈回退 0.6.32 的过度装饰：删除 `internal/appui/cardstyle.go` 统一设计层（彩色图标徽标 `cardBadgeIcon`、渐变底色 `cardSurfaceStyle`、信息胶囊、`cardFooter` 页脚提示等）；`renderer_card.go` / `renderer_card_extra.go` / `renderer_card_more.go` / `renderer_weather.go` 恢复 0.6.31 的简洁原生样式（标题 + 右上状态文字、纯卡片表面）；`renderer.go` 的 `rendererSurfaceColor` / `rendererShadow` / `rendererCardFrame` 及源码视图恢复 0.6.31 配色与结构（仍不显示复制/源码按钮）。保留的动效：卡片与天气卡 260ms `EaseOut` 入场、进度条 320ms 宽度过渡、悬停/按压颜色与缩放反馈、Mermaid 悬浮工具栏、图表悬停提示。

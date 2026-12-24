@@ -92,6 +92,20 @@ type activeStream struct {
 	created       bool
 	continueMode  bool // appending to an existing stopped answer
 	finishReason  string
+	// Original send inputs kept so a captcha refusal can be retried once the
+	// challenge is solved (the failed local turn is removed first).
+	retryText string
+	retryAtts []OutAttachment
+}
+
+// pendingVerifyRetry remembers the failed local turn that should be re-sent
+// automatically after the user completes a captcha.
+type pendingVerifyRetry struct {
+	sessionID string
+	userID    string
+	assistID  string
+	text      string
+	atts      []OutAttachment
 }
 
 // Service is the application state machine.
@@ -121,9 +135,14 @@ type Service struct {
 	noticeKind     string
 	noticeSeq      int
 	verifyRequired bool
-	localSeq       int
-	memories       []model.Memory
-	shortcuts      []model.Shortcut
+	// verifyChallenge is the captcha challenge attached to the latest refusal,
+	// if the server sent one; the UI shows the matching captcha widget.
+	verifyChallenge *transport.Challenge
+	// pendingRetry is the failed turn to re-send after the captcha passes.
+	pendingRetry *pendingVerifyRetry
+	localSeq     int
+	memories     []model.Memory
+	shortcuts    []model.Shortcut
 
 	// Memory analysis runs in a hidden temporary conversation that never
 	// appears in the session list and is deleted once the analysis finishes.
@@ -453,19 +472,37 @@ func (s *Service) ClearNotice() {
 	}
 	if wasVerify {
 		s.verifyRequired = false
+		s.verifyChallenge = nil
+		s.pendingRetry = nil
 	}
 	s.mu.Unlock()
 	s.changed()
 }
 
+// VerifyChallenge returns a copy of the pending captcha challenge, if any.
+func (s *Service) VerifyChallenge() *transport.Challenge {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.verifyChallenge == nil {
+		return nil
+	}
+	c := *s.verifyChallenge
+	return &c
+}
+
 // markVerifyRequiredLocked raises the verification notice. Callers must hold
-// s.mu. Business code 1 gets a dedicated explanation so the user understands
-// why the verification pane opened.
+// s.mu. The challenge payload, when present, is kept for the captcha modal.
 func (s *Service) markVerifyRequiredLocked(err error) {
-	msg := "服务端拒绝回答，需要完成安全验证（验证码）。已为你打开验证页，验证完成后重新发送即可。"
+	msg := "服务端拒绝回答，需要完成安全验证（验证码）。请完成验证后重试。"
 	var te *transport.Error
 	if errors.As(err, &te) && te.Kind == transport.ErrProtocol && te.Code == 1 && !transport.IsVerify(err) {
-		msg = "请求被服务端拒绝（业务码 1），可能触发了安全验证（验证码）。已为你打开验证页，完成验证后重新发送即可。"
+		msg = "请求被服务端拒绝（业务码 1），可能触发了安全验证（验证码）。请完成验证后重试。"
+	}
+	if ch := transport.ChallengeOf(err); ch != nil {
+		s.verifyChallenge = ch
+		msg = "服务端要求完成安全验证（验证码），请完成弹出的验证后继续。"
+	} else {
+		s.verifyChallenge = nil
 	}
 	s.verifyRequired = true
 	s.notice = msg
@@ -478,6 +515,8 @@ func (s *Service) ClearVerify() {
 	s.mu.Lock()
 	was := s.verifyRequired || s.noticeKind == "verify"
 	s.verifyRequired = false
+	s.verifyChallenge = nil
+	s.pendingRetry = nil
 	if s.noticeKind == "verify" {
 		s.notice, s.noticeKind = "", ""
 	}
@@ -485,6 +524,41 @@ func (s *Service) ClearVerify() {
 	if was {
 		s.changed()
 	}
+}
+
+// RetryAfterVerify removes the failed local turn and re-sends its prompt once
+// a captcha has been solved. Returns true when the retry started; callers
+// should fall back to asking the user to re-send when it returns false.
+func (s *Service) RetryAfterVerify() bool {
+	s.mu.Lock()
+	pr := s.pendingRetry
+	s.pendingRetry = nil
+	s.verifyChallenge = nil
+	s.verifyRequired = false
+	if s.noticeKind == "verify" {
+		s.notice, s.noticeKind = "", ""
+	}
+	if pr == nil || s.current != pr.sessionID || (pr.text == "" && len(pr.atts) == 0) {
+		s.mu.Unlock()
+		s.changed()
+		return false
+	}
+	list := s.msgs[pr.sessionID]
+	out := make([]model.Message, 0, len(list))
+	removed := false
+	for _, m := range list {
+		if m.ID == pr.userID || m.ID == pr.assistID {
+			removed = true
+			continue
+		}
+		out = append(out, m)
+	}
+	if removed {
+		s.msgs[pr.sessionID] = out
+	}
+	s.mu.Unlock()
+	s.changed()
+	return s.SendWithAttachments(pr.text, pr.atts)
 }
 
 // Start runs the silent post-launch check: verify the cached login, then sync
@@ -1215,6 +1289,8 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 		assistLocalID: aID,
 		cancel:        cancel,
 		running:       true,
+		retryText:     text,
+		retryAtts:     atts,
 	}
 	s.active = active
 	thinking := s.settings.Thinking
@@ -1223,6 +1299,8 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 	if s.verifyRequired {
 		s.verifyRequired = false
 	}
+	s.verifyChallenge = nil
+	s.pendingRetry = nil
 	s.mu.Unlock()
 	if preemptStop != nil {
 		go func(st transport.Stream) {
@@ -1837,6 +1915,15 @@ func (s *Service) finalizeTurn(active *activeStream, sessionID string, turnErr e
 			}
 			if transport.NeedsVerifyPrompt(turnErr) && !transport.IsAuth(turnErr) {
 				s.markVerifyRequiredLocked(turnErr)
+				if (active.retryText != "" || len(active.retryAtts) > 0) && isLocalID(active.userLocalID) {
+					s.pendingRetry = &pendingVerifyRetry{
+						sessionID: sessionID,
+						userID:    active.userLocalID,
+						assistID:  active.assistLocalID,
+						text:      active.retryText,
+						atts:      active.retryAtts,
+					}
+				}
 			}
 		} else if m.Status == model.StatusStream {
 			m.Status = model.StatusOK

@@ -368,8 +368,9 @@ func (a *App) organizingLine(c *ui.Context, p palette, snap service.Snapshot, m 
 		return
 	}
 	memory := state == "reading" || state == "writing" || state == "remembered"
-	row := ui.Row(c).Key("org:" + m.ID).AlignItems(ui.Center).Gap(6).Height(20).IgnoreInput(true)
-	if !rendererReduceMotion(c) {
+	reduce := rendererReduceMotion(c)
+	row := ui.Row(c).Key("org:" + m.ID).AlignItems(ui.Center).Gap(6).Height(22).IgnoreInput(true)
+	if memory && !reduce {
 		v := row.Keyframes("org-pulse", breathingFrames, ui.KeyframeOptions{
 			Repeat: ui.RepeatForever, NonMotion: true,
 		})
@@ -382,11 +383,9 @@ func (a *App) organizingLine(c *ui.Context, p palette, snap service.Snapshot, m 
 				breathingDot(c, p, 4, 4, 0, p.accent)
 			}
 		} else {
-			ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-				for i := 0; i < 3; i++ {
-					breathingDot(c, p, 4, 4, time.Duration(i)*150*time.Millisecond, p.accent)
-				}
-			})
+			// Dotted thinking orb (thinking-orbs "solving" state) replaces the
+			// three breathing dots as the leading animation.
+			thinkingOrb(c, p, 20, reduce)
 		}
 		ui.Text(c, label).FontSize(11.5).FontWeight(520).LetterSpacing(0.2).
 			LineHeight(1).TextColor(p.muted).MaxLines(1)

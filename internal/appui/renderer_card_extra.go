@@ -201,17 +201,41 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 		})
 	})
 
-	if st.wheelDone && !st.wheelSpin && st.wheelIndex >= 0 && st.wheelIndex < n {
-		result := spec.Options[st.wheelIndex]
-		ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
-			ui.Row(c).Key("wheel-result:"+result).Height(34).Padding(0, 16).Radius(17).
-				Background(p.accent.Alpha(0.10)).Border(1, p.accent.Alpha(0.20)).
-				AlignItems(ui.Center).Gap(7).Children(func() {
-				ui.Icon(c, iconSpark).Size(12, 12).TextColor(p.accent)
-				ui.Text(c, "抽中「"+result+"」").FontSize(13.5).FontWeight(620).TextColor(p.accent).MaxLines(1)
-			})
-		})
+	// Fixed-height result slot: the card always reserves this row so drawing
+	// never changes the card's height. Before a draw it holds a quiet
+	// placeholder; once a result lands the same slot lights up in place.
+	revealed := st.wheelDone && !st.wheelSpin && st.wheelIndex >= 0 && st.wheelIndex < n
+	result := ""
+	if st.wheelDone && st.wheelIndex >= 0 && st.wheelIndex < n {
+		result = spec.Options[st.wheelIndex]
 	}
+	ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
+		slot := ui.Row(c).Key("wheel-result-slot").Height(34).Padding(0, 16).Radius(17).
+			AlignItems(ui.Center).Gap(7)
+		bgT := p.surfaceHov
+		bdT := p.border
+		if revealed {
+			bgT = p.accent.Alpha(0.10)
+			bdT = p.accent.Alpha(0.20)
+		}
+		slot.Background(slot.AnimateColor("wheel-slot-bg", bgT, motionModalIn)).
+			Border(1, slot.AnimateColor("wheel-slot-bd", bdT, motionModalIn))
+		slot.Children(func() {
+			if revealed {
+				ui.Icon(c, iconSpark).Size(12, 12).TextColor(p.accent)
+				ui.Text(c, "抽中「"+result+"」").FontSize(13.5).FontWeight(620).
+					TextColor(p.accent).MaxLines(1)
+			} else {
+				ui.Icon(c, iconSpark).Size(12, 12).TextColor(p.faint.Alpha(0.7))
+				label := "结果将在这里揭晓"
+				if st.wheelSpin {
+					label = "正在抽取结果…"
+				}
+				ui.Text(c, label).FontSize(12.5).FontWeight(520).
+					TextColor(p.faint).MaxLines(1)
+			}
+		})
+	})
 
 	ui.Row(c).FillWidth().Wrap().Justify(ui.Center).Gap(7).Children(func() {
 		for i, opt := range spec.Options {

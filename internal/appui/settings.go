@@ -290,8 +290,14 @@ func (a *App) selectSettingsTab(tabID, highlight string, fromSearch bool) {
 }
 
 func (a *App) settingsSidebar(c *ui.Context, p palette) {
-	ui.Column(c).Key("settings-side").Width(188).FillHeight().Background(p.sidebarSolid).
-		Padding(14, 8, 12, 8).Gap(2).Children(func() {
+	side := ui.Column(c).Key("settings-side").Width(188).FillHeight().Background(p.sidebarSolid).
+		Padding(14, 8, 12, 8).Gap(2)
+	sidePrev := side.Bounds()
+	side.Children(func() {
+		if strings.TrimSpace(a.settingsQuery) == "" {
+			a.slidingIndicator(c, p, "settings-indicator",
+				a.settingsIndY, a.settingsIndH, a.settingsValid, 8, 8)
+		}
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(4, 10, 10, 10).Children(func() {
 			ui.Icon(c, iconGear).Size(15, 15).TextColor(p.muted)
 			ui.Text(c, "设置").FontSize(14.5).FontWeight(620).TextColor(p.text)
@@ -336,6 +342,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 
 		q := strings.TrimSpace(a.settingsQuery)
 		if q != "" {
+			a.settingsValid = false
 			results := settingsSearchMatch(q)
 			ui.Scroll(c).Key("settings-search-results").FillWidth().Grow(1).Children(func() {
 				ui.Column(c).FillWidth().Gap(2).Padding(0, 0, 4, 0).Children(func() {
@@ -380,6 +387,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 			return
 		}
 
+		a.settingsPrev = ui.Rect{}
 		for _, tab := range settingsTabs {
 			tab := tab
 			active := a.settingsTab == tab.id
@@ -389,9 +397,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 				a.selectSettingsTab(tab.id, "", false)
 			})
 			bgT := ui.Transparent
-			if active {
-				bgT = p.accent.Alpha(0.14)
-			} else if row.Hovered() {
+			if !active && row.Hovered() {
 				bgT = p.surfaceHov
 			}
 			bg := row.AnimateColor("tab-bg", bgT, motionHover)
@@ -404,6 +410,16 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 				ui.Icon(c, tab.icon).Size(16, 16).TextColor(fg)
 				ui.Text(c, tab.label).FontSize(13).TextColor(fg).Grow(1)
 			})
+			if active {
+				a.settingsPrev = row.Bounds()
+			}
+		}
+		if a.settingsPrev.H > 0 && sidePrev.H > 0 {
+			a.settingsIndY = a.settingsPrev.Y - sidePrev.Y
+			a.settingsIndH = a.settingsPrev.H
+			a.settingsValid = true
+		} else {
+			a.settingsValid = false
 		}
 	})
 }

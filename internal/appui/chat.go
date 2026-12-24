@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"math"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -46,6 +47,7 @@ func (a *App) view(c *ui.Context) {
 	}
 	if a.rend != nil {
 		a.rend.frame++
+		a.pruneInlineHTMLViews()
 	}
 	if a.bootFrame {
 		a.bootFrame = false
@@ -57,9 +59,6 @@ func (a *App) view(c *ui.Context) {
 	a.svcs = c.Services()
 	a.bootDataTab()
 	snap := a.svc.Snapshot()
-	if snap.Auth.Status == model.AuthAuthenticated && !a.shouldShowLogin(snap) && !(a.rend != nil && a.rend.demoOpen) {
-		a.maybeAutoOpenVerify(snap)
-	}
 	dark := sysDark
 	switch snap.Settings.Theme {
 	case model.ThemeDark:
@@ -83,6 +82,9 @@ func (a *App) view(c *ui.Context) {
 	p.accentInk = accentInkFor(p.accent)
 	p.userBubble = p.accent.Alpha(0.16)
 	a.syncAvatar(snap.User)
+	if snap.Auth.Status == model.AuthAuthenticated && !a.shouldShowLogin(snap) && !(a.rend != nil && a.rend.demoOpen) {
+		a.maybeAutoOpenVerify(snap, p)
+	}
 
 	// A stable stage parent lets the login pane and the native shell animate
 	// out and in as siblings (fade + rise / slight scale) instead of snapping.
@@ -99,6 +101,7 @@ func (a *App) view(c *ui.Context) {
 		a.appShell(c, p, snap)
 	})
 	a.lightboxOverlay(c, p)
+	a.captchaOverlay(c, p)
 }
 
 // appShell is the native chat page: sidebar + conversation + floating
@@ -237,8 +240,8 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 			// sidebar's right edge, as in the reference. Row content keeps its
 			// own inset instead.
 			ui.Column(c).Grow(1).Padding(0, 0, 6, 0).Gap(8).Children(func() {
-				ui.Column(c).Padding(0, 10, 0, 10).Children(func() {
-					a.newChatButton(c, p)
+				ui.Column(c).Padding(2, 10, 0, 10).Children(func() {
+					a.brandHeader(c, p)
 				})
 
 				// Session list: dated sections, infinite lazy loading (no button),
@@ -260,7 +263,12 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 						// bottom, left) so a selected row's highlight has
 						// equal breathing room on both sides; the 10pt on
 						// the right also clears the 5pt overlay scrollbar.
-						ui.Column(c).Gap(1).Padding(0, 10, 12, 10).Children(func() {
+						listCol := ui.Column(c).Key("sess-list-col").Gap(1).Padding(0, 10, 12, 10)
+						listPrev := listCol.Bounds()
+						a.sessSelPrev = ui.Rect{}
+						listCol.Children(func() {
+							a.slidingIndicator(c, p, "sess-indicator",
+								a.sessIndY, a.sessIndH, a.sessIndValid, 10, 10)
 							for i := range snap.Sessions {
 								if snap.Sessions[i].Draft {
 									a.sessionRow(c, p, snap, snap.Sessions[i])
@@ -286,6 +294,13 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 								})
 							}
 						})
+						if a.sessSelPrev.H > 0 && listPrev.H > 0 {
+							a.sessIndY = a.sessSelPrev.Y - listPrev.Y
+							a.sessIndH = a.sessSelPrev.H
+							a.sessIndValid = true
+						} else {
+							a.sessIndValid = false
+						}
 					})
 
 					// Frosted fade at the junction with the 新对话 button: rows
@@ -329,29 +344,37 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 					go a.svc.LoadMoreSessions()
 				}
 
-				// Footer: profile (avatar + name + connection) and settings gear.
-				ui.Column(c).Gap(6).Children(func() {
-					ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-					ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(2, 2, 2, 6).Children(func() {
-						label, dot := statusInfo(snap)
-						user := snap.User
-						name := strings.TrimSpace(user.Name)
-						authed := snap.Auth.Status == model.AuthAuthenticated
-						if name == "" {
-							if authed {
-								name = "DeepSeek 账号"
-							} else {
-								name = "未登录"
-							}
+				// Footer: profile (avatar + name + connection) and settings
+				// gear, sitting directly on the sidebar surface — no divider
+				// line, just a quiet hover pill that lifts the profile row.
+				ui.Column(c).Padding(0, 10, 10, 10).Children(func() {
+					row := ui.Row(c).FillWidth().Height(46).Radius(12).
+						AlignItems(ui.Center).Gap(9).Padding(0, 8, 0, 6)
+					label, dot := statusInfo(snap)
+					user := snap.User
+					name := strings.TrimSpace(user.Name)
+					authed := snap.Auth.Status == model.AuthAuthenticated
+					if name == "" {
+						if authed {
+							name = "DeepSeek 账号"
+						} else {
+							name = "未登录"
 						}
-						profile := ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(8).Clip().
+					}
+					rowBg := ui.Transparent
+					if row.Hovered() && snap.Auth.Status == model.AuthUnauthenticated {
+						rowBg = p.hoverRow
+					}
+					row.Background(row.AnimateColor("foot-bg", rowBg, motionHover))
+					row.Children(func() {
+						profile := ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(9).Clip().
 							Label("账号：" + name + "，" + label)
 						if snap.Auth.Status == model.AuthUnauthenticated {
 							profile.Cursor(ui.CursorPointer).Label("登录").OnClick(func() { a.OpenLogin() })
 						}
 						profile.Children(func() {
-							avatar := ui.Box(c).Size(28, 28).Radius(14).Clip().
-								Background(p.surfaceHov).Center()
+							avatar := ui.Box(c).Size(30, 30).Radius(15).Clip().
+								Background(p.surfaceHov).Border(1, p.border).Center()
 							avatar.Children(func() {
 								if src := a.avatarSource(user.AvatarURL); src != nil {
 									ui.Image(c, src).Size(28, 28).Fit(ui.Cover)
@@ -359,20 +382,20 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 									ui.Icon(c, iconUser).Size(14, 14).TextColor(p.muted)
 								}
 							})
-							ui.Column(c).Grow(1).Gap(1).Clip().Children(func() {
+							ui.Column(c).Grow(1).Gap(2).Clip().Children(func() {
 								nameColor := p.text
 								if !authed {
 									nameColor = p.muted
 								}
-								ui.Text(c, name).FontSize(12.5).FontWeight(560).
+								ui.Text(c, name).FontSize(13).FontWeight(580).
 									TextColor(nameColor).MaxLines(1)
 								ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
-									ui.Box(c).Size(5, 5).Radius(2.5).Background(dot(p))
+									ui.Box(c).Size(6, 6).Radius(3).Background(dot(p))
 									ui.Text(c, label).FontSize(11).TextColor(p.muted).MaxLines(1)
 								})
 							})
 						})
-						iconButton(c, p, iconGear, 28, "设置", func() {
+						iconButton(c, p, iconGear, 30, "设置", func() {
 							if a.settingsOpen {
 								a.closeSettings()
 							} else {
@@ -386,24 +409,92 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 	})
 }
 
-func (a *App) newChatButton(c *ui.Context, p palette) {
-	btn := ui.Row(c).Height(36).FillWidth().Padding(0, 12).Radius(10).Gap(7).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("新对话").
-		OnClick(func() { a.newChat() })
-	hovered, pressed := btn.Hovered(), btn.Pressed()
-	bgTarget := p.accent
-	if hovered {
-		bgTarget = p.accentHover
-	}
-	bg := btn.AnimateColor("new-bg", bgTarget, motionHover)
-	fg := btn.AnimateColor("new-fg", p.accentInk, motionHover)
-	sc := btn.AnimateTo("press", pressScale(pressed), motionPress)
-	btn.Background(bg).Scale(sc, sc)
-	btn.Children(func() {
-		ui.Icon(c, iconCompose).Size(15, 15).TextColor(fg)
-		ui.Text(c, "新对话").FontSize(13.5).FontWeight(600).TextColor(fg).Grow(1)
-		ui.Text(c, "⌘N").FontSize(11).FontWeight(500).TextColor(fg).Opacity(0.55)
+// brandHeader replaces the old top "新对话" button: the session list already
+// starts with the draft row for a new chat, so that slot now carries the app
+// identity with a small living orbit mark.
+func (a *App) brandHeader(c *ui.Context, p palette) {
+	reduce := rendererReduceMotion(c)
+	row := ui.Row(c).Height(42).FillWidth().AlignItems(ui.Center).Gap(10).Padding(0, 2, 0, 4)
+	row.Children(func() {
+		mark := ui.Box(c).Key("brand-mark").Size(30, 30).Radius(9).Clip()
+		mark.Background(p.accent).Gradient(p.accentHover, p.accent, 140)
+		mark.Draw(func(pt *ui.Painter, r ui.Rect) {
+			t := 0.6
+			if !reduce {
+				pt.After(16 * time.Millisecond)
+				t = float64(pt.Now().UnixNano()) / 1e9
+			}
+			cx, cy := r.X+r.W/2, r.Y+r.H/2
+			// Soft glass sheen across the upper-left corner.
+			pt.FillPathGradient(new(ui.Path).Circle(cx-6, cy-8, 20), ui.LinearGradient{
+				Angle: 135,
+				Stops: []ui.GradientStop{
+					{Color: ui.Hex("#FFFFFF").Alpha(0.28), At: 0},
+					{Color: ui.Hex("#FFFFFF").Alpha(0), At: 0.62},
+				},
+			})
+			ink := p.accentInk
+			ring := func(rx, ry, rot, alpha float32) {
+				pth := &ui.Path{}
+				for i := 0; i <= 36; i++ {
+					ang := float64(i) / 36 * 2 * math.Pi
+					x := float64(rx) * math.Cos(ang)
+					y := float64(ry) * math.Sin(ang)
+					px := cx + float32(x*math.Cos(float64(rot))-y*math.Sin(float64(rot)))
+					py := cy + float32(x*math.Sin(float64(rot))+y*math.Cos(float64(rot)))
+					if i == 0 {
+						pth.MoveTo(px, py)
+					} else {
+						pth.LineTo(px, py)
+					}
+				}
+				pth.Close()
+				pt.StrokePath(pth, 1, ink.Alpha(alpha))
+			}
+			ring(10.4, 4.3, -0.52, 0.30)
+			ring(10.4, 4.3, 0.62, 0.20)
+			dotAt := func(rx, ry, rot, ang, rad, alpha float32) {
+				x := rx * float32(math.Cos(float64(ang)))
+				y := ry * float32(math.Sin(float64(ang)))
+				px := cx + x*float32(math.Cos(float64(rot))) - y*float32(math.Sin(float64(rot)))
+				py := cy + x*float32(math.Sin(float64(rot))) + y*float32(math.Cos(float64(rot)))
+				pt.FillPath(new(ui.Path).Circle(px, py, rad), ink.Alpha(alpha))
+			}
+			ph := float32(t * 1.55)
+			dotAt(10.4, 4.3, -0.52, ph, 2.0, 0.95)
+			dotAt(10.4, 4.3, -0.52, ph+float32(math.Pi), 1.6, 0.58)
+			dotAt(10.4, 4.3, 0.62, -ph*0.82, 1.8, 0.88)
+			pulse := 0.5 + 0.5*float32(math.Sin(float64(t*2.6)))
+			pt.FillPath(new(ui.Path).Circle(cx, cy, 5.4+0.7*pulse), ink.Alpha(0.14+0.10*pulse))
+			pt.FillPath(new(ui.Path).Circle(cx, cy, 2.7), ink.Alpha(0.96))
+		})
+		ui.Text(c, "DeepMac").FontSize(15).FontWeight(660).LetterSpacing(0.2).TextColor(p.text)
+		dot := ui.Box(c).Size(5, 5).Radius(2.5).Background(p.accent)
+		if reduce {
+			dot.Opacity(0.85)
+		} else {
+			v := dot.Keyframes("brand-dot", breathingFrames, ui.KeyframeOptions{
+				Repeat: ui.RepeatForever, NonMotion: true,
+			})
+			dot.Opacity(0.35 + 0.55*v)
+		}
 	})
+}
+
+// slidingIndicator paints the shared selection pill behind list rows. Its
+// position and height spring toward the measured bounds of the active row,
+// so changing selection glides the block across the list instead of
+// cross-fading each row's background in place.
+func (a *App) slidingIndicator(c *ui.Context, p palette, key string, top, height float32, visible bool, insetL, insetR float32) {
+	ind := ui.Box(c).Key(key).Absolute().Left(insetL).Right(insetR).Radius(9).
+		Background(p.accent.Alpha(0.14)).IgnoreInput(true)
+	y := ind.AnimateTo("ind-y", top, motionIndicator)
+	h := ind.AnimateTo("ind-h", height, motionIndicator)
+	alpha := float32(0)
+	if visible {
+		alpha = 1
+	}
+	ind.Top(y).Height(h).Opacity(ind.AnimateTo("ind-a", alpha, motionHover))
 }
 
 func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s model.Session) {
@@ -420,9 +511,7 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 	}).FillWidth().Height(34).Radius(9).AlignItems(ui.Center).Padding(0, 4, 0, 4)
 	hovered := row.Hovered()
 	bgTarget := ui.Transparent
-	if selected {
-		bgTarget = p.accent.Alpha(0.14)
-	} else if hovered {
+	if hovered && !selected {
 		bgTarget = p.hoverRow
 	}
 	bg := row.AnimateColor("row-bg", bgTarget, motionHover)
@@ -470,6 +559,9 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 			a.sessionMoreButton(c, p, s)
 		}
 	})
+	if selected {
+		a.sessSelPrev = row.Bounds()
+	}
 }
 
 // sessionRenameInput replaces the row title with an inline text field while
@@ -918,7 +1010,7 @@ func (a *App) banner(c *ui.Context, p palette, kind, text, action string) {
 					case "登录":
 						a.OpenLogin()
 					case "去验证":
-						a.openVerify()
+						a.openVerificationFlow(p)
 					case "重试":
 						a.svc.SyncNow()
 					default:

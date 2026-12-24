@@ -181,24 +181,71 @@ func (a *App) renderCardRating(c *ui.Context, p palette, st *rendererUIState, sp
 
 // ---- timeline --------------------------------------------------------------
 
-// renderCardTimeline shows a vertical timeline of events: time on the left,
-// a quiet rail with dots, and title + detail on the right.
+// renderCardTimeline shows a vertical timeline of events: a quiet rail with
+// ring nodes, time chips and title + detail on the right. The newest node
+// (first event) carries a soft accent halo so the eye lands on it first.
 func (a *App) renderCardTimeline(c *ui.Context, p palette, spec *cardSpec) {
 	cardTitleRow(c, p, spec.Title, strconvItoa(len(spec.Events))+" 个节点")
-	ui.Column(c).FillWidth().Padding(0, 2, 0, 0).BorderWidth(0, 0, 0, 2).
-		BorderColor(p.hairline).Padding(1, 0, 1, 14).Gap(12).Children(func() {
-		for _, ev := range spec.Events {
-			ev := ev
-			ui.Column(c).Key("tl:" + ev.Title).FillWidth().Gap(3).Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-					if ev.Time != "" {
-						ui.Text(c, ev.Time).FontSize(11.5).FontWeight(560).TextColor(p.accent).MaxLines(1)
-					}
-					ui.Text(c, ev.Title).FontSize(13.5).FontWeight(560).TextColor(p.text).Grow(1)
-				})
-				if ev.Detail != "" {
-					ui.Text(c, ev.Detail).FontSize(12).LineHeight(1.55).TextColor(p.muted).FillWidth()
+	n := len(spec.Events)
+	if n == 0 {
+		return
+	}
+	ui.Column(c).FillWidth().Padding(0, 2, 0, 0).Children(func() {
+		for i, ev := range spec.Events {
+			i, ev := i, ev
+			last := i == n-1
+			row := ui.Row(c).Key("tl:" + strconvItoa(i)).FillWidth().AlignItems(ui.Start)
+			if last {
+				row.Padding(0, 0, 2, 28)
+			} else {
+				row.Padding(0, 0, 14, 28)
+			}
+			row.Draw(func(pt *ui.Painter, r ui.Rect) {
+				cx := r.X + 9
+				dy := r.Y + 11
+				// Track: the first row starts at its node, the last ends there,
+				// middle rows run edge to edge so the rail reads as one line.
+				y0, y1 := r.Y, r.Y+r.H
+				if i == 0 {
+					y0 = dy
 				}
+				if last {
+					y1 = dy
+				}
+				if y1 > y0+0.5 {
+					pt.Fill(ui.Rect{X: cx - 0.75, Y: y0, W: 1.5, H: y1 - y0},
+						p.accent.Alpha(0.20), 0.75)
+				}
+				if i == 0 {
+					// Newest node: accent core with a soft halo.
+					pt.FillPath(new(ui.Path).Circle(cx, dy, 8.5), p.accent.Alpha(0.10))
+					pt.FillPath(new(ui.Path).Circle(cx, dy, 4.6), p.accent)
+					pt.FillPath(new(ui.Path).Circle(cx, dy, 1.9), p.surface)
+				} else {
+					pt.FillPath(new(ui.Path).Circle(cx, dy, 4.6), p.surface)
+					pt.StrokePath(new(ui.Path).Circle(cx, dy, 4.2), 1.5, p.accent.Alpha(0.50))
+					pt.FillPath(new(ui.Path).Circle(cx, dy, 1.9), p.accent.Alpha(0.80))
+				}
+			})
+			row.Children(func() {
+				ui.Column(c).Grow(1).Gap(3).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+						if ev.Time != "" {
+							ui.Row(c).Height(21).Padding(0, 8).Radius(7).
+								Background(p.accent.Alpha(0.10)).AlignItems(ui.Center).
+								Children(func() {
+									ui.Text(c, ev.Time).FontSize(11).FontWeight(600).
+										LetterSpacing(0.2).TextColor(p.accent).MaxLines(1)
+								})
+						}
+						ui.Text(c, ev.Title).FontSize(13.5).FontWeight(560).
+							TextColor(p.text).Grow(1)
+					})
+					if ev.Detail != "" {
+						ui.Text(c, ev.Detail).FontSize(12).LineHeight(1.55).
+							TextColor(p.muted).FillWidth()
+					}
+				})
 			})
 		}
 	})

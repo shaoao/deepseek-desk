@@ -30,6 +30,17 @@ const (
 	ErrUnknown   ErrorKind = "unknown"
 )
 
+// Challenge is the risk-control captcha challenge a refusal may carry
+// (DeepSeek biz code 40303). It only holds identifiers the captcha widget
+// needs to complete; no cookies, tokens or response bodies.
+type Challenge struct {
+	Provider string `json:"provider"`                // "shumei" or "hcaptcha"
+	ID       string `json:"challenge_id"`            // server-issued challenge id
+	Mode     string `json:"expected_mode,omitempty"` // shumei captcha mode
+	RQData   string `json:"rqdata,omitempty"`        // hcaptcha rqdata
+	TraceID  string `json:"trace_id,omitempty"`      // shown as "ID: …" under the captcha
+}
+
 // Error is a sanitized transport error: no bodies, headers, cookies or URLs
 // with query strings. Op is a short operation label (e.g. "fetch_sessions").
 type Error struct {
@@ -42,6 +53,18 @@ type Error struct {
 	// (captcha) inside the embedded page. It is a boolean derived in-page;
 	// response text is never carried here.
 	Verify bool
+	// Challenge carries the captcha challenge when the server sent one.
+	Challenge *Challenge
+}
+
+// ChallengeOf returns the captcha challenge attached to err, if any.
+func ChallengeOf(err error) *Challenge {
+	var te *Error
+	if errors.As(err, &te) && te.Challenge != nil {
+		c := *te.Challenge
+		return &c
+	}
+	return nil
 }
 
 func (e *Error) Error() string {
@@ -106,7 +129,7 @@ func NeedsVerifyPrompt(err error) bool {
 	}
 	var te *Error
 	if errors.As(err, &te) {
-		return te.Kind == ErrProtocol && te.Code == 1
+		return te.Challenge != nil || (te.Kind == ErrProtocol && te.Code == 1)
 	}
 	return false
 }

@@ -36,9 +36,12 @@ var (
 	motionThink      = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseInOut}
 	// Session switch: critically-damped spring (≈320 ms response) with a
 	// subtle 10 pt rise and fade. No overshoot, no layout reflow, 120 Hz safe.
-	motionSession  = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.05}}
-	motionModalIn  = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut}
-	motionModalOut = ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}
+	motionSession = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.05}}
+	// Sliding selection pill in the sidebar and settings lists: a slightly
+	// under-damped spring so the block settles with a gentle, physical glide.
+	motionIndicator = ui.Animation{Spring: ui.SpringOptions{Duration: 380 * time.Millisecond, Bounce: 0.10}}
+	motionModalIn   = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut}
+	motionModalOut  = ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}
 	// Whole-page transitions (login pane ↔ native shell, welcome ↔ transcript).
 	motionPage    = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseOut}
 	motionPageOut = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}

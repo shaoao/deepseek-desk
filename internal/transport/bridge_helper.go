@@ -6,8 +6,8 @@ package transport
 // returns a JSON string; raw response bodies, cookies and headers are never
 // returned except the parsed API payload the caller needs.
 const bridgeHelperJS = `(function () {
-  if (window.__deepmac && window.__deepmac.v === 10) return "ok";
-  const dm = { v: 10, streams: {}, seq: 0 };
+  if (window.__deepmac && window.__deepmac.v === 11) return "ok";
+  const dm = { v: 11, streams: {}, seq: 0, challengeResponse: "" };
 
   function jstr(x) { return JSON.stringify(x); }
 
@@ -16,6 +16,58 @@ const bridgeHelperJS = `(function () {
   const VERIFY_RE = /captcha|hcaptcha|geetest|verify|verification|challenge|robot|human[\s_-]?check|risk[\s_-]?control|\u4eba\u673a\u9a8c\u8bc1|\u5b89\u5168\u9a8c\u8bc1|\u9ed1\u6ed1\u5757\u9a8c\u8bc1|\u8bf7\u5b8c\u6210\u9a8c\u8bc1|\u9700\u8981\u9a8c\u8bc1|\u9a8c\u8bc1\u7801/i;
   function looksLikeVerify(text) {
     try { return VERIFY_RE.test(String(text || "")); } catch (e) { return false; }
+  }
+
+  // extractChallenge pulls the captcha challenge out of a 40303-style refusal.
+  // DeepSeek wraps it either as {code, data:{challenge_id,…}} or inside
+  // {data:{biz_code, biz_data:{challenge_id,…}}}; accept both shapes and keep
+  // only the identifiers the widget needs.
+  function extractChallenge(j) {
+    if (!j || typeof j !== "object") return null;
+    const cands = [];
+    if (j.data && typeof j.data === "object") {
+      if (j.data.biz_data && typeof j.data.biz_data === "object") cands.push(j.data.biz_data);
+      cands.push(j.data);
+    }
+    if (j.biz_data && typeof j.biz_data === "object") cands.push(j.biz_data);
+    cands.push(j);
+    for (let i = 0; i < cands.length; i++) {
+      const d = cands[i];
+      if (!d || typeof d !== "object") continue;
+      if (typeof d.challenge_id !== "string" || !d.challenge_id) continue;
+      const provider = String(d.provider || "shumei").toLowerCase();
+      const ex = d.extras && typeof d.extras === "object" ? d.extras : {};
+      const out = { provider: provider, challenge_id: d.challenge_id.slice(0, 256) };
+      if (provider === "shumei") {
+        const modes = ["slide", "select", "icon_select", "seq_select", "spatial_select"];
+        const m = String(ex.expected_mode || "");
+        out.expected_mode = modes.indexOf(m) >= 0 ? m : "spatial_select";
+      } else if (provider === "hcaptcha" && typeof ex.rqdata === "string") {
+        out.rqdata = ex.rqdata.slice(0, 2048);
+      }
+      const tid = j.trace_id || j.traceId || j.log_id || j.logId || d.trace_id || d.traceId || d.log_id || d.logId || "";
+      if (typeof tid === "string" && tid) out.trace_id = tid.slice(0, 128);
+      return out;
+    }
+    return null;
+  }
+
+  // wafKind recognises edge WAF captcha/challenge responses the web client
+  // treats as verification prompts.
+  function wafKind(status, headers) {
+    try {
+      const h = headers || {};
+      const aw = String(h["x-amzn-waf-action"] || "").toLowerCase();
+      if (status === 405 && aw === "captcha") return "captcha";
+      if (status === 202 && aw === "challenge") return "challenge";
+      const cf = String(h["cf-mitigated"] || "").toLowerCase();
+      if ((status === 403 || status === 429) && cf === "challenge") return "challenge";
+    } catch (e) {}
+    return "";
+  }
+
+  function headerOf(r, name) {
+    try { return r && r.headers ? String(r.headers.get(name) || "") : ""; } catch (e) { return ""; }
   }
 
   // DeepSeek's web client keeps its short-lived bearer token in localStorage
@@ -66,6 +118,10 @@ const bridgeHelperJS = `(function () {
       try { json = JSON.parse(text); } catch (e) {}
       const out = { status: r.status, ok: r.ok, ct: (r.headers.get("content-type") || "").split(";")[0], json: json, len: text.length };
       if (looksLikeVerify(text)) out.verify = true;
+      const waf = wafKind(r.status, { "x-amzn-waf-action": headerOf(r, "x-amzn-waf-action"), "cf-mitigated": headerOf(r, "cf-mitigated") });
+      if (waf) { out.waf = waf; out.verify = true; }
+      const tid = headerOf(r, "x-ds-trace-id");
+      if (tid) out.trace_id = tid.slice(0, 128);
       return out;
     } catch (e) {
       return { status: 0, ok: false, net: true, netName: (e && e.name) || "Error" };
@@ -88,6 +144,14 @@ const bridgeHelperJS = `(function () {
         if ("biz_data" in inner) out.data = inner.biz_data;
         else out.data = inner;
       }
+    }
+    const ch = extractChallenge(j);
+    if (ch) { out.verify_challenge = ch; out.verify = true; }
+    if (out.code === 40303 || out.code === 40304) out.verify = true;
+    if (res.waf) { out.waf = res.waf; out.verify = true; }
+    if (res.trace_id) {
+      if (ch) { if (!ch.trace_id) ch.trace_id = res.trace_id; }
+      else out.trace_id = res.trace_id;
     }
     if (res.verify && (out.code !== 0 || res.status === 429 || res.status === 403 || res.status >= 400)) out.verify = true;
     return out;
@@ -663,15 +727,36 @@ const bridgeHelperJS = `(function () {
     handleEvent(st, ev, obj);
   }
 
-  function failFromHTTP(st, status, text) {
+  function failFromHTTP(st, status, text, headers) {
     let code = -1;
+    let ch = null;
+    let traceID = "";
     try {
       const j = JSON.parse(text);
       if (j && j.data && typeof j.data.biz_code === "number") code = j.data.biz_code;
       else if (j && typeof j.code === "number") code = j.code;
+      ch = extractChallenge(j);
+      if (j && typeof j === "object") {
+        traceID = String(j.trace_id || j.traceId || j.log_id || j.logId || "");
+      }
     } catch (e) {}
-    const verify = status === 429 || status === 403 || looksLikeVerify(text);
-    push(st, { t: "error", status: status, code: code, verify: verify });
+    const h = headers || {};
+    if (!traceID) traceID = String(h["x-ds-trace-id"] || "");
+    const waf = wafKind(status, h);
+    if (ch && !ch.trace_id && traceID) ch.trace_id = traceID.slice(0, 128);
+    const verify = !!(waf || status === 429 || status === 403 || code === 40303 || code === 40304 || ch || looksLikeVerify(text));
+    const ev = { t: "error", status: status, code: code, verify: verify };
+    if (ch) ev.verify_challenge = ch;
+    if (waf) ev.waf = waf;
+    push(st, ev);
+  }
+
+  function respHeaders(r) {
+    return {
+      "x-amzn-waf-action": headerOf(r, "x-amzn-waf-action"),
+      "cf-mitigated": headerOf(r, "cf-mitigated"),
+      "x-ds-trace-id": headerOf(r, "x-ds-trace-id")
+    };
   }
 
   dm.startStream = async function (path, body, powHeader) {
@@ -683,6 +768,10 @@ const bridgeHelperJS = `(function () {
       try {
         const headers = withAuth({ "Content-Type": "application/json", Accept: "text/event-stream", "x-client-locale": "zh_CN" });
         if (powHeader) headers["X-DS-PoW-Response"] = powHeader;
+        if (dm.challengeResponse) {
+          headers["x-ds-challenge-response"] = dm.challengeResponse;
+          dm.challengeResponse = "";
+        }
         const r = await fetch(path, {
           method: "POST",
           credentials: "include",
@@ -693,7 +782,7 @@ const bridgeHelperJS = `(function () {
         if (!r.ok) {
           let text = "";
           try { text = await r.text(); } catch (e) {}
-          failFromHTTP(st, r.status, text);
+          failFromHTTP(st, r.status, text, respHeaders(r));
           return;
         }
         const ct = (r.headers.get("content-type") || "").toLowerCase();
@@ -701,8 +790,8 @@ const bridgeHelperJS = `(function () {
           let text = "";
           try { text = await r.text(); } catch (e) {}
           // Usually a JSON envelope with biz_code/biz_msg when the server
-          // declines to stream (auth, rate limit, validation).
-          failFromHTTP(st, r.status, text);
+          // declines to stream (auth, rate limit, validation, challenge).
+          failFromHTTP(st, r.status, text, respHeaders(r));
           return;
         }
         const reader = r.body.getReader();
@@ -737,6 +826,14 @@ const bridgeHelperJS = `(function () {
 
   dm.startCompletion = async function (body, powHeader) {
     return await dm.startStream("/api/v0/chat/completion", body, powHeader);
+  };
+
+  // Store the encoded x-ds-challenge-response for the next stream request.
+  // Consumed once by dm.startStream so a stale token never leaks to a later
+  // unrelated request.
+  dm.setChallengeResponse = function (token) {
+    dm.challengeResponse = String(token || "");
+    return "ok";
   };
 
   // Upload one file (base64 from Go) through the page as multipart/form-data

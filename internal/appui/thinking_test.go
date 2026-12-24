@@ -1,6 +1,7 @@
 package appui
 
 import (
+	"strings"
 	"testing"
 
 	"deepmac/internal/model"
@@ -63,5 +64,28 @@ func TestHasTraceAndSeconds(t *testing.T) {
 	plain := model.Message{Fragments: []model.Fragment{{Type: model.FragResponse, Content: "hi"}}}
 	if hasTrace(plain) {
 		t.Fatal("plain answer should not have trace")
+	}
+}
+
+func TestNormalizeThinkMarkdownUnwrapsTextFences(t *testing.T) {
+	cases := []string{
+		"先想一下。\n```text\n这里是正常思考文字\n第二行\n```\n结论。",
+		"开头。\n```\n这里是裸围栏里的文字\n```\n结尾。",
+		"开头。\n```text\n未闭合的正常文字\n继续思考",
+		"开头。\n```\n未闭合的裸围栏\n继续思考",
+	}
+	for _, in := range cases {
+		got := normalizeThinkMarkdown(in)
+		if strings.Contains(got, "```") {
+			t.Fatalf("thinking still has fence: %q", got)
+		}
+		if !strings.Contains(got, "继续思考") && !strings.Contains(got, "这里") {
+			t.Fatalf("prose lost: %q", got)
+		}
+	}
+	// Real code fences are kept and auto-closed when streaming leaves them open.
+	code := normalizeThinkMarkdown("先看代码：\n```js\nconst a = 1;\n")
+	if !strings.Contains(code, "```js") || !strings.HasSuffix(code, "\n```") {
+		t.Fatalf("js fence not preserved/closed: %q", code)
 	}
 }

@@ -282,6 +282,7 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 							if !a.thinkAll[m.ID] && utf8.RuneCountInString(content) > thinkTrimAtRunes {
 								content, truncated = thinkTail(content, thinkWindowRunes)
 							}
+							content = normalizeThinkMarkdown(content)
 							fi, mdContent, mdTruncated := i, content, truncated
 							railBlock(fmt.Sprintf("think-%s-%d", id, fi), false, "", func() {
 								if mdTruncated {

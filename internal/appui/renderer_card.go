@@ -162,7 +162,7 @@ type cardSpec struct {
 
 func cardParse(source string) (*cardSpec, error) {
 	var spec cardSpec
-	if err := json.Unmarshal([]byte(source), &spec); err != nil {
+	if err := json.Unmarshal([]byte(repairJSONSource(source)), &spec); err != nil {
 		return nil, fmt.Errorf("JSON 格式或字段类型有误：%s", simplifyJSONErr(err))
 	}
 	spec.Type = strings.ToLower(strings.TrimSpace(spec.Type))

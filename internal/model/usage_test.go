@@ -60,20 +60,27 @@ func TestRendererPromptBlocksRemainHidden(t *testing.T) {
 	}
 }
 
-func TestRendererPromptV6BalancedComponents(t *testing.T) {
-	if RendererPromptMarker != "【内容渲染协议 v6】" {
-		t.Fatalf("marker = %q, want v6", RendererPromptMarker)
+func TestRendererPromptV7StrictJSONAndCards(t *testing.T) {
+	if RendererPromptMarker != "【内容渲染协议 v7】" {
+		t.Fatalf("marker = %q, want v7", RendererPromptMarker)
 	}
 	p := DefaultRendererPrompt
 	for _, want := range []string{
 		RendererPromptMarker, "均衡覆盖", "雨露均沾", " card html", "可调参数", "自定义交互",
+		"绝不能用 json、text、html、weather、quiz 等语言名或裸围栏代替",
+		"字符串值内严禁直接换行", "属性统一改用单引号", "输出前强制自查",
+		"正确转义示例", "class='wrap'",
 	} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("prompt missing %q", want)
 		}
 	}
-	old := "用户正文" + RendererPromptBlock("【内容渲染协议 v5】旧协议") + "结尾"
+	old := "用户正文" + RendererPromptBlock("【内容渲染协议 v6】旧协议") + "结尾"
 	if strings.Contains(ExtractRendererBlocks(old), RendererPromptMarker) {
-		t.Fatal("old v5 conversation should not match v6 marker")
+		t.Fatal("old v6 conversation should not match v7 marker")
+	}
+	promptBlock := RendererPromptBlock(p)
+	if !strings.Contains(promptBlock, "```card") {
+		t.Fatal("prompt should include a card fence example")
 	}
 }

@@ -45,7 +45,8 @@ type chartHit struct {
 // chartParse validates the JSON schema strictly and returns a friendly error
 // that is safe to show in the UI (never a stack trace).
 func chartParse(source string) (*chartSpec, error) {
-	dec := json.NewDecoder(strings.NewReader(source))
+	fixed := repairJSONSource(source)
+	dec := json.NewDecoder(strings.NewReader(fixed))
 	dec.UseNumber()
 	var raw map[string]json.RawMessage
 	if err := dec.Decode(&raw); err != nil {
@@ -55,7 +56,7 @@ func chartParse(source string) (*chartSpec, error) {
 		return nil, fmt.Errorf("内容为空，需要一个 JSON 对象")
 	}
 	var spec chartSpec
-	if err := json.Unmarshal([]byte(source), &spec); err != nil {
+	if err := json.Unmarshal([]byte(fixed), &spec); err != nil {
 		return nil, fmt.Errorf("字段类型不正确：%v", simplifyJSONErr(err))
 	}
 	spec.Type = strings.ToLower(strings.TrimSpace(spec.Type))

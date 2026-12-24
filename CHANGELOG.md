@@ -1,5 +1,14 @@
 # 更新内容
 
+## 2026-12-25 — 卡片 JSON 容错、渲染提示词 v7 与思考 text 围栏修复（0.6.41）
+
+- 卡片渲染失败根因：真实会话中模型把 `card html` 的 HTML 字符串直接写成多行（字符串内有裸换行）且 HTML 属性使用未转义双引号，严格 `json.Unmarshal` 报“出现了非法字符”；同时 v6 提示词自相矛盾地写着“严禁用 card…作卡片围栏语言”。
+- 新增 `renderer_json_repair.go`：`repairJSONSource` 对非法 JSON 做扫描式修复，只修复字符串内裸换行/制表符、HTML 属性中未转义双引号、原始反斜杠（JS 正则/CSS 转义）、尾随逗号与字符串外注释，并容忍对象外围多余文字；合法 JSON 原样返回。`cardParse`、`chartParse`、`looksLikeCardJSON`、`looksLikeChartJSON` 全部接入；用真实失败卡片原文（5030 字符）验证可解析为 `type=html`。
+- 卡片围栏救援：答案渲染额外注册 `text` / `txt` / `plaintext` 围栏，若内容能被识别为合法卡片或图表 JSON 则按组件渲染，普通文本仍按代码块显示；卡片 fallback 增加「让模型修复」按钮。
+- 提示词升级为 v7（`RendererPromptMarker`）：去掉“严禁用 card”的错误句子，明确唯一围栏、严格 JSON 与转义要求，补充 `card html` 正确转义示例（单引号 HTML 属性、无裸换行）和输出前强制自查；v6 旧会话会自动注入 v7。
+- 思考区修复：新增 `normalizeThinkMarkdown`，在渲染每个 THINK 片段前去除裸围栏与 `text` / `txt` / `plain` / `plaintext` / `md` / `markdown` 围栏，丢弃散落围栏行，未闭合的真实代码围栏自动补全；避免 `text` 代码块把后续正常思考文字全部包住。
+- 测试：新增 `renderer_json_repair_test.go` 覆盖真实 HTML 卡片原文、原生卡片/图表容错、合法 JSON 不被改动、JS 原始反斜杠、text 围栏救援；新增思考围栏归一化测试；`go test ./... -count=1` 与 `go vet ./...` 全部通过。
+
 ## 2026-12-24 — 弹窗统一磨砂背景、消除分界线与模糊恢复延迟（0.6.40）
 
 - 统一模糊机制（`renderer_htmlcard.go` / `renderer_html.go`）：移除给 WKWebView 单独注入 CSS `blur(22px)` 的 `syncModalWebViewBlur` / `applyModalBlur` / `blurWebView` 及 `blurMu` / `modalBlurOn` / `blurGen` 状态机。改为在加载完成后通过 `CapturePage` 缓存内联组件与预览页画面；弹窗打开时不再向场景放置原生 `ui.WebView`（mygo 自动隐藏 WKWebView），直接在原位置用 `ui.Image(...).Fit(ui.FillBox)` 把画面画进 scene，由弹窗自身的 `glass.Blur` 与 scrim 统一虚化，彻底消除组件与周围背景的分界线、明暗不均与内容漏出。菜单类浮层仍不模糊背景（`anyModalOpen` 规则不变）。

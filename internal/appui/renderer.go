@@ -374,7 +374,7 @@ func reclaimMemory() {
 // options. Thinking blocks keep the old code renderer.
 func (a *App) registerRendererCode() {
 	handlers := map[string]func(c *ui.Context, b *markdown.CodeBlockView){}
-	langs := []string{rendererKindMermaid, rendererKindChart, rendererKindCard, "json", ""}
+	langs := []string{rendererKindMermaid, rendererKindChart, rendererKindCard, "json", "text", "txt", "plaintext", ""}
 	langs = append(langs, cardFenceAliases...)
 	for _, lang := range langs {
 		lang := lang
@@ -489,7 +489,7 @@ func looksLikeCardJSON(code string) bool {
 	var probe struct {
 		Type string `json:"type"`
 	}
-	if jsonUnmarshalStrict(trim, &probe) != nil || !isKnownCardType(probe.Type) {
+	if jsonUnmarshalStrict(repairJSONSource(trim), &probe) != nil || !isKnownCardType(probe.Type) {
 		return false
 	}
 	_, err := cardParse(trim)
@@ -505,7 +505,7 @@ func looksLikeChartJSON(code string) bool {
 	var probe struct {
 		Type string `json:"type"`
 	}
-	if jsonUnmarshalStrict(trim, &probe) != nil {
+	if jsonUnmarshalStrict(repairJSONSource(trim), &probe) != nil {
 		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(probe.Type)) {
@@ -535,7 +535,7 @@ func rendererFenceKind(lang, code string, enabled bool) (string, bool) {
 			return rendererKindCard, true
 		}
 	}
-	if l == "json" || l == "" {
+	if l == "json" || l == "" || l == "text" || l == "txt" || l == "plaintext" {
 		if enabled {
 			if looksLikeCardJSON(code) {
 				return rendererKindCard, true
@@ -1400,6 +1400,9 @@ func (a *App) rendererCardFallback(c *ui.Context, p palette, source, errMsg stri
 		ui.Column(c).FillWidth().Background(p.codeBg).Border(1, p.hairline).Radius(12).
 			Padding(10, 12, 12, 12).Children(func() {
 			ui.Text(c, truncateRendererSource(source, 2400)).FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
+		})
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+			softButton(c, p, "让模型修复", true, func() { a.requestRendererFix(rendererKindCard, source, errMsg) })
 		})
 	})
 }

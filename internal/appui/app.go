@@ -265,6 +265,7 @@ type App struct {
 	panelRefs     map[string]int
 	panelFocusURL string
 	panelScroll   ui.ScrollState
+	panelSeq      int // bumped on every open so result rows replay their stagger
 
 	// Composer attachments and inline user-message editing.
 	attachments  []*attachment

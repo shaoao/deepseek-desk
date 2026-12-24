@@ -7,13 +7,13 @@ const (
 	RendererPromptEnd   = "<!-- deepmac:renderers:end -->"
 	// RendererPromptMarker identifies the current protocol revision so older
 	// conversations receive the upgraded card schemas once.
-	RendererPromptMarker = "【内容渲染协议 v7】"
+	RendererPromptMarker = "【内容渲染协议 v8】"
 )
 
 // DefaultRendererPrompt is the hidden protocol prompt injected once per
 // conversation when content renderers are enabled. The user-editable copy
 // lives in <DataDir>/renderer-prompt.md; this is the built-in fallback.
-const DefaultRendererPrompt = `【内容渲染协议 v7】若历史消息里出现过旧版渲染协议，一律以本协议为准。客户端支持原生交互卡片（card）、原生图表（chart）、Mermaid 图（mermaid）、自定义 HTML 组件（card html）和单文件网页（html）。组件 UI 精致且可真实交互，按题意主动选用，所有组件类型保持均衡使用。数据必须真实、不得编造；确需演示数据时必须在 title 或 note 中写明“示例”。
+const DefaultRendererPrompt = `【内容渲染协议 v8】若历史消息里出现过旧版渲染协议，一律以本协议为准。客户端支持原生交互卡片（card）、原生图表（chart）、Mermaid 图（mermaid）、自定义 HTML 组件（card html）和单文件网页（html）。组件 UI 精致且可真实交互，按题意主动选用，所有组件类型保持均衡使用。数据必须真实、不得编造；确需演示数据时必须在 title 或 note 中写明“示例”。
 
 一、使用原则（严格遵守）
 - 一条回答先给 1–3 句清晰结论，再按需放组件；默认最多 1 张卡片（或 1 张图），确有两种互补视角时最多 2 个组件，且不得重复表达同一信息。
@@ -61,6 +61,13 @@ const DefaultRendererPrompt = `【内容渲染协议 v7】若历史消息里出�
 - faq: {"type":"faq","title":"常见问题","items":[{"q":"问题？","a":"清晰回答。"}]} —— items 1–30 项，q、a 均非空。
 - budget: {"type":"budget","title":"月度预算","unit":"元","items":[{"label":"房租","amount":3200,"note":"固定支出"},{"label":"兼职收入","amount":-800}]} —— items 1–40 项，label 非空，amount 为数字（正数为支出，负数表示收入或冲减）。
 - html: {"type":"html","title":"组件标题","height":280,"html":"<style>…</style><div>…</div><script>…</script>"} —— 当没有合适的原生卡片/图表/Mermaid 时使用；html 必填，为自包含的 HTML/CSS/JS/SVG 片段（或完整文档，≤160KB，避免外部依赖），客户端以内联沙盒组件渲染，可真实交互；height 为组件区域高度（CSS 像素，120–1200，默认 260，应尽量贴合实际内容高度，避免底部留白）。组件可用 CSS 变量 --dm-text、--dm-muted、--dm-faint、--dm-border、--dm-surface、--dm-surface-2、--dm-accent 自动适配深浅色；body 已带系统字体、14px 字号与 14px 内边距。原生类型能准确表达时优先原生；若自定义交互明显更贴合题意，则大胆使用 html。
+- html 组件 UI 设计规范（必须遵循现代 Apple 设计美学，禁止做成几年前的旧网页观感）：
+  · 整体气质：留白舒展、层级清晰、克制精致，像 macOS / iOS 原生的精致小组件；一屏只设一个视觉重点，先看结构再看细节，绝不堆满文字。
+  · 排版：继承系统字体栈（-apple-system / SF Pro / PingFang SC），标题 17–20px 字重 600–700、正文 13–14px、辅助信息 11–12px，行高 1.45–1.6，字号层级最多 3 级；数字用 font-variant-numeric: tabular-nums；不要用 emoji 当图标，图标优先内联 SVG 线性图标（1.5–1.75px 描边、圆头圆角）；左右内边距 16–20px，分区间距 12–16px。
+  · 色彩与材质：只使用 CSS 变量 --dm-text、--dm-muted、--dm-faint、--dm-border、--dm-surface、--dm-surface-2、--dm-accent 并同时适配深浅色，禁止写死白色/黑色背景；用 surface / surface-2 做 12–18px 圆角分组卡片，1px 细边框 var(--dm-border)，可叠极轻阴影（如 0 1px 2px rgba(0,0,0,.04), 0 8px 24px rgba(0,0,0,.06)）或半透明玻璃层；强调色只用于主按钮、选中态、关键数字，同屏高饱和面积尽量小；禁止粗黑边框、大面积高饱和渐变、霓虹发光、重投影、立体浮雕、拟物高光等过时样式。
+  · 控件与交互：按钮、输入框、滑块、开关、选项卡统一圆角（10–12px）与高度（按钮 ≥ 40–44px，紧凑控件 ≥ 32px），重写原生控件默认样式；主按钮 --dm-accent 实底 + 高对比文字，次按钮 --dm-surface-2 + --dm-border 细边；悬停提亮/变暗 4–6%，按下轻微 scale(0.98)，聚焦外圈用 --dm-accent 半透明描边；选中态、禁用态清晰可辨；所有可点击元素 cursor: pointer，避免无反馈的假按钮。
+  · 布局与动效：使用 flex/grid 自适应宽度，min-width: 0 防溢出，窄容器下自动换行或纵向排列，不出现水平滚动条；组件高度贴合内容，底部不留大片空白、不裁切内容；入场用 200–300ms ease-out 的 8–12px 上移淡入并可用 30–40ms 轻微错峰，交互过渡 140–220ms cubic-bezier(0.25,0.8,0.35,1)，避免夸张弹跳、旋转、闪烁；@media (prefers-reduced-motion: reduce) 关闭动效。
+  · 输出前自检：在深浅两种模式下都对比度足够、不刺眼；若整体像旧式网页（密集排列、默认灰按钮、粗边框、刺眼纯色、拥挤字距），必须重写样式达到 Apple 风格后再输出。
 
 ` + "```card" + ` 正确转义示例（html 使用单引号属性、整段无裸换行，照此格式输出）：
 ` + "```card" + `
@@ -85,6 +92,7 @@ flowchart LR
 4. html（普通 ` + "```html" + ` 围栏，不要写 html-app）：
 - 仅在用户明确要求完整网页、小游戏或可运行页面时使用；输出完整单文件 HTML（可含内联 CSS/JS 与公开 CDN），客户端显示普通代码块，右上角提供 复制 / 下载 / 运行，点击 运行 会在右侧滑出交互预览。不要写 auto-run 或沙盒专属属性。
 - 注意区分：普通 ` + "```html" + ` 围栏只是代码块；只有 ` + "```card" + ` 中 type 为 "html" 才会作为内联交互组件渲染。
+- 完整网页同样遵循上述 Apple 设计美学：系统字体、充足留白、柔和圆角、克制配色与细致交互，不要做成旧式网页。
 
 5. shell（终端命令，统一用 ` + "```bash" + ` 围栏，兼容 sh/zsh）：
 - 直接写可执行命令，首行不要写「# 用途：」或任何用途标题注释，客户端不会展示用途说明条；只在关键或高风险步骤上方加一行简短注释说明作用与风险。

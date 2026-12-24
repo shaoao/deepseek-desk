@@ -639,6 +639,7 @@ func (a *App) openSearchPanel(items []model.SearchResult, refs map[string]int, f
 	a.panelRefs = refs
 	a.panelFocusURL = focusURL
 	a.panelScroll = ui.ScrollState{}
+	a.panelSeq++
 	a.redraw()
 }
 
@@ -742,14 +743,16 @@ func (a *App) searchPanel(c *ui.Context, p palette) {
 
 func (a *App) panelRow(c *ui.Context, p palette, idx int, r model.SearchResult) {
 	focused := a.panelFocusURL != "" && r.URL == a.panelFocusURL
-	delay := time.Duration(idx) * 20 * time.Millisecond
+	// Top-to-bottom cascade: each result fades and floats up a beat after
+	// the one above it. The delay is capped so long lists do not crawl.
+	delay := time.Duration(idx) * 28 * time.Millisecond
 	if idx > 10 {
-		delay = 10 * 20 * time.Millisecond
+		delay = 10 * 28 * time.Millisecond
 	}
-	row := ui.Column(c).Key(fmt.Sprintf("pres:%d:%s", idx, r.URL)).
+	row := ui.Column(c).Key(fmt.Sprintf("pres:%d:%d:%s", a.panelSeq, idx, r.URL)).
 		Transition(ui.ElementTransition{
-			Animation: &ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut, Delay: delay},
-			Enter:     &ui.Motion{Y: 8, Opacity: 0},
+			Animation: &ui.Animation{Duration: 320 * time.Millisecond, Ease: ui.EaseOut, Delay: delay},
+			Enter:     &ui.Motion{Y: 12, Opacity: 0, Scale: 0.985},
 			Position:  true,
 		}).
 		FillWidth().Padding(11, 12, 10, 12).Radius(12).
@@ -777,7 +780,7 @@ func (a *App) panelRow(c *ui.Context, p palette, idx int, r model.SearchResult) 
 				ui.Text(c, d).FontSize(12).TextColor(p.muted)
 			}
 			if n, ok := a.panelRefs[r.URL]; ok && n > 0 {
-				badge := ui.Box(c).Size(18, 18).Radius(5).Background(p.surfaceHov).
+				badge := ui.Box(c).Size(18, 18).Radius(5, 5, 5, 0).Background(p.surfaceHov).
 					Border(1, p.border).Center().Margin(0, 0, 0, 4)
 				badge.Children(func() {
 					ui.Text(c, strconv.Itoa(n)).FontSize(10.5).FontWeight(600).TextColor(p.muted)

@@ -60,9 +60,9 @@ func TestRendererPromptBlocksRemainHidden(t *testing.T) {
 	}
 }
 
-func TestRendererPromptV7StrictJSONAndCards(t *testing.T) {
-	if RendererPromptMarker != "【内容渲染协议 v7】" {
-		t.Fatalf("marker = %q, want v7", RendererPromptMarker)
+func TestRendererPromptV8StrictJSONAndCards(t *testing.T) {
+	if RendererPromptMarker != "【内容渲染协议 v8】" {
+		t.Fatalf("marker = %q, want v8", RendererPromptMarker)
 	}
 	p := DefaultRendererPrompt
 	for _, want := range []string{
@@ -70,14 +70,15 @@ func TestRendererPromptV7StrictJSONAndCards(t *testing.T) {
 		"绝不能用 json、text、html、weather、quiz 等语言名或裸围栏代替",
 		"字符串值内严禁直接换行", "属性统一改用单引号", "输出前强制自查",
 		"正确转义示例", "class='wrap'",
+		"Apple 设计美学", "tabular-nums", "prefers-reduced-motion", "禁止粗黑边框",
 	} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("prompt missing %q", want)
 		}
 	}
-	old := "用户正文" + RendererPromptBlock("【内容渲染协议 v6】旧协议") + "结尾"
+	old := "用户正文" + RendererPromptBlock("【内容渲染协议 v7】旧协议") + "结尾"
 	if strings.Contains(ExtractRendererBlocks(old), RendererPromptMarker) {
-		t.Fatal("old v6 conversation should not match v7 marker")
+		t.Fatal("old v7 conversation should not match v8 marker")
 	}
 	promptBlock := RendererPromptBlock(p)
 	if !strings.Contains(promptBlock, "```card") {

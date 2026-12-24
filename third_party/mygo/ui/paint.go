@@ -1703,6 +1703,12 @@ func (p *Painter) Stroke(r Rect, c Color, radius, width float32) {
 	p.fill(r, [4]float32{radius, radius, radius, radius}, Color{}, width, c)
 }
 
+// StrokeRadii paints the outline of a rectangle whose corners have radii of
+// their own, clockwise from the top left.
+func (p *Painter) StrokeRadii(r Rect, radii [4]float32, c Color, width float32) {
+	p.fill(r, radii, Color{}, width, c)
+}
+
 // StrokeDashed paints the outline of a rounded rectangle in dashes, as a
 // dashed border.
 func (p *Painter) StrokeDashed(r Rect, c Color, radius, width float32) {

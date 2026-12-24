@@ -432,7 +432,7 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 	// Height above the baseline plus Depth below it sum to the body size, so
 	// the badge stays level with the surrounding glyphs at every reading size.
 	boxH := size * 0.94
-	boxD := size * 0.12
+	boxD := size * 0.22
 	boxW := tw + size*0.46
 	if minW := size * 0.96; boxW < minW {
 		boxW = minW
@@ -466,7 +466,7 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 			// it can sit a hair below the inline object's descent box and peek
 			// out under the pill. Extending the painted fill a little downward
 			// keeps the badge clean with no line beneath it.
-			rr := ui.Rect{X: r.X + leftGap, Y: r.Y, W: boxW, H: boxH + size*0.12}
+			rr := ui.Rect{X: r.X + leftGap, Y: r.Y, W: boxW, H: boxH + boxD}
 			// Neutral inline reference chip matching the original reading style:
 			// quiet grey fill, hairline border and muted numeral — no accent
 			// gradient so citations never compete with the answer text.
@@ -482,8 +482,11 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 				border = ui.RGBA(0, 0, 0, 0.10)
 				ink = ui.Hex("#77777f")
 			}
-			p.Fill(rr, fill, radius)
-			p.Stroke(rr, border, radius, 1)
+			// Three rounded corners and a square bottom-left corner, like a
+			// speech/citation chip anchored to the text baseline.
+			corners := [4]float32{radius, radius, radius, 0}
+			p.FillRadii(rr, corners, fill)
+			p.StrokeRadii(rr, corners, border, 1)
 			x := rr.X + (rr.W-tw)/2
 			// Put the digit's visual centre (baseline - capH/2) on the badge's
 			// vertical centre, so it reads centered instead of riding high.

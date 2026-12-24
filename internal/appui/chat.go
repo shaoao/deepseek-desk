@@ -47,7 +47,6 @@ func (a *App) view(c *ui.Context) {
 	if a.rend != nil {
 		a.rend.frame++
 		a.pruneInlineHTMLViews()
-		a.syncModalWebViewBlur()
 	}
 	if a.bootFrame {
 		a.bootFrame = false

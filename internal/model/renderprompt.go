@@ -57,7 +57,7 @@ const DefaultRendererPrompt = `【内容渲染协议 v6】客户端支持原生�
 - proscons: {"type":"proscons","title":"优缺点","pros":["优点一","优点二"],"cons":["缺点一"]} —— pros、cons 各最多 20 条短句，至少一边非空。
 - faq: {"type":"faq","title":"常见问题","items":[{"q":"问题？","a":"清晰回答。"}]} —— items 1–30 项，q、a 均非空。
 - budget: {"type":"budget","title":"月度预算","unit":"元","items":[{"label":"房租","amount":3200,"note":"固定支出"},{"label":"兼职收入","amount":-800}]} —— items 1–40 项，label 非空，amount 为数字（正数为支出，负数表示收入或冲减）。
-- html: {"type":"html","title":"组件标题","height":280,"html":"<style>…</style><div>…</div><script>…</script>"} —— 当没有合适的原生卡片/图表/Mermaid 时使用；html 必填，为自包含的 HTML/CSS/JS/SVG 片段（或完整文档，≤160KB，避免外部依赖），客户端以内联沙盒组件渲染，可真实交互；height 为组件区域高度（CSS 像素，120–1200，默认 260）。组件可用 CSS 变量 --dm-text、--dm-muted、--dm-faint、--dm-border、--dm-surface、--dm-surface-2、--dm-accent 自动适配深浅色；body 已带系统字体、14px 字号与 14px 内边距。原生类型能准确表达时优先原生；若自定义交互明显更贴合题意，则大胆使用 html。
+- html: {"type":"html","title":"组件标题","height":280,"html":"<style>…</style><div>…</div><script>…</script>"} —— 当没有合适的原生卡片/图表/Mermaid 时使用；html 必填，为自包含的 HTML/CSS/JS/SVG 片段（或完整文档，≤160KB，避免外部依赖），客户端以内联沙盒组件渲染，可真实交互；height 为组件区域高度（CSS 像素，120–1200，默认 260，应尽量贴合实际内容高度，避免底部留白）。组件可用 CSS 变量 --dm-text、--dm-muted、--dm-faint、--dm-border、--dm-surface、--dm-surface-2、--dm-accent 自动适配深浅色；body 已带系统字体、14px 字号与 14px 内边距。原生类型能准确表达时优先原生；若自定义交互明显更贴合题意，则大胆使用 html。
 
 2. chart（围栏 ` + "```chart" + `）：
 - bar/line/radar: {"type":"line","title":"响应耗时趋势","unit":"ms","labels":["周一","周二","周三"],"series":[{"name":"P50","data":[120,110,98]},{"name":"P95","data":[310,295,260]}]} —— 每组 series.data 长度必须严格等于 labels 长度，元素只能是数字，series 1–12 组，labels 1–120 项。

@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.37"
+const Version = "0.6.38"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -69,17 +69,18 @@ type App struct {
 	// skipped for that frame so launch paints the UI at rest instead of
 	// churning offscreen surfaces through a 60 fps entrance, which keeps
 	// the startup memory peak low.
-	bootFrame         bool
-	bootPaint         bool
-	settingsQuery     string // settings search keyword
-	settingsHighlight string // setting row title to emphasize after jumping
-	settingsLineIdx   int    // line-height preset index
-	settingsSpaceIdx  int    // letter-spacing preset index
-	settingsSpeedIdx  int    // read-aloud speed preset index
-	settingsWidthIdx  int    // content width preset index
-	sidebarOpen       bool
-	sessScroll        ui.ScrollState // sidebar session list scroll position
-	sessMoreAt        time.Time      // last lazy-load request (throttles retries)
+	bootFrame           bool
+	bootPaint           bool
+	settingsQuery       string // settings search keyword
+	settingsSearchFocus bool   // keep keyboard focus in the settings search field while typing
+	settingsHighlight   string // setting row title to emphasize after jumping
+	settingsLineIdx     int    // line-height preset index
+	settingsSpaceIdx    int    // letter-spacing preset index
+	settingsSpeedIdx    int    // read-aloud speed preset index
+	settingsWidthIdx    int    // content width preset index
+	sidebarOpen         bool
+	sessScroll          ui.ScrollState // sidebar session list scroll position
+	sessMoreAt          time.Time      // last lazy-load request (throttles retries)
 	// Sliding selection indicators. The bounds measured during a frame feed
 	// the spring target of the next frame, so the highlight glides between
 	// rows instead of cross-fading in place.
@@ -373,10 +374,6 @@ type App struct {
 	verifyAutoArmed bool
 	verifyPrompting bool
 	verifyGen       int
-	// modalBlurOn tracks whether inline WebViews have been frosted to match
-	// the backdrop blur of an open modal (scene blur cannot reach native views).
-	blurMu      sync.Mutex
-	modalBlurOn bool
 	// Risk-control captcha modal (Shumei widget in its own sandboxed WebView).
 	capMu        sync.Mutex
 	capOpen      bool

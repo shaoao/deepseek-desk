@@ -1,5 +1,13 @@
 # 更新内容
 
+## 2026-12-24 — 弹窗仅模糊背景、设置搜索对齐与组件底部收紧（0.6.38）
+
+- 取消组件直接模糊：移除 0.6.36 对内联 HTML WebView 注入的 `filter: blur(22px)` 与 `syncModalWebViewBlur` / `applyModalBlur` / `blurWebView` 逻辑，弹窗继续使用自身 `glass.Blur` 背景虚化与半透明遮罩，HTML 组件内容保持清晰不受影响。
+- 设置侧栏搜索框对齐（`settings.go`）：去掉 `searchWrap` 左右额外 margin（`Margin(0, 0, 8, 0)`），与下方「账号管理」等分类块左右边界完全一致。
+- 设置搜索焦点保持：新增 `settingsSearchFocus`，在输入内容与点击清空后每帧对 `settings-search-input` 调用 `Focus(PreventScroll)`；Esc 与关闭设置时复位。
+- HTML 组件底部收紧（`renderer_htmlcard.go`）：`OnDidFinishLoad` 后测量文档实际 `scrollHeight`（并在 180ms 后复测）存入 `inlineHTMLView.contentH`，`renderCardHTML` 在不超过模型指定 `height` 且不低于 120px 的前提下按实测高度收紧 WebView；body 底部内边距 14→8px、卡片底部内边距 14→10px；渲染协议 v6 的 html 字段说明补充「height 贴合实际内容、避免底部留白」。
+- 验证：`gofmt -l internal/ main.go`、`go vet ./...`、`go test -count=1 ./...` 全通过；离屏截图核对设置侧栏搜索框与分类块对齐、弹窗背景模糊。
+
 ## 2026-12-24 — 设置搜索直接显示原始控件（0.6.37）
 
 - 设置搜索去掉二次跳转：搜索结果不再渲染「在「对话」中打开 >」的中间卡片，改为按分区直接渲染命中的原始设置控件（开关、分段选择、下拉、操作按钮），搜到即改，无需再点一次。

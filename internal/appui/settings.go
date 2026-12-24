@@ -50,6 +50,7 @@ func (a *App) openSettings() {
 	a.syncSettingsIndices(set)
 	a.toneSel = set.Tone
 	a.settingsOpen = true
+	a.settingsSearchFocus = false
 	if a.settingsTab == "reading" {
 		a.settingsTab = "appearance"
 	}
@@ -76,6 +77,7 @@ func (a *App) openSettings() {
 func (a *App) closeSettings() {
 	a.settingsOpen = false
 	a.settingsQuery = ""
+	a.settingsSearchFocus = false
 	a.settingsHighlight = ""
 	a.confirmLogout = false
 	a.voiceMenuOpen = false
@@ -357,8 +359,8 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 			ui.Text(c, "设置").FontSize(14.5).FontWeight(620).TextColor(p.text)
 		})
 
-		// Apple-style search field above 账号管理.
-		searchWrap := ui.Row(c).Height(30).FillWidth().Margin(0, 2, 8, 4).Padding(0, 8).Radius(8).
+		// Apple-style search field above 账号管理, flush with the category rows.
+		searchWrap := ui.Row(c).Height(30).FillWidth().Margin(0, 0, 8, 0).Padding(0, 8).Radius(8).
 			AlignItems(ui.Center).Gap(6).
 			Background(p.surface).Border(1, p.hairline)
 		searchWrap.Children(func() {
@@ -366,13 +368,18 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 			inp := ui.TextInputBase(c.Key("settings-search-input"), &a.settingsQuery).Grow(1).Height(26).
 				FontSize(12.5).TextColor(p.text).Placeholder("搜索设置").PlaceholderColor(p.faint).
 				CaretWidth(1.5).CaretColor(p.accent).Label("搜索设置")
+			if strings.TrimSpace(a.settingsQuery) != "" || a.settingsSearchFocus {
+				inp.Focus(ui.FocusOptions{PreventScroll: true})
+			}
 			inp.OnTextKey(func(k ui.TextKey) bool {
 				if k.Key == ui.KeyEscape {
 					a.settingsQuery = ""
+					a.settingsSearchFocus = false
 					a.settingsRight = ui.ScrollState{}
 					a.redraw()
 					return true
 				}
+				a.settingsSearchFocus = true
 				a.settingsRight = ui.ScrollState{}
 				return false
 			})
@@ -380,6 +387,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 				clearBtn := ui.Box(c).Size(18, 18).Radius(9).Center().Shrink(0).
 					Cursor(ui.CursorPointer).Label("清空搜索").Tooltip("清空").OnClick(func() {
 					a.settingsQuery = ""
+					a.settingsSearchFocus = true
 					a.redraw()
 				})
 				clearBtn.Background(pick(clearBtn.Hovered(), p.borderStrong, p.border))

@@ -86,8 +86,12 @@ type App struct {
 	narrowLayout      bool
 	sidebarAutoHidden bool
 	mainW             float32
-	sessScroll        ui.ScrollState // sidebar session list scroll position
-	sessMoreAt        time.Time      // last lazy-load request (throttles retries)
+	// contentPaneW is the stable conversation-pane width the transcript and
+	// composer lay out against while the sidebar animates. Keyboard-free
+	// resize would otherwise reflow every message at every animation frame.
+	contentPaneW float32
+	sessScroll   ui.ScrollState // sidebar session list scroll position
+	sessMoreAt   time.Time      // last lazy-load request (throttles retries)
 	// Sliding selection indicators. The bounds measured during a frame feed
 	// the spring target of the next frame, so the highlight glides between
 	// rows instead of cross-fading in place.

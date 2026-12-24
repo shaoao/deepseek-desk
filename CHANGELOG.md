@@ -2,6 +2,12 @@
 
 ## 2026-12-25 — 引用序号与悬停修复、响应式布局、新 Logo（0.6.43）
 
+**同版本补充（重新打包合并到本次更新日志）：**
+- 引用角标悬停蓝线真正移除：`ui.Link` 构造返回时 `endBuild` 会立即执行 `afterInput` 回调，指针已悬停时下划线在 `LinkHoverUnderline(false)` 调用之前就已写入样式；`Element.LinkHoverUnderline(false)` 现在除设置 `noLinkHoverUnderline` 外，还会同步清除 `ts.underline/wavy/dotted/solid` 并置 `setUnderline`，后续重建帧同样先加后清，角标 hover 不再出现蓝线；普通链接悬停仍正常显示下划线（已用 headless UI 截图验证 hover 前后）。
+- 侧栏收起/展开动画性能：新增 `App.contentPaneW` 与 `nextContentPaneWidth`（`internal/appui/chat.go`），正文列由 `WidthPercent(100).MaxWidth(listMax)` 改为基于稳定列宽的显式 `Width(colW)`，输入框列同理；侧栏动画期间不再逐帧重排文字（打开时提前预留最终较窄宽度、居中列平滑位移，关闭时保持旧窄列宽、动画结束再一次性恢复），侧栏动画宽度钳制在 `[0, sidebarWidth]` 防止弹簧过冲裁切内容；新增 `TestContentPaneWidthStableDuringSidebarAnimation`。
+- 侧栏隐藏时在展开按钮右侧（Left 110）新增「新对话」图标按钮（`reveal-new-chat`，`iconCompose`），点击直接 `a.newChat()`，与展开按钮共用淡入/悬停反馈。
+- 窄屏展开侧栏时欢迎页堆叠卡片给出明确宽度 `stackW = min(420, max(contentPaneW-48, 240))`，避免 `FillWidth()` 在居中列里塌缩。
+
 - 引用角标悬停蓝线：markdown 链接统一由 `coreLink` 在 hover 时给整段文本加实线/下划线，角标虽用 `InlineObject` 覆盖了文字，下划线仍画在角标下方。`third_party/mygo/ui/element.go` 新增 `noLinkHoverUnderline` 字段与 `api_extra.go` 的 `Element.LinkHoverUnderline(bool)`；`coreLink` hover 下划线增加该开关判断；markdown `Options` 新增 `LinkNoHoverUnderline func(dest string) bool`，`internal/appui/markdown.go` 对 `deepmac-ref:` 引用链接返回 true，普通超链接仍保留下划线反馈。
 - 引用角标序号：`internal/appui/cite.go` 新增 `referenceOrderMap(m)`，按官方前端规则遍历片段：TOOL_SEARCH 的 results URL 依次编号，再追加 TOOL_OPEN 的 result.url，去重保序并从 1 开始。`buildRefsMap` 优先使用该顺序；新增 `refNumberMap` 缓存（以 tool 片段签名失效）与 `refDisplayNumber(msgID, n)`，角标显示所解析 URL 的全局序号，而非 `[reference:N]` 的槽位 `N+1`。`cite_test.go` 覆盖“9 条搜索 + 第 10 个打开页面 + `[reference:0]`”应显示 10。
 - 流式引用列表截断：`internal/transport/bridge_helper.go` 的 APPEND 补丁原先直接覆盖数组字段（导致流式 citations 只留最后一条），helper 升至 v12 强制已登录页面重装；新增 `applyArrayPatch` 正确支持 SET / APPEND / 索引 patch，并统一用于 queries / results / references / files（保留数量上限）。

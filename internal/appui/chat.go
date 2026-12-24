@@ -133,6 +133,53 @@ func nextResponsiveSidebar(winW float32, narrow, open, autoHidden bool) (bool, b
 	return narrow, open, autoHidden
 }
 
+// nextContentPaneWidth picks the stable conversation-pane width used for
+// laying out message text while the sidebar width animates. Text reflow is
+// expensive, so it must not run on every animation frame:
+//   - opening: reserve the final (narrower) pane from the first frame; the
+//     content column stays that width and simply recenters as the pane
+//     shrinks — no reflow during the slide;
+//   - closing: keep the old (narrower) width while the pane widens, so the
+//     column keeps fitting; it expands once the animation has settled.
+func nextContentPaneWidth(winW, sidebarAnimW float32, open bool, prev float32) float32 {
+	winW = maxF(winW, 1)
+	anim := clampFloat(sidebarAnimW, 0, sidebarWidth)
+	pane := maxF(winW-anim, 1)
+	target := float32(0)
+	if open {
+		target = sidebarWidth
+	}
+	finalPane := maxF(winW-target, 1)
+	diff := anim - target
+	if diff < 0 {
+		diff = -diff
+	}
+	if diff < 0.5 {
+		return pane
+	}
+	if open {
+		return finalPane
+	}
+	if prev <= 0 {
+		return pane
+	}
+	return minF(prev, pane)
+}
+
+func maxF(a, b float32) float32 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func minF(a, b float32) float32 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
 // updateResponsiveLayout adapts the shell to the current window width. A
 // sidebar the user opened/closed manually is never overridden by resizing;
 // only an automatic collapse is undone once the window widens again.
@@ -261,7 +308,7 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 		target = sidebarWidth
 	}
 	col := ui.Column(c).Key("sidebar").FillHeight().Clip()
-	w := col.AnimateTo("width", target, motionSidebar)
+	w := clampFloat(col.AnimateTo("width", target, motionSidebar), 0, sidebarWidth)
 	a.sidebarAnimW = w
 	col.Width(w)
 	if w < 1.5 {
@@ -802,9 +849,14 @@ func (a *App) toggleSidebar() {
 }
 
 // sidebarRevealButton floats beside the traffic lights while the sidebar is
-// collapsed, so the window never locks the user out of the conversation list.
+// collapsed: reveal the sidebar, and a new-chat shortcut right beside it so
+// starting a conversation never needs the sidebar back.
 func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
-	btn := ui.Box(c).Key("reveal-sidebar").Absolute().Left(78).Top(8).
+	target := float32(0)
+	if !a.sidebarOpen {
+		target = 1
+	}
+	reveal := ui.Box(c).Key("reveal-sidebar").Absolute().Left(78).Top(8).
 		Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
 		Label("展开侧边栏").OnClick(func() {
 		if !a.sidebarOpen {
@@ -813,23 +865,35 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 			a.redraw()
 		}
 	})
-	target := float32(0)
-	if !a.sidebarOpen {
-		target = 1
-	}
-	t := btn.AnimateTo("show", target, motionFade)
-	hovered := btn.Hovered()
-	bgTarget := ui.Transparent
-	if hovered && t > 0.5 {
-		bgTarget = p.surfaceHov
-	}
-	bg := btn.AnimateColor("rev-bg", bgTarget, motionHover)
-	btn.Opacity(t).Scale(0.9+0.1*t, 0.9+0.1*t).Background(bg)
-	btn.IgnoreInput(t <= 0.05)
-	btn.Disabled(t <= 0.5)
-	btn.Children(func() {
-		ui.Icon(c, iconSidebar).Size(16, 16).TextColor(p.muted)
+	newChat := ui.Box(c).Key("reveal-new-chat").Absolute().Left(110).Top(8).
+		Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
+		Label("新对话").OnClick(func() {
+		if !a.sidebarOpen {
+			a.newChat()
+		}
 	})
+	for i, item := range []struct {
+		btn  ui.Element
+		icon *ui.SVG
+	}{
+		{reveal, iconSidebar},
+		{newChat, iconCompose},
+	} {
+		t := item.btn.AnimateTo("show", target, motionFade)
+		hovered := item.btn.Hovered()
+		bgTarget := ui.Transparent
+		if hovered && t > 0.5 {
+			bgTarget = p.surfaceHov
+		}
+		key := "rev-bg:" + string(rune('0'+i))
+		bg := item.btn.AnimateColor(key, bgTarget, motionHover)
+		item.btn.Opacity(t).Scale(0.9+0.1*t, 0.9+0.1*t).Background(bg)
+		item.btn.IgnoreInput(t <= 0.05)
+		item.btn.Disabled(t <= 0.5)
+		item.btn.Children(func() {
+			ui.Icon(c, item.icon).Size(16, 16).TextColor(p.muted)
+		})
+	}
 }
 
 func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
@@ -842,10 +906,8 @@ func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 			winW = float32(wi)
 		}
 	}
-	a.mainW = winW - clampFloat(a.sidebarAnimW, 0, sidebarWidth)
-	if a.mainW < 1 {
-		a.mainW = 1
-	}
+	a.contentPaneW = nextContentPaneWidth(winW, a.sidebarAnimW, a.sidebarOpen, a.contentPaneW)
+	a.mainW = a.contentPaneW
 	ui.Column(c).Grow(1).FillHeight().Background(p.bg).Children(func() {
 		// Drag strip of the conversation pane with the current conversation
 		// title centered as a quiet header.
@@ -887,6 +949,7 @@ func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 // HTML preview so flex layout can never push the preview off-window).
 func (a *App) mainSized(c *ui.Context, p palette, snap service.Snapshot, width float32) {
 	a.mainW = width
+	a.contentPaneW = width
 	a.syncDraftSession(snap.CurrentID)
 	a.syncListSession(snap.CurrentID)
 	a.pruneMemory(snap)
@@ -984,7 +1047,14 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 					if a.mainW > 0 && a.mainW < 700 {
 						xpad = 16
 					}
-					ui.Column(c).WidthPercent(100).MaxWidth(listMax).Padding(0, xpad, 0, xpad).Children(func() {
+					// Fixed width from the stable pane measurement so a
+					// sidebar slide only recenters the column instead of
+					// reflowing every paragraph at each animation frame.
+					colW := listMax
+					if a.contentPaneW > 0 && a.contentPaneW < colW {
+						colW = a.contentPaneW
+					}
+					ui.Column(c).Width(colW).Padding(0, xpad, 0, xpad).Children(func() {
 						a.renderMessageSafe(c, p, snap, snap.Messages[i], i)
 					})
 				})
@@ -1120,8 +1190,14 @@ func (a *App) welcome(c *ui.Context, p palette, snap service.Snapshot) {
 
 			if a.mainW > 0 && a.mainW < 720 {
 				// Narrow conversation pane: stack the prompt cards so three
-				// fixed-width cards can never overflow the window.
-				ui.Column(c).Gap(8).Margin(14, 0, 0, 0).FillWidth().MaxWidth(420).Children(func() {
+				// fixed-width cards can never overflow the window. The stack
+				// needs an explicit width: inside the centered column a bare
+				// FillWidth() collapses to the text and loses the card face.
+				stackW := float32(420)
+				if a.contentPaneW > 0 {
+					stackW = minF(420, maxF(a.contentPaneW-48, 240))
+				}
+				ui.Column(c).Gap(8).Margin(14, 0, 0, 0).Width(stackW).Children(func() {
 					for i, q := range suggestions {
 						a.suggestionCard(c, p, q, i, true)
 					}
@@ -1201,7 +1277,13 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 		if snap.Settings.ContentWidth >= 640 && snap.Settings.ContentWidth <= 1040 {
 			composerMax = float32(snap.Settings.ContentWidth)
 		}
-		ui.Column(c).Key("composer-col").WidthPercent(100).MaxWidth(composerMax).Gap(8).Children(func() {
+		composerColW := composerMax
+		if a.contentPaneW > 0 {
+			if avail := a.contentPaneW - sidePad*2; avail < composerColW {
+				composerColW = maxF(avail, 1)
+			}
+		}
+		ui.Column(c).Key("composer-col").Width(composerColW).Gap(8).Children(func() {
 			card := ui.Column(c).Key("composer-card").FillWidth().
 				Border(1, p.borderStrong).Radius(22).
 				Material(glass.Blur{Radius: 24})

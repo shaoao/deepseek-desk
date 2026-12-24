@@ -1,5 +1,12 @@
 # 更新内容
 
+## 2026-12-24 — 弹窗统一磨砂背景、消除分界线与模糊恢复延迟（0.6.40）
+
+- 统一模糊机制（`renderer_htmlcard.go` / `renderer_html.go`）：移除给 WKWebView 单独注入 CSS `blur(22px)` 的 `syncModalWebViewBlur` / `applyModalBlur` / `blurWebView` 及 `blurMu` / `modalBlurOn` / `blurGen` 状态机。改为在加载完成后通过 `CapturePage` 缓存内联组件与预览页画面；弹窗打开时不再向场景放置原生 `ui.WebView`（mygo 自动隐藏 WKWebView），直接在原位置用 `ui.Image(...).Fit(ui.FillBox)` 把画面画进 scene，由弹窗自身的 `glass.Blur` 与 scrim 统一虚化，彻底消除组件与周围背景的分界线、明暗不均与内容漏出。菜单类浮层仍不模糊背景（`anyModalOpen` 规则不变）。
+- 消除延迟：不再有 240ms 固定等待与跨进程 JS 模糊指令；弹窗关闭与背景恢复在同一渲染帧完成，组件同步恢复清晰。
+- 快照可靠性（`third_party/mygo/internal/darwin/window.go`）：`takeSnapshotWithConfiguration:` 改为传入显式 `WKSnapshotConfiguration` 而非 nil，解决刚加载时快照返回空图；应用层增加 `retryCaptureInlineHTML` / `retryCaptureHTMLPreview`（600ms 节流）在组件正常可见后重试，直到拿到有效画面；文档重载时清空旧缓存。
+- 验证：`gofmt -l internal/ main.go third_party/mygo/internal/darwin/window.go`、`go vet ./...`、`go test -count=1 ./...` 全通过；离屏截图核对弹窗背景均匀模糊无分界线，并确认快照成功生成 PNG。
+
 ## 2026-12-24 — 弹窗背景模糊统一、HTML 组件与设置搜索综合优化（0.6.39）
 
 - 弹窗模糊规则统一（`renderer_htmlcard.go`）：设置、全局搜索、用量、更新、验证码、放大查看、删除/撤销确认等所有弹窗打开时，背景连同内联 HTML 组件、标题与预览页同步虚化；`glass.Blur` 无法覆盖原生 WKWebView，故通过 `syncModalWebViewBlur` / `applyModalBlur` / `blurWebView` 对所有内联与预览 WebView 注入等价 CSS `blur(22px)`，关闭后延迟 240ms 恢复，并用 `blurGen` 世代号防止旧过渡把已关闭的组件重新模糊。菜单类浮层（音色、主题色、字体、右键菜单、输入面板、侧栏内联删除确认）不触发背景模糊。

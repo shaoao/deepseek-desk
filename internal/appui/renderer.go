@@ -160,13 +160,16 @@ type rendererRuntime struct {
 	mermViewTitle     string
 
 	// HTML preview WebView (single instance, owned by the right panel).
-	htmlMu      sync.Mutex
-	htmlWeb     *mygo.WebView
-	htmlHash    string
-	htmlRunning bool
-	htmlErr     string
-	htmlKilled  bool
-	htmlGen     int
+	htmlMu          sync.Mutex
+	htmlWeb         *mygo.WebView
+	htmlHash        string
+	htmlRunning     bool
+	htmlErr         string
+	htmlKilled      bool
+	htmlGen         int
+	htmlCapture     *ui.Bitmap // snapshot drawn into the scene while a modal is up
+	htmlCaptureHash string
+	htmlCaptureAt   time.Time
 
 	// Right-side HTML preview panel opened by the 运行 button on html blocks.
 	previewOpen      bool

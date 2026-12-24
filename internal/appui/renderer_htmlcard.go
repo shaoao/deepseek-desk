@@ -30,7 +30,9 @@ type inlineHTMLView struct {
 	creating  bool
 	err       string
 	lastFrame uint64
-	contentH  float32 // measured document height, used to trim trailing whitespace
+	contentH  float32    // measured document height, used to trim trailing whitespace
+	capture   *ui.Bitmap // last rendered frame, drawn into the scene while a modal is up
+	captureAt time.Time  // last capture attempt, for backoff when WebKit has no pixels yet
 }
 
 type inlineHTMLSnapshot struct {
@@ -38,6 +40,7 @@ type inlineHTMLSnapshot struct {
 	creating bool
 	err      string
 	contentH float32
+	capture  *ui.Bitmap
 }
 
 // stripHTMLCardFence removes a stray markdown code fence the model may have
@@ -154,17 +157,15 @@ func (a *App) ensureInlineHTMLView(key, doc string, p palette) inlineHTMLSnapsho
 	if needReload {
 		v.docHash = docHash
 		v.contentH = 0
+		v.capture = nil
 	}
-	contentH := v.contentH
+	contentH, capture := v.contentH, v.capture
 	r.inlineMu.Unlock()
 	if needReload && web != nil && !web.IsDestroyed() {
 		_ = web.SetBackgroundColor(colorHex(rendererSurfaceColor(p)))
 		web.Page().LoadHTML(doc, "")
-		if on, gen := a.modalBlurState(); on {
-			time.AfterFunc(120*time.Millisecond, func() { a.blurWebView(web, true, gen) })
-		}
 	}
-	return inlineHTMLSnapshot{web: web, contentH: contentH}
+	return inlineHTMLSnapshot{web: web, contentH: contentH, capture: capture}
 }
 
 func (a *App) createInlineHTMLView(key, doc string, p palette) {
@@ -204,10 +205,11 @@ func (a *App) createInlineHTMLView(key, doc string, p palette) {
 	r.inlineMu.Unlock()
 	web.Page().OnDidFinishLoad(func() {
 		a.measureInlineHTMLHeight(key, web)
-		time.AfterFunc(180*time.Millisecond, func() { a.measureInlineHTMLHeight(key, web) })
-		if on, gen := a.modalBlurState(); on {
-			a.blurWebView(web, true, gen)
-		}
+		time.AfterFunc(180*time.Millisecond, func() {
+			a.measureInlineHTMLHeight(key, web)
+			a.captureInlineHTMLView(key, web)
+		})
+		a.captureInlineHTMLView(key, web)
 		a.redraw()
 	})
 	web.Page().OnDidFailLoad(func(e *mygo.LoadError) {
@@ -226,87 +228,64 @@ func (a *App) anyModalOpen() bool {
 		a.shareConfirm != "" || a.deleteTarget != ""
 }
 
-func (a *App) modalBlurState() (bool, int) {
-	a.blurMu.Lock()
-	defer a.blurMu.Unlock()
-	return a.modalBlurOn, a.blurGen
-}
-
-// syncModalWebViewBlur frosts inline sandboxed WebViews and the HTML preview
-// while a modal dialog is open. glass.Blur reads the scene's own backdrop,
-// which does not include WKWebView content living in a native layer below the
-// scene; blurring the page itself makes HTML components fade behind modals
-// like every other part of the background. Called once per frame from view().
-func (a *App) syncModalWebViewBlur() {
-	want := a.anyModalOpen()
-	a.blurMu.Lock()
-	changed := want != a.modalBlurOn
-	if changed {
-		a.modalBlurOn = want
-		a.blurGen++
-	}
-	gen := a.blurGen
-	a.blurMu.Unlock()
-	if !changed {
-		return
-	}
-	if want {
-		a.applyModalBlur(true, gen)
-		return
-	}
-	// Hold the frost through the modal's exit animation.
-	time.AfterFunc(240*time.Millisecond, func() {
-		on, curGen := a.modalBlurState()
-		if on || curGen != gen {
-			return
-		}
-		a.applyModalBlur(false, gen)
-	})
-}
-
-func (a *App) applyModalBlur(on bool, gen int) {
+// retryCaptureInlineHTML retries when WebKit had no pixels yet on the first
+// snapshot attempt (common right after a WebView is attached).
+func (a *App) retryCaptureInlineHTML(key string) {
 	r := a.rend
 	if r == nil {
 		return
 	}
-	var webs []*mygo.WebView
 	r.inlineMu.Lock()
-	for _, v := range r.inlineWebs {
-		if v.web != nil {
-			webs = append(webs, v.web)
-		}
-	}
-	r.inlineMu.Unlock()
-	r.htmlMu.Lock()
-	preview := r.htmlWeb
-	r.htmlMu.Unlock()
-	if preview != nil {
-		webs = append(webs, preview)
-	}
-	for _, web := range webs {
-		a.blurWebView(web, on, gen)
-	}
-}
-
-func (a *App) blurWebView(web *mygo.WebView, on bool, gen int) {
-	if web == nil || web.IsDestroyed() || web.Page() == nil {
+	v := r.inlineWebs[key]
+	if v == nil || v.web == nil || time.Since(v.captureAt) < 600*time.Millisecond {
+		r.inlineMu.Unlock()
 		return
 	}
-	js := "try{document.documentElement.style.transition='filter 180ms ease-out';" +
-		"document.documentElement.style.filter='blur(22px)';}catch(e){}'ok'"
-	if !on {
-		js = "try{document.documentElement.style.transition='filter 160ms ease-out';" +
-			"document.documentElement.style.filter='';}catch(e){}'ok'"
+	v.captureAt = time.Now()
+	web := v.web
+	r.inlineMu.Unlock()
+	a.captureInlineHTMLView(key, web)
+}
+
+// captureInlineHTMLView snapshots the WebView off the UI thread. While a modal
+// is up the app draws this bitmap into the scene instead of placing the native
+// WKWebView below it, so the modal's own glass.Blur and scrim frost the
+// component together with the rest of the background: same radius, same tint,
+// same frame, no seam and no delayed CSS filter.
+func (a *App) captureInlineHTMLView(key string, web *mygo.WebView) {
+	if web == nil || web.IsDestroyed() {
+		return
+	}
+	r0 := a.rend
+	if r0 != nil {
+		r0.inlineMu.Lock()
+		if v := r0.inlineWebs[key]; v != nil {
+			v.captureAt = time.Now()
+		}
+		r0.inlineMu.Unlock()
 	}
 	go func() {
-		// Ignore stale transitions from a previous modal state so a late
-		// blur-on can never re-blur a component after its modal closed.
-		if _, curGen := a.modalBlurState(); curGen != gen {
+		png, err := web.CapturePage()
+		if err != nil || len(png) == 0 {
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		defer cancel()
-		_, _ = web.Page().EvalContext(ctx, js)
+		bmp, err := ui.DecodeBitmap(png)
+		if err != nil || bmp == nil {
+			return
+		}
+		r := a.rend
+		if r == nil {
+			return
+		}
+		r.inlineMu.Lock()
+		v := r.inlineWebs[key]
+		if v == nil || v.web != web {
+			r.inlineMu.Unlock()
+			return
+		}
+		v.capture = bmp
+		r.inlineMu.Unlock()
+		a.redraw()
 	}()
 }
 
@@ -408,6 +387,10 @@ func (a *App) renderCardHTML(c *ui.Context, p palette, spec *cardSpec, e *render
 	viewKey := e.key + ":" + uiKey
 	doc := htmlCardDocument(spec.HTML, p)
 	snap := a.ensureInlineHTMLView(viewKey, doc, p)
+	frost := a.anyModalOpen()
+	if !frost && snap.web != nil && !snap.web.IsDestroyed() && snap.capture == nil {
+		a.retryCaptureInlineHTML(viewKey)
+	}
 	card := ui.Column(c).Key("card:html:"+e.key+":"+uiKey).FillWidth().
 		Padding(14, 18, 10, 18).Gap(12)
 	rendererCardFrame(card, p, 22).Clip()
@@ -438,7 +421,18 @@ func (a *App) renderCardHTML(c *ui.Context, p palette, spec *cardSpec, e *render
 					ui.Text(c, snap.err).FontSize(12).TextColor(p.muted).TextAlign(ui.Center).MaxWidth(320)
 				})
 			case snap.web != nil && !snap.web.IsDestroyed():
-				ui.WebView(c, snap.web).Key("html-card-web:" + e.key + ":" + uiKey).Fill().Clip()
+				if frost {
+					// Do not place the native WKWebView under a modal: draw its
+					// last frame inside the scene so glass.Blur frosts it evenly.
+					if snap.capture != nil {
+						ui.Image(c, snap.capture).Key("html-card-snapshot:" + e.key + ":" + uiKey).
+							Fill().Fit(ui.FillBox)
+					} else {
+						ui.Box(c).Fill().Background(rendererSurfaceColor(p))
+					}
+				} else {
+					ui.WebView(c, snap.web).Key("html-card-web:" + e.key + ":" + uiKey).Fill().Clip()
+				}
 			default:
 				ui.Column(c).Fill().Center().Children(func() {
 					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {

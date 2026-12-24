@@ -2207,7 +2207,8 @@ func (w *window) CapturePage(cb func([]byte, error)) {
 			withPool(func() { cb(pngFromImage(img), nil) })
 		})
 		defer blk.Release()
-		send(w.web, "takeSnapshotWithConfiguration:completionHandler:", 0, uintptr(blk))
+		cfg := send(class("WKSnapshotConfiguration"), "new")
+		send(w.web, "takeSnapshotWithConfiguration:completionHandler:", uintptr(cfg), uintptr(blk))
 	})
 }
 

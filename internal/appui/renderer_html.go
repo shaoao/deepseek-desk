@@ -222,6 +222,8 @@ func (a *App) startHTMLPreviewWeb(source string) {
 		r.htmlHash = hash
 		r.htmlRunning = true
 		r.htmlErr = ""
+		r.htmlCapture = nil
+		r.htmlCaptureHash = ""
 		r.htmlGen++
 		r.htmlMu.Unlock()
 		a.redraw()
@@ -258,9 +260,71 @@ func (a *App) startHTMLPreviewWeb(source string) {
 	r.htmlHash = hash
 	r.htmlRunning = true
 	r.htmlErr = ""
+	r.htmlCapture = nil
+	r.htmlCaptureHash = ""
 	r.htmlGen++
 	r.htmlMu.Unlock()
+	web.Page().OnDidFinishLoad(func() {
+		a.captureHTMLPreview(web)
+		time.AfterFunc(180*time.Millisecond, func() { a.captureHTMLPreview(web) })
+	})
 	a.redraw()
+}
+
+// retryCaptureHTMLPreview retries when WebKit had no pixels yet on the first
+// snapshot attempt (common right after a WebView is attached).
+func (a *App) retryCaptureHTMLPreview() {
+	r := a.rend
+	if r == nil {
+		return
+	}
+	r.htmlMu.Lock()
+	if r.htmlWeb == nil || time.Since(r.htmlCaptureAt) < 600*time.Millisecond {
+		r.htmlMu.Unlock()
+		return
+	}
+	r.htmlCaptureAt = time.Now()
+	web := r.htmlWeb
+	r.htmlMu.Unlock()
+	a.captureHTMLPreview(web)
+}
+
+// captureHTMLPreview snapshots the preview WebView off the UI thread so that
+// while another modal is up the preview can be drawn into the scene and frosted
+// by that modal's glass.Blur, with no seam and no separate CSS filter.
+func (a *App) captureHTMLPreview(web *mygo.WebView) {
+	if web == nil || web.IsDestroyed() {
+		return
+	}
+	r0 := a.rend
+	if r0 != nil {
+		r0.htmlMu.Lock()
+		r0.htmlCaptureAt = time.Now()
+		r0.htmlMu.Unlock()
+	}
+	go func() {
+		png, err := web.CapturePage()
+		if err != nil || len(png) == 0 {
+			return
+		}
+		bmp, err := ui.DecodeBitmap(png)
+		if err != nil || bmp == nil {
+			return
+		}
+		r := a.rend
+		if r == nil {
+			return
+		}
+		r.htmlMu.Lock()
+		if r.htmlWeb != web || r.htmlHash == "" {
+			r.htmlMu.Unlock()
+			return
+		}
+		r.htmlCapture = bmp
+		r.htmlCaptureHash = r.htmlHash
+		r.htmlMu.Unlock()
+		a.redraw()
+	}()
 }
 
 // destroyHTMLSandbox tears down the preview WebView and its loopback server.
@@ -275,6 +339,8 @@ func (a *App) destroyHTMLSandbox(_ bool) {
 	r.htmlWeb = nil
 	r.htmlRunning = false
 	r.htmlHash = ""
+	r.htmlCapture = nil
+	r.htmlCaptureHash = ""
 	r.htmlGen++
 	r.htmlMu.Unlock()
 	if web != nil && !web.IsDestroyed() {
@@ -369,11 +435,28 @@ func (a *App) htmlPreviewPane(c *ui.Context, p palette) {
 				web := r.htmlWeb
 				running := r.htmlRunning && r.htmlHash == r.previewHash
 				errMsg := r.htmlErr
+				snap, snapHash := r.htmlCapture, r.htmlCaptureHash
+				curHash := r.htmlHash
 				r.htmlMu.Unlock()
+				frost := a.anyModalOpen()
+				if !frost && running && web != nil && !web.IsDestroyed() && !r.previewAnimating &&
+					(snap == nil || snapHash != curHash) {
+					a.retryCaptureHTMLPreview()
+				}
 				switch {
 				case running && web != nil && !web.IsDestroyed() && !r.previewAnimating:
-					// Give the native view the same rounded corners as the card.
-					ui.WebView(c, web).Key("html-preview-web").Fill().Radius(18).Clip()
+					if frost {
+						// Draw the preview into the scene so the open modal's
+						// glass.Blur frosts it with the rest of the backdrop.
+						if snap != nil && snapHash == curHash {
+							ui.Image(c, snap).Key("html-preview-snapshot").Fill().Radius(18).Fit(ui.FillBox)
+						} else {
+							ui.Box(c).Fill().Radius(18).Background(ui.Hex("#ffffff"))
+						}
+					} else {
+						// Give the native view the same rounded corners as the card.
+						ui.WebView(c, web).Key("html-preview-web").Fill().Radius(18).Clip()
+					}
 				case errMsg != "":
 					ui.Column(c).Fill().Center().Gap(10).Padding(24, 24, 24, 24).Children(func() {
 						ui.Icon(c, iconAlert).Size(20, 20).TextColor(p.warn)

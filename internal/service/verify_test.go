@@ -104,3 +104,65 @@ func TestStreamVerifyErrorShowsVerifyNotice(t *testing.T) {
 		t.Fatal("VerifyRequired should reset on a new send")
 	}
 }
+
+func TestBizCode1TriggersVerifyPrompt(t *testing.T) {
+	biz := &transport.Error{Kind: transport.ErrProtocol, Op: "complete", Status: 200, Code: 1}
+	got := errText(biz)
+	if !strings.Contains(got, "业务码 1") || !strings.Contains(got, "安全验证") || !strings.Contains(got, "验证码") {
+		t.Fatalf("errText(biz code 1) = %q", got)
+	}
+	if !transport.NeedsVerifyPrompt(biz) || transport.IsVerify(biz) {
+		t.Fatal("biz code 1 should need verify prompt without being classified as ErrVerify")
+	}
+
+	// 1) Stream error with biz code 1 raises the verification notice.
+	ft := &fakeTransport{user: model.User{ID: "u1"}}
+	svc, _ := newTestService(t, ft)
+	svc.CheckAuth(context.Background())
+	svc.mu.Lock()
+	svc.sessions = []model.Session{{ID: "s1", Title: "x", UpdatedAt: 1}}
+	svc.current = "s1"
+	svc.mu.Unlock()
+	if !svc.Send("hi") {
+		t.Fatal("send refused")
+	}
+	waitFor(t, "completion started", func() bool {
+		ft.mu.Lock()
+		defer ft.mu.Unlock()
+		return ft.lastStream != nil
+	})
+	ft.mu.Lock()
+	fs := ft.lastStream
+	ft.mu.Unlock()
+	fs.ch <- transport.StreamEvent{Kind: transport.EvError, Err: biz}
+	fs.ch <- transport.StreamEvent{Kind: transport.EvEnd}
+	waitFor(t, "turn finalized", func() bool { return !svc.Streaming() })
+	snap := svc.Snapshot()
+	if !snap.VerifyRequired || snap.NoticeKind != "verify" || !strings.Contains(snap.Notice, "业务码 1") {
+		t.Fatalf("biz code 1 stream verify notice = %+v", snap)
+	}
+	if snap.Auth.Status == model.AuthUnauthenticated {
+		t.Fatal("biz code 1 must not clear login")
+	}
+
+	// 2) Synchronous Complete failure (no stream) also raises the notice.
+	ft2 := &fakeTransport{user: model.User{ID: "u1"}, completeErr: biz}
+	svc2, _ := newTestService(t, ft2)
+	svc2.CheckAuth(context.Background())
+	svc2.mu.Lock()
+	svc2.sessions = []model.Session{{ID: "s1", Title: "x", UpdatedAt: 1}}
+	svc2.current = "s1"
+	svc2.mu.Unlock()
+	if !svc2.Send("hi") {
+		t.Fatal("send refused")
+	}
+	waitFor(t, "sync turn finalized", func() bool { return !svc2.Streaming() })
+	snap2 := svc2.Snapshot()
+	if !snap2.VerifyRequired || snap2.NoticeKind != "verify" {
+		t.Fatalf("sync complete biz code 1 verify notice = %+v", snap2)
+	}
+	list := svc2.MessagesFor("s1")
+	if len(list) != 2 || !strings.Contains(list[1].Error, "业务码 1") {
+		t.Fatalf("sync error text = %+v", list)
+	}
+}

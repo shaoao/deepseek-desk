@@ -20,10 +20,10 @@ import (
 
 func main() {
 	// Soft heap cap: keep long sessions lean and return memory to macOS
-	// promptly after large previews or Mermaid diagrams are released. 64 MiB
-	// keeps the whole process comfortably under the 150 MB target even with
-	// WebKit and bitmap caches alive.
-	debug.SetMemoryLimit(64 << 20)
+	// promptly after large previews or Mermaid diagrams are released. 48 MiB
+	// held the live heap (~23 MiB) with the same frame-build times as 64 MiB
+	// while cutting the resident heap by about 20 MB.
+	debug.SetMemoryLimit(48 << 20)
 	version := flag.Bool("version", false, "print version and quit")
 	diag := flag.Bool("diag", false, "print local diagnostics directory and quit")
 	shot := flag.String("shot", "", "capture the main window to this PNG after -shot-delay")

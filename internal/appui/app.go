@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.31"
+const Version = "0.6.32"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -47,42 +47,51 @@ type App struct {
 	listNoGlideUntil time.Time
 	// Composer history browsing (Up recalls the previous user question, Down
 	// returns toward the draft).
-	histIndex        int
-	histDraft        string
-	histSession      string
-	rend             *rendererRuntime
-	promptDraft      string
-	md               markdown.Options
-	mdThink          markdown.Options
-	mdTypeKey        string
-	mdLight          *markdown.Theme
-	mdDark           *markdown.Theme
-	mdThinkLight     *markdown.Theme
-	mdThinkDark      *markdown.Theme
-	mdSrcCache       map[string]mdSrcEntry
-	settingsOpen     bool
-	settingsScroll   ui.ScrollState
-	settingsRight    ui.ScrollState
-	settingsTab      string // active settings section id
-	settingsLineIdx  int    // line-height preset index
-	settingsSpaceIdx int    // letter-spacing preset index
-	settingsSpeedIdx int    // read-aloud speed preset index
-	settingsWidthIdx int    // content width preset index
-	sidebarOpen      bool
-	sessScroll       ui.ScrollState // sidebar session list scroll position
-	sessMoreAt       time.Time      // last lazy-load request (throttles retries)
-	thinkOpen        map[string]bool
-	thinkAll         map[string]bool
-	thinkH           map[string]float32 // measured natural height of each thinking body
-	copiedID         string
-	confirmDelete    string
-	confirmLogout    bool
-	focusInput       bool
-	inputKickAt      time.Time // last typing instant; drives the composer spring micro-bounce
-	sidebarAnimW     float32   // sidebar width measured during the last shell build
-	toneSel          string    // live dropdown value for Settings → 回答语气
-	settingsTheme    int       // 0 system, 1 light, 2 dark
-	accentID         string    // current theme accent id (also read by markdown paint callbacks)
+	histIndex      int
+	histDraft      string
+	histSession    string
+	rend           *rendererRuntime
+	promptDraft    string
+	md             markdown.Options
+	mdThink        markdown.Options
+	mdTypeKey      string
+	mdLight        *markdown.Theme
+	mdDark         *markdown.Theme
+	mdThinkLight   *markdown.Theme
+	mdThinkDark    *markdown.Theme
+	mdSrcCache     map[string]mdSrcEntry
+	settingsOpen   bool
+	settingsScroll ui.ScrollState
+	settingsRight  ui.ScrollState
+	settingsTab    string // active settings section id
+	// bootFrame is true until the first frame has been built; bootPaint is
+	// true while that first frame is being built. Entry animations are
+	// skipped for that frame so launch paints the UI at rest instead of
+	// churning offscreen surfaces through a 60 fps entrance, which keeps
+	// the startup memory peak low.
+	bootFrame         bool
+	bootPaint         bool
+	settingsQuery     string // settings search keyword
+	settingsHighlight string // setting row title to emphasize after jumping
+	settingsLineIdx   int    // line-height preset index
+	settingsSpaceIdx  int    // letter-spacing preset index
+	settingsSpeedIdx  int    // read-aloud speed preset index
+	settingsWidthIdx  int    // content width preset index
+	sidebarOpen       bool
+	sessScroll        ui.ScrollState // sidebar session list scroll position
+	sessMoreAt        time.Time      // last lazy-load request (throttles retries)
+	thinkOpen         map[string]bool
+	thinkAll          map[string]bool
+	thinkH            map[string]float32 // measured natural height of each thinking body
+	copiedID          string
+	confirmDelete     string
+	confirmLogout     bool
+	focusInput        bool
+	inputKickAt       time.Time // last typing instant; drives the composer spring micro-bounce
+	sidebarAnimW      float32   // sidebar width measured during the last shell build
+	toneSel           string    // live dropdown value for Settings → 回答语气
+	settingsTheme     int       // 0 system, 1 light, 2 dark
+	accentID          string    // current theme accent id (also read by markdown paint callbacks)
 
 	// Settings → Appearance popovers, local font catalogue and About updates.
 	accentPopOpen   bool
@@ -346,7 +355,11 @@ type App struct {
 	loginStarted   time.Time
 	// verifyOpen shows the in-app safety verification pane (captcha page).
 	verifyOpen bool
-	verifyGen  int
+	// verifyAutoArmed / verifyPrompting coordinate the automatic verification
+	// pane opening on a new server refusal (protected by lmu).
+	verifyAutoArmed bool
+	verifyPrompting bool
+	verifyGen       int
 	// bridgeSilentReauth is set while a recycled bridge page signs back in:
 	// the account is already authenticated, so the probe only confirms the
 	// page is ready and skips the session/history resync (which would redraw
@@ -422,6 +435,7 @@ func NewApp() (*App, error) {
 		panelRefs:     map[string]int{},
 		mdSrcCache:    map[string]mdSrcEntry{},
 		settingsTab:   "account",
+		bootFrame:     true,
 		rend:          newRendererRuntime(dir),
 		drafts:        map[string]*draftState{},
 		usageOpenDays: map[string]bool{},

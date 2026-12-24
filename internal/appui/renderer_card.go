@@ -674,8 +674,12 @@ func (a *App) renderCardPreview(c *ui.Context, p palette, st *rendererUIState, e
 		return
 	}
 	card := ui.Column(c).Key("card:"+spec.Type+":"+e.key+":"+uiKey).FillWidth().
-		Padding(20, 22, 20, 22).Gap(14)
-	rendererCardFrame(card, p, 22).Clip()
+		Padding(18, 20, 16, 20).Gap(14)
+	cardSurfaceStyle(card, p, cardTone(p, spec.Type))
+	card.Transition(ui.ElementTransition{
+		Duration: 260 * time.Millisecond, Ease: ui.EaseOut,
+		Enter: &ui.Motion{Opacity: 0, Y: 8},
+	})
 	card.Children(func() {
 		switch spec.Type {
 		case "quiz":
@@ -715,27 +719,58 @@ func (a *App) renderCardPreview(c *ui.Context, p palette, st *rendererUIState, e
 		case "budget":
 			a.renderCardBudget(c, p, spec)
 		}
+		a.cardFooter(c, p, st, cardFooterHint(spec.Type), e.source)
 	})
 }
 
-// cardTitleRow is the quiet in-card heading: title left, live status right.
+func cardFooterHint(kind string) string {
+	switch kind {
+	case "quiz":
+		return "点击选项作答 · 答题进度自动保存在本机"
+	case "flashcard", "word":
+		return "点击卡片翻转 · 左右箭头切换"
+	case "recipe":
+		return "点击食材可勾选备料状态"
+	case "itinerary":
+		return "时间安排仅供参考，可按实际节奏调整"
+	case "timer":
+		return "计时在后台继续 · 结束发送系统通知"
+	case "checklist", "tutorial":
+		return "点击条目更新进度 · 自动保存在本机"
+	case "wheel":
+		return "点击转盘开始随机抽取"
+	case "mortgage":
+		return "等额本息测算 · 结果仅供规划参考"
+	case "poll":
+		return "点击投票 · 再次点击取消投票"
+	case "rating":
+		return "点击星星评分 · 再次点击同一颗星清除"
+	case "faq":
+		return "点击问题展开或收起答案"
+	case "compare":
+		return ""
+	case "stats":
+		return ""
+	case "timeline":
+		return ""
+	case "proscons":
+		return ""
+	case "budget":
+		return "正数为支出 · 负数计为收入或冲减"
+	case "weather":
+		return "高低温区间为本地数据 · 色条越暖温度越高"
+	default:
+		return ""
+	}
+}
+
+// cardTitleRow is kept for any custom heading that does not need an icon badge.
 func cardTitleRow(c *ui.Context, p palette, title, meta string) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-		ui.Text(c, title).FontSize(16).FontWeight(630).LetterSpacing(-0.25).TextColor(p.text).Grow(1).MaxLines(1)
-		if meta != "" {
-			ui.Text(c, meta).FontSize(11.5).FontWeight(520).TextColor(p.muted)
-		}
-	})
+	cardHeader(c, p, "", title, meta)
 }
 
 func cardProgressBar(c *ui.Context, p palette, frac float32) {
-	frac = clampFloat(frac, 0, 1)
-	row := ui.Row(c).FillWidth().Height(3).Radius(2).Background(p.surfaceHov).Clip()
-	row.Children(func() {
-		if frac > 0 {
-			ui.Box(c).Height(3).WidthPercent(frac * 100).Background(p.accent).Radius(2)
-		}
-	})
+	cardProgressBarStyled(c, p, frac, p.accent)
 }
 
 // cardCircleButton renders a minimal circular icon button with hover/press
@@ -774,19 +809,32 @@ func (a *App) renderCardQuiz(c *ui.Context, p palette, st *rendererUIState, spec
 	if st.quizDone == nil {
 		st.quizDone = map[int]bool{}
 	}
-	doneCount := len(st.quizDone)
-	cardTitleRow(c, p, spec.Title, fmt.Sprintf("%d / %d", doneCount, len(spec.Questions)))
-	cardProgressBar(c, p, float32(doneCount)/float32(maxInt(len(spec.Questions), 1)))
+	doneCount, rightCount := 0, 0
+	for qi := range spec.Questions {
+		if st.quizDone[qi] {
+			doneCount++
+			if st.quizPick[qi] == spec.Questions[qi].Answer {
+				rightCount++
+			}
+		}
+	}
+	meta := fmt.Sprintf("已答 %d / %d", doneCount, len(spec.Questions))
+	if doneCount == len(spec.Questions) && len(spec.Questions) > 0 {
+		meta = fmt.Sprintf("正确率 %.0f%%", float64(rightCount)/float64(len(spec.Questions))*100)
+	}
+	cardHeader(c, p, "quiz", spec.Title, meta)
+	cardProgressBarStyled(c, p, float32(doneCount)/float32(maxInt(len(spec.Questions), 1)), cardTone(p, "quiz"))
 
 	for qi, q := range spec.Questions {
 		qi, q := qi, q
-		ui.Column(c).Key("quiz-q:"+strconv.Itoa(qi)).FillWidth().Gap(8).Padding(2, 0, 2, 0).Children(func() {
-			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(9).Children(func() {
-				num := ui.Box(c).Size(21, 21).Radius(7).Center().Background(p.accent.Alpha(0.12))
-				num.Children(func() {
-					ui.Text(c, strconv.Itoa(qi+1)).FontSize(11).FontWeight(650).TextColor(p.accent)
+		ui.Column(c).Key("quiz-q:"+strconv.Itoa(qi)).FillWidth().Gap(8).Padding(4, 0, 4, 0).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(10).Children(func() {
+				badge := ui.Box(c).Size(24, 24).Radius(8).Center().Shrink(0).
+					Background(cardTone(p, "quiz").Alpha(0.12))
+				badge.Children(func() {
+					ui.Text(c, strconv.Itoa(qi+1)).FontSize(12).FontWeight(680).TextColor(cardTone(p, "quiz"))
 				})
-				ui.Text(c, q.Q).FontSize(14).FontWeight(580).LineHeight(1.55).LetterSpacing(-0.05).
+				ui.Text(c, q.Q).FontSize(14.5).FontWeight(600).LineHeight(1.5).LetterSpacing(-0.1).
 					TextColor(p.text).Grow(1)
 			})
 			for oi, opt := range q.Options {
@@ -795,16 +843,16 @@ func (a *App) renderCardQuiz(c *ui.Context, p palette, st *rendererUIState, spec
 				done := st.quizDone[qi]
 				correct := oi == q.Answer
 				selected := hasPicked && picked == oi
-				bg := ui.Transparent
+				bg := rendererSurfaceColor(p)
 				fg := p.text
 				bd := p.hairline
 				switch {
 				case done && correct:
-					bg, bd = p.ok.Alpha(0.11), p.ok.Alpha(0.42)
+					bg, bd = p.ok.Alpha(0.10), p.ok.Alpha(0.36)
 				case done && selected && !correct:
-					bg, bd = p.danger.Alpha(0.10), p.danger.Alpha(0.42)
+					bg, bd = p.danger.Alpha(0.09), p.danger.Alpha(0.38)
 				case done:
-					fg = p.faint
+					bg, fg, bd = p.surfaceHov.Alpha(0.5), p.faint, p.hairline
 				}
 				row := ui.Row(c).Key("quiz-opt:"+strconv.Itoa(qi)+":"+strconv.Itoa(oi)).FillWidth().
 					Padding(10, 12, 10, 12).Radius(12).Gap(10).AlignItems(ui.Center).
@@ -818,7 +866,7 @@ func (a *App) renderCardQuiz(c *ui.Context, p palette, st *rendererUIState, spec
 					})
 					if row.Hovered() {
 						bg = p.surfaceHov
-						bd = p.border
+						bd = p.borderStrong
 					}
 				} else {
 					row.Cursor(ui.CursorDefault)
@@ -827,25 +875,24 @@ func (a *App) renderCardQuiz(c *ui.Context, p palette, st *rendererUIState, spec
 				row.Scale(sc, sc).Background(row.AnimateColor("q-bg", bg, rendererHoverDur(c))).
 					Border(1, row.AnimateColor("q-bd", bd, rendererHoverDur(c)))
 				row.Children(func() {
-					// Letter marker keeps options scannable without heavy chrome.
-					marker := ui.Box(c).Size(20, 20).Radius(10).Border(1, pickColor(done && correct, p.ok.Alpha(0.6), p.borderStrong)).Center()
-					if selected {
-						marker.Background(pickColor(done && correct, p.ok, pickColor(done, p.danger, p.accent)))
+					marker := ui.Box(c).Size(24, 24).Radius(8).Center().Shrink(0).
+						Border(1, pickColor(done && correct, p.ok.Alpha(0.5), p.border)).Background(p.surfaceHov.Alpha(0.6))
+					if selected || (done && correct) {
+						marker.Background(pickColor(done && correct, p.ok, pickColor(done, p.danger, p.accent))).
+							Border(1, pickColor(done && correct, p.ok, pickColor(done, p.danger, p.accent)))
 					}
 					marker.Children(func() {
-						letterCol := p.faint
-						if selected {
-							letterCol = p.inverseText
-						} else if done && correct {
-							letterCol = p.ok
+						letterCol := p.muted
+						if selected || (done && correct) {
+							letterCol = ui.Hex("#ffffff")
 						}
-						ui.Text(c, string(rune('A'+oi))).FontSize(10).FontWeight(640).TextColor(letterCol)
+						ui.Text(c, string(rune('A'+oi))).FontSize(11.5).FontWeight(660).TextColor(letterCol)
 					})
-					ui.Text(c, opt).FontSize(13).LineHeight(1.5).TextColor(pickColor(done && !correct && !selected, p.faint, fg)).Grow(1)
+					ui.Text(c, opt).FontSize(13.5).LineHeight(1.5).TextColor(pickColor(done && !correct && !selected, p.faint, fg)).Grow(1)
 					if done && correct {
-						ui.Icon(c, iconCheck).Size(14, 14).TextColor(p.ok)
+						ui.Icon(c, iconCheck).Size(15, 15).TextColor(p.ok)
 					} else if done && selected && !correct {
-						ui.Icon(c, iconX).Size(13, 13).TextColor(p.danger)
+						ui.Icon(c, iconX).Size(14, 14).TextColor(p.danger)
 					}
 				})
 			}
@@ -853,15 +900,27 @@ func (a *App) renderCardQuiz(c *ui.Context, p palette, st *rendererUIState, spec
 				picked := st.quizPick[qi]
 				ok := picked == q.Answer
 				col := pickColor(ok, p.ok, p.danger)
-				msg := "回答正确"
+				msg := "回答正确，掌握得很好"
 				if !ok {
-					msg = fmt.Sprintf("正确答案是 %s · %s", string(rune('A'+q.Answer)), q.Options[q.Answer])
+					msg = fmt.Sprintf("正确答案：%s · %s", string(rune('A'+q.Answer)), q.Options[q.Answer])
 				}
-				ui.Column(c).FillWidth().Background(col.Alpha(0.075)).Radius(12).
-					Padding(10, 12, 10, 12).Gap(3).Children(func() {
-					ui.Text(c, msg).FontSize(12).FontWeight(580).TextColor(col)
+				ex := ui.Column(c).FillWidth().Background(col.Alpha(0.08)).Border(1, col.Alpha(0.16)).
+					Radius(12).Padding(10, 12, 10, 12).Gap(4)
+				if !rendererReduceMotion(c) {
+					ex.Transition(ui.ElementTransition{Duration: 200 * time.Millisecond, Ease: ui.EaseOut,
+						Enter: &ui.Motion{Opacity: 0, Y: -4}})
+				}
+				ex.Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+						ic := iconCheck
+						if !ok {
+							ic = iconAlert
+						}
+						ui.Icon(c, ic).Size(13, 13).TextColor(col)
+						ui.Text(c, msg).FontSize(12.5).FontWeight(600).TextColor(col)
+					})
 					if strings.TrimSpace(q.Explain) != "" {
-						ui.Text(c, q.Explain).FontSize(12).LineHeight(1.55).TextColor(p.muted)
+						ui.Text(c, q.Explain).FontSize(12.5).LineHeight(1.6).TextColor(p.muted).Margin(2, 0, 0, 0)
 					}
 				})
 			}
@@ -876,9 +935,10 @@ func (a *App) renderCardQuiz(c *ui.Context, p palette, st *rendererUIState, spec
 				a.redraw()
 			})
 			ui.Spacer(c)
-			if doneCount == len(spec.Questions) {
-				ui.Text(c, "全部完成").FontSize(12).FontWeight(580).TextColor(p.ok)
-			}
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+				ui.Icon(c, iconCheck).Size(12, 12).TextColor(p.ok)
+				ui.Text(c, fmt.Sprintf("已答对 %d / %d 题", rightCount, doneCount)).FontSize(12).FontWeight(570).TextColor(p.ok)
+			})
 		})
 	}
 }
@@ -886,6 +946,9 @@ func (a *App) renderCardQuiz(c *ui.Context, p palette, st *rendererUIState, spec
 // ---- flashcard -------------------------------------------------------------
 
 func (a *App) renderCardFlash(c *ui.Context, p palette, st *rendererUIState, spec *cardSpec, expanded bool) {
+	if len(spec.Cards) == 0 {
+		return
+	}
 	if st.flashIndex < 0 || st.flashIndex >= len(spec.Cards) {
 		st.flashIndex = 0
 	}
@@ -896,35 +959,48 @@ func (a *App) renderCardFlash(c *ui.Context, p palette, st *rendererUIState, spe
 	cardData := spec.Cards[idx]
 	flipped := st.flashFlip[idx]
 	text := cardData.Front
-	caption := "正面"
+	caption := "正面 · 问题"
+	hint := "点击卡片查看背面答案"
 	if flipped {
 		text = cardData.Back
-		caption = "背面"
+		caption = "背面 · 答案"
+		hint = "点击返回正面"
 	}
-	cardTitleRow(c, p, spec.Title, fmt.Sprintf("%d / %d", idx+1, len(spec.Cards)))
+	cardHeader(c, p, "flashcard", spec.Title, fmt.Sprintf("%d / %d", idx+1, len(spec.Cards)))
 
 	face := ui.Column(c).Key("flash-face:"+strconv.Itoa(idx)+":"+strconv.Itoa(boolInt(flipped))).
-		FillWidth().MinHeight(float32(ifElseInt(expanded, 220, 168))).Radius(16).Border(1, p.hairline).
-		Background(p.surfaceHov).Padding(22, 24, 22, 24).Center().Gap(10).
+		FillWidth().MinHeight(float32(ifElseInt(expanded, 230, 180))).Radius(18).Border(1, p.hairline).
+		Padding(22, 24, 22, 24).Center().Gap(12).
 		Cursor(ui.CursorPointer).Label("翻转卡片").OnClick(func() {
 		st.flashFlip[idx] = !st.flashFlip[idx]
 		a.cardStateSave(st.cardHash, st)
 		a.redraw()
 	})
-	face.LinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
-		{Color: p.accent.Alpha(0.07), At: 0}, {Color: ui.Transparent, At: 0.72},
+	face.LinearGradient(ui.LinearGradient{Angle: 155, Stops: []ui.GradientStop{
+		{Color: cardTone(p, "flashcard").Alpha(ifFloat(flipped, 0.13, 0.09)), At: 0},
+		{Color: p.surfaceHov.Alpha(0.6), At: 1},
 	}})
+	sc := face.AnimateTo("flash-press", pressScale(face.Pressed()), motionPress)
+	face.Scale(sc, sc)
 	if !rendererReduceMotion(c) {
 		face.Transition(ui.ElementTransition{
-			Duration: 180 * time.Millisecond, Ease: ui.EaseOut,
+			Duration: 200 * time.Millisecond, Ease: ui.EaseOut,
 			Enter: &ui.Motion{Opacity: 0, Scale: 0.985}, Exit: &ui.Motion{Opacity: 0},
-			ExitDuration: 110 * time.Millisecond, Position: true, Size: true,
+			ExitDuration: 90 * time.Millisecond, Position: true, Size: true,
 		})
 	}
 	face.Children(func() {
-		ui.Text(c, caption).FontSize(10.5).FontWeight(580).LetterSpacing(0.6).TextColor(p.accent.Alpha(0.85))
-		ui.Text(c, text).FontSize(17).LineHeight(1.55).LetterSpacing(-0.1).TextColor(p.text).TextAlign(ui.Center)
-		ui.Text(c, "点击翻转").FontSize(10.5).TextColor(p.faint)
+		pill := ui.Row(c).Height(22).Padding(0, 9).Radius(11).AlignItems(ui.Center).
+			Background(cardTone(p, "flashcard").Alpha(0.12))
+		pill.Children(func() {
+			ui.Text(c, caption).FontSize(10.5).FontWeight(600).TextColor(cardTone(p, "flashcard"))
+		})
+		ui.Text(c, text).FontSize(ifFloat(flipped, 16, 19)).FontWeight(ifElseInt(flipped, 550, 640)).
+			LineHeight(1.6).LetterSpacing(-0.1).TextColor(p.text).TextAlign(ui.Center).Selectable()
+		ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+			ui.Icon(c, iconRefresh).Size(11, 11).TextColor(p.faint)
+			ui.Text(c, hint).FontSize(11).TextColor(p.faint)
+		})
 	})
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 		cardCircleButton(c, p, iconChevron, "上一张", 180, idx > 0, func() {
@@ -937,14 +1013,23 @@ func (a *App) renderCardFlash(c *ui.Context, p palette, st *rendererUIState, spe
 		ui.Spacer(c)
 		if len(spec.Cards) <= 16 {
 			for i := range spec.Cards {
-				dotCol := p.border
+				i := i
+				targetW := float32(6)
 				if i == idx {
-					dotCol = p.accent
-				} else if st.flashFlip[i] {
-					dotCol = p.muted
+					targetW = 20
 				}
-				ui.Box(c).Width(6).Height(6).Radius(3).Background(dotCol)
+				b := ui.Box(c).Height(6).Radius(3)
+				bw := b.AnimateTo("fdot-w", targetW, rendererHoverDur(c))
+				col := p.borderStrong
+				if i == idx {
+					col = cardTone(p, "flashcard")
+				} else if st.flashFlip[i] {
+					col = p.muted
+				}
+				b.Width(bw).Background(b.AnimateColor("fdot-c", col, rendererHoverDur(c)))
 			}
+		} else {
+			ui.Text(c, fmt.Sprintf("第 %d 张", idx+1)).FontSize(11).TextColor(p.faint)
 		}
 		ui.Spacer(c)
 		cardCircleButton(c, p, iconChevron, "下一张", 0, idx < len(spec.Cards)-1, func() {
@@ -975,26 +1060,31 @@ func boolInt(b bool) int {
 // ---- compare ---------------------------------------------------------------
 
 func (a *App) renderCardCompare(c *ui.Context, p palette, spec *cardSpec) {
-	cardTitleRow(c, p, spec.Title, fmt.Sprintf("%d 项对比", len(spec.Rows)))
-	// Wide comparisons (5–6 columns) tighten gutters and type slightly so all
-	// columns remain legible instead of overflowing or wrapping every word.
-	labelW := float32(74)
-	gap := float32(12)
+	cardHeader(c, p, "compare", spec.Title, fmt.Sprintf("%d 维度 × %d 方案", len(spec.Rows), len(spec.Options)))
+	labelW := float32(88)
+	gap := float32(10)
 	padX := float32(14)
-	headSz := float32(12.5)
+	headSz := float32(13)
 	cellSz := float32(12.5)
 	labelSz := float32(12)
 	if len(spec.Options) >= 5 {
-		labelW, gap, padX = 58, 8, 10
+		labelW, gap, padX = 64, 8, 10
 		headSz, cellSz, labelSz = 11.5, 11.5, 11
 	}
 	table := ui.Column(c).FillWidth().Border(1, p.hairline).Radius(16).Clip()
 	table.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Start).Background(p.surfaceHov).Padding(float32(11), padX, float32(11), padX).Gap(gap).Children(func() {
-			ui.Box(c).Width(labelW)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Background(cardTone(p, "compare").Alpha(0.09)).
+			Padding(11, padX, 11, padX).Gap(gap).Children(func() {
+			ui.Text(c, "对比维度").FontSize(labelSz).FontWeight(560).TextColor(p.muted).Width(labelW)
 			for i, opt := range spec.Options {
+				i, opt := i, opt
 				ui.Column(c).Key("cmp-h:" + strconv.Itoa(i)).Grow(1).Basis(0).Children(func() {
-					ui.Text(c, opt).FontSize(headSz).FontWeight(620).LineHeight(1.45).TextColor(p.text)
+					pill := ui.Row(c).Height(28).Padding(0, 9).Radius(9).AlignItems(ui.Center).Shrink(0).
+						Background(rendererSurfaceColor(p)).Border(1, cardTone(p, "compare").Alpha(0.16))
+					pill.Children(func() {
+						ui.Text(c, opt).FontSize(headSz).FontWeight(620).LineHeight(1.3).
+							TextColor(cardTone(p, "compare")).MaxLines(1)
+					})
 				})
 			}
 		})
@@ -1002,13 +1092,17 @@ func (a *App) renderCardCompare(c *ui.Context, p palette, spec *cardSpec) {
 			ri, row := ri, row
 			ui.Column(c).Key("cmp-r:" + strconv.Itoa(ri)).FillWidth().Children(func() {
 				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-				ui.Row(c).FillWidth().AlignItems(ui.Start).Padding(float32(11), padX, float32(11), padX).Gap(gap).Children(func() {
-					ui.Row(c).Width(labelW).Children(func() {
-						ui.Text(c, row.Label).FontSize(labelSz).FontWeight(540).LineHeight(1.45).TextColor(p.muted)
-					})
+				bg := ui.Transparent
+				if ri%2 == 1 {
+					bg = p.surfaceHov.Alpha(0.35)
+				}
+				ui.Row(c).FillWidth().AlignItems(ui.Start).Background(bg).
+					Padding(12, padX, 12, padX).Gap(gap).Children(func() {
+					ui.Text(c, row.Label).FontSize(labelSz).FontWeight(560).LineHeight(1.5).
+						TextColor(p.muted).Width(labelW)
 					for vi, val := range row.Values {
 						ui.Column(c).Key("cmp-v:" + strconv.Itoa(ri) + ":" + strconv.Itoa(vi)).Grow(1).Basis(0).Children(func() {
-							ui.Text(c, val).FontSize(cellSz).LineHeight(1.55).TextColor(p.text)
+							ui.Text(c, val).FontSize(cellSz).LineHeight(1.6).TextColor(p.text).Selectable()
 						})
 					}
 				})
@@ -1023,100 +1117,154 @@ func (a *App) renderCardRecipe(c *ui.Context, p palette, st *rendererUIState, sp
 	if st.checks == nil {
 		st.checks = map[int]bool{}
 	}
-	cardTitleRow(c, p, spec.Title, "")
+	ready := 0
+	for i := range spec.Ingredients {
+		if st.checks[i] {
+			ready++
+		}
+	}
+	meta := fmt.Sprintf("%d 步做法", len(spec.Steps))
+	if len(spec.Ingredients) > 0 {
+		meta = fmt.Sprintf("食材 %d/%d 已备", ready, len(spec.Ingredients))
+	}
+	cardHeader(c, p, "recipe", spec.Title, meta)
 	if spec.Time != "" || spec.Servings != "" {
-		ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
-			for _, chip := range []struct{ k, v string }{{"时间", spec.Time}, {"份量", spec.Servings}} {
+		ui.Row(c).FillWidth().Wrap().Gap(8).Children(func() {
+			for _, chip := range []struct {
+				k, v string
+				ic   *ui.SVG
+			}{
+				{"时间", spec.Time, iconClock}, {"份量", spec.Servings, iconUser},
+			} {
 				if chip.v == "" {
 					continue
 				}
-				ui.Row(c).Height(26).Padding(0, 10).Radius(13).AlignItems(ui.Center).Gap(5).
+				ui.Row(c).Height(28).Padding(0, 11).Radius(14).AlignItems(ui.Center).Gap(6).
 					Background(p.surfaceHov).Children(func() {
-					ui.Text(c, chip.k).FontSize(10.5).TextColor(p.faint)
-					ui.Text(c, chip.v).FontSize(11.5).FontWeight(560).TextColor(p.text)
+					ui.Icon(c, chip.ic).Size(12, 12).TextColor(p.muted)
+					ui.Text(c, chip.v).FontSize(12).FontWeight(560).TextColor(p.text)
 				})
 			}
 		})
 	}
-	ui.Column(c).FillWidth().Gap(2).Children(func() {
-		cardSectionCaption(c, p, "食材")
-		for i, ing := range spec.Ingredients {
-			i, ing := i, ing
-			checked := st.checks[i]
-			row := ui.Row(c).Key("ing:"+strconv.Itoa(i)).FillWidth().Padding(7, 8, 7, 8).Radius(10).
-				AlignItems(ui.Center).Gap(9).Cursor(ui.CursorPointer).Label(ing.Name).OnClick(func() {
-				st.checks[i] = !st.checks[i]
-				a.cardStateSave(st.cardHash, st)
-				a.redraw()
-			})
-			bgT := ui.Transparent
-			if row.Hovered() {
-				bgT = p.surfaceHov
-			}
-			row.Background(row.AnimateColor("ing-bg", bgT, rendererHoverDur(c))).Children(func() {
-				box := ui.Box(c).Size(17, 17).Radius(9).Border(1, pickColor(checked, p.accent, p.borderStrong)).Center()
-				if checked {
-					box.Background(p.accent)
-					box.Children(func() {
-						ui.Icon(c, iconCheck).Size(10, 10).TextColor(p.inverseText)
+	if len(spec.Ingredients) > 0 {
+		ui.Column(c).FillWidth().Gap(7).Children(func() {
+			cardSectionCaption(c, p, "食材准备")
+			grp := ui.Column(c).FillWidth().Border(1, p.hairline).Radius(14).Clip()
+			grp.Children(func() {
+				for i, ing := range spec.Ingredients {
+					i, ing := i, ing
+					checked := st.checks[i]
+					row := ui.Row(c).Key("ing:"+strconv.Itoa(i)).FillWidth().Padding(10, 12, 10, 12).
+						AlignItems(ui.Center).Gap(10).Cursor(ui.CursorPointer).Label(ing.Name).OnClick(func() {
+						st.checks[i] = !checked
+						a.cardStateSave(st.cardHash, st)
+						a.redraw()
 					})
+					bgT := rendererSurfaceColor(p)
+					if row.Hovered() {
+						bgT = p.surfaceHov
+					}
+					row.Background(row.AnimateColor("ing-bg", bgT, rendererHoverDur(c))).Children(func() {
+						if i > 0 {
+							// Divider drawn as sibling below? Keep border on non-first via Margin overlay avoided.
+						}
+						box := ui.Box(c).Size(20, 20).Radius(10).Border(1, pickColor(checked, p.ok, p.borderStrong)).Center()
+						if checked {
+							box.Background(p.ok).Border(1, p.ok)
+							box.Children(func() {
+								ui.Icon(c, iconCheck).Size(11, 11).TextColor(ui.Hex("#ffffff"))
+							})
+						}
+						t := ui.Text(c, ing.Name).FontSize(13.5).TextColor(pickColor(checked, p.faint, p.text)).Grow(1)
+						if checked {
+							t.Strikethrough().DecorationColor(p.faint)
+						}
+						amt := ui.Row(c).Height(24).Padding(0, 8).Radius(8).AlignItems(ui.Center).
+							Background(p.surfaceHov)
+						amt.Children(func() {
+							ui.Text(c, ing.Amount).FontSize(12).FontWeight(560).TextColor(p.muted)
+						})
+					})
+					if i < len(spec.Ingredients)-1 {
+						ui.Box(c).Height(1).FillWidth().Background(p.hairline).Margin(0, 12, 0, 12)
+					}
 				}
-				ui.Text(c, ing.Name).FontSize(13).TextColor(pickColor(checked, p.faint, p.text)).Grow(1)
-				ui.Text(c, ing.Amount).FontSize(12).FontWeight(520).TextColor(p.muted)
 			})
-		}
-	})
-	ui.Column(c).FillWidth().Gap(9).Children(func() {
-		cardSectionCaption(c, p, "步骤")
-		for i, step := range spec.Steps {
-			ui.Row(c).Key("step:" + strconv.Itoa(i)).FillWidth().AlignItems(ui.Start).Gap(10).Children(func() {
-				badge := ui.Box(c).Size(22, 22).Radius(11).Background(p.accent.Alpha(0.12)).Center()
-				badge.Children(func() {
-					ui.Text(c, strconv.Itoa(i+1)).FontSize(11).FontWeight(650).TextColor(p.accent)
+		})
+	}
+	if len(spec.Steps) > 0 {
+		ui.Column(c).FillWidth().Gap(10).Children(func() {
+			cardSectionCaption(c, p, "制作步骤")
+			for i, step := range spec.Steps {
+				step := step
+				ui.Row(c).Key("step:" + strconv.Itoa(i)).FillWidth().AlignItems(ui.Start).Gap(12).Children(func() {
+					ui.Column(c).AlignItems(ui.Center).Width(26).Children(func() {
+						badge := ui.Column(c).Size(26, 26).Radius(13).Center().
+							Background(cardTone(p, "recipe").Alpha(0.12))
+						badge.Children(func() {
+							ui.Text(c, strconv.Itoa(i+1)).FontSize(12).FontWeight(660).TextColor(cardTone(p, "recipe"))
+						})
+						if i < len(spec.Steps)-1 {
+							ui.Box(c).Width(2).Height(22).Background(p.hairline).Margin(3, 0, 0, 0)
+						}
+					})
+					ui.Column(c).Grow(1).Padding(2, 0, 2, 0).Children(func() {
+						ui.Text(c, step).FontSize(13.5).LineHeight(1.65).TextColor(p.text).Selectable()
+					})
 				})
-				ui.Column(c).Grow(1).Children(func() {
-					ui.Text(c, step).FontSize(13).LineHeight(1.6).TextColor(p.text)
-				})
-			})
-		}
-	})
+			}
+		})
+	}
 }
 
 func cardSectionCaption(c *ui.Context, p palette, text string) {
-	ui.Text(c, text).FontSize(11).FontWeight(600).LetterSpacing(0.4).TextColor(p.faint).Padding(0, 2, 4, 2)
+	ui.Text(c, text).FontSize(11.5).FontWeight(620).LetterSpacing(0.3).TextColor(p.muted).Padding(0, 2, 4, 2)
 }
 
 // ---- itinerary -------------------------------------------------------------
 
 func (a *App) renderCardItinerary(c *ui.Context, p palette, spec *cardSpec) {
-	cardTitleRow(c, p, spec.Title, fmt.Sprintf("%d 天", len(spec.Days)))
+	totalItems := 0
+	for _, d := range spec.Days {
+		totalItems += len(d.Items)
+	}
+	cardHeader(c, p, "itinerary", spec.Title, fmt.Sprintf("%d 天 · %d 项安排", len(spec.Days), totalItems))
+	tone := cardTone(p, "itinerary")
 	for di, day := range spec.Days {
 		di, day := di, day
-		ui.Column(c).Key("itin-day:" + strconv.Itoa(di)).FillWidth().Gap(2).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(0, 0, 4, 0).Children(func() {
-				ui.Row(c).Height(24).Padding(0, 10).Radius(12).AlignItems(ui.Center).
-					Background(p.accent.Alpha(0.12)).Children(func() {
-					ui.Text(c, day.Day).FontSize(11.5).FontWeight(620).TextColor(p.accent)
+		ui.Column(c).Key("itin-day:" + strconv.Itoa(di)).FillWidth().Gap(4).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(4, 0, 6, 0).Children(func() {
+				pill := ui.Row(c).Height(26).Padding(0, 10).Radius(9).AlignItems(ui.Center).Gap(5).
+					Background(tone.Alpha(0.12))
+				pill.Children(func() {
+					ui.Icon(c, iconCalendar).Size(12, 12).TextColor(tone)
+					ui.Text(c, day.Day).FontSize(12).FontWeight(620).TextColor(tone)
 				})
+				ui.Text(c, fmt.Sprintf("%d 项", len(day.Items))).FontSize(11).TextColor(p.faint)
 				ui.Box(c).Height(1).Grow(1).Background(p.hairline)
 			})
 			for ii, item := range day.Items {
 				ii, item := ii, item
-				row := ui.Column(c).Key("itin-item:" + strconv.Itoa(di) + ":" + strconv.Itoa(ii)).FillWidth()
-				row.Children(func() {
-					if ii > 0 {
-						ui.Box(c).Height(1).FillWidth().Background(p.hairline).Margin(0, 0, 0, 52)
-					}
-					ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(12).Padding(10, 0, 10, 0).Children(func() {
-						ui.Column(c).Width(40).Padding(1, 0, 0, 0).Children(func() {
-							ui.Text(c, item.Time).FontSize(11.5).FontWeight(580).TextColor(p.muted)
-						})
-						ui.Column(c).Grow(1).Gap(3).Children(func() {
-							ui.Text(c, item.Title).FontSize(13.5).FontWeight(570).LineHeight(1.45).TextColor(p.text)
-							if strings.TrimSpace(item.Note) != "" {
-								ui.Text(c, item.Note).FontSize(12).LineHeight(1.55).TextColor(p.muted)
-							}
-						})
+				ui.Row(c).Key("itin-item:" + strconv.Itoa(di) + ":" + strconv.Itoa(ii)).FillWidth().
+					AlignItems(ui.Stretch).Gap(12).Children(func() {
+					ui.Column(c).AlignItems(ui.End).Width(48).Padding(8, 0, 0, 0).Children(func() {
+						ui.Text(c, item.Time).FontSize(12).FontWeight(600).TextColor(p.text)
+					})
+					rail := ui.Column(c).AlignItems(ui.Center).Width(12).Shrink(0)
+					rail.Children(func() {
+						ui.Box(c).Size(10, 10).Radius(5).Border(2.5, tone).
+							Background(rendererSurfaceColor(p)).Margin(10, 0, 2, 0)
+						if ii < len(day.Items)-1 {
+							ui.Box(c).Width(2).Grow(1).Background(p.hairline)
+						}
+					})
+					ui.Column(c).Grow(1).Gap(3).Padding(8, 12, 9, 12).Radius(12).Margin(0, 0, 8, 0).
+						Background(p.surfaceHov.Alpha(0.55)).Children(func() {
+						ui.Text(c, item.Title).FontSize(13.5).FontWeight(600).LineHeight(1.45).TextColor(p.text)
+						if strings.TrimSpace(item.Note) != "" {
+							ui.Text(c, item.Note).FontSize(12).LineHeight(1.55).TextColor(p.muted)
+						}
 					})
 				})
 			}
@@ -1127,8 +1275,18 @@ func (a *App) renderCardItinerary(c *ui.Context, p palette, spec *cardSpec) {
 // ---- timer -----------------------------------------------------------------
 
 func (a *App) renderCardTimer(c *ui.Context, p palette, st *rendererUIState, spec *cardSpec) {
+	if st.vals == nil {
+		st.vals = map[string]float64{}
+	}
+	totalSec := spec.Seconds
+	if v, ok := st.vals["timer:total"]; ok && v >= 5 {
+		totalSec = int(v)
+	}
+	if totalSec <= 0 {
+		totalSec = 300
+	}
 	now := time.Now().UnixMilli()
-	remaining := spec.Seconds
+	remaining := totalSec
 	if st.timerRemain > 0 {
 		remaining = st.timerRemain
 	}
@@ -1144,7 +1302,7 @@ func (a *App) renderCardTimer(c *ui.Context, p palette, st *rendererUIState, spe
 				st.timerNotified = true
 				a.cardStateSave(st.cardHash, st)
 				n := mygo.NewNotification(mygo.NotificationOptions{
-					Title: "计时结束 · " + spec.Title,
+					Title: "计时结束 · " + defaultCardTitle("timer"),
 					Body: "时间到了" + func() string {
 						if spec.Note != "" {
 							return "：" + spec.Note
@@ -1155,67 +1313,102 @@ func (a *App) renderCardTimer(c *ui.Context, p palette, st *rendererUIState, spe
 				go func() { _ = n.Show() }()
 			}
 		} else {
-			c.After(250 * time.Millisecond)
+			c.After(200 * time.Millisecond)
 		}
 	}
-	mm := remaining / 60
-	ss := remaining % 60
-	clock := fmt.Sprintf("%02d:%02d", mm, ss)
+	tone := cardTone(p, "timer")
+	if remaining == 0 {
+		tone = p.ok
+	}
+	clock := fmt.Sprintf("%02d:%02d", remaining/60, remaining%60)
 	finished := remaining == 0
-	frac := float32(remaining) / float32(maxInt(spec.Seconds, 1))
-	cardTitleRow(c, p, spec.Title, "系统通知")
+	frac := float32(remaining) / float32(maxInt(totalSec, 1))
+	status := "准备就绪"
+	if st.timerRun {
+		status = "计时进行中"
+	} else if finished {
+		status = "计时完成"
+	} else if st.timerRemain > 0 && remaining < totalSec {
+		status = "已暂停"
+	}
+	cardHeader(c, p, "timer", spec.Title, status)
+
+	ui.Row(c).FillWidth().Justify(ui.Center).Wrap().Gap(6).Children(func() {
+		for _, mins := range []int{1, 3, 5, 10, 25} {
+			mins := mins
+			active := totalSec == mins*60
+			btn := ui.Row(c).Height(28).Padding(0, 11).Radius(14).AlignItems(ui.Center).
+				Cursor(ui.CursorPointer).Label(fmt.Sprintf("%d 分钟预设", mins)).OnClick(func() {
+				st.timerRun = false
+				st.timerEnd = 0
+				st.timerRemain = mins * 60
+				st.timerNotified = false
+				st.vals["timer:total"] = float64(mins * 60)
+				a.cardStateSave(st.cardHash, st)
+				a.redraw()
+			})
+			bgT := p.surfaceHov
+			fgT := p.muted
+			if active {
+				bgT, fgT = tone.Alpha(0.14), tone
+			} else if btn.Hovered() {
+				bgT = p.surfacePress
+			}
+			btn.Background(btn.AnimateColor("tp-bg", bgT, rendererHoverDur(c)))
+			btn.Children(func() {
+				ui.Text(c, fmt.Sprintf("%d 分钟", mins)).FontSize(11.5).FontWeight(570).TextColor(fgT)
+			})
+		}
+	})
 
 	ui.Column(c).FillWidth().Center().Padding(4, 0, 4, 0).Children(func() {
-		stack := ui.Column(c).Key("timer-stack").Width(196).Height(196)
+		stack := ui.Column(c).Key("timer-stack").Width(206).Height(206)
 		stack.Children(func() {
 			ring := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0)
 			ring.Draw(func(pt *ui.Painter, r ui.Rect) {
 				cx, cy := r.X+r.W/2, r.Y+r.H/2
-				rad := minFloat32(r.W, r.H)/2 - 5
+				rad := minFloat32(r.W, r.H)/2 - 9
 				var track ui.Path
-				track.Circle(cx, cy, rad)
-				pt.StrokePath(&track, 5, p.surfaceHov)
+				track.Circle(cx, cy, rad).Cap(ui.RoundCap)
+				pt.StrokePath(&track, 8, p.surfaceHov)
 				if frac > 0 {
 					var arc ui.Path
-					arc.Circle(cx, cy, rad)
-					col := p.accent
-					if st.timerRun {
-						col = p.accent
-					} else if finished {
-						col = p.ok
-					} else {
-						col = p.accent.Alpha(0.65)
-					}
-					pt.StrokePath(arc.Trim(0, frac), 5, col)
+					arc.Circle(cx, cy, rad).Cap(ui.RoundCap)
+					pt.StrokePathGradient(arc.Trim(0, frac), 8, ui.LinearGradient{
+						From: tone.Mix(ui.Hex("#ffffff"), 0.25), To: tone, Angle: 90,
+					})
 				}
 			})
-			center := ui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().Gap(5)
+			center := ui.Column(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().Gap(6)
 			center.Children(func() {
-				ui.Text(c, clock).FontSize(44).FontWeight(600).LetterSpacing(-0.8).LineHeight(1).TextColor(p.text)
-				if finished {
-					ui.Text(c, "计时完成").FontSize(12).FontWeight(580).TextColor(p.ok)
-				} else if spec.Note != "" {
-					ui.Text(c, spec.Note).FontSize(11.5).LineHeight(1.45).TextColor(p.muted).MaxLines(2).TextAlign(ui.Center)
+				ui.Text(c, clock).FontSize(46).FontWeight(620).LetterSpacing(-1).LineHeight(1).TextColor(p.text)
+				ui.Text(c, status).FontSize(11.5).FontWeight(560).TextColor(tone)
+				if spec.Note != "" {
+					ui.Text(c, spec.Note).FontSize(11).LineHeight(1.4).TextColor(p.faint).MaxLines(2).TextAlign(ui.Center).Padding(0, 10, 0, 10)
 				}
 			})
 		})
 	})
-	ui.Column(c).FillWidth().Center().Gap(10).Children(func() {
-		label := "开始"
-		if st.timerRun {
-			label = "暂停"
-		} else if finished {
-			label = "重新开始"
-		}
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			softButton(c, p, label, true, func() {
+	ui.Column(c).FillWidth().Center().Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
+			label := "开始计时"
+			ic := iconPlay
+			if st.timerRun {
+				label = "暂停"
+			} else if finished {
+				label = "重新开始"
+			} else if remaining < totalSec {
+				label = "继续计时"
+			}
+			btn := ui.Row(c).Height(36).Padding(0, 20).Radius(18).AlignItems(ui.Center).Gap(7).
+				Cursor(ui.CursorPointer).Label(label).OnClick(func() {
 				if st.timerRun {
 					st.timerRun = false
 					st.timerRemain = remaining
 					st.timerEnd = 0
 				} else {
 					if remaining <= 0 {
-						remaining = spec.Seconds
+						remaining = totalSec
 					}
 					st.timerRun = true
 					st.timerNotified = false
@@ -1225,13 +1418,19 @@ func (a *App) renderCardTimer(c *ui.Context, p palette, st *rendererUIState, spe
 				a.cardStateSave(st.cardHash, st)
 				a.redraw()
 			})
-			softButton(c, p, "重置", false, func() {
+			bbg := btn.AnimateColor("tm-b", pickColor(btn.Hovered(), p.accentHover, p.accent), rendererHoverDur(c))
+			sc := btn.AnimateTo("tm-p", pressScale(btn.Pressed()), motionPress)
+			btn.Background(bbg).Scale(sc, sc)
+			btn.Children(func() {
+				ui.Icon(c, ic).Size(12, 12).TextColor(ui.Hex("#ffffff"))
+				ui.Text(c, label).FontSize(13).FontWeight(600).TextColor(ui.Hex("#ffffff"))
+			})
+			cardGhostAction(c, p, iconRefresh, "重置", "重置计时", func() {
 				st.timerRun = false
 				st.timerEnd = 0
-				st.timerRemain = 0
 				st.timerNotified = false
-				a.resetCardState(st.cardHash)
-				st.cardLoaded = true
+				st.timerRemain = totalSec
+				a.cardStateSave(st.cardHash, st)
 				a.redraw()
 			})
 		})
@@ -1241,41 +1440,49 @@ func (a *App) renderCardTimer(c *ui.Context, p palette, st *rendererUIState, spe
 // ---- stats -----------------------------------------------------------------
 
 func (a *App) renderCardStats(c *ui.Context, p palette, spec *cardSpec) {
-	cardTitleRow(c, p, spec.Title, fmt.Sprintf("%d 项指标", len(spec.Stats)))
 	n := len(spec.Stats)
-	cols := 1
-	if n > 1 {
-		cols = 2
+	cols := 2
+	if n == 1 {
+		cols = 1
+	} else if n >= 6 && n%3 == 0 {
+		cols = 3
 	}
+	cardHeader(c, p, "stats", spec.Title, fmt.Sprintf("%d 项指标", n))
 	rows := (n + cols - 1) / cols
-	ui.Column(c).FillWidth().Children(func() {
+	ui.Column(c).FillWidth().Gap(10).Children(func() {
 		for r := 0; r < rows; r++ {
-			if r > 0 {
-				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-			}
-			ui.Row(c).FillWidth().AlignItems(ui.Stretch).Children(func() {
+			r := r
+			ui.Row(c).FillWidth().AlignItems(ui.Stretch).Gap(10).Children(func() {
 				for cc := 0; cc < cols; cc++ {
 					idx := r*cols + cc
 					if idx >= n {
 						ui.Box(c).Grow(1)
 						continue
 					}
-					if cc > 0 {
-						ui.Box(c).Width(1).Background(p.hairline)
-					}
 					it := spec.Stats[idx]
-					cell := ui.Column(c).Key("stat:"+strconv.Itoa(idx)).Grow(1).Gap(4).
-						Padding(14, 14, 14, 14)
+					tone := cardTone(p, "stats")
+					noteCol := p.faint
+					if strings.Contains(it.Note, "+") || strings.Contains(it.Note, "增长") || strings.Contains(it.Note, "上升") {
+						noteCol = p.ok
+					} else if strings.Contains(it.Note, "-") || strings.Contains(it.Note, "下降") {
+						noteCol = p.danger
+					}
+					cell := ui.Column(c).Key("stat:"+strconv.Itoa(idx)).Grow(1).Basis(0).Gap(5).
+						Padding(13, 14, 13, 14).Radius(14).Background(p.surfaceHov.Alpha(0.65)).
+						Border(1, p.hairline)
 					cell.Children(func() {
-						ui.Text(c, it.Label).FontSize(11.5).FontWeight(540).LetterSpacing(0.1).TextColor(p.muted)
+						ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+							ui.Box(c).Size(6, 6).Radius(3).Background(tone)
+							ui.Text(c, it.Label).FontSize(11.5).FontWeight(550).TextColor(p.muted).Grow(1).MaxLines(1)
+						})
 						ui.Row(c).AlignItems(ui.Baseline).Gap(4).Children(func() {
-							ui.Text(c, it.Value).FontSize(30).FontWeight(640).LetterSpacing(-0.7).LineHeight(1.1).TextColor(p.text)
+							ui.Text(c, it.Value).FontSize(28).FontWeight(660).LetterSpacing(-0.6).LineHeight(1.1).TextColor(p.text)
 							if strings.TrimSpace(it.Unit) != "" {
 								ui.Text(c, it.Unit).FontSize(12).FontWeight(560).TextColor(p.muted)
 							}
 						})
 						if strings.TrimSpace(it.Note) != "" {
-							ui.Text(c, it.Note).FontSize(11.5).LineHeight(1.45).TextColor(p.faint)
+							ui.Text(c, it.Note).FontSize(11).FontWeight(520).LineHeight(1.4).TextColor(noteCol).MaxLines(2)
 						}
 					})
 				}
@@ -1302,45 +1509,59 @@ func (a *App) renderCardChecklist(c *ui.Context, p palette, st *rendererUIState,
 			done++
 		}
 	}
-	cardTitleRow(c, p, spec.Title, fmt.Sprintf("%d / %d", done, len(spec.Checklist)))
-	cardProgressBar(c, p, float32(done)/float32(maxInt(len(spec.Checklist), 1)))
+	frac := float32(done) / float32(maxInt(len(spec.Checklist), 1))
+	cardHeader(c, p, "checklist", spec.Title, fmt.Sprintf("已完成 %d/%d", done, len(spec.Checklist)))
+	cardProgressBarStyled(c, p, frac, cardTone(p, "checklist"))
 
-	ui.Column(c).FillWidth().Gap(2).Children(func() {
+	ui.Column(c).FillWidth().Border(1, p.hairline).Radius(14).Clip().Children(func() {
 		for i, it := range spec.Checklist {
 			i, it := i, it
 			checked := st.checks[i]
-			row := ui.Row(c).Key("chk:"+strconv.Itoa(i)).FillWidth().Padding(9, 8, 9, 8).Radius(11).
+			row := ui.Row(c).Key("chk:"+strconv.Itoa(i)).FillWidth().Padding(11, 12, 11, 12).
 				AlignItems(ui.Center).Gap(11).Cursor(ui.CursorPointer).Label(it.Text).OnClick(func() {
 				st.checks[i] = !checked
 				a.cardStateSave(st.cardHash, st)
 				a.redraw()
 			})
-			bgT := ui.Transparent
+			bgT := rendererSurfaceColor(p)
 			if row.Hovered() {
 				bgT = p.surfaceHov
 			}
 			row.Background(row.AnimateColor("chk-bg", bgT, rendererHoverDur(c))).Children(func() {
-				box := ui.Box(c).Size(19, 19).Radius(10).Border(1, pickColor(checked, p.accent, p.borderStrong)).Center()
+				box := ui.Box(c).Size(22, 22).Radius(11).Border(1.5, pickColor(checked, cardTone(p, "checklist"), p.borderStrong)).Center()
 				if checked {
-					box.Background(p.accent)
+					box.Background(cardTone(p, "checklist")).Border(1.5, cardTone(p, "checklist"))
 					box.Children(func() {
-						ui.Icon(c, iconCheck).Size(11, 11).TextColor(p.inverseText)
+						chk := ui.Icon(c, iconCheck).Size(12, 12).TextColor(ui.Hex("#ffffff"))
+						if !rendererReduceMotion(c) {
+							chk.Transition(ui.ElementTransition{Duration: 160 * time.Millisecond, Ease: ui.EaseOut,
+								Enter: &ui.Motion{Scale: 0.4, Opacity: 0}})
+						}
 					})
 				}
-				ui.Text(c, it.Text).FontSize(13.5).LineHeight(1.5).TextColor(pickColor(checked, p.faint, p.text)).Grow(1)
+				t := ui.Text(c, it.Text).FontSize(13.5).LineHeight(1.5).
+					TextColor(pickColor(checked, p.faint, p.text)).Grow(1)
+				if checked {
+					t.Strikethrough().DecorationColor(p.faint)
+				}
 			})
+			if i < len(spec.Checklist)-1 {
+				ui.Box(c).Height(1).FillWidth().Background(p.hairline).Margin(0, 45, 0, 12)
+			}
 		}
 	})
 	if done > 0 {
-		ui.Row(c).FillWidth().Children(func() {
-			softButton(c, p, "清空勾选", false, func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			cardGhostAction(c, p, iconRefresh, "清空勾选", "清空所有勾选", func() {
 				st.checks = map[int]bool{}
 				a.cardStateSave(st.cardHash, st)
 				a.redraw()
 			})
 			ui.Spacer(c)
 			if done == len(spec.Checklist) {
-				ui.Text(c, "全部完成").FontSize(12).FontWeight(580).TextColor(p.ok)
+				cardInfoChip(c, p, "", "✓ 全部完成", p.ok)
+			} else {
+				ui.Text(c, fmt.Sprintf("完成度 %.0f%%", frac*100)).FontSize(11.5).FontWeight(560).TextColor(p.muted)
 			}
 		})
 	}

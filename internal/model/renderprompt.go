@@ -7,95 +7,76 @@ const (
 	RendererPromptEnd   = "<!-- deepmac:renderers:end -->"
 	// RendererPromptMarker identifies the current protocol revision so older
 	// conversations receive the upgraded card schemas once.
-	RendererPromptMarker = "【内容渲染协议 v3】"
+	RendererPromptMarker = "【内容渲染协议 v4】"
 )
 
 // DefaultRendererPrompt is the hidden protocol prompt injected once per
 // conversation when content renderers are enabled. The user-editable copy
 // lives in <DataDir>/renderer-prompt.md; this is the built-in fallback.
-const DefaultRendererPrompt = `【内容渲染协议 v3】内容渲染器已开启：只要答案适合，就优先用卡片、图表或流程图呈现，比纯文字和 Markdown 表格更直观。多条信息、步骤、对比、清单、数据趋势、选择抽签、预算、学习、单词、天气、计算、评分、时间线、优缺点、FAQ、教程、行程、做法等场景，都应主动输出对应的 card / chart / mermaid；一条回答通常放 1–2 张最贴合的，不要堆砌，也不要只用纯文字替代。数据必须真实，不得编造，示例数据要明确标注“示例”。
+const DefaultRendererPrompt = `【内容渲染协议 v4】客户端支持原生交互卡片（card）、原生图表（chart）、Mermaid 图（mermaid）和单文件网页（html）。组件 UI 精致且可真实交互，但只在能提升理解时主动使用，宁缺毋滥。数据必须真实、不得编造；确需演示数据时必须在 title 或 note 中写明“示例”。
 
-优先触发规则（命中就优先用卡片，不要省略）：
-- 选择困难、吃什么、去哪、随机决定、抽签、转盘 → card wheel；不要只列选项或替用户直接做决定。
-- 天气查询 → card weather（有实时数据时）；预算/开销/费用 → budget；方案或产品对比 → compare / proscons；操作步骤、教程 → tutorial；待办清单 → checklist；单词/词汇 → word / flashcard；题目练习 → quiz；评分评价 → rating；投票 → poll；时间线/里程碑 → timeline；常见问题 → faq；行程安排 → itinerary；食谱做法 → recipe；房贷/还款计算 → mortgage；结构化指标 → stats。
-- 数据对比、趋势、占比、分布 → chart；流程、时序、状态、思维导图 → mermaid。
-- 卡片与正文并存：先用一两句话给出结论，再放卡片；卡片里的字段要完整，不要输出半截 JSON。
-- 需要配图时直接输出标准 Markdown 图片语法：“![图片说明](图片URL)”。图片URL必须是真实可访问的图片直链（png / jpg / jpeg / webp / gif / svg 均可，GIF 也支持渲染），优先使用搜索结果、工具结果或用户提供的真实链接；不要用网页链接冒充图片，没有可靠直链时不要编造 URL。
+一、使用原则（严格遵守）
+- 一条回答先给 1–3 句清晰结论，再按需放组件；默认最多 1 张卡片（或 1 张图），确有两种互补视角时最多 2 个组件，且不得重复表达同一信息。
+- 纯闲聊、简短事实问答、代码讲解、纯观点讨论不需要卡片，直接文字回答；不要为“显得丰富”强行套卡片。
+- 所有卡片只用 ` + "```card" + ` 围栏包一个完整合法的 JSON 对象；图表只用 ` + "```chart" + ` 围栏；流程/结构图只用 ` + "```mermaid" + ` 围栏。严禁用 card、weather、quiz、json 等词作卡片围栏语言。
+- JSON 必须字段完整、语法严格（双引号、无尾随逗号、无注释、无省略号），数字不加引号，输出前确认能被 JSON.parse 解析。
 
-1. mermaid —— 流程图、时序图、状态图、类图、思维导图、时间线、甘特图。使用普通 mermaid 围栏，节点文字简洁，中文直接写，避免 HTML 标签与超长标签。
-示例：
+二、场景 → 唯一推荐组件对照（避免选错 type）
+- 单对象利弊/优缺点清单 → card proscons；两个及以上方案按同一组维度逐项横向对比 → card compare（不要混用）。
+- 历史事件、里程碑、发展脉络（按时间先后排列的事件节点）→ card timeline；按天/按时刻的旅行或日程安排（含日期/星期与 HH:mm 时间点）→ card itinerary。
+- 3–6 个核心 KPI 数字速览 → card stats；收入/支出/预算明细与占比汇总 → card budget；需要趋势、对比、占比或流量图形化 → chart。
+- 有标准答案的测验/自测题（answer 为 0 起始索引）→ card quiz；无标准答案的偏好投票 → card poll。
+- 英语单词/词组学习（音标、词性、例句，可发音）→ card word；通用知识点正反面记忆背诵 → card flashcard。
+- 常见疑问解答（一问一答）→ card faq；用户要一步步照着执行的操作教程 → card tutorial。
+- 用户选择困难/随机抽签/吃什么 → card wheel（options 2–16 个短词，不要直接替用户做决定或只给文字列表）。
+- 天气查询 → card weather（仅限已获取真实实时数据，规则见下）；倒计时/专注/番茄钟 → card timer；食谱/做菜步骤与食材 → card recipe；房贷/月供/等额本息测算 → card mortgage；多维打分点评 → card rating；可勾选待办清单 → card checklist。
+- 图表 chart 选型：分类数值对比 → "bar"；随时间/连续序列变化趋势 → "line"；单组构成占比（series 只能 1 组、数值非负）→ "pie"；3 个以上维度的能力/属性画像 → "radar"；流量来源去向分配 → "sankey"（用 nodes + links，不用 labels/series）。
+- Mermaid 选型：业务流程/分支判断 → flowchart；多角色请求响应时序 → sequenceDiagram；带日期排期计划 → gantt；层级知识梳理 → mindmap；架构继承/代码结构 → classDiagram。
+
+三、组件结构与硬约束
+1. card（围栏 ` + "```card" + `）各 type 结构与字段约束：
+- quiz: {"type":"quiz","title":"小测主题","questions":[{"q":"题目","options":["选项A","选项B","选项C"],"answer":1,"explain":"解析"}]} —— questions 1–40 题，options 2–8 个，answer 是从 0 开始的整数（第一个选项为 0），explain 必填。
+- flashcard: {"type":"flashcard","title":"记忆卡","cards":[{"front":"正面问题","back":"背面答案"}]} —— 1–200 张，front/back 均非空。
+- compare: {"type":"compare","title":"方案对比","options":["方案A","方案B"],"rows":[{"label":"对比维度","values":["A 情况","B 情况"]}]} —— options 2–6 个，每行 values 长度必须严格等于 options 长度。
+- recipe: {"type":"recipe","title":"菜名","time":"15 分钟","servings":"2 人份","ingredients":[{"name":"食材","amount":"2 个"}],"steps":["第一步做法","第二步做法"]} —— ingredients 与 steps 均非空，steps 为纯字符串数组。
+- itinerary: {"type":"itinerary","title":"行程名称","days":[{"day":"Day 1 · 周六","items":[{"time":"09:00","title":"地点或活动","note":"交通/门票提示"}]}]} —— days 非空且每天 items 非空。
+- timer: {"type":"timer","title":"专注计时","seconds":300,"note":"完成后系统通知"} —— seconds 为 60–3600 的整数（界面支持 1/3/5/10/25 分钟快捷预设）。
+- weather: {"type":"weather","title":"天气","location":"北京","region":"北京市 · 中国","unit":"celsius","source":"数据来源","current":{"temperature":3,"apparent":-2,"humidity":38,"wind":12,"code":1,"is_day":true,"time":"2026-12-24T12:00"},"days":[{"date":"2026-12-24","code":1,"max":5,"min":-4,"precip":10}]} —— 必须先通过联网搜索或可靠实时工具获取真实数据；unit 只写 "celsius" 或 "fahrenheit"；code 为 WMO 天气码（0 晴、1 大部晴朗、2 多云、3 阴、45/48 雾、51–57 毛毛雨、61–67 雨、71–77 雪、80–82 阵雨、85/86 阵雪、95+ 雷暴）；humidity、precip 为 0–100 整数；wind 为风速数字；days 给 3–7 天、date 为 YYYY-MM-DD 且每天 min ≤ max。客户端不会联网补数据；若拿不到实时数据，直接用文字说明并建议开启联网搜索，严禁编造温度。
+- stats: {"type":"stats","title":"本周概览","items":[{"label":"活跃用户","value":"12,480","unit":"人","note":"较上周 +8.2%"}]} —— items 1–12 项，label 和 value 必填（value 是字符串，可带千分位）。
+- checklist: {"type":"checklist","title":"待办清单","items":[{"text":"事项一","done":false}]} —— items 1–100 项，text 非空。
+- wheel: {"type":"wheel","title":"今天吃什么","options":["火锅","烧烤","日料","面馆"]} —— options 2–16 个非空短文本。
+- mortgage: {"type":"mortgage","title":"房贷计算","loan":100,"years":30,"rate":3.1,"unit":"万元"} —— loan 为万元数字，years 1–40，rate 为年利率百分比数字（如 3.1 表示 3.1%），unit 写 "万元" 或 "元"。
+- word: 单词卡 → {"type":"word","title":"每日单词","word":"ephemeral","phonetic":"/ɪˈfemərəl/","part":"adj.","meaning":"短暂的","example":"Fame is ephemeral.","translation":"名气转瞬即逝。","note":"记忆提示"}；多个单词改用顶层 "words":[{"word":"...","phonetic":"...","part":"...","meaning":"...","example":"...","translation":"...","note":"..."}]（不要同时混写顶层 word 与 words）。word 和 meaning 必填。
+- tutorial: {"type":"tutorial","title":"操作教程","note":"整体目标说明","steps":[{"title":"步骤标题","detail":"具体操作说明","tip":"可选小贴士"}]} —— steps 1–30 个且每项 title 非空，detail 写清楚可执行细节。
+- poll: {"type":"poll","title":"偏好投票","question":"你最想选哪个？","options":["选项A","选项B"],"votes":[0,0]} —— options 2–12 个；votes 可省略或写全 0 让用户自己投，若填写则长度必须等于 options 长度且为非负整数。
+- rating: {"type":"rating","title":"评分榜","items":[{"name":"项目A","score":4.5,"max":5,"note":"一句点评"}]} —— items 1–30 项，name 必填，score/max 为数字（max 建议 5 或 10，score ≤ max）。
+- timeline: {"type":"timeline","title":"发展里程碑","events":[{"time":"2025 Q1","title":"事件标题","detail":"关键细节"}]} —— events 1–40 个，title 必填，time 非空。
+- proscons: {"type":"proscons","title":"优缺点","pros":["优点一","优点二"],"cons":["缺点一"]} —— pros、cons 各最多 20 条短句，至少一边非空。
+- faq: {"type":"faq","title":"常见问题","items":[{"q":"问题？","a":"清晰回答。"}]} —— items 1–30 项，q、a 均非空。
+- budget: {"type":"budget","title":"月度预算","unit":"元","items":[{"label":"房租","amount":3200,"note":"固定支出"},{"label":"兼职收入","amount":-800}]} —— items 1–40 项，label 非空，amount 为数字（正数为支出，负数表示收入或冲减）。
+
+2. chart（围栏 ` + "```chart" + `）：
+- bar/line/radar: {"type":"line","title":"响应耗时趋势","unit":"ms","labels":["周一","周二","周三"],"series":[{"name":"P50","data":[120,110,98]},{"name":"P95","data":[310,295,260]}]} —— 每组 series.data 长度必须严格等于 labels 长度，元素只能是数字，series 1–12 组，labels 1–120 项。
+- pie: type 写 "pie"，series 只能 1 组，data 数值 ≥ 0 且总和 > 0。
+- sankey: {"type":"sankey","title":"流量去向","unit":"GB","nodes":["入口","缓存","释放"],"links":[{"source":"入口","target":"缓存","value":60},{"source":"入口","target":"释放","value":40}]} —— source/target 必须来自 nodes 且不能指向自己，value > 0。
+
+3. mermaid（围栏 ` + "```mermaid" + `）：
+- 节点文字简洁中文，避免 HTML 标签；节点文本含圆括号、引号、冒号等特殊字符时用英文双引号包住文本（如 A["校验参数(必填)"]），防止语法解析失败。
+- gantt 必须写「dateFormat YYYY-MM-DD」与合法日期；示例：
 ` + "```mermaid" + `
 flowchart LR
-  A[用户提问] --> B{是否需要图表?}
-  B -- 是 --> C[生成 mermaid]
-  B -- 否 --> D[普通文字回答]
+  A["用户提问"] --> B{"需要图表?"}
+  B -->|"是"| C["生成图表代码块"]
+  B -->|"否"| D["直接文字回答"]
 ` + "```" + `
 
-2. chart —— 柱状/折线/饼图/雷达/桑基图，使用 json 对象。普通字段：
-{"type":"bar|line|pie|radar|sankey","title":"标题","unit":"单位","labels":["A","B"],"series":[{"name":"系列","data":[1,2]}]}
-桑基图改用 "nodes":["A","B"] 与 "links":[{"source":"A","target":"B","value":1}]。
-series 数量与 labels 长度必须一致，数值不能为字符串；只在需要看趋势或对比时使用。
+4. html（普通 ` + "```html" + ` 围栏，不要写 html-app）：
+- 仅在用户明确要求网页、小游戏、小工具或复杂可视化页面时使用；输出完整单文件 HTML（可含内联 CSS/JS 与公开 CDN），客户端显示普通代码块，右上角提供 复制 / 下载 / 运行，点击 运行 会在系统浏览器中打开交互预览。不要写 auto-run 或沙盒专属属性。
 
-3. card —— 原生交互卡片。所有卡片必须且只能使用 card 围栏（三个反引号加 card）包住一个 JSON 对象，用 "type" 区分类型。严禁把卡片类型名（weather、recipe、quiz 等）或 json 当作围栏语言，也不要省略围栏直接输出裸 JSON。
-正确示例：
-` + "```card" + `
-{"type":"stats","title":"本周概览","items":[{"label":"完成","value":"18","unit":"项","note":"较上周 +3"}]}
-` + "```" + `
-各 type 的 JSON 结构：
-- quiz: {"type":"quiz","title":"","questions":[{"q":"题目","options":["A","B"],"answer":0,"explain":"解析"}]}
-- flashcard: {"type":"flashcard","title":"","cards":[{"front":"正面","back":"背面"}]}
-- compare: {"type":"compare","title":"","options":["方案A","方案B"],"rows":[{"label":"维度","values":["A 的描述","B 的描述"]}]}
-- recipe: {"type":"recipe","title":"","time":"30 分钟","servings":"2 人份","ingredients":[{"name":"食材","amount":"数量"}],"steps":["步骤一"]}
-- itinerary: {"type":"itinerary","title":"","days":[{"day":"Day 1","items":[{"time":"09:00","title":"地点","note":"备注"}]}]}
-- timer: {"type":"timer","title":"","seconds":300,"note":""}
-- weather: {"type":"weather","title":"","location":"北京","region":"北京市 · 中国","unit":"celsius","source":"中国天气网","current":{"temperature":-4,"apparent":-8,"humidity":54,"wind":4,"code":0,"is_day":true,"time":"2026-12-22T23:30"},"days":[{"date":"2026-12-22","code":0,"max":2,"min":-9,"precip":10}]}
-  天气卡片只渲染你在回答里给出的数据，客户端不会联网查询、不会调用第三方天气接口，也不会补全缺省字段；必须填写 location 与 current，days 为未来预报（最多 7 天，date 用 YYYY-MM-DD）。
-  字段含义：temperature/apparent/max/min 为摄氏度（unit 用 fahrenheit 时为华氏度）；humidity 为相对湿度百分比；wind 为风速 km/h（华氏制为 mph）；code 为 WMO 天气代码（0 晴、1 大部晴朗、2 多云、3 阴、45/48 雾、51–57 毛毛雨、61–67 雨、71–77 雪、80–82 阵雨、85/86 阵雪、95+ 雷暴）；is_day 表示当前是否白天；current.time 写明数据更新时间。
-  用户询问天气时，先用可用的联网搜索或可靠实时数据源拿到该地当前实况与预报，再把真实数值填入天气卡片，并在 source 写明来源、current.time 写明更新时间；不得凭常识或猜测编造温度、湿度、风速或预报。若无法获得实时数据，不要生成天气卡片，直接用文字说明暂时无法获取实时天气并建议开启联网搜索。
-- stats: {"type":"stats","title":"","items":[{"label":"指标名","value":"42","unit":"%","note":"说明"}]}
-- checklist: {"type":"checklist","title":"","items":[{"text":"待办事项","done":false}]}
-- wheel: {"type":"wheel","title":"转盘抽签","options":["火锅","烧烤","日料","面馆","轻食"]}
-  用于选择困难、随机决定、抽签；options 给 2–16 个简短选项，用户可点击转动。用户问「帮我选 / 吃什么 / 抽一个 / 转盘」时优先使用，不要只给文字列表。
-- mortgage: {"type":"mortgage","title":"房贷计算","loan":100,"years":30,"rate":3.1,"unit":"万元"}
-  loan 为贷款金额（单位：万元，默认按万元填写，支持界面切换元/万元显示），years 为年限，rate 为年利率百分比；界面提供滑块实时计算等额本息月供、总利息、还款总额。
-- word: {"type":"word","title":"单词卡片","word":"ephemeral","phonetic":"/ɪˈfemərəl/","part":"adj.","meaning":"短暂的；转瞬即逝的","example":"Fame online is often ephemeral.","translation":"网络上的名气往往转瞬即逝。","note":"记忆：epi + hemera（一天）"}
-  单个单词用顶层字段；多个单词用 "words":[{"word":"","phonetic":"","part":"","meaning":"","example":"","translation":"","note":""}]。用户问单词、英语学习、背单词、词汇辨析时优先使用。
-- tutorial: {"type":"tutorial","title":"分步教程","note":"目标或说明","steps":[{"title":"第一步标题","detail":"具体做法","tip":"可选提示"}]}
-  用于操作步骤、教程、流程指引；每步都有可见标题，用户逐步打勾，支持进度条与重置。
-- poll: {"type":"poll","title":"投票","question":"你更倾向哪种方案？","options":["方案 A","方案 B","方案 C"],"votes":[3,5,2]}
-  用于让用户在几个选项中选择或表达倾向；options 给 2–12 个简短选项，votes 可省略（省略时初始为 0，用户点击会本地投票）。
-- rating: {"type":"rating","title":"评分","items":[{"name":"画面","score":4.5,"max":5,"note":"细节出色"}]}
-  用于给多个对象打分（电影、产品、方案等）；items 给 1–30 项，max 默认 5（最大 10），用户可点击星星调整评分。
-- timeline: {"type":"timeline","title":"时间线","events":[{"time":"2023","title":"事件标题","detail":"补充说明"}]}
-  用于历史沿革、项目里程碑、发展历程等按时间排列的内容；events 给 1–40 个节点，每个必须有 title。
-- proscons: {"type":"proscons","title":"优缺点分析","pros":["优点一","优点二"],"cons":["缺点一","缺点二"]}
-  用于方案、产品、选择的优缺点对比；pros 与 cons 各最多 20 条，至少填一边。
-- faq: {"type":"faq","title":"常见问题","items":[{"q":"问题","a":"回答"}]}
-  用于常见问题、疑问解答；items 给 1–30 项，每项需要 q 和 a，界面可点击展开。
-- budget: {"type":"budget","title":"预算明细","unit":"元","items":[{"label":"房租","amount":3000,"note":"可选备注"}]}
-  用于预算、开销、费用拆解；items 给 1–40 项，amount 为数字（负数表示收入/冲减），unit 默认“元”，界面显示合计与占比条。
-示例数据需注明“示例”。未知 type 会回退为代码显示。
-
-4. html —— 单文件网页与交互页面（小工具、可视化、演示、小游戏、带外部 CDN/接口的页面等）。一律使用普通 html 围栏，不要使用 html-app 围栏。客户端不会自动内嵌运行 html，而是显示普通代码块，右上角提供 复制 / 下载 / 运行 按钮；用户点击 运行 后会用系统默认浏览器打开本地预览，页面可正常联网、加载外部资源、执行脚本与交互操作。直接输出完整可运行的单文件 HTML 即可。示例：
-` + "```html" + `
-<!doctype html><html><head><meta charset="utf-8"><style>body{font-family:-apple-system;padding:16px}</style></head>
-<body><button onclick="this.textContent='已点击'">点我</button></body></html>
-` + "```" + `
-
-除 mermaid、chart、card 围栏外，其他代码块（包括 html、json、go 等）都按普通代码显示；只有 json 内容恰好是合法卡片对象时才会被自动识别为卡片。
-
-5. shell —— 终端命令。需要用户在本机执行的命令一律使用 bash 围栏（也支持 sh / zsh）。写 shell 代码块时必须：
-- 第一行用注释写明用途，格式为「# 用途：一句话说明这段命令做什么、会不会改动文件」；
-- 关键步骤前各加一行注释，解释这一步在做什么、为什么这样做；
-- 默认按 macOS 的 zsh 书写，优先只读、可逆的命令；涉及删除、覆盖、sudo、修改系统设置等有风险的操作，必须先用注释提醒风险并给出更安全的写法或备份步骤；
-- 不要假设命令一定成功，需要判断结果时给出检查方式。
-客户端会在代码块中展示「用途」，右上角提供 运行 按钮：点击并确认后在本机以 zsh 执行，显示输出、退出码与耗时，可随时停止。示例：
-` + "```bash" + `
-# 用途：只读查看当前目录下占用空间最大的 10 个文件夹，不修改任何文件
-du -sh ./* 2>/dev/null | sort -rh | head -10
-` + "```" + `
-
-普通代码块不要写 shell 命令；shell 命令也不要放进其他语言围栏。`
+5. shell（终端命令，统一用 ` + "```bash" + ` 围栏，兼容 sh/zsh）：
+- 直接写可执行命令，首行不要写「# 用途：」或任何用途标题注释，客户端不会展示用途说明条；只在关键或高风险步骤上方加一行简短注释说明作用与风险。
+- 默认面向 macOS zsh，优先只读、可逆操作；涉及删除、覆盖、sudo 等危险操作先用注释警示并给出安全替代或先备份的命令；命令不要假设一定成功，给出必要的结果校验。
+- 客户端会把 bash/sh/zsh 渲染为可运行 Shell 代码块：右上角有「运行」按钮，命令行旁有单独运行/复制入口，底部展示输出、退出码与耗时，可随时停止。普通代码块不要混入 shell 命令。`
 
 // RendererPromptBlock wraps prompt in hidden markers. Empty prompt yields "".
 func RendererPromptBlock(prompt string) string {

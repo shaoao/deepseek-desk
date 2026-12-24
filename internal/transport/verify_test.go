@@ -60,3 +60,36 @@ func TestClassifyStreamErrorVerify(t *testing.T) {
 		t.Fatalf("network stream error = %+v", err)
 	}
 }
+
+func TestNeedsVerifyPrompt(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"nil", nil, false},
+		{"explicit_verify", &Error{Kind: ErrVerify, Verify: true}, true},
+		{"verify_flag", &Error{Kind: ErrRateLimit, Verify: true}, true},
+		{"biz_code_1_protocol", &Error{Kind: ErrProtocol, Code: 1}, true},
+		{"biz_code_99_protocol", &Error{Kind: ErrProtocol, Code: 99}, false},
+		{"auth_code_40003", &Error{Kind: ErrAuth, Code: 40003}, false},
+		{"plain_rate_limit", &Error{Kind: ErrRateLimit, Code: 1, Status: 429}, false},
+		{"network", &Error{Kind: ErrNetwork}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := NeedsVerifyPrompt(tc.err); got != tc.want {
+				t.Fatalf("NeedsVerifyPrompt(%v) = %v, want %v", tc.err, got, tc.want)
+			}
+		})
+	}
+	if !NeedsVerifyPrompt(envelopeError("complete", jsReply{Status: 200, Code: 1})) {
+		t.Fatal("envelope biz code 1 should request verification prompt")
+	}
+	if !NeedsVerifyPrompt(classifyStreamError(jsEvent{T: "error", Status: 200, Code: 1})) {
+		t.Fatal("stream biz code 1 should request verification prompt")
+	}
+	if NeedsVerifyPrompt(classifyStreamError(jsEvent{T: "error", Status: 200, Code: 2})) {
+		t.Fatal("stream biz code 2 must not request verification prompt")
+	}
+}

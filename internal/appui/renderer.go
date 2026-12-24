@@ -31,8 +31,8 @@ const (
 	rendererKindCard    = "card"
 )
 
-const rendererCacheBudget = 12 << 20 // 12 MiB of decoded bitmaps/parsed data
-const rendererMaxEntries = 24
+const rendererCacheBudget = 8 << 20 // 8 MiB of decoded bitmaps/parsed data
+const rendererMaxEntries = 16
 const rendererHTMLHeightMax = 1400
 
 type rendererStatus int
@@ -636,10 +636,24 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 	})
 	wrap.Children(func() {
 		if st.showSource && entry != nil && entry.status == rendererOK {
-			ui.Column(c).Key("render-source:"+hash).FillWidth().
-				Background(paletteFor(dark).codeBg).Border(1, paletteFor(dark).border).Radius(16).
-				Padding(12, 14, 12, 14).Children(func() {
-				b.Body(c)
+			pp := paletteFor(dark)
+			box := ui.Column(c).Key("render-source:"+hash).FillWidth().
+				Background(rendererSurfaceColor(pp)).Border(1, pp.border).Radius(16).Clip()
+			rendererCardFrame(box, pp, 16)
+			box.Children(func() {
+				ui.Row(c).FillWidth().Height(40).AlignItems(ui.Center).Gap(8).
+					Padding(0, 12).Background(pp.codeBg).Children(func() {
+					ui.Icon(c, iconCode).Size(13, 13).TextColor(pp.accent)
+					ui.Text(c, rendererLabel(kind)+"源码").FontSize(12).FontWeight(580).
+						TextColor(pp.text).Grow(1)
+					softButton(c, pp, "返回预览", true, func() {
+						st.showSource = false
+						a.redraw()
+					})
+				})
+				ui.Column(c).FillWidth().Padding(10, 12, 12, 12).Children(func() {
+					b.Body(c)
+				})
 			})
 		} else {
 			ui.Column(c).Key("render-body:" + hash).FillWidth().Children(func() {
@@ -695,24 +709,28 @@ func (a *App) renderCommandScriptBlock(c *ui.Context, p palette, script, hash st
 // and cards. It sits one luminance step above the conversation background.
 func rendererSurfaceColor(p palette) ui.Color {
 	if p.dark {
-		return ui.Hex("#151518")
+		return ui.Hex("#1c1c1e")
 	}
-	return ui.Hex("#fbfbfd")
+	return ui.Hex("#ffffff")
 }
 
 // rendererShadow is a restrained ambient lift; restrained enough that a stack
 // of rendered cards never reads as noisy.
 func rendererShadow(p palette) ui.Color {
 	if p.dark {
-		return ui.RGBA(0, 0, 0, 0.42)
+		return ui.RGBA(0, 0, 0, 0.36)
 	}
-	return ui.RGBA(15, 23, 42, 0.07)
+	return ui.RGBA(0, 0, 0, 0.055)
 }
 
 // rendererCardFrame applies the shared continuous-corner surface style.
 func rendererCardFrame(el ui.Element, p palette, radius float32) ui.Element {
-	return el.Background(rendererSurfaceColor(p)).Border(1, p.border).Radius(radius).
-		Shadow(0, 10, 28, 0, rendererShadow(p)).Clip()
+	bd := ui.RGBA(0, 0, 0, 0.08)
+	if p.dark {
+		bd = ui.RGBA(255, 255, 255, 0.09)
+	}
+	return el.Background(rendererSurfaceColor(p)).Border(1, bd).Radius(radius).
+		Shadow(0, 8, 24, 0, rendererShadow(p)).Clip()
 }
 
 func (a *App) rendererToolButton(c *ui.Context, p palette, icon *ui.SVG, label, tip string, onClick func()) {
@@ -798,7 +816,6 @@ func (a *App) rendererErrorCard(c *ui.Context, p palette, kind, source, msg stri
 					TextColor(p.muted)
 			})
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				softButton(c, p, "复制源码", false, func() { c.WriteClipboard(source); a.showToast("已复制源码") })
 				softButton(c, p, "让模型修复", true, func() { a.requestRendererFix(kind, source, msg) })
 			})
 		})
@@ -1065,10 +1082,6 @@ func (a *App) rendererCanvasOverlay(c *ui.Context, p palette) {
 				}
 			}
 			ui.Spacer(c)
-			a.rendererToolButton(c, p, iconCopy, "复制", "复制源码", func() {
-				c.WriteClipboard(ver.source)
-				a.showToast("已复制源码")
-			})
 			a.rendererToolButton(c, p, iconX, "关闭", "关闭画布（Esc）", func() {
 				r.canvasOpen = false
 				a.redraw()
@@ -1388,8 +1401,6 @@ func (a *App) rendererCardFallback(c *ui.Context, p palette, source, errMsg stri
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Icon(c, iconAlert).Size(14, 14).TextColor(p.warn)
 			ui.Text(c, "无法识别为已支持的卡片").FontSize(12.5).FontWeight(560).TextColor(p.text)
-			ui.Spacer(c)
-			softButton(c, p, "复制", false, func() { c.WriteClipboard(source); a.showToast("已复制源码") })
 		})
 		if errMsg != "" {
 			ui.Text(c, errMsg).FontSize(11).LineHeight(1.5).TextColor(p.muted)

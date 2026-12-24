@@ -47,11 +47,19 @@ func (a *App) view(c *ui.Context) {
 	if a.rend != nil {
 		a.rend.frame++
 	}
+	if a.bootFrame {
+		a.bootFrame = false
+		a.bootPaint = true
+		defer func() { a.bootPaint = false }()
+	}
 	sysDark := c.Theme() != nil && c.Theme().Dark
 	a.mdCtx = c
 	a.svcs = c.Services()
 	a.bootDataTab()
 	snap := a.svc.Snapshot()
+	if snap.Auth.Status == model.AuthAuthenticated && !a.shouldShowLogin(snap) && !(a.rend != nil && a.rend.demoOpen) {
+		a.maybeAutoOpenVerify(snap)
+	}
 	dark := sysDark
 	switch snap.Settings.Theme {
 	case model.ThemeDark:
@@ -96,11 +104,14 @@ func (a *App) view(c *ui.Context) {
 // appShell is the native chat page: sidebar + conversation + floating
 // controls. It enters with a fade and subtle scale after login.
 func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
-	root := ui.Column(c).Key("app-ui").Fill().Background(p.bg).Transition(ui.ElementTransition{
-		Animation: &motionPage, Enter: &ui.Motion{Opacity: 0, Scale: 0.985},
-		Exit: &ui.Motion{Opacity: 0}, ExitDuration: motionPageOut.Duration,
-		Position: true, Size: true,
-	})
+	root := ui.Column(c).Key("app-ui").Fill().Background(p.bg)
+	if !a.bootPaint {
+		root.Transition(ui.ElementTransition{
+			Animation: &motionPage, Enter: &ui.Motion{Opacity: 0, Scale: 0.985},
+			Exit: &ui.Motion{Opacity: 0}, ExitDuration: motionPageOut.Duration,
+			Position: true, Size: true,
+		})
+	}
 	if a.rend != nil && a.rend.demoOpen {
 		// The offline renderer demo replaces the chat shell so background
 		// conversations never compete for WebViews or rendering budget. HTML
@@ -781,11 +792,15 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 	// view is dropped immediately so two full transcripts never mount at once.
 	wrap := ui.Box(c).Key("transcript-wrap").Grow(1).FillWidth().Clip()
 	wrap.Children(func() {
-		ui.Column(c).Key("view:" + snap.CurrentID).Transition(ui.ElementTransition{
-			Animation:    &motionSession,
-			Enter:        &ui.Motion{Y: 10, Opacity: 0},
-			ExitDuration: -1,
-		}).Fill().AlignItems(ui.Center).Children(func() {
+		viewCol := ui.Column(c).Key("view:" + snap.CurrentID).Fill().AlignItems(ui.Center)
+		if !a.bootPaint {
+			viewCol.Transition(ui.ElementTransition{
+				Animation:    &motionSession,
+				Enter:        &ui.Motion{Y: 10, Opacity: 0},
+				ExitDuration: -1,
+			})
+		}
+		viewCol.Children(func() {
 			listMax := float32(780)
 			if snap.Settings.ContentWidth >= 640 && snap.Settings.ContentWidth <= 1040 {
 				listMax = float32(snap.Settings.ContentWidth)
@@ -851,7 +866,7 @@ func (a *App) bannerFor(snap service.Snapshot) (kind, text, action string) {
 	if snap.VerifyRequired || snap.NoticeKind == "verify" {
 		text := snap.Notice
 		if text == "" {
-			text = "服务端拒绝回答，可能触发了安全验证（验证码）。请在软件内完成验证后重试。"
+			text = "服务端拒绝了本次请求（业务码 1），需要完成安全验证。验证页已自动打开，验证完成后重新发送即可。"
 		}
 		return "verify", text, "去验证"
 	}
@@ -916,11 +931,15 @@ func (a *App) banner(c *ui.Context, p palette, kind, text, action string) {
 }
 
 func (a *App) welcome(c *ui.Context, p palette, snap service.Snapshot) {
-	ui.Column(c).Key("welcome").Grow(1).FillWidth().Center().Padding(0, 24).Transition(ui.ElementTransition{
-		Animation: &motionPage, Enter: &ui.Motion{Y: 8, Opacity: 0},
-		Exit: &ui.Motion{Opacity: 0, Y: -6}, ExitDuration: motionPageOut.Duration,
-		Position: true, Size: true,
-	}).Children(func() {
+	col := ui.Column(c).Key("welcome").Grow(1).FillWidth().Center().Padding(0, 24)
+	if !a.bootPaint {
+		col.Transition(ui.ElementTransition{
+			Animation: &motionPage, Enter: &ui.Motion{Y: 8, Opacity: 0},
+			Exit: &ui.Motion{Opacity: 0, Y: -6}, ExitDuration: motionPageOut.Duration,
+			Position: true, Size: true,
+		})
+	}
+	col.Children(func() {
 		ui.Column(c).AlignItems(ui.Center).Gap(10).MaxWidth(700).Children(func() {
 			badge := ui.Column(c).Size(48, 48).Radius(24).Background(p.surface).
 				Border(1, p.border).Center().Margin(0, 0, 2, 0)
@@ -942,12 +961,16 @@ func (a *App) welcome(c *ui.Context, p palette, snap service.Snapshot) {
 }
 
 func (a *App) suggestionCard(c *ui.Context, p palette, q string, idx int) {
-	card := ui.Column(c).Key(idx).Transition(ui.ElementTransition{
-		Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.12},
-			Delay: time.Duration(idx) * 55 * time.Millisecond},
-		Enter:    &ui.Motion{Y: 12, Opacity: 0},
-		Position: true, Size: true, Colors: true,
-	}).Width(204).Height(96).Padding(14).Radius(16).Gap(6).
+	card := ui.Column(c).Key(idx)
+	if !a.bootPaint {
+		card.Transition(ui.ElementTransition{
+			Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.12},
+				Delay: time.Duration(idx) * 55 * time.Millisecond},
+			Enter:    &ui.Motion{Y: 12, Opacity: 0},
+			Position: true, Size: true, Colors: true,
+		})
+	}
+	card.Width(204).Height(96).Padding(14).Radius(16).Gap(6).
 		Cursor(ui.CursorPointer).Label(q).OnClick(func() {
 		a.input = q
 		a.resetInputFocus()

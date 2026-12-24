@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -57,12 +58,12 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 	} else if st.wheelDone {
 		meta = "点击重转"
 	}
-	cardTitleRow(c, p, spec.Title, meta)
+	cardHeader(c, p, spec.Type, spec.Title, meta)
 
 	wheelColors := []ui.Color{
-		ui.Hex("#5B8DEF"), ui.Hex("#34C7A8"), ui.Hex("#F2A65A"), ui.Hex("#E86A92"),
-		ui.Hex("#8E7CF3"), ui.Hex("#3FB6D9"), ui.Hex("#E3B54B"), ui.Hex("#6BCB77"),
-		ui.Hex("#C084FC"), ui.Hex("#FB7185"), ui.Hex("#38BDF8"), ui.Hex("#A3E635"),
+		ui.Hex("#007AFF"), ui.Hex("#30B0C7"), ui.Hex("#FF9F0A"), ui.Hex("#FF375F"),
+		ui.Hex("#AF52DE"), ui.Hex("#32D74B"), ui.Hex("#5E5CE6"), ui.Hex("#64D2FF"),
+		ui.Hex("#FF6482"), ui.Hex("#BF5AF2"), ui.Hex("#FFD60A"), ui.Hex("#28C76F"),
 	}
 
 	spin := func() {
@@ -204,11 +205,16 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 	if st.wheelDone && !st.wheelSpin && st.wheelIndex >= 0 && st.wheelIndex < n {
 		result := spec.Options[st.wheelIndex]
 		ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
-			ui.Row(c).Key("wheel-result:"+result).Height(34).Padding(0, 16).Radius(17).
-				Background(p.accent.Alpha(0.10)).Border(1, p.accent.Alpha(0.20)).
-				AlignItems(ui.Center).Gap(7).Children(func() {
-				ui.Icon(c, iconSpark).Size(12, 12).TextColor(p.accent)
-				ui.Text(c, "抽中「"+result+"」").FontSize(13.5).FontWeight(620).TextColor(p.accent).MaxLines(1)
+			box := ui.Row(c).Key("wheel-result:"+result).Height(38).Padding(0, 18).Radius(19).
+				Background(cardTone(p, "wheel").Alpha(0.11)).Border(1, cardTone(p, "wheel").Alpha(0.24)).
+				AlignItems(ui.Center).Gap(7)
+			if !rendererReduceMotion(c) {
+				box.Transition(ui.ElementTransition{Duration: 260 * time.Millisecond, Ease: ui.EaseOut,
+					Enter: &ui.Motion{Opacity: 0, Scale: 0.9, Y: 4}})
+			}
+			box.Children(func() {
+				ui.Icon(c, iconSpark).Size(13, 13).TextColor(cardTone(p, "wheel"))
+				ui.Text(c, "抽中「"+result+"」").FontSize(13.5).FontWeight(640).TextColor(cardTone(p, "wheel")).MaxLines(1)
 			})
 		})
 	}
@@ -246,12 +252,13 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 			label = "转动中…"
 		}
 		if st.wheelSpin {
-			ui.Row(c).Height(34).Padding(0, 18).Radius(17).Background(p.surfaceHov).
-				AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Height(36).Padding(0, 20).Radius(18).Background(p.surfaceHov).
+				AlignItems(ui.Center).Gap(7).Children(func() {
+				ui.Icon(c, iconRefresh).Size(12, 12).TextColor(p.muted)
 				ui.Text(c, label).FontSize(13).FontWeight(560).TextColor(p.muted)
 			})
 		} else {
-			softButton(c, p, label, true, spin)
+			softButtonLarge(c, p, label, iconCompass, spin)
 		}
 	})
 }
@@ -364,56 +371,72 @@ func (a *App) renderCardMortgage(c *ui.Context, p palette, st *rendererUIState, 
 	total := monthly * float64(n)
 	interest := total - loanYuan
 
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-		ui.Text(c, spec.Title).FontSize(16).FontWeight(630).LetterSpacing(-0.25).TextColor(p.text).Grow(1).MaxLines(1)
-		seg := ui.Row(c).Height(26).Padding(2, 2, 2, 2).Radius(9).Background(p.surfaceHov).AlignItems(ui.Center).Gap(1)
+	cardHeaderCustom(c, p, "mortgage", spec.Title, "", func() {
+		seg := ui.Row(c).Height(28).Padding(2, 2, 2, 2).Radius(9).Background(p.surfaceHov).AlignItems(ui.Center).Gap(1)
 		seg.Children(func() {
 			for _, u := range []string{"万元", "元"} {
 				u := u
 				active := st.mode == u
-				btn := ui.Row(c).Key("mtg-unit:"+u).Height(22).Padding(0, 9).Radius(7).
+				btn := ui.Row(c).Key("mtg-unit:"+u).Height(24).Padding(0, 10).Radius(7).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("金额单位 " + u).OnClick(func() {
 					st.mode = u
 					a.cardStateSave(st.cardHash, st)
 					a.redraw()
 				})
 				bgT := ui.Transparent
+				fgT := p.muted
 				if active {
-					bgT = p.accent
+					bgT = rendererSurfaceColor(p)
+					fgT = cardTone(p, "mortgage")
 				} else if btn.Hovered() {
-					bgT = p.surface
+					bgT = p.surface.Alpha(0.7)
 				}
-				btn.Background(btn.AnimateColor("mtg-u-bg", bgT, rendererHoverDur(c)))
+				btn.Background(btn.AnimateColor("mtg-u-bg", bgT, rendererHoverDur(c))).
+					Border(1, pickColor(active, p.hairline, ui.Transparent))
 				btn.Children(func() {
-					ui.Text(c, u).FontSize(11).FontWeight(560).LineHeight(1).
-						TextColor(pickColor(active, p.inverseText, p.muted))
+					ui.Text(c, u).FontSize(11.5).FontWeight(600).LineHeight(1).TextColor(fgT)
 				})
 			}
 		})
 	})
 
-	// Hero result.
-	ui.Column(c).FillWidth().Radius(16).Background(p.surfaceHov).Padding(16, 18, 16, 18).Gap(3).
-		Border(1, p.hairline).Children(func() {
+	mt := cardTone(p, "mortgage")
+	ui.Column(c).FillWidth().Radius(16).Padding(16, 18, 16, 18).Gap(10).
+		Border(1, mt.Alpha(0.18)).Background(mt.Alpha(0.05)).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "每月月供").FontSize(11.5).FontWeight(540).TextColor(p.muted).Grow(1)
-			ui.Text(c, "等额本息").FontSize(11).TextColor(p.faint)
+			ui.Text(c, "每月月供").FontSize(11.5).FontWeight(560).TextColor(p.muted).Grow(1)
+			ui.Text(c, "等额本息 · 共 "+strconv.Itoa(n)+" 期").FontSize(11).TextColor(p.faint)
 		})
-		ui.Row(c).AlignItems(ui.Baseline).Gap(5).Children(func() {
-			ui.Text(c, "¥").FontSize(20).FontWeight(600).TextColor(p.accent)
-			ui.Text(c, formatThousandsInt(int64(math.Round(monthly)))).FontSize(36).FontWeight(680).
-				LetterSpacing(-1).LineHeight(1.1).TextColor(p.text)
+		ui.Row(c).AlignItems(ui.Baseline).Gap(4).Children(func() {
+			ui.Text(c, "¥").FontSize(22).FontWeight(620).TextColor(mt)
+			ui.Text(c, formatThousandsInt(int64(math.Round(monthly)))).FontSize(38).FontWeight(680).
+				LetterSpacing(-1.1).LineHeight(1.05).TextColor(p.text)
 			ui.Text(c, "/ 月").FontSize(12).FontWeight(540).TextColor(p.muted)
 		})
-		ui.Box(c).Height(1).FillWidth().Background(p.hairline).Margin(8, 0, 8, 0)
-		ui.Row(c).FillWidth().Gap(12).Children(func() {
-			for _, m := range []struct{ k, v string }{
-				{"总利息", cardAmountUnit(interest, st.mode)},
-				{"还款总额", cardAmountUnit(total, st.mode)},
+		ui.Row(c).FillWidth().Height(8).Radius(4).Clip().Children(func() {
+			pctInterest := float32(interest / math.Max(total, 1) * 100)
+			ui.Box(c).WidthPercent(100 - pctInterest).Height(8).Background(mt.Alpha(0.30))
+			ui.Box(c).Grow(1).Height(8).Background(mt.Alpha(0.88))
+		})
+		ui.Row(c).FillWidth().Gap(10).Children(func() {
+			for _, m := range []struct {
+				k, v   string
+				accent bool
+			}{
+				{"总利息", cardAmountUnit(interest, st.mode), true},
+				{"还款总额", cardAmountUnit(total, st.mode), false},
+				{"本金", cardAmountUnit(loanYuan, st.mode), false},
 			} {
-				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, m.k).FontSize(11).TextColor(p.faint)
-					ui.Text(c, m.v).FontSize(13.5).FontWeight(600).TextColor(p.text).MaxLines(1)
+				ui.Column(c).Grow(1).Basis(0).Gap(3).Children(func() {
+					ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+						col := mt.Alpha(0.22)
+						if m.accent {
+							col = mt.Alpha(0.85)
+						}
+						ui.Box(c).Size(6, 6).Radius(3).Background(col)
+						ui.Text(c, m.k).FontSize(11).TextColor(p.faint)
+					})
+					ui.Text(c, m.v).FontSize(12.5).FontWeight(620).TextColor(p.text).MaxLines(1)
 				})
 			}
 		})
@@ -424,8 +447,17 @@ func (a *App) renderCardMortgage(c *ui.Context, p palette, st *rendererUIState, 
 		loanText = formatThousandsInt(int64(math.Round(loanYuan))) + " 元"
 	}
 	loanVal := st.vals["loan"]
-	a.mortgageSliderRow(c, p, "贷款金额", loanText, "mtg-loan", &loanVal, 10, 1000, 1, func() {
-		st.vals["loan"] = math.Round(loanVal)
+	loLoan, hiLoan, stepLoan := 10.0, 1000.0, 1.0
+	if st.mode == "元" {
+		loanVal = loanVal * 10000
+		loLoan, hiLoan, stepLoan = 100000, 20000000, 50000
+	}
+	a.mortgageSliderRow(c, p, "贷款金额", loanText, "mtg-loan", &loanVal, loLoan, hiLoan, stepLoan, func() {
+		if st.mode == "元" {
+			st.vals["loan"] = math.Round(loanVal/1000) / 10
+		} else {
+			st.vals["loan"] = math.Round(loanVal)
+		}
 		a.cardStateSave(st.cardHash, st)
 	})
 	yearsVal := st.vals["years"]
@@ -442,6 +474,18 @@ func (a *App) renderCardMortgage(c *ui.Context, p palette, st *rendererUIState, 
 
 // ---- word (单词卡片) ---------------------------------------------------------
 
+func (a *App) speakWord(text string) {
+	word := strings.TrimSpace(text)
+	if word == "" {
+		return
+	}
+	go func() {
+		if err := exec.Command("/usr/bin/say", word).Start(); err != nil {
+			_ = exec.Command("/usr/bin/env", "say", word).Start()
+		}
+	}()
+}
+
 func (a *App) renderCardWord(c *ui.Context, p palette, st *rendererUIState, spec *cardSpec, expanded bool) {
 	words := spec.Words
 	if len(words) == 0 {
@@ -456,68 +500,80 @@ func (a *App) renderCardWord(c *ui.Context, p palette, st *rendererUIState, spec
 	idx := st.flashIndex
 	w := words[idx]
 	revealed := st.flashFlip[idx]
-	cardTitleRow(c, p, spec.Title, fmt.Sprintf("%d / %d", idx+1, len(words)))
+	cardHeaderCustom(c, p, "word", spec.Title, fmt.Sprintf("%d / %d", idx+1, len(words)), func() {
+		cardCircleButton(c, p, iconVolume, "朗读单词发音", 0, true, func() { a.speakWord(w.Word) })
+	})
 
+	tone := cardTone(p, "word")
 	face := ui.Column(c).Key("word-face:"+strconv.Itoa(idx)+":"+strconv.Itoa(boolInt(revealed))).
-		FillWidth().MinHeight(float32(ifElseInt(expanded, 230, 188))).Radius(18).
-		Border(1, pickColor(revealed, p.accent.Alpha(0.24), p.hairline)).
-		Background(p.surfaceHov).Padding(20, 22, 20, 22).Center().Gap(8).
+		FillWidth().MinHeight(float32(ifElseInt(expanded, 240, 200))).Radius(18).
+		Border(1, pickColor(revealed, tone.Alpha(0.24), p.hairline)).
+		Padding(20, 22, 20, 22).Center().Gap(10).
 		Cursor(ui.CursorPointer).Label("翻转单词卡片").OnClick(func() {
 		st.flashFlip[idx] = !st.flashFlip[idx]
 		a.cardStateSave(st.cardHash, st)
 		a.redraw()
 	})
-	face.LinearGradient(ui.LinearGradient{Angle: 165, Stops: []ui.GradientStop{
-		{Color: p.accent.Alpha(0.11), At: 0}, {Color: ui.Transparent, At: 0.68},
+	face.LinearGradient(ui.LinearGradient{Angle: 160, Stops: []ui.GradientStop{
+		{Color: tone.Alpha(ifFloat(revealed, 0.12, 0.07)), At: 0},
+		{Color: p.surfaceHov.Alpha(0.65), At: 1},
 	}})
+	sc := face.AnimateTo("word-press", pressScale(face.Pressed()), motionPress)
+	face.Scale(sc, sc)
 	if !rendererReduceMotion(c) {
 		face.Transition(ui.ElementTransition{
-			Duration: 180 * time.Millisecond, Ease: ui.EaseOut,
+			Duration: 200 * time.Millisecond, Ease: ui.EaseOut,
 			Enter: &ui.Motion{Opacity: 0, Scale: 0.985}, Exit: &ui.Motion{Opacity: 0},
-			ExitDuration: 110 * time.Millisecond, Position: true, Size: true,
+			ExitDuration: 90 * time.Millisecond, Position: true, Size: true,
 		})
 	}
 	face.Children(func() {
 		if strings.TrimSpace(w.Part) != "" || strings.TrimSpace(w.Phonetic) != "" {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				if strings.TrimSpace(w.Part) != "" {
-					ui.Row(c).Height(22).Padding(0, 8).Radius(11).Background(p.accent.Alpha(0.13)).
+					ui.Row(c).Height(22).Padding(0, 8).Radius(7).Background(tone.Alpha(0.13)).
 						AlignItems(ui.Center).Children(func() {
-						ui.Text(c, w.Part).FontSize(10.5).FontWeight(620).LineHeight(1).TextColor(p.accent)
+						ui.Text(c, w.Part).FontSize(11).FontWeight(640).TextColor(tone)
 					})
 				}
 				if strings.TrimSpace(w.Phonetic) != "" {
-					ui.Text(c, w.Phonetic).FontSize(13).LetterSpacing(0.1).TextColor(p.muted)
+					ui.Text(c, w.Phonetic).FontSize(13).LetterSpacing(0.1).TextColor(p.muted).Selectable()
 				}
 			})
 		}
-		ui.Text(c, w.Word).FontSize(32).FontWeight(680).LetterSpacing(-0.6).LineHeight(1.2).
+		ui.Text(c, w.Word).FontSize(34).FontWeight(700).LetterSpacing(-0.8).LineHeight(1.15).
 			TextColor(p.text).TextAlign(ui.Center).Selectable()
+		ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+			ui.Icon(c, iconVolume).Size(11, 11).TextColor(p.faint)
+			ui.Text(c, "点右上角喇叭可朗读发音").FontSize(11).TextColor(p.faint)
+		})
 		if revealed {
-			ui.Box(c).Width(28).Height(2).Radius(1).Background(p.accent.Alpha(0.45)).Margin(2, 0, 2, 0)
-			ui.Text(c, w.Meaning).FontSize(16).FontWeight(600).LineHeight(1.45).TextColor(p.text).
+			ui.Box(c).Width(32).Height(2).Radius(1).Background(tone.Alpha(0.5)).Margin(2, 0, 2, 0)
+			ui.Text(c, w.Meaning).FontSize(17).FontWeight(640).LineHeight(1.45).TextColor(p.text).
 				TextAlign(ui.Center).Selectable()
 			if strings.TrimSpace(w.Example) != "" {
-				ui.Column(c).FillWidth().MaxWidth(520).Gap(3).Margin(4, 0, 0, 0).Children(func() {
-					ui.Text(c, w.Example).FontSize(13).LineHeight(1.6).TextColor(p.muted).
+				ui.Column(c).FillWidth().MaxWidth(540).Gap(4).Margin(4, 0, 0, 0).
+					Padding(9, 12, 9, 12).Radius(10).Background(p.surfaceHov.Alpha(0.7)).Children(func() {
+					ui.Text(c, "“"+w.Example+"”").FontSize(13).LineHeight(1.55).TextColor(p.text).
 						TextAlign(ui.Center).Selectable()
 					if strings.TrimSpace(w.Translation) != "" {
-						ui.Text(c, w.Translation).FontSize(12).LineHeight(1.55).TextColor(p.faint).
+						ui.Text(c, w.Translation).FontSize(12).LineHeight(1.55).TextColor(p.muted).
 							TextAlign(ui.Center).Selectable()
 					}
 				})
 			}
 			if strings.TrimSpace(w.Note) != "" {
-				ui.Row(c).FillWidth().MaxWidth(520).Radius(10).Background(p.accent.Alpha(0.08)).
-					Padding(8, 10, 8, 10).Children(func() {
-					ui.Text(c, w.Note).FontSize(11.5).LineHeight(1.55).TextColor(p.muted).Selectable()
+				ui.Row(c).FillWidth().MaxWidth(540).Radius(10).Background(tone.Alpha(0.09)).
+					Padding(8, 11, 8, 11).Gap(6).AlignItems(ui.Start).Children(func() {
+					ui.Icon(c, iconSpark).Size(12, 12).TextColor(tone).Margin(2, 0, 0, 0)
+					ui.Text(c, w.Note).FontSize(11.5).LineHeight(1.55).TextColor(p.muted).Grow(1).Selectable()
 				})
 			}
 		} else {
-			ui.Row(c).Height(26).Padding(0, 11).Radius(13).Background(p.surface).
-				Border(1, p.hairline).AlignItems(ui.Center).Gap(5).Margin(4, 0, 0, 0).Children(func() {
-				ui.Icon(c, iconSpark).Size(11, 11).TextColor(p.accent)
-				ui.Text(c, "点击卡片查看释义").FontSize(11.5).TextColor(p.muted)
+			ui.Row(c).Height(26).Padding(0, 11).Radius(13).Background(rendererSurfaceColor(p)).
+				Border(1, p.hairline).AlignItems(ui.Center).Gap(5).Margin(2, 0, 0, 0).Children(func() {
+				ui.Icon(c, iconSpark).Size(11, 11).TextColor(tone)
+				ui.Text(c, "点击卡片查看释义与例句").FontSize(11.5).TextColor(p.muted)
 			})
 		}
 	})
@@ -537,7 +593,7 @@ func (a *App) renderCardWord(c *ui.Context, p palette, st *rendererUIState, spec
 		if revealed {
 			label = "隐藏释义"
 		}
-		softButton(c, p, label, false, func() {
+		softButton(c, p, label, true, func() {
 			st.flashFlip[idx] = !st.flashFlip[idx]
 			a.cardStateSave(st.cardHash, st)
 			a.redraw()
@@ -571,8 +627,8 @@ func (a *App) renderCardTutorial(c *ui.Context, p palette, st *rendererUIState, 
 			current = i
 		}
 	}
-	cardTitleRow(c, p, spec.Title, fmt.Sprintf("%d / %d", done, total))
-	cardProgressBar(c, p, float32(done)/float32(maxInt(total, 1)))
+	cardHeader(c, p, spec.Type, spec.Title, fmt.Sprintf("已完成 %d/%d", done, total))
+	cardProgressBarStyled(c, p, float32(done)/float32(maxInt(total, 1)), cardTone(p, "tutorial"))
 	if strings.TrimSpace(spec.Note) != "" {
 		ui.Text(c, spec.Note).FontSize(12.5).LineHeight(1.55).TextColor(p.muted)
 	}
@@ -583,8 +639,8 @@ func (a *App) renderCardTutorial(c *ui.Context, p palette, st *rendererUIState, 
 			checked := st.checks[i]
 			isCurrent := i == current
 			row := ui.Column(c).Key("tut:"+strconv.Itoa(i)).FillWidth().Padding(10, 11, 10, 11).Radius(13).
-				Border(1, pickColor(isCurrent, p.accent.Alpha(0.22), ui.Transparent)).
-				Background(pickColor(isCurrent, p.accent.Alpha(0.06), ui.Transparent)).
+				Border(1, pickColor(isCurrent, cardTone(p, "tutorial").Alpha(0.22), ui.Transparent)).
+				Background(pickColor(isCurrent, cardTone(p, "tutorial").Alpha(0.06), ui.Transparent)).
 				Cursor(ui.CursorPointer).Label(step.Title).OnClick(func() {
 				st.checks[i] = !st.checks[i]
 				a.cardStateSave(st.cardHash, st)
@@ -596,16 +652,16 @@ func (a *App) renderCardTutorial(c *ui.Context, p palette, st *rendererUIState, 
 			row.Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(11).Children(func() {
 					badge := ui.Box(c).Size(24, 24).Radius(12).Center().
-						Border(1, pickColor(checked, p.accent, pickColor(isCurrent, p.accent, p.borderStrong)))
+						Border(1, pickColor(checked, cardTone(p, "tutorial"), pickColor(isCurrent, cardTone(p, "tutorial"), p.borderStrong)))
 					if checked {
-						badge.Background(p.accent)
+						badge.Background(cardTone(p, "tutorial"))
 						badge.Children(func() {
 							ui.Icon(c, iconCheck).Size(12, 12).TextColor(p.inverseText)
 						})
 					} else {
 						badge.Children(func() {
 							ui.Text(c, strconv.Itoa(i+1)).FontSize(11).FontWeight(650).
-								TextColor(pickColor(isCurrent, p.accent, p.muted))
+								TextColor(pickColor(isCurrent, cardTone(p, "tutorial"), p.muted))
 						})
 					}
 					ui.Column(c).Grow(1).Gap(4).Padding(1, 0, 0, 0).Children(func() {
@@ -616,9 +672,9 @@ func (a *App) renderCardTutorial(c *ui.Context, p palette, st *rendererUIState, 
 								TextColor(pickColor(checked, p.faint, p.muted)).Selectable()
 						}
 						if strings.TrimSpace(step.Tip) != "" {
-							ui.Row(c).FillWidth().Radius(9).Background(p.accent.Alpha(0.075)).
+							ui.Row(c).FillWidth().Radius(9).Background(cardTone(p, "tutorial").Alpha(0.075)).
 								Padding(7, 9, 7, 9).Gap(6).AlignItems(ui.Start).Children(func() {
-								ui.Icon(c, iconSpark).Size(11, 11).TextColor(p.accent).Margin(2, 0, 0, 0)
+								ui.Icon(c, iconSpark).Size(11, 11).TextColor(cardTone(p, "tutorial")).Margin(2, 0, 0, 0)
 								ui.Text(c, step.Tip).FontSize(11.5).LineHeight(1.55).TextColor(p.muted).Grow(1)
 							})
 						}

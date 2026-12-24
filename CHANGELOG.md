@@ -1,5 +1,17 @@
 # 更新内容
 
+## 2026-12-24 — 组件 UI 全面精修、图表/流程图重绘、提示词 v4、设置搜索、业务码 1 自动验证与内存优化（0.6.32）
+
+- 新增 `internal/appui/cardstyle.go` 作为统一 Apple 卡片设计层：`cardTone` 系统色、`cardHeader`/`cardHeaderCustom` 图标胶囊标题、`cardSurfaceStyle` 连续圆角材质表面、`cardInfoChip`、`toneButton`/`softButtonLarge`、`cardFooter`（仅保留可选提示文字，去掉复制/源码按钮）。全部 19 种卡片（quiz/flashcard/compare/recipe/itinerary/timer/weather/stats/checklist/wheel/mortgage/word/tutorial/poll/rating/timeline/proscons/faq/budget）重排层级与间距并加入 260ms `EaseOut` 入场过渡（首帧与减少动态效果时跳过）；`renderer_card_more.go` 的 poll/rating/timeline/proscons/faq/budget 整函数重写（渐变比例条、hero 均分、时间轴连接线、绿红双卡、手风琴、预算堆叠条）。
+- 天气卡片（`renderer_weather.go`）整体重写为 Apple Weather 风格：天空蓝渐变卡面（浅/深两套 alpha）、76px 天气 glyph + 58px 温度、蓝色系指标磁贴（去掉灰底）、无边框 7 日列表（降水概率、四段渐变温度区间条、今日白心当前温度点）；演示数据补充 5 天与降水概率。
+- 图表（`renderer_chart.go`）整体重写：Apple 系统色板；类型分段开关 + 放大入口；胶囊图例可点击隐藏；虚线网格、顶部圆角渐变柱、Catmull-Rom 平滑折线与面积渐变、环形点、悬停十字线与提示浮层；饼图改为环形 donut（中心指标、hover 半径外扩与其余降透明、双列图例百分比）；雷达图 4 环网格与悬停轴高亮；桑基图改为 32 段渐变流带多边形、按列垂直居中精确堆叠与二分命中测试；`chartHitTest` 与 tooltip 同步适配。
+- Mermaid（`renderer_mermaid.go`）：`theme:'base'` + 浅/深完整 `themeVariables`（Apple 配色、圆角节点、去阴影、14–15px 字体）；尺寸优先使用 Mermaid 原始 viewBox 并用 `outerHTML` 栅格化，修复时序图过小与错位；外层改为统一卡片头部（图型标题、缩放胶囊、全屏）与底部操作提示。
+- 清理界面上的复制/源码按钮：`renderer.go` 源码视图、错误卡、画布标题栏、卡片回退卡，`renderer_mermaid.go` 交互回退卡中的「复制 / 复制源码」按钮全部移除，保留右键菜单与 ⌘C。
+- 提示词（`internal/model/renderprompt.go`）升级为「内容渲染协议 v4」：使用原则、场景 → 唯一推荐组件对照表（proscons vs compare、timeline vs itinerary、stats vs budget 等）、各 type 字段与取值硬约束（含 JSON 示例）、chart 各类型数据长度约束、mermaid 写法与 shell 规则（去掉强制“用途”行）；`RendererPromptMarker` 变更触发老会话一次平滑再注入。
+- 设置搜索（`settings.go`）：`settingsSearchIndex` 约 25 条中英文关键词；侧栏「账号管理」上方搜索框（Esc 清空 / Enter 跳首项 / 清空按钮），结果列表点击跳转并由 `settingsHighlight` 高亮目标行；新增 `settings_search_test.go`。
+- 业务码 1 自动验证：`transport.NeedsVerifyPrompt` 识别 `ErrProtocol && Code==1`；`service.markVerifyRequiredLocked` 设置 `VerifyRequired` 与含“业务码 1/安全验证/验证码”的文案（流式 EvError 与 `finalizeTurn` 同步失败两路）；`appui.maybeAutoOpenVerify` 在上升沿延迟 260ms 自动打开验证页；`verifyPane` 增加“在浏览器中打开验证页”入口；补充 `transport`/`service` 单元测试。
+- 内存优化：`debug.SetMemoryLimit` 64MB → 48MB（实测帧构建耗时不变：build p50 1.69ms / p95 2.58ms）；启动首帧跳过入场动画（`bootFrame`/`bootPaint`）。实测 1120×780@2x 可见窗口：空闲稳态 99–114MB（原 119–127MB），流式输出 203–216MB（原 231MB），启动峰值 203–216MB（原 229–233MB）；帧率 116fps / p95 8.41ms（流式）、89–95fps（切换会话）。说明：vendored mygo 的 Metal 渲染器首帧本身会占用约 120MB GPU 内存（空窗口峰值 118–145MB），这是活跃渲染时的框架下限，因此“全程峰值 ≤150MB”在现有渲染器下无法达成，稳态已稳定低于 150MB。
+
 ## 2026-12-24 — 记忆提示词通用化（0.6.31）
 
 - 按用户要求移除“下个月想去东北玩”这一具体个例在提示词中的硬编码，改为通用判断原则：只要信息描述了用户本人的事实、状态、偏好、需求、关系、经历、目标或计划，且以后可能用于更个性化地回答，就应记录；会变化的信息也先记，之后用 update/delete 处理。

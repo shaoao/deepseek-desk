@@ -458,6 +458,20 @@ func (s *Service) ClearNotice() {
 	s.changed()
 }
 
+// markVerifyRequiredLocked raises the verification notice. Callers must hold
+// s.mu. Business code 1 gets a dedicated explanation so the user understands
+// why the verification pane opened.
+func (s *Service) markVerifyRequiredLocked(err error) {
+	msg := "服务端拒绝回答，需要完成安全验证（验证码）。已为你打开验证页，验证完成后重新发送即可。"
+	var te *transport.Error
+	if errors.As(err, &te) && te.Kind == transport.ErrProtocol && te.Code == 1 && !transport.IsVerify(err) {
+		msg = "请求被服务端拒绝（业务码 1），可能触发了安全验证（验证码）。已为你打开验证页，完成验证后重新发送即可。"
+	}
+	s.verifyRequired = true
+	s.notice = msg
+	s.noticeKind = "verify"
+}
+
 // ClearVerify dismisses the in-app verification prompt after the user has
 // completed the challenge in the embedded page.
 func (s *Service) ClearVerify() {
@@ -1259,6 +1273,9 @@ func errText(err error) string {
 	case transport.ErrVerify:
 		return "服务端要求完成安全验证（验证码），请在软件内完成验证后重试"
 	case transport.ErrProtocol:
+		if te.Code == 1 {
+			return "请求被服务端拒绝（业务码 1），可能触发了安全验证（验证码），请在软件内完成验证后重试"
+		}
 		if te.Code > 0 {
 			return fmt.Sprintf("请求被服务端拒绝（业务码 %d），请稍后重试", te.Code)
 		}
@@ -1558,9 +1575,8 @@ func (s *Service) consumeStream(ctx context.Context, active *activeStream, strea
 					s.auth.Checked = time.Now()
 					s.auth.Detail = "生成时服务端返回登录失效"
 					s.notice, s.noticeKind = "登录状态已失效，请重新登录。本地缓存仍保留。", "auth"
-				} else if ev.Err != nil && transport.IsVerify(ev.Err) {
-					s.verifyRequired = true
-					s.notice, s.noticeKind = "服务端拒绝回答，可能触发了安全验证（验证码）。请在软件内打开验证页完成验证后重试。", "verify"
+				} else if ev.Err != nil && transport.NeedsVerifyPrompt(ev.Err) {
+					s.markVerifyRequiredLocked(ev.Err)
 				}
 				s.mu.Unlock()
 				s.changed()
@@ -1818,6 +1834,9 @@ func (s *Service) finalizeTurn(active *activeStream, sessionID string, turnErr e
 			if m.Status != model.StatusError {
 				m.Status = model.StatusError
 				m.Error = errText(turnErr)
+			}
+			if transport.NeedsVerifyPrompt(turnErr) && !transport.IsAuth(turnErr) {
+				s.markVerifyRequiredLocked(turnErr)
 			}
 		} else if m.Status == model.StatusStream {
 			m.Status = model.StatusOK

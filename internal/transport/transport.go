@@ -92,6 +92,25 @@ func IsVerify(err error) bool {
 	return false
 }
 
+// NeedsVerifyPrompt reports whether err is a server refusal that should
+// surface the in-app safety verification flow. Besides explicit captcha
+// signals, DeepSeek's business code 1 ("请求被服务端拒绝") is the generic
+// risk-control refusal that the web client answers with a captcha, so it
+// also qualifies. Auth failures stay login problems, never captcha ones.
+func NeedsVerifyPrompt(err error) bool {
+	if err == nil {
+		return false
+	}
+	if IsVerify(err) {
+		return true
+	}
+	var te *Error
+	if errors.As(err, &te) {
+		return te.Kind == ErrProtocol && te.Code == 1
+	}
+	return false
+}
+
 // AuthCodeSet lists DeepSeek business codes that unambiguously mean the
 // session is not valid. These are the codes the web client treats as
 // "unauthenticated"; any other non-zero code is a normal API error, never a

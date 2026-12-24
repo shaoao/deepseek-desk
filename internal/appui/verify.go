@@ -21,13 +21,70 @@ func (a *App) openVerify() {
 	web := a.loginWeb
 	a.verifyOpen = true
 	a.verifyGen++
+	a.verifyAutoArmed = false
 	gen := a.verifyGen
 	a.lmu.Unlock()
 	a.redraw()
 	if web != nil && !web.IsDestroyed() {
 		a.prepareVerifyPage(web)
 		go a.watchVerifyCompletion(web, gen)
+		return
 	}
+	// The embedded page may not exist yet (created lazily after launch):
+	// create it, then mount the verification page once it is ready.
+	go func() {
+		a.ensureBridgeView()
+		for i := 0; i < 60; i++ {
+			a.lmu.Lock()
+			stillOpen := a.verifyOpen && a.verifyGen == gen
+			web := a.loginWeb
+			a.lmu.Unlock()
+			if !stillOpen {
+				return
+			}
+			if web != nil && !web.IsDestroyed() {
+				a.prepareVerifyPage(web)
+				go a.watchVerifyCompletion(web, gen)
+				a.redraw()
+				return
+			}
+			time.Sleep(120 * time.Millisecond)
+		}
+	}()
+}
+
+// maybeAutoOpenVerify opens the verification pane once per new refusal: it
+// triggers on the rising edge of snap.VerifyRequired, so a manual close is
+// respected until the next refusal arrives. Call from the UI frame builder.
+func (a *App) maybeAutoOpenVerify(snap service.Snapshot) {
+	if a.perfMode {
+		return
+	}
+	a.lmu.Lock()
+	if !snap.VerifyRequired {
+		a.verifyAutoArmed = true
+		a.lmu.Unlock()
+		return
+	}
+	if !a.verifyAutoArmed || a.verifyPrompting || a.verifyOpen {
+		a.lmu.Unlock()
+		return
+	}
+	a.verifyAutoArmed = false
+	a.verifyPrompting = true
+	a.lmu.Unlock()
+	go func() {
+		// Short delay lets the error state paint first so the pane does not
+		// replace the conversation mid-frame.
+		time.Sleep(260 * time.Millisecond)
+		need := a.svc.Snapshot().VerifyRequired && !a.verifyOpenState() && !a.perfMode
+		a.lmu.Lock()
+		a.verifyPrompting = false
+		a.lmu.Unlock()
+		if need {
+			a.openVerify()
+		}
+	}()
 }
 
 // verifyOpenState reads the verification pane flag under the bridge lock.
@@ -134,9 +191,12 @@ func (a *App) verifyPane(c *ui.Context, p palette, _ service.Snapshot) {
 			ui.Icon(c, iconAlert).Size(15, 15).TextColor(p.warn)
 			ui.Column(c).Gap(1).Children(func() {
 				ui.Text(c, "安全验证").FontSize(13).FontWeight(600).TextColor(p.text)
-				ui.Text(c, "服务端拒绝了上一条回答，可能触发了验证码").FontSize(11).TextColor(p.muted)
+				ui.Text(c, "服务端拒绝了上一条请求（业务码 1），需要完成安全验证").FontSize(11).TextColor(p.muted)
 			})
 			ui.Spacer(c)
+			iconButton(c, p, iconGlobe, 28, "在浏览器中打开验证页", func() {
+				c.OpenURL("https://chat.deepseek.com/")
+			})
 			iconButton(c, p, iconRetry, 28, "重新加载验证页", func() {
 				a.reloadVerifyPage()
 			})
@@ -150,7 +210,7 @@ func (a *App) verifyPane(c *ui.Context, p palette, _ service.Snapshot) {
 
 		ui.Row(c).FillWidth().Padding(10, 16, 10, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, iconInfo).Size(14, 14).TextColor(p.muted)
-			ui.Text(c, "请在下方页面按提示完成验证（如滑块、点选或人机校验）。验证通过后会自动关闭并回到对话，可直接重新发送刚才的消息；也可手动点击「我已完成验证」或「返回聊天」。").
+			ui.Text(c, "请在下方页面按提示完成安全验证（滑块、点选或人机校验）。验证通过后会自动返回对话，重新发送刚才的消息即可；也可手动点击「我已完成验证」或「返回聊天」。若页面无法显示，可点击右上角地球图标在浏览器中打开验证。").
 				FontSize(12).LineHeight(1.5).TextColor(p.muted).Grow(1)
 		})
 

@@ -74,6 +74,8 @@ func (a *App) openSettings() {
 
 func (a *App) closeSettings() {
 	a.settingsOpen = false
+	a.settingsQuery = ""
+	a.settingsHighlight = ""
 	a.confirmLogout = false
 	a.voiceMenuOpen = false
 	a.voiceMenuKey = ""
@@ -200,35 +202,188 @@ func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 	})
 }
 
+type settingsSearchItem struct {
+	Tab      string
+	Title    string
+	Keywords string
+}
+
+var settingsSearchIndex = []settingsSearchItem{
+	{"account", "账号与登录", "账号 登录 退出 账户 个人 手机号 头像 account login"},
+	{"account", "用量与额度", "用量 额度 次数 剩余 账单 消耗 套餐 usage quota"},
+	{"appearance", "主题模式", "深色 浅色 暗色 夜间 跟随系统 外观 dark light theme mode"},
+	{"appearance", "主题色", "主题色 强调色 颜色 蓝色 紫色 绿色 橙色 accent color"},
+	{"appearance", "字体大小", "字体 字号 大小 文字大小 font size text"},
+	{"appearance", "字体样式", "字体 苹方 宋体 黑体 无衬线 衬线 font family"},
+	{"appearance", "行间距", "行距 行间距 间距 排版 line height spacing"},
+	{"appearance", "字间距", "字距 字间距 字符间距 letter spacing tracking"},
+	{"appearance", "内容宽度", "宽度 边距 对话宽度 页面宽度 content width padding"},
+	{"chat", "内容渲染器", "渲染 卡片 图表 流程图 mermaid chart card 代码块 可视化 renderer"},
+	{"chat", "流式时展开思考过程", "思考 推理 深度思考 展开 思维 think reasoning expand"},
+	{"chat", "回答结束后自动折叠思考", "思考 折叠 自动收起 收起思考 collapse think"},
+	{"chat", "默认开启深度思考", "深度思考 思考 推理 默认 think reasoning default"},
+	{"chat", "默认开启联网搜索", "联网 搜索 上网 网页 搜索网络 web search online"},
+	{"chat", "显示生成统计", "速度 token 统计 生成速度 用时 耗时 tokens speed stats"},
+	{"chat", "重新生成时保留对比", "重新生成 对比 保留 旧回答 并排 regenerate compare"},
+	{"memory", "自动整理记忆", "记忆 长期记忆 自动整理 自动记忆 memory auto"},
+	{"memory", "记忆库管理", "记忆库 管理 导出 备份 清空 删除 编辑 memory library export"},
+	{"shortcuts", "快捷指令", "快捷指令 指令 斜杠 命令 模板 提示词 slash command prompt shortcut"},
+	{"voice", "朗读音色", "音色 声音 语音 朗读 配音 voice tts sound"},
+	{"voice", "朗读倍速", "倍速 语速 朗读速度 快慢 speed rate"},
+	{"data", "导出所有历史对话", "导出 备份 下载 聊天记录 对话 数据 export backup download"},
+	{"data", "共享链接管理", "共享 分享 链接 公开 管理 share shared links"},
+	{"data", "清理缓存", "缓存 清理 存储 占用 清除 cache storage clear"},
+	{"about", "检查更新", "更新 版本 升级 检查更新 新版本 关于 update version release"},
+}
+
+func settingsSearchMatch(query string) []settingsSearchItem {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" {
+		return nil
+	}
+	var exact, partial []settingsSearchItem
+	for _, it := range settingsSearchIndex {
+		title := strings.ToLower(it.Title)
+		blob := strings.ToLower(it.Title + " " + it.Keywords)
+		for _, t := range settingsTabs {
+			if t.id == it.Tab {
+				blob += " " + strings.ToLower(t.label)
+			}
+		}
+		if title == q || strings.HasPrefix(title, q) {
+			exact = append(exact, it)
+		} else if strings.Contains(blob, q) {
+			partial = append(partial, it)
+		}
+	}
+	return append(exact, partial...)
+}
+
+func (a *App) selectSettingsTab(tabID, highlight string, fromSearch bool) {
+	a.settingsTab = tabID
+	a.settingsRight = ui.ScrollState{}
+	a.voiceMenuOpen = false
+	a.voiceMenuKey = ""
+	a.accentPopOpen = false
+	a.accentPopKey = ""
+	a.fontMenuOpen = ""
+	a.fontMenuKey = ""
+	a.updatesOpen = false
+	if highlight != "" {
+		a.settingsHighlight = highlight
+	} else {
+		a.settingsHighlight = ""
+	}
+	if fromSearch {
+		a.settingsQuery = ""
+	}
+	if tabID == "account" || tabID == "data" {
+		a.loadUsageLedger()
+	}
+	if tabID == "data" {
+		a.enterDataTab()
+	}
+	a.redraw()
+}
+
 func (a *App) settingsSidebar(c *ui.Context, p palette) {
 	ui.Column(c).Key("settings-side").Width(188).FillHeight().Background(p.sidebarSolid).
 		Padding(14, 8, 12, 8).Gap(2).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(4, 10, 12, 10).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(4, 10, 10, 10).Children(func() {
 			ui.Icon(c, iconGear).Size(15, 15).TextColor(p.muted)
-			ui.Text(c, "设置").FontSize(14.5).FontWeight(600).TextColor(p.text)
+			ui.Text(c, "设置").FontSize(14.5).FontWeight(620).TextColor(p.text)
 		})
+
+		// Apple-style search field above 账号管理.
+		searchWrap := ui.Row(c).Height(30).FillWidth().Margin(0, 2, 8, 4).Padding(0, 8).Radius(8).
+			AlignItems(ui.Center).Gap(6).
+			Background(p.surface).Border(1, p.hairline)
+		searchWrap.Children(func() {
+			ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.faint).Shrink(0)
+			inp := ui.TextInputBase(c.Key("settings-search-input"), &a.settingsQuery).Grow(1).Height(26).
+				FontSize(12.5).TextColor(p.text).Placeholder("搜索设置").PlaceholderColor(p.faint).
+				CaretWidth(1.5).CaretColor(p.accent).Label("搜索设置")
+			inp.OnTextKey(func(k ui.TextKey) bool {
+				if k.Key == ui.KeyEscape {
+					a.settingsQuery = ""
+					a.redraw()
+					return true
+				}
+				if k.Key == ui.KeyEnter {
+					res := settingsSearchMatch(a.settingsQuery)
+					if len(res) > 0 {
+						a.selectSettingsTab(res[0].Tab, res[0].Title, true)
+					}
+					return true
+				}
+				return false
+			})
+			if strings.TrimSpace(a.settingsQuery) != "" {
+				clearBtn := ui.Box(c).Size(18, 18).Radius(9).Center().Shrink(0).
+					Cursor(ui.CursorPointer).Label("清空搜索").Tooltip("清空").OnClick(func() {
+					a.settingsQuery = ""
+					a.redraw()
+				})
+				clearBtn.Background(pick(clearBtn.Hovered(), p.borderStrong, p.border))
+				clearBtn.Children(func() {
+					ui.Icon(c, iconX).Size(10, 10).TextColor(p.muted)
+				})
+			}
+		})
+
+		q := strings.TrimSpace(a.settingsQuery)
+		if q != "" {
+			results := settingsSearchMatch(q)
+			ui.Scroll(c).Key("settings-search-results").FillWidth().Grow(1).Children(func() {
+				ui.Column(c).FillWidth().Gap(2).Padding(0, 0, 4, 0).Children(func() {
+					if len(results) == 0 {
+						ui.Column(c).FillWidth().Center().Gap(4).Padding(20, 8).Children(func() {
+							ui.Text(c, "无匹配设置").FontSize(12.5).FontWeight(540).TextColor(p.muted)
+							ui.Text(c, "试试其他关键词").FontSize(11).TextColor(p.faint)
+						})
+						return
+					}
+					for _, it := range results {
+						it := it
+						tabLabel := ""
+						var tabIcon *ui.SVG = iconGear
+						for _, t := range settingsTabs {
+							if t.id == it.Tab {
+								tabLabel = t.label
+								tabIcon = t.icon
+							}
+						}
+						row := ui.Row(c).Key("srch:"+it.Tab+":"+it.Title).Height(44).FillWidth().
+							Padding(0, 9).Radius(9).AlignItems(ui.Center).Gap(9).
+							Cursor(ui.CursorPointer).Label(it.Title + "（" + tabLabel + "）").
+							OnClick(func() {
+								a.selectSettingsTab(it.Tab, it.Title, true)
+							})
+						bgT := ui.Transparent
+						if row.Hovered() {
+							bgT = p.surfaceHov
+						}
+						row.Background(row.AnimateColor("sr-bg", bgT, motionHover))
+						row.Children(func() {
+							ui.Icon(c, tabIcon).Size(15, 15).TextColor(p.muted).Shrink(0)
+							ui.Column(c).Grow(1).Gap(1).Children(func() {
+								ui.Text(c, it.Title).FontSize(12.5).FontWeight(540).TextColor(p.text).MaxLines(1)
+								ui.Text(c, tabLabel).FontSize(10.5).TextColor(p.faint).MaxLines(1)
+							})
+						})
+					}
+				})
+			})
+			return
+		}
+
 		for _, tab := range settingsTabs {
 			tab := tab
 			active := a.settingsTab == tab.id
 			row := ui.Row(c).Key("settings-tab:"+tab.id).Height(36).FillWidth().
 				AlignItems(ui.Center).Gap(10).Padding(0, 10).Radius(9).
 				Cursor(ui.CursorPointer).Label(tab.label).OnClick(func() {
-				a.settingsTab = tab.id
-				a.settingsRight = ui.ScrollState{}
-				a.voiceMenuOpen = false
-				a.voiceMenuKey = ""
-				a.accentPopOpen = false
-				a.accentPopKey = ""
-				a.fontMenuOpen = ""
-				a.fontMenuKey = ""
-				a.updatesOpen = false
-				if tab.id == "account" || tab.id == "data" {
-					a.loadUsageLedger()
-				}
-				if tab.id == "data" {
-					a.enterDataTab()
-				}
-				a.redraw()
+				a.selectSettingsTab(tab.id, "", false)
 			})
 			bgT := ui.Transparent
 			if active {
@@ -1239,7 +1394,12 @@ func strconvItoa(v int) string {
 }
 
 func (a *App) toggleRow(c *ui.Context, p palette, title, desc string, value bool, onChange func(bool)) {
-	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
+	hl := a.settingsHighlight != "" && a.settingsHighlight == title
+	row := ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2)
+	if hl {
+		row.Padding(8, 10, 8, 10).Radius(11).Background(p.accent.Alpha(0.09)).Border(1, p.accent.Alpha(0.18))
+	}
+	row.Children(func() {
 		ui.Column(c).Grow(1).Gap(3).Children(func() {
 			ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.text)
 			ui.Text(c, desc).FontSize(11.5).LineHeight(1.5).TextColor(p.muted)

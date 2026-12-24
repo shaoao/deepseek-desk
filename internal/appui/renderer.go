@@ -99,6 +99,7 @@ type rendererUIState struct {
 	// card interactions
 	quizPick      map[int]int // question -> option picked
 	quizDone      map[int]bool
+	quizIndex     int // current question page for multi-question quizzes
 	flashFlip     map[int]bool
 	timerRun      bool
 	timerEnd      int64 // unix ms
@@ -636,24 +637,10 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 	})
 	wrap.Children(func() {
 		if st.showSource && entry != nil && entry.status == rendererOK {
-			pp := paletteFor(dark)
-			box := ui.Column(c).Key("render-source:"+hash).FillWidth().
-				Background(rendererSurfaceColor(pp)).Border(1, pp.border).Radius(16).Clip()
-			rendererCardFrame(box, pp, 16)
-			box.Children(func() {
-				ui.Row(c).FillWidth().Height(40).AlignItems(ui.Center).Gap(8).
-					Padding(0, 12).Background(pp.codeBg).Children(func() {
-					ui.Icon(c, iconCode).Size(13, 13).TextColor(pp.accent)
-					ui.Text(c, rendererLabel(kind)+"源码").FontSize(12).FontWeight(580).
-						TextColor(pp.text).Grow(1)
-					softButton(c, pp, "返回预览", true, func() {
-						st.showSource = false
-						a.redraw()
-					})
-				})
-				ui.Column(c).FillWidth().Padding(10, 12, 12, 12).Children(func() {
-					b.Body(c)
-				})
+			ui.Column(c).Key("render-source:"+hash).FillWidth().
+				Background(paletteFor(dark).codeBg).Border(1, paletteFor(dark).border).Radius(16).
+				Padding(12, 14, 12, 14).Children(func() {
+				b.Body(c)
 			})
 		} else {
 			ui.Column(c).Key("render-body:" + hash).FillWidth().Children(func() {
@@ -709,28 +696,24 @@ func (a *App) renderCommandScriptBlock(c *ui.Context, p palette, script, hash st
 // and cards. It sits one luminance step above the conversation background.
 func rendererSurfaceColor(p palette) ui.Color {
 	if p.dark {
-		return ui.Hex("#1c1c1e")
+		return ui.Hex("#151518")
 	}
-	return ui.Hex("#ffffff")
+	return ui.Hex("#fbfbfd")
 }
 
 // rendererShadow is a restrained ambient lift; restrained enough that a stack
 // of rendered cards never reads as noisy.
 func rendererShadow(p palette) ui.Color {
 	if p.dark {
-		return ui.RGBA(0, 0, 0, 0.36)
+		return ui.RGBA(0, 0, 0, 0.42)
 	}
-	return ui.RGBA(0, 0, 0, 0.055)
+	return ui.RGBA(15, 23, 42, 0.07)
 }
 
 // rendererCardFrame applies the shared continuous-corner surface style.
 func rendererCardFrame(el ui.Element, p palette, radius float32) ui.Element {
-	bd := ui.RGBA(0, 0, 0, 0.08)
-	if p.dark {
-		bd = ui.RGBA(255, 255, 255, 0.09)
-	}
-	return el.Background(rendererSurfaceColor(p)).Border(1, bd).Radius(radius).
-		Shadow(0, 8, 24, 0, rendererShadow(p)).Clip()
+	return el.Background(rendererSurfaceColor(p)).Border(1, p.border).Radius(radius).
+		Shadow(0, 10, 28, 0, rendererShadow(p)).Clip()
 }
 
 func (a *App) rendererToolButton(c *ui.Context, p palette, icon *ui.SVG, label, tip string, onClick func()) {

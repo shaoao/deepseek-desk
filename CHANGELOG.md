@@ -1,5 +1,13 @@
 # 更新内容
 
+## 2026-12-24 — 组件做减法、小测翻页、对比重设计、天气恢复旧版、设置搜索聚焦修复（0.6.33）
+
+- 按反馈回退 0.6.32 的过度装饰：删除 `internal/appui/cardstyle.go` 统一设计层（彩色图标徽标 `cardBadgeIcon`、渐变底色 `cardSurfaceStyle`、信息胶囊、`cardFooter` 页脚提示等）；`renderer_card.go` / `renderer_card_extra.go` / `renderer_card_more.go` / `renderer_weather.go` 恢复 0.6.31 的简洁原生样式（标题 + 右上状态文字、纯卡片表面）；`renderer.go` 的 `rendererSurfaceColor` / `rendererShadow` / `rendererCardFrame` 及源码视图恢复 0.6.31 配色与结构（仍不显示复制/源码按钮）。保留的动效：卡片与天气卡 260ms `EaseOut` 入场、进度条 320ms 宽度过渡、悬停/按压颜色与缩放反馈、Mermaid 悬浮工具栏、图表悬停提示。
+- 小测翻页（`renderCardQuiz`）：多题时每次只显示一题，底部为 `cardCircleButton` 上一题（180° 箭头）/ 下一题箭头 + 中间进度圆点（当前题强调色、已答题次色），切页带 180ms 淡入位移过渡；`rendererUIState.quizIndex` 与 `cardPersistState.QuizIndex` 持久化当前页，「重新作答」重置到第一题；单题保持原有展示。
+- 方案对比重设计（`renderCardCompare`）：去掉紫色胶囊表头与斑马纹，改为「对比项」浅色表头 + 细分隔线 + 行悬停高亮（`AnimateColor`），列宽 82/60、标题 13/11.5px 更清晰；`renderer_chart.go` 保留新版绘制（渐变柱、平滑曲线、环形图、雷达、桑基、tooltip），仅把 `renderChartPreview` 外壳恢复为 0.6.31 简洁卡片（标题 + 单位、文字分段切换、无边框图例、放大按钮）；`renderer_mermaid.go` 仅恢复简洁图面外壳（无外层卡片头/页脚），保留 `theme:'base'` 与 viewBox 修复。
+- 设置搜索聚焦（`settings.go`）：设置面板 `settings-panel` 增加 `.Focusable()`，作为模态层的首个焦点停靠点，打开设置时焦点落在面板而不是搜索输入框；只有点击搜索框才聚焦输入。
+- 验证：`go vet ./...`、`go test ./...` 通过；演示页浅/深色截图确认小测翻页、对比表格、天气旧版、图表/流程图简洁外壳与设置搜索框无自动聚焦。
+
 ## 2026-12-24 — 组件 UI 全面精修、图表/流程图重绘、提示词 v4、设置搜索、业务码 1 自动验证与内存优化（0.6.32）
 
 - 新增 `internal/appui/cardstyle.go` 作为统一 Apple 卡片设计层：`cardTone` 系统色、`cardHeader`/`cardHeaderCustom` 图标胶囊标题、`cardSurfaceStyle` 连续圆角材质表面、`cardInfoChip`、`toneButton`/`softButtonLarge`、`cardFooter`（仅保留可选提示文字，去掉复制/源码按钮）。全部 19 种卡片（quiz/flashcard/compare/recipe/itinerary/timer/weather/stats/checklist/wheel/mortgage/word/tutorial/poll/rating/timeline/proscons/faq/budget）重排层级与间距并加入 260ms `EaseOut` 入场过渡（首帧与减少动态效果时跳过）；`renderer_card_more.go` 的 poll/rating/timeline/proscons/faq/budget 整函数重写（渐变比例条、hero 均分、时间轴连接线、绿红双卡、手风琴、预算堆叠条）。

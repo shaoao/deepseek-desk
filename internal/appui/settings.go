@@ -167,7 +167,10 @@ func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 		// Fixed rectangle derived from the window size: opening popovers or
 		// changing tab content can never move or resize the panel.
 		px, py, pw, ph := a.settingsPanelRect()
-		panel := ui.Row(c).Key("settings-panel").
+		// The panel itself is the modal's first focus stop, so opening
+		// settings never throws the caret into the search field; the field
+		// only takes focus when the user clicks it.
+		panel := ui.Row(c).Key("settings-panel").Focusable().
 			Absolute().Left(px).Top(py).Width(pw).Height(ph).
 			Background(p.surface).Border(1, p.borderStrong).Radius(20).
 			Shadow(0, 24, 64, 0, ui.RGBA(0, 0, 0, shadowA*t)).

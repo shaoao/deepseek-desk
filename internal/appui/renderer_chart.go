@@ -253,16 +253,13 @@ func (a *App) renderChartPreview(c *ui.Context, p palette, st *rendererUIState, 
 		})
 		return
 	}
-	colors := chartPalette(p.dark)
+	dark := p.dark
+	colors := chartPalette(dark)
 	activeType := chartActiveType(spec, st)
-	tone := colors[0]
-	if len(spec.Series) > 0 && activeType != "pie" {
-		tone = colors[0]
-	}
 	showLegend := !(activeType == "pie" && len(spec.Series) <= 1) && spec.Type != "sankey"
 
-	card := ui.Column(c).Key("chart-card:"+e.key+":"+uiKey).FillWidth().Padding(18, 20, 14, 20).Gap(12)
-	cardSurfaceStyle(card, p, tone)
+	card := ui.Column(c).Key("chart-card:"+e.key+":"+uiKey).FillWidth().Padding(18, 20, 14, 20).Gap(10)
+	rendererCardFrame(card, p, 20)
 	if !rendererReduceMotion(c) {
 		card.Transition(ui.ElementTransition{
 			Duration: 260 * time.Millisecond, Ease: ui.EaseOut,
@@ -270,98 +267,94 @@ func (a *App) renderChartPreview(c *ui.Context, p palette, st *rendererUIState, 
 		})
 	}
 	card.Children(func() {
-		cardHeaderCustom(c, p, activeType, spec.Title, "", func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				if spec.Type != "sankey" {
-					var types []string
-					for _, t := range []string{"bar", "line", "pie", "radar"} {
-						if t == "pie" && len(spec.Series) > 1 {
-							continue
-						}
-						types = append(types, t)
-					}
-					if len(types) > 1 {
-						seg := ui.Row(c).Height(30).Padding(3, 3, 3, 3).Gap(2).Radius(10).Background(p.surfaceHov).AlignItems(ui.Center)
-						seg.Children(func() {
-							for _, t := range types {
-								t := t
-								on := activeType == t
-								btn := ui.Row(c).Key("ctype:" + t).Width(30).Height(24).Radius(8).
-									AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
-									Label(chartTypeName(t)).Tooltip("切换为" + chartTypeName(t) + "图").OnClick(func() {
-									st.chartType = t
-									st.hoverValid = false
-									st.hoverIndex = -1
-									a.redraw()
-								})
-								bgT := ui.Transparent
-								fgT := p.muted
-								if on {
-									bgT = rendererSurfaceColor(p)
-									fgT = tone
-								} else if btn.Hovered() {
-									bgT = p.surface.Alpha(0.55)
-									fgT = p.text
-								}
-								sc := btn.AnimateTo("ct-press", pressScale(btn.Pressed()), motionPress)
-								btn.Background(btn.AnimateColor("ct-bg", bgT, rendererHoverDur(c))).Scale(sc, sc)
-								btn.Children(func() {
-									ui.Icon(c, chartTypeIcon(t)).Size(13, 13).TextColor(fgT)
-								})
-							}
-						})
-					}
+		// Quiet header: title on the left, segmented type switcher on the right.
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+			ui.Column(c).Gap(2).Children(func() {
+				ui.Text(c, spec.Title).FontSize(15.5).FontWeight(620).LetterSpacing(-0.2).TextColor(p.text)
+				if spec.Unit != "" {
+					ui.Text(c, "单位 · "+spec.Unit).FontSize(11).LetterSpacing(0.1).TextColor(p.faint)
 				}
-				cardGhostAction(c, p, iconExpand, "放大", "放大查看图表", func() {
-					a.openChartLightbox(e.key, spec, activeType, st.legendOff)
-				})
+			})
+			ui.Spacer(c)
+			if spec.Type != "sankey" {
+				var types []string
+				for _, t := range []string{"bar", "line", "pie", "radar"} {
+					if t == "pie" && len(spec.Series) > 1 {
+						continue
+					}
+					types = append(types, t)
+				}
+				if len(types) > 1 {
+					seg := ui.Row(c).Padding(2).Gap(1).Radius(10).Background(p.surfaceHov)
+					seg.Children(func() {
+						for _, t := range types {
+							t := t
+							on := activeType == t
+							btn := ui.Row(c).Key("ctype:"+t).Height(24).Padding(0, 9).Radius(8).
+								AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(chartTypeName(t)).OnClick(func() {
+								st.chartType = t
+								st.hoverValid = false
+								a.redraw()
+							})
+							bgT := ui.Transparent
+							fgT := p.muted
+							if on {
+								bgT = rendererSurfaceColor(p)
+								fgT = p.text
+							} else if btn.Hovered() {
+								bgT = p.surface.Alpha(0.55)
+								fgT = p.text
+							}
+							sc := btn.AnimateTo("ct-press", pressScale(btn.Pressed()), motionPress)
+							btn.Background(btn.AnimateColor("ct-bg", bgT, rendererHoverDur(c))).Scale(sc, sc)
+							btn.Children(func() {
+								ui.Text(c, chartTypeName(t)).FontSize(11).FontWeight(pickInt(on, 600, 520)).TextColor(fgT)
+							})
+						}
+					})
+				}
+			}
+			exp := ui.Box(c).Key("chart-expand:"+e.key).Size(28, 28).Radius(8).Center().
+				Cursor(ui.CursorPointer).Tooltip("放大查看").Label("放大查看").
+				OnClick(func() { a.openChartLightbox(e.key, spec, activeType, st.legendOff) })
+			ebg := ui.Transparent
+			if exp.Hovered() {
+				ebg = p.surfaceHov
+			}
+			exp.Background(exp.AnimateColor("ce-bg", ebg, rendererHoverDur(c))).Children(func() {
+				ui.Icon(c, iconExpand).Size(13, 13).TextColor(p.muted)
 			})
 		})
 
-		// Meta strip: unit + dataset size + chart kind.
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(0, 2, 0, 2).Children(func() {
-			if spec.Unit != "" {
-				cardInfoChip(c, p, "单位", spec.Unit, tone)
-			}
-			meta := ""
-			if spec.Type == "sankey" {
-				meta = fmt.Sprintf("%d 个节点 · %d 条流向", len(spec.Nodes), len(spec.Links))
-			} else {
-				meta = fmt.Sprintf("%d 个分类 · %d 组数据 · %s图", len(spec.Labels), len(spec.Series), chartTypeName(activeType))
-			}
-			ui.Text(c, meta).FontSize(11.5).TextColor(p.faint)
-		})
-
-		// Legend pills; clicking toggles series visibility.
+		// Borderless legend; clicking a series toggles it without visual noise.
 		if showLegend && len(spec.Series) > 0 {
-			ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
+			ui.Row(c).FillWidth().Wrap().Gap(4).Children(func() {
 				for i, s := range spec.Series {
 					i, s := i, s
 					off := st.legendOff != nil && st.legendOff[i]
-					col := colors[i%len(colors)]
-					btn := ui.Row(c).Key("clegend:"+strconv.Itoa(i)).Height(26).Padding(0, 10).Radius(13).
-						AlignItems(ui.Center).Gap(7).Cursor(ui.CursorPointer).
-						Background(p.surfaceHov.Alpha(ifFloat(off, 0.35, 0.75))).
-						Label("图例：" + s.Name).Tooltip("点击显示或隐藏「" + s.Name + "」").OnClick(func() {
+					btn := ui.Row(c).Key("clegend:"+strconv.Itoa(i)).Height(24).Padding(0, 7).Radius(8).
+						AlignItems(ui.Center).Gap(6).Cursor(ui.CursorPointer).
+						Label("图例：" + s.Name).OnClick(func() {
 						if st.legendOff == nil {
 							st.legendOff = map[int]bool{}
 						}
 						st.legendOff[i] = !st.legendOff[i]
 						a.redraw()
 					})
+					bgT := ui.Transparent
 					if btn.Hovered() {
-						btn.Background(p.surfaceHov)
+						bgT = p.surfaceHov
 					}
-					btn.Children(func() {
-						dot := ui.Box(c).Size(8, 8).Radius(4).Background(col)
+					btn.Background(btn.AnimateColor("lg-bg", bgT, rendererHoverDur(c))).Children(func() {
+						dot := ui.Box(c).Size(7, 7).Radius(4).Background(colors[i%len(colors)])
 						if off {
-							dot.Opacity(0.25)
+							dot.Opacity(0.28)
 						}
-						fg := p.text
+						col := p.muted
 						if off {
-							fg = p.faint
+							col = p.faint
 						}
-						ui.Text(c, s.Name).FontSize(11.5).FontWeight(540).TextColor(fg)
+						ui.Text(c, s.Name).FontSize(11.5).FontWeight(520).TextColor(col)
 					})
 				}
 			})
@@ -372,10 +365,7 @@ func (a *App) renderChartPreview(c *ui.Context, p palette, st *rendererUIState, 
 			height = 420
 		}
 		chartKey := "chart:" + e.key
-		canvas := ui.Box(c).Key(chartKey+":"+uiKey).FillWidth().Height(height).Radius(14).
-			Background(rendererSurfaceColor(p).Alpha(ifFloat(p.dark, 0.55, 0.75))).
-			Border(1, p.hairline).Clip().
-			Cursor(ui.CursorPointer).
+		ui.Box(c).Key(chartKey + ":" + uiKey).FillWidth().Height(height).
 			OnClick(func() { a.openChartLightbox(e.key, spec, activeType, st.legendOff) }).
 			HandleInput(func(ev ui.InputEvent) bool {
 				switch ev.Kind {
@@ -389,77 +379,21 @@ func (a *App) renderChartPreview(c *ui.Context, p palette, st *rendererUIState, 
 					}
 				}
 				return false
-			})
-		canvas.Draw(func(pt *ui.Painter, r ui.Rect) {
+			}).Draw(func(pt *ui.Painter, r ui.Rect) {
 			st.chartW, st.chartH = r.W, r.H
 			chartDraw(pt, r, spec, activeType, st, colors, p)
-		})
-
-		// Bottom summary line only (no utility buttons cluttering the card).
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(4, 2, 0, 2).Children(func() {
-			ui.Text(c, chartSummaryText(spec, activeType, st)).FontSize(11).TextColor(p.faint).MaxLines(1)
 		})
 	})
 }
 
-func chartTypeIcon(t string) *ui.SVG {
-	switch t {
-	case "bar":
-		return iconBarChart
-	case "line":
-		return iconLineChart
-	case "pie":
-		return iconPieChart
-	case "radar":
-		return iconRadarGlyph
-	}
-	return iconLayers
-}
-
-func chartSummaryText(spec *chartSpec, t string, st *rendererUIState) string {
-	unit := spec.Unit
-	if spec.Type == "sankey" {
-		sum := 0.0
-		for _, l := range spec.Links {
-			sum += l.Value
-		}
-		return fmt.Sprintf("首层流出合计 %s%s · 悬停连线可查看具体流量", formatChartNum(sum), unit)
-	}
-	vis := chartVisibleSeries(spec, st)
-	if len(vis) == 0 {
-		return "已在图例中隐藏全部系列 · 点击图例重新显示"
-	}
-	if t == "pie" {
-		data := spec.Series[vis[0]].Data
-		total := 0.0
-		for _, v := range data {
-			if v > 0 {
-				total += v
-			}
-		}
-		return fmt.Sprintf("共 %d 项分类 · 悬停色块查看占比，点击卡片可放大查看", len(data))
-	}
-	// Aggregate stats of the first visible series.
-	s := spec.Series[vis[0]]
-	if len(s.Data) == 0 {
-		return ""
-	}
-	sum, mn, mx := 0.0, s.Data[0], s.Data[0]
-	for _, v := range s.Data {
-		sum += v
-		if v < mn {
-			mn = v
-		}
-		if v > mx {
-			mx = v
-		}
-	}
-	avg := sum / float64(len(s.Data))
-	prefix := s.Name + " · "
-	return fmt.Sprintf("%s均值 %s%s · 最高 %s%s · 最低 %s%s", prefix, formatChartNum(avg), unit, formatChartNum(mx), unit, formatChartNum(mn), unit)
-}
-
 func pickInt(cond bool, a, b int) int {
+	if cond {
+		return a
+	}
+	return b
+}
+
+func ifFloat(cond bool, a, b float32) float32 {
 	if cond {
 		return a
 	}
@@ -485,8 +419,6 @@ func chartTypeName(t string) string {
 type chartBox struct {
 	x, y, w, h float32
 }
-
-func chartTypeIconName(kind string) string { return kind }
 
 func chartPlotBox(r ui.Rect, t string) chartBox {
 	switch t {

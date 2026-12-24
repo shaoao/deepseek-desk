@@ -108,3 +108,43 @@ func TestSearchHelpersTrimAndFormat(t *testing.T) {
 		t.Fatalf("yesterday = %q", s)
 	}
 }
+
+func TestAnyModalOpenBlursOnlyDialogs(t *testing.T) {
+	var a App
+	if a.anyModalOpen() {
+		t.Fatal("idle app should not blur background")
+	}
+	// Menu-style popovers never blur the backdrop.
+	a.voiceMenuOpen = true
+	a.accentPopOpen = true
+	a.fontMenuOpen = "ui"
+	a.menuSession = "s1"
+	a.mentionOpen = true
+	a.slashOpen = true
+	a.confirmDelete = "s1"
+	a.confirmLogout = true
+	if a.anyModalOpen() {
+		t.Fatal("menu popovers must not blur background")
+	}
+	// Every genuine modal dialog blurs the backdrop, including HTML WebViews.
+	for _, tc := range []struct {
+		name string
+		set  func(*App)
+	}{
+		{"settings", func(a *App) { a.settingsOpen = true }},
+		{"search", func(a *App) { a.searchOpen = true }},
+		{"usage", func(a *App) { a.usageOpenID = "m1" }},
+		{"updates", func(a *App) { a.updatesOpen = true }},
+		{"captcha", func(a *App) { a.capOpen = true }},
+		{"lightbox", func(a *App) { a.lightboxOpen = true }},
+		{"shareConfirm", func(a *App) { a.shareConfirm = "link1" }},
+		{"deleteTarget", func(a *App) { a.deleteTarget = "s1" }},
+	} {
+		a = App{}
+		a.voiceMenuOpen, a.accentPopOpen, a.menuSession = true, true, "s1"
+		tc.set(&a)
+		if !a.anyModalOpen() {
+			t.Fatalf("modal %s must blur background", tc.name)
+		}
+	}
+}

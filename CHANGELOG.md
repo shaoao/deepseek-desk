@@ -1,32 +1,14 @@
 # 更新内容
 
-## 2026-12-24 — 弹窗仅模糊背景、设置搜索对齐与组件底部收紧（0.6.38）
+## 2026-12-24 — 弹窗背景模糊统一、HTML 组件与设置搜索综合优化（0.6.39）
 
-- 取消组件直接模糊：移除 0.6.36 对内联 HTML WebView 注入的 `filter: blur(22px)` 与 `syncModalWebViewBlur` / `applyModalBlur` / `blurWebView` 逻辑，弹窗继续使用自身 `glass.Blur` 背景虚化与半透明遮罩，HTML 组件内容保持清晰不受影响。
-- 设置侧栏搜索框对齐（`settings.go`）：去掉 `searchWrap` 左右额外 margin（`Margin(0, 0, 8, 0)`），与下方「账号管理」等分类块左右边界完全一致。
-- 设置搜索焦点保持：新增 `settingsSearchFocus`，在输入内容与点击清空后每帧对 `settings-search-input` 调用 `Focus(PreventScroll)`；Esc 与关闭设置时复位。
-- HTML 组件底部收紧（`renderer_htmlcard.go`）：`OnDidFinishLoad` 后测量文档实际 `scrollHeight`（并在 180ms 后复测）存入 `inlineHTMLView.contentH`，`renderCardHTML` 在不超过模型指定 `height` 且不低于 120px 的前提下按实测高度收紧 WebView；body 底部内边距 14→8px、卡片底部内边距 14→10px；渲染协议 v6 的 html 字段说明补充「height 贴合实际内容、避免底部留白」。
-- 验证：`gofmt -l internal/ main.go`、`go vet ./...`、`go test -count=1 ./...` 全通过；离屏截图核对设置侧栏搜索框与分类块对齐、弹窗背景模糊。
-
-## 2026-12-24 — 设置搜索直接显示原始控件（0.6.37）
-
-- 设置搜索去掉二次跳转：搜索结果不再渲染「在「对话」中打开 >」的中间卡片，改为按分区直接渲染命中的原始设置控件（开关、分段选择、下拉、操作按钮），搜到即改，无需再点一次。
-- 统一命中项样式：`settingsItem` 在搜索态为每项套用纯黑简约卡片（浅灰底 + 细边框 + 12pt 内边距），隐藏原分区大卡片、分隔线与冗余小标题；正常态布局完全保持原样。
-- 搜索索引对齐真实控件：`settingsSearchIndex` 补齐账号、外观、对话、记忆、指令、朗读、数据管理、关于各分区的可操作项标题与关键词，`settingsHit` 精确按标题过滤；`settingsBodyTab` 支持按分区渲染，避免修改 `a.settingsTab` 的副作用。
-- 交互收敛：搜索时左侧分类列表不再误高亮旧标签，移除搜索框 Enter 强制跳转分支；Esc 或清空按钮立即还原正常设置页。
-- 验证：`gofmt`、`go vet ./...`、`go test -count=1 ./...` 全通过；离屏截图核对单项命中、多命中、跨分区复合命中与正常设置页排版。
-
-## 2026-12-24 — HTML 组件单层化、渲染协议 v6、代码输出防抖与弹窗模糊修复（0.6.36）
-
-- HTML 组件单层化：`renderCard` 对 `type:"html"` 直接交由 `renderCardHTML` 绘制，不再套通用卡片外框；`renderCardHTML` 内部去掉内层带边框的 `box` 与右上角「HTML 组件」标签，标题与内联沙盒共处于一张卡片（`rendererCardFrame`），以细分隔线区分。
-- 渲染提示词 v6（`internal/model/renderprompt.go`）：`RendererPromptMarker` 升级为 `【内容渲染协议 v6】`，旧会话在下次发送时自动注入新协议；新增「均衡覆盖，雨露均沾」原则，避免长期只输出 quiz/compare/stats；明确 html 在「无合适原生组件」及「问题天然更适合可调参数模拟、专用计算、定制交互可视化」两种情况下主动使用，原生能准确表达时优先原生。
+- 弹窗模糊规则统一（`renderer_htmlcard.go`）：设置、全局搜索、用量、更新、验证码、放大查看、删除/撤销确认等所有弹窗打开时，背景连同内联 HTML 组件、标题与预览页同步虚化；`glass.Blur` 无法覆盖原生 WKWebView，故通过 `syncModalWebViewBlur` / `applyModalBlur` / `blurWebView` 对所有内联与预览 WebView 注入等价 CSS `blur(22px)`，关闭后延迟 240ms 恢复，并用 `blurGen` 世代号防止旧过渡把已关闭的组件重新模糊。菜单类浮层（音色、主题色、字体、右键菜单、输入面板、侧栏内联删除确认）不触发背景模糊。
+- HTML 组件单层化与底部收紧：`renderCard` 对 `type:"html"` 直接交由 `renderCardHTML` 绘制，标题与内联沙盒同处一张卡片，去掉嵌套内框与「HTML 组件」字样；加载后实测文档 `scrollHeight`（180ms 后复测）并按实际内容收紧 WebView 高度（不超过模型 `height`、不低于 120px），body 底部内边距 14→8px、卡片底部 14→10px；渲染协议 v6 同步要求 `height` 贴合内容、避免底部留白。
+- 渲染提示词 v6（`internal/model/renderprompt.go`）：`RendererPromptMarker` 升级为 `【内容渲染协议 v6】`，旧会话下次发送自动注入；新增「均衡覆盖，雨露均沾」原则，避免长期偏向少数卡片；明确 html 在「无合适原生组件」及「问题天然更适合可调参数模拟、专用计算、定制交互可视化」两种情况下主动使用，原生能准确表达时优先原生。
 - 代码输出防抖（`chat.go` `transcript`）：流式期间 `snap.Streaming` 为真时将 `FollowAnimation` 置空，列表逐帧即时贴底，避免 `followLag` 被每个 token 重设 spring 目标造成代码块上下跳动；非流式仍保留 `ui.Smooth` 跟随。
-- 新对话按钮（`chat.go` `sessionRow`）：草稿行恢复旧版主题色实心胶囊（`p.accent` / `p.accentHover` / `p.accentInk`），带 `⌘N` 提示、悬停变色与按压弹簧；选中该行时隐藏下方半透明滑动指示器，避免圆角处透出底色。
-- 品牌栏（`chat.go` `brandHeader`）：移除 `brand-bob`、`brand-sheen`、`brand-dot` 动画与右侧圆点，保留静态应用图标与文字。
-- 弹窗模糊覆盖原生 WebView（`renderer_htmlcard.go`）：`glass.Blur` 只读取 scene 内部 backdrop，无法模糊位于 scene 下方的 WKWebView；新增 `anyModalOpen` / `syncModalWebViewBlur` / `applyModalBlur` / `blurWebView`，在任意模态弹窗开启时对所有内联 HTML WebView 与 HTML 预览 WebView 注入等价 CSS `blur(22px)`，关闭时延迟 240ms 恢复，新创建与重载的组件自动继承当前模糊状态。
-- 搜索弹窗等宽对齐（`overlays.go` `searchOverlay`）：放大镜与关闭按钮移入 `search-field` 内部，header 与结果列统一 12pt 左右内边距。
-- 设置搜索右侧分区（`settings.go`）：左侧始终显示完整设置分类列表，搜索结果改由 `settingsSearchResults` 在右侧按 `settingsTabs` 分区列出全部匹配项（含数量与所属分区），点击跳转并高亮对应设置；输入或清空时重置右侧滚动位置。
-- 验证：`gofmt -l internal/ main.go`、`go vet ./...`、`go test ./...` 全通过；离屏截图核对单层 HTML 卡片、主题色新对话按钮、静止 logo、搜索框等宽、弹窗对 WebView 的模糊以及设置搜索右侧分区显示。
+- 设置搜索直接显示原始控件（`settings.go`）：搜索结果不再渲染跳转卡片，改为按分区直接渲染命中的原始设置控件（开关、分段选择、下拉、操作按钮），搜到即改；`settingsItem` 统一命中卡片样式，隐藏原分区大卡片与分隔线，搜索期间左侧不误高亮旧分类，Esc 或清空立即还原；`settingsSearchIndex` 覆盖全部分区真实控件。
+- 对齐、焦点与视觉细节：设置侧栏搜索框去掉左右额外 margin，与下方分类块左右完全对齐；输入内容或点击清空后 `settingsSearchFocus` 持续保持输入框焦点；搜索弹窗输入框与结果列等宽、左右空隙对称；「新对话」按钮恢复主题色实心胶囊并带 `⌘N` 提示；品牌栏去掉 logo 浮动、扫光与右侧呼吸圆点。
+- 验证：`gofmt -l internal/ main.go`、`go vet ./...`、`go test -count=1 ./...`、密钥检查全通过；离屏截图核对弹窗模糊、设置侧栏对齐与组件底部收紧。
 
 ## 2026-12-24 — 修复验证码遮罩拦截点击、指示器首次不跳动、全新应用图标与侧栏细节（0.6.35）
 

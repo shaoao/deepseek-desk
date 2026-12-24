@@ -160,6 +160,9 @@ func (a *App) ensureInlineHTMLView(key, doc string, p palette) inlineHTMLSnapsho
 	if needReload && web != nil && !web.IsDestroyed() {
 		_ = web.SetBackgroundColor(colorHex(rendererSurfaceColor(p)))
 		web.Page().LoadHTML(doc, "")
+		if on, gen := a.modalBlurState(); on {
+			time.AfterFunc(120*time.Millisecond, func() { a.blurWebView(web, true, gen) })
+		}
 	}
 	return inlineHTMLSnapshot{web: web, contentH: contentH}
 }
@@ -202,6 +205,9 @@ func (a *App) createInlineHTMLView(key, doc string, p palette) {
 	web.Page().OnDidFinishLoad(func() {
 		a.measureInlineHTMLHeight(key, web)
 		time.AfterFunc(180*time.Millisecond, func() { a.measureInlineHTMLHeight(key, web) })
+		if on, gen := a.modalBlurState(); on {
+			a.blurWebView(web, true, gen)
+		}
 		a.redraw()
 	})
 	web.Page().OnDidFailLoad(func(e *mygo.LoadError) {
@@ -209,6 +215,99 @@ func (a *App) createInlineHTMLView(key, doc string, p palette) {
 	})
 	web.Page().LoadHTML(doc, "")
 	a.redraw()
+}
+
+// anyModalOpen reports whether a full-window modal dialog is currently up.
+// Menu-style popovers (voice, accent, font, session context menus, composer
+// panels, inline delete confirmations) intentionally do not blur the backdrop.
+func (a *App) anyModalOpen() bool {
+	return a.searchOpen || a.settingsOpen || a.usageOpenID != "" || a.capOpen ||
+		a.lightboxOpen || a.updatesOpen || a.sharesOpen || a.memNewOpen ||
+		a.shareConfirm != "" || a.deleteTarget != ""
+}
+
+func (a *App) modalBlurState() (bool, int) {
+	a.blurMu.Lock()
+	defer a.blurMu.Unlock()
+	return a.modalBlurOn, a.blurGen
+}
+
+// syncModalWebViewBlur frosts inline sandboxed WebViews and the HTML preview
+// while a modal dialog is open. glass.Blur reads the scene's own backdrop,
+// which does not include WKWebView content living in a native layer below the
+// scene; blurring the page itself makes HTML components fade behind modals
+// like every other part of the background. Called once per frame from view().
+func (a *App) syncModalWebViewBlur() {
+	want := a.anyModalOpen()
+	a.blurMu.Lock()
+	changed := want != a.modalBlurOn
+	if changed {
+		a.modalBlurOn = want
+		a.blurGen++
+	}
+	gen := a.blurGen
+	a.blurMu.Unlock()
+	if !changed {
+		return
+	}
+	if want {
+		a.applyModalBlur(true, gen)
+		return
+	}
+	// Hold the frost through the modal's exit animation.
+	time.AfterFunc(240*time.Millisecond, func() {
+		on, curGen := a.modalBlurState()
+		if on || curGen != gen {
+			return
+		}
+		a.applyModalBlur(false, gen)
+	})
+}
+
+func (a *App) applyModalBlur(on bool, gen int) {
+	r := a.rend
+	if r == nil {
+		return
+	}
+	var webs []*mygo.WebView
+	r.inlineMu.Lock()
+	for _, v := range r.inlineWebs {
+		if v.web != nil {
+			webs = append(webs, v.web)
+		}
+	}
+	r.inlineMu.Unlock()
+	r.htmlMu.Lock()
+	preview := r.htmlWeb
+	r.htmlMu.Unlock()
+	if preview != nil {
+		webs = append(webs, preview)
+	}
+	for _, web := range webs {
+		a.blurWebView(web, on, gen)
+	}
+}
+
+func (a *App) blurWebView(web *mygo.WebView, on bool, gen int) {
+	if web == nil || web.IsDestroyed() || web.Page() == nil {
+		return
+	}
+	js := "try{document.documentElement.style.transition='filter 180ms ease-out';" +
+		"document.documentElement.style.filter='blur(22px)';}catch(e){}'ok'"
+	if !on {
+		js = "try{document.documentElement.style.transition='filter 160ms ease-out';" +
+			"document.documentElement.style.filter='';}catch(e){}'ok'"
+	}
+	go func() {
+		// Ignore stale transitions from a previous modal state so a late
+		// blur-on can never re-blur a component after its modal closed.
+		if _, curGen := a.modalBlurState(); curGen != gen {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, _ = web.Page().EvalContext(ctx, js)
+	}()
 }
 
 // measureInlineHTMLHeight reads the rendered document height so a card can

@@ -23,6 +23,41 @@ var aboutCapabilities = []aboutCapability{
 // centered app hero on top, then one grouped card for capabilities and a
 // compact shortcuts card. Text never scales so it stays sharp.
 func (a *App) settingsAbout(c *ui.Context, p palette) {
+	openUpdates := func() {
+		a.updatesOpen = true
+		a.updatesRange = "all"
+		a.updatesRangeIdx = 0
+		a.updatesScroll = ui.ScrollState{}
+		a.accentPopOpen = false
+		a.accentPopKey = ""
+		a.fontMenuOpen = ""
+		a.fontMenuKey = ""
+		a.voiceMenuOpen = false
+		a.voiceMenuKey = ""
+		a.redraw()
+	}
+	if a.settingsSearching() {
+		a.settingsItem(c, p, "检查更新", func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+				ui.Column(c).Grow(1).Gap(3).Children(func() {
+					ui.Text(c, "检查更新").FontSize(13.5).FontWeight(500).TextColor(p.text)
+					ui.Text(c, "当前版本 DeepMac "+Version+"，查看近期更新内容").FontSize(11.5).TextColor(p.muted)
+				})
+				btn := ui.Row(c).Height(28).Padding(0, 12).Radius(14).AlignItems(ui.Center).Gap(5).
+					Cursor(ui.CursorPointer).Label("查看更新").OnClick(openUpdates)
+				bgT := p.accent
+				if btn.Hovered() {
+					bgT = p.accentHover
+				}
+				btn.Background(btn.AnimateColor("upd-search-bg", bgT, motionHover))
+				btn.Children(func() {
+					ui.Icon(c, iconRefresh).Size(11, 11).TextColor(p.accentInk)
+					ui.Text(c, "查看更新").FontSize(11.5).FontWeight(600).TextColor(p.accentInk)
+				})
+			})
+		})
+		return
+	}
 	enter := func(delay int) *ui.ElementTransition {
 		return &ui.ElementTransition{
 			Animation:    &ui.Animation{Duration: 260 * time.Millisecond, Ease: ui.EaseOut, Delay: time.Duration(delay) * time.Millisecond},
@@ -55,19 +90,7 @@ func (a *App) settingsAbout(c *ui.Context, p palette) {
 			btn.Background(btn.AnimateColor("upd-bg", bgT, motionHover))
 			sc := btn.AnimateTo("upd-sc", pressScale(btn.Pressed()), motionPress)
 			btn.Scale(sc, sc)
-			btn.OnClick(func() {
-				a.updatesOpen = true
-				a.updatesRange = "all"
-				a.updatesRangeIdx = 0
-				a.updatesScroll = ui.ScrollState{}
-				a.accentPopOpen = false
-				a.accentPopKey = ""
-				a.fontMenuOpen = ""
-				a.fontMenuKey = ""
-				a.voiceMenuOpen = false
-				a.voiceMenuKey = ""
-				a.redraw()
-			})
+			btn.OnClick(openUpdates)
 			btn.Children(func() {
 				ui.Icon(c, iconRefresh).Size(11, 11).TextColor(p.accentInk)
 				ui.Text(c, "查看更新").FontSize(11.5).FontWeight(600).TextColor(p.accentInk)

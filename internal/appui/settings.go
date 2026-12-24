@@ -212,9 +212,13 @@ type settingsSearchItem struct {
 	Keywords string
 }
 
+// settingsSearchIndex mirrors the real setting controls rendered in each
+// section: Title must match the title passed to settingsItem/toggleRow so a
+// search hit renders that exact original control, ready to use immediately.
 var settingsSearchIndex = []settingsSearchItem{
 	{"account", "账号与登录", "账号 登录 退出 账户 个人 手机号 头像 account login"},
 	{"account", "用量与额度", "用量 额度 次数 剩余 账单 消耗 套餐 usage quota"},
+	{"account", "退出登录", "退出登录 登出 清除缓存 注销 logout signout"},
 	{"appearance", "主题模式", "深色 浅色 暗色 夜间 跟随系统 外观 dark light theme mode"},
 	{"appearance", "主题色", "主题色 强调色 颜色 蓝色 紫色 绿色 橙色 accent color"},
 	{"appearance", "字体大小", "字体 字号 大小 文字大小 font size text"},
@@ -222,20 +226,27 @@ var settingsSearchIndex = []settingsSearchItem{
 	{"appearance", "行间距", "行距 行间距 间距 排版 line height spacing"},
 	{"appearance", "字间距", "字距 字间距 字符间距 letter spacing tracking"},
 	{"appearance", "内容宽度", "宽度 边距 对话宽度 页面宽度 content width padding"},
+	{"chat", "回答语气", "语气 风格 吐槽 专业 幽默 温柔 tone style"},
 	{"chat", "内容渲染器", "渲染 卡片 图表 流程图 mermaid chart card 代码块 可视化 renderer"},
+	{"chat", "渲染器演示", "演示 示例 预览 renderer demo preview"},
 	{"chat", "流式时展开思考过程", "思考 推理 深度思考 展开 思维 think reasoning expand"},
 	{"chat", "回答结束后自动折叠思考", "思考 折叠 自动收起 收起思考 collapse think"},
 	{"chat", "默认开启深度思考", "深度思考 思考 推理 默认 think reasoning default"},
 	{"chat", "默认开启联网搜索", "联网 搜索 上网 网页 搜索网络 web search online"},
 	{"chat", "显示生成统计", "速度 token 统计 生成速度 用时 耗时 tokens speed stats"},
 	{"chat", "重新生成时保留对比", "重新生成 对比 保留 旧回答 并排 regenerate compare"},
+	{"memory", "启用长期记忆", "记忆 长期记忆 开启 关闭 memory enable"},
 	{"memory", "自动整理记忆", "记忆 长期记忆 自动整理 自动记忆 memory auto"},
-	{"memory", "记忆库管理", "记忆库 管理 导出 备份 清空 删除 编辑 memory library export"},
+	{"memory", "记忆库管理", "记忆库 管理 添加 编辑 删除 清空 memory library manage"},
+	{"memory", "导出记忆库", "记忆 导出 备份 memory export backup"},
+	{"memory", "导入记忆库", "记忆 导入 恢复 memory import restore"},
+	{"memory", "清空全部记忆", "记忆 清空 删除全部 memory clear"},
 	{"shortcuts", "快捷指令", "快捷指令 指令 斜杠 命令 模板 提示词 slash command prompt shortcut"},
 	{"voice", "朗读音色", "音色 声音 语音 朗读 配音 voice tts sound"},
 	{"voice", "朗读倍速", "倍速 语速 朗读速度 快慢 speed rate"},
+	{"data", "数据用于优化体验", "数据 优化体验 隐私 分享 开关 privacy optimization"},
+	{"data", "我共享的链接", "共享 分享 链接 公开 管理 share shared links"},
 	{"data", "导出所有历史对话", "导出 备份 下载 聊天记录 对话 数据 export backup download"},
-	{"data", "共享链接管理", "共享 分享 链接 公开 管理 share shared links"},
 	{"data", "清理缓存", "缓存 清理 存储 占用 清除 cache storage clear"},
 	{"about", "检查更新", "更新 版本 升级 检查更新 新版本 关于 update version release"},
 }
@@ -261,6 +272,47 @@ func settingsSearchMatch(query string) []settingsSearchItem {
 		}
 	}
 	return append(exact, partial...)
+}
+
+func (a *App) settingsSearching() bool {
+	return strings.TrimSpace(a.settingsQuery) != ""
+}
+
+func (a *App) settingsHit(title string) bool {
+	if !a.settingsSearching() {
+		return true
+	}
+	for _, it := range settingsSearchMatch(a.settingsQuery) {
+		if it.Title == title {
+			return true
+		}
+	}
+	return false
+}
+
+// settingsItem renders one real setting control. In normal mode it renders
+// in place without changing the existing layout. During search only matching
+// controls are drawn, each in a clean uniform card so it can be operated on
+// immediately without an extra click-through step.
+func (a *App) settingsItem(c *ui.Context, p palette, title string, render func()) {
+	if !a.settingsHit(title) {
+		return
+	}
+	if !a.settingsSearching() {
+		render()
+		return
+	}
+	box := ui.Column(c).Key("setting-hit:"+title).FillWidth().
+		Padding(12, 14, 12, 14).Radius(12).
+		Background(p.surface).Border(1, p.hairline)
+	box.Children(render)
+}
+
+func (a *App) settingsDivider(c *ui.Context, p palette) {
+	if a.settingsSearching() {
+		return
+	}
+	ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 }
 
 func (a *App) selectSettingsTab(tabID, highlight string, fromSearch bool) {
@@ -321,13 +373,6 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 					a.redraw()
 					return true
 				}
-				if k.Key == ui.KeyEnter {
-					res := settingsSearchMatch(a.settingsQuery)
-					if len(res) > 0 {
-						a.selectSettingsTab(res[0].Tab, res[0].Title, true)
-					}
-					return true
-				}
 				a.settingsRight = ui.ScrollState{}
 				return false
 			})
@@ -349,7 +394,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 		a.settingsPrev = ui.Rect{}
 		for _, tab := range settingsTabs {
 			tab := tab
-			active := a.settingsTab == tab.id
+			active := !a.settingsSearching() && a.settingsTab == tab.id
 			row := ui.Row(c).Key("settings-tab:"+tab.id).Height(36).FillWidth().
 				AlignItems(ui.Center).Gap(10).Padding(0, 10).Radius(9).
 				Cursor(ui.CursorPointer).Label(tab.label).OnClick(func() {
@@ -400,9 +445,13 @@ func (a *App) settingsMain(c *ui.Context, p palette, snap service.Snapshot) {
 		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 		ui.Scroll(c).Key("settings-main-scroll").FillWidth().Grow(1).
 			TrackScroll(&a.settingsRight).Children(func() {
-			ui.Column(c).FillWidth().Padding(18, 12, 20, 20).Gap(14).Children(func() {
+			gap := float32(14)
+			if q != "" {
+				gap = 18
+			}
+			ui.Column(c).FillWidth().Padding(18, 12, 20, 20).Gap(gap).Children(func() {
 				if q != "" {
-					a.settingsSearchResults(c, p)
+					a.settingsSearchResults(c, p, snap)
 				} else {
 					a.settingsBody(c, p, snap)
 				}
@@ -411,9 +460,9 @@ func (a *App) settingsMain(c *ui.Context, p palette, snap service.Snapshot) {
 	})
 }
 
-// settingsSearchResults shows every matching setting in the right pane,
-// grouped under its section heading, so all compound hits stay visible at once.
-func (a *App) settingsSearchResults(c *ui.Context, p palette) {
+// settingsSearchResults renders every matching setting as its real control,
+// grouped under its section heading, so the user can operate it immediately.
+func (a *App) settingsSearchResults(c *ui.Context, p palette, snap service.Snapshot) {
 	results := settingsSearchMatch(a.settingsQuery)
 	if len(results) == 0 {
 		ui.Column(c).FillWidth().Center().Gap(5).Padding(60, 20).Children(func() {
@@ -424,50 +473,36 @@ func (a *App) settingsSearchResults(c *ui.Context, p palette) {
 	}
 	ui.Column(c).FillWidth().Gap(18).Children(func() {
 		for _, tab := range settingsTabs {
-			var items []settingsSearchItem
+			count := 0
 			for _, it := range results {
 				if it.Tab == tab.id {
-					items = append(items, it)
+					count++
 				}
 			}
-			if len(items) == 0 {
+			if count == 0 {
 				continue
 			}
-			ui.Column(c).FillWidth().Gap(7).Children(func() {
+			ui.Column(c).Key("settings-hit-section:" + tab.id).FillWidth().Gap(9).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Padding(0, 2).Children(func() {
 					ui.Icon(c, tab.icon).Size(14, 14).TextColor(p.accent)
 					ui.Text(c, tab.label).FontSize(12.5).FontWeight(600).TextColor(p.muted)
-					ui.Text(c, strconv.Itoa(len(items))+" 项").FontSize(11).TextColor(p.faint)
+					ui.Text(c, strconv.Itoa(count)+" 项").FontSize(11).TextColor(p.faint)
 				})
-				for _, it := range items {
-					it := it
-					row := ui.Row(c).Key("srch:"+it.Tab+":"+it.Title).FillWidth().
-						Padding(10, 12).Radius(10).AlignItems(ui.Center).Gap(10).
-						Cursor(ui.CursorPointer).Label(it.Title + "（" + tab.label + "）").
-						OnClick(func() { a.selectSettingsTab(it.Tab, it.Title, true) })
-					bgT := p.surface
-					if row.Hovered() {
-						bgT = p.surfaceHov
-					}
-					row.Background(row.AnimateColor("sr-bg", bgT, motionHover)).Border(1, p.hairline)
-					row.Children(func() {
-						ui.Column(c).Grow(1).Gap(2).Children(func() {
-							ui.Text(c, it.Title).FontSize(13.5).FontWeight(540).TextColor(p.text).MaxLines(1)
-							ui.Text(c, "在「"+tab.label+"」中打开").FontSize(11).TextColor(p.faint)
-						})
-						ui.Icon(c, iconChevron).Size(14, 14).TextColor(p.faint)
-					})
-				}
+				a.settingsBodyTab(c, p, snap, tab.id)
 			})
 		}
 	})
 }
 
 func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
+	a.settingsBodyTab(c, p, snap, a.settingsTab)
+}
+
+func (a *App) settingsBodyTab(c *ui.Context, p palette, snap service.Snapshot, tabID string) {
 	s := snap.Settings
-	switch a.settingsTab {
+	switch tabID {
 	case "chat":
-		a.settingsTonePicker(c, p, s)
+		a.settingsItem(c, p, "回答语气", func() { a.settingsTonePicker(c, p, s) })
 		a.toggleRow(c, p, "内容渲染器", "开启后将 mermaid / chart / card 代码块直接渲染为图表与交互卡片；html 代码块不受此开关影响，始终显示代码并可在点击「运行」后于默认浏览器打开预览（可联网、可交互）。",
 			s.ContentRenderers, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) {
@@ -475,17 +510,19 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 					st.DisableRendererPrompt = false
 				})
 			})
-		ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
-			ui.Column(c).Grow(1).Gap(3).Children(func() {
-				ui.Text(c, "渲染器演示").FontSize(13.5).FontWeight(500).TextColor(p.text)
-				ui.Text(c, "离线展示全部类型与异常、流式占位状态，不消耗对话请求").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
-			})
-			softButton(c, p, "打开演示", false, func() {
-				a.closeSettings()
-				a.openRendererDemo()
+		a.settingsItem(c, p, "渲染器演示", func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+				ui.Column(c).Grow(1).Gap(3).Children(func() {
+					ui.Text(c, "渲染器演示").FontSize(13.5).FontWeight(500).TextColor(p.text)
+					ui.Text(c, "离线展示全部类型与异常、流式占位状态，不消耗对话请求").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+				})
+				softButton(c, p, "打开演示", false, func() {
+					a.closeSettings()
+					a.openRendererDemo()
+				})
 			})
 		})
-		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+		a.settingsDivider(c, p)
 		a.toggleRow(c, p, "流式时展开思考过程", "深度思考的回复在生成中自动展开思考内容",
 			s.ShowThink, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) { st.ShowThink = v })
@@ -528,87 +565,103 @@ func (a *App) settingsBody(c *ui.Context, p palette, snap service.Snapshot) {
 }
 
 func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
-	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 1).Children(func() {
-		ui.Column(c).Grow(1).Gap(2).Children(func() {
-			ui.Text(c, "主题模式").FontSize(13.5).FontWeight(500).TextColor(p.text)
-			ui.Text(c, "跟随系统随 macOS 外观自动切换").FontSize(11.5).LineHeight(1.4).TextColor(p.muted)
-		})
-		seg := ui.Segmented(c, &a.settingsTheme, "跟随系统", "浅色", "深色")
-		if seg.Changed() {
-			mode := model.ThemeSystem
-			switch a.settingsTheme {
-			case 1:
-				mode = model.ThemeLight
-			case 2:
-				mode = model.ThemeDark
+	a.settingsItem(c, p, "主题模式", func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Column(c).Grow(1).Gap(2).Children(func() {
+				ui.Text(c, "主题模式").FontSize(13.5).FontWeight(500).TextColor(p.text)
+				ui.Text(c, "跟随系统随 macOS 外观自动切换").FontSize(11.5).LineHeight(1.4).TextColor(p.muted)
+			})
+			seg := ui.Segmented(c, &a.settingsTheme, "跟随系统", "浅色", "深色")
+			if seg.Changed() {
+				mode := model.ThemeSystem
+				switch a.settingsTheme {
+				case 1:
+					mode = model.ThemeLight
+				case 2:
+					mode = model.ThemeDark
+				}
+				a.svc.PatchSettings(func(st *model.Settings) { st.Theme = mode })
 			}
-			a.svc.PatchSettings(func(st *model.Settings) { st.Theme = mode })
-		}
+		})
 	})
-	a.settingsAccentPicker(c, p, s)
-	ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+	a.settingsItem(c, p, "主题色", func() { a.settingsAccentPicker(c, p, s) })
+	a.settingsDivider(c, p)
 
 	// Fonts: label + family/weight selectors + a live preview line, no card box.
-	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		a.settingsFontRow(c, p, s, false)
-		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-		a.settingsFontRow(c, p, s, true)
+	a.settingsItem(c, p, "字体样式", func() {
+		ui.Column(c).FillWidth().Gap(8).Children(func() {
+			a.settingsFontRow(c, p, s, false)
+			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			a.settingsFontRow(c, p, s, true)
+		})
 	})
-	ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+	a.settingsDivider(c, p)
 
 	// Reading typography merged from the former 阅读样式 tab.
 	ui.Column(c).FillWidth().Gap(7).Children(func() {
-		ui.Text(c, "阅读排版").FontSize(11.5).FontWeight(600).TextColor(p.faint)
-		ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 1).Children(func() {
-			ui.Text(c, "字体大小").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
-			cur := float64(int(math.Round(s.FontSize)))
-			a.settingsStepper(c, p, "font-size", int(cur), 12, 22, func(v int) {
-				a.svc.PatchSettings(func(st *model.Settings) { st.FontSize = float64(v) })
-			})
-		})
-		ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 1).Children(func() {
-			ui.Text(c, "行间距").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
-			seg := ui.Segmented(c, &a.settingsLineIdx, "紧凑", "标准", "宽松")
-			if seg.Changed() {
-				v := linePresets[a.settingsLineIdx]
-				a.svc.PatchSettings(func(st *model.Settings) { st.LineHeight = v })
-			}
-		})
-		ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 1).Children(func() {
-			ui.Text(c, "字间距").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
-			seg := ui.Segmented(c, &a.settingsSpaceIdx, "标准", "微宽", "宽松")
-			if seg.Changed() {
-				v := spacePresets[a.settingsSpaceIdx]
-				a.svc.PatchSettings(func(st *model.Settings) { st.LetterSpacing = v })
-			}
-		})
-		ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 1).Children(func() {
-			ui.Text(c, "内容宽度").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
-			seg := ui.Segmented(c, &a.settingsWidthIdx, "标准", "默认", "宽屏")
-			if seg.Changed() {
-				v := widthPresets[a.settingsWidthIdx]
-				a.svc.PatchSettings(func(st *model.Settings) { st.ContentWidth = v })
-				a.redraw()
-			}
-		})
-		ui.Row(c).AlignItems(ui.Center).Padding(2, 0, 0, 0).Children(func() {
-			ui.Text(c, "调整正文、思考过程与输入框的排版，改动即时生效").FontSize(11.5).TextColor(p.faint).Grow(1)
-			btn := ui.Row(c).Height(26).Padding(0, 10).Radius(8).
-				Cursor(ui.CursorPointer).Label("恢复默认排版").OnClick(func() {
-				a.svc.PatchSettings(func(st *model.Settings) {
-					st.FontSize = model.DefaultFontSize
-					st.LineHeight = model.DefaultLineHeight
-					st.LetterSpacing = model.DefaultLetterSpacing
+		if !a.settingsSearching() {
+			ui.Text(c, "阅读排版").FontSize(11.5).FontWeight(600).TextColor(p.faint)
+		}
+		a.settingsItem(c, p, "字体大小", func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+				ui.Text(c, "字体大小").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
+				cur := float64(int(math.Round(s.FontSize)))
+				a.settingsStepper(c, p, "font-size", int(cur), 12, 22, func(v int) {
+					a.svc.PatchSettings(func(st *model.Settings) { st.FontSize = float64(v) })
 				})
-				a.syncSettingsIndices(a.svc.Settings())
-				a.redraw()
-			})
-			bg := btn.AnimateColor("reset-type-bg", pick(btn.Hovered(), p.surfaceHov, ui.Transparent), motionHover)
-			btn.Background(bg)
-			btn.Children(func() {
-				ui.Text(c, "恢复默认").FontSize(12).TextColor(p.muted)
 			})
 		})
+		a.settingsItem(c, p, "行间距", func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+				ui.Text(c, "行间距").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
+				seg := ui.Segmented(c, &a.settingsLineIdx, "紧凑", "标准", "宽松")
+				if seg.Changed() {
+					v := linePresets[a.settingsLineIdx]
+					a.svc.PatchSettings(func(st *model.Settings) { st.LineHeight = v })
+				}
+			})
+		})
+		a.settingsItem(c, p, "字间距", func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+				ui.Text(c, "字间距").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
+				seg := ui.Segmented(c, &a.settingsSpaceIdx, "标准", "微宽", "宽松")
+				if seg.Changed() {
+					v := spacePresets[a.settingsSpaceIdx]
+					a.svc.PatchSettings(func(st *model.Settings) { st.LetterSpacing = v })
+				}
+			})
+		})
+		a.settingsItem(c, p, "内容宽度", func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+				ui.Text(c, "内容宽度").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
+				seg := ui.Segmented(c, &a.settingsWidthIdx, "标准", "默认", "宽屏")
+				if seg.Changed() {
+					v := widthPresets[a.settingsWidthIdx]
+					a.svc.PatchSettings(func(st *model.Settings) { st.ContentWidth = v })
+					a.redraw()
+				}
+			})
+		})
+		if !a.settingsSearching() {
+			ui.Row(c).AlignItems(ui.Center).Padding(2, 0, 0, 0).Children(func() {
+				ui.Text(c, "调整正文、思考过程与输入框的排版，改动即时生效").FontSize(11.5).TextColor(p.faint).Grow(1)
+				btn := ui.Row(c).Height(26).Padding(0, 10).Radius(8).
+					Cursor(ui.CursorPointer).Label("恢复默认排版").OnClick(func() {
+					a.svc.PatchSettings(func(st *model.Settings) {
+						st.FontSize = model.DefaultFontSize
+						st.LineHeight = model.DefaultLineHeight
+						st.LetterSpacing = model.DefaultLetterSpacing
+					})
+					a.syncSettingsIndices(a.svc.Settings())
+					a.redraw()
+				})
+				bg := btn.AnimateColor("reset-type-bg", pick(btn.Hovered(), p.surfaceHov, ui.Transparent), motionHover)
+				btn.Background(bg)
+				btn.Children(func() {
+					ui.Text(c, "恢复默认").FontSize(12).TextColor(p.muted)
+				})
+			})
+		}
 	})
 }
 
@@ -652,25 +705,29 @@ func (a *App) stepButton(c *ui.Context, p palette, key, label string, enabled bo
 }
 
 func (a *App) settingsVoice(c *ui.Context, p palette, s model.Settings) {
-	ui.Row(c).AlignItems(ui.Start).Gap(12).Padding(0, 2).Children(func() {
-		ui.Column(c).Grow(1).Gap(3).Children(func() {
-			ui.Text(c, "朗读音色").FontSize(13.5).FontWeight(500).TextColor(p.text)
-			ui.Text(c, "选择消息下方朗读按钮使用的 DeepSeek 服务端语音风格").
-				FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+	a.settingsItem(c, p, "朗读音色", func() {
+		ui.Row(c).AlignItems(ui.Start).Gap(12).Children(func() {
+			ui.Column(c).Grow(1).Gap(3).Children(func() {
+				ui.Text(c, "朗读音色").FontSize(13.5).FontWeight(500).TextColor(p.text)
+				ui.Text(c, "选择消息下方朗读按钮使用的 DeepSeek 服务端语音风格").
+					FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+			})
+			a.voicePicker(c, p)
 		})
-		a.voicePicker(c, p)
 	})
-	ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
-		ui.Column(c).Grow(1).Gap(3).Children(func() {
-			ui.Text(c, "朗读倍速").FontSize(13.5).FontWeight(500).TextColor(p.text)
-			ui.Text(c, "朗读时保持音调不变的播放速度").FontSize(11.5).TextColor(p.muted)
+	a.settingsItem(c, p, "朗读倍速", func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Column(c).Grow(1).Gap(3).Children(func() {
+				ui.Text(c, "朗读倍速").FontSize(13.5).FontWeight(500).TextColor(p.text)
+				ui.Text(c, "朗读时保持音调不变的播放速度").FontSize(11.5).TextColor(p.muted)
+			})
+			seg := ui.Segmented(c, &a.settingsSpeedIdx, "0.75x", "1x", "1.25x", "1.5x", "2x")
+			if seg.Changed() {
+				v := speedPresets[a.settingsSpeedIdx]
+				a.setReadSpeed(v)
+				a.svc.PatchSettings(func(st *model.Settings) { st.ReadSpeed = v })
+			}
 		})
-		seg := ui.Segmented(c, &a.settingsSpeedIdx, "0.75x", "1x", "1.25x", "1.5x", "2x")
-		if seg.Changed() {
-			v := speedPresets[a.settingsSpeedIdx]
-			a.setReadSpeed(v)
-			a.svc.PatchSettings(func(st *model.Settings) { st.ReadSpeed = v })
-		}
 	})
 	_ = s
 }
@@ -684,134 +741,178 @@ func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
 	statusLabel, statusDot := statusInfo(snap)
 	ui.Column(c).Gap(12).Padding(0, 2).Children(func() {
 		// Account identity card: avatar, name, id, connection state.
-		ui.Column(c).FillWidth().Background(p.bg).Border(1, p.border).Radius(14).
-			Padding(14, 16).Gap(10).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-				avatar := ui.Box(c).Size(44, 44).Radius(22).Clip().
-					Background(p.surfaceHov).Center()
-				avatar.Children(func() {
-					if src := a.avatarSource(user.AvatarURL); src != nil {
-						ui.Image(c, src).Size(44, 44).Fit(ui.Cover)
-					} else {
-						ui.Icon(c, iconUser).Size(20, 20).TextColor(p.muted)
+		a.settingsItem(c, p, "账号与登录", func() {
+			card := ui.Column(c).FillWidth().Radius(14).Gap(10)
+			if !a.settingsSearching() {
+				card.Background(p.bg).Border(1, p.border).Padding(14, 16)
+			}
+			card.Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+					avatar := ui.Box(c).Size(44, 44).Radius(22).Clip().
+						Background(p.surfaceHov).Center()
+					avatar.Children(func() {
+						if src := a.avatarSource(user.AvatarURL); src != nil {
+							ui.Image(c, src).Size(44, 44).Fit(ui.Cover)
+						} else {
+							ui.Icon(c, iconUser).Size(20, 20).TextColor(p.muted)
+						}
+					})
+					ui.Column(c).Grow(1).Gap(3).Clip().Children(func() {
+						ui.Text(c, name).FontSize(15).FontWeight(600).TextColor(p.text).MaxLines(1)
+						ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
+							ui.Box(c).Size(6, 6).Radius(3).Background(statusDot(p))
+							ui.Text(c, statusLabel).FontSize(11.5).TextColor(p.muted).MaxLines(1)
+						})
+					})
+				})
+				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+				idText := strings.TrimSpace(user.ID)
+				if idText == "" {
+					idText = "登录后显示"
+				}
+				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, "账号 ID").FontSize(12).TextColor(p.muted).Width(64)
+					ui.Text(c, idText).FontSize(12.5).FontWeight(500).TextColor(p.text).
+						Selectable().Grow(1)
+					if strings.TrimSpace(user.ID) != "" {
+						iconButton(c, p, iconCopy, 26, "复制账号 ID", func() {
+							c.WriteClipboard(user.ID)
+							a.showToast("账号 ID 已复制")
+						})
 					}
 				})
-				ui.Column(c).Grow(1).Gap(3).Clip().Children(func() {
-					ui.Text(c, name).FontSize(15).FontWeight(600).TextColor(p.text).MaxLines(1)
-					ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
-						ui.Box(c).Size(6, 6).Radius(3).Background(statusDot(p))
-						ui.Text(c, statusLabel).FontSize(11.5).TextColor(p.muted).MaxLines(1)
-					})
-				})
 			})
-			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-			idText := strings.TrimSpace(user.ID)
-			if idText == "" {
-				idText = "登录后显示"
+		})
+
+		a.settingsItem(c, p, "用量与额度", func() {
+			ui.Column(c).FillWidth().Gap(6).Children(func() {
+				ui.Text(c, "今日消耗").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
+				a.renderUsageLedger(c, p)
+			})
+		})
+
+		a.settingsItem(c, p, "退出登录", func() {
+			label := "退出登录并清除本地缓存"
+			if a.confirmLogout {
+				label = "再次点击确认退出登录并清除缓存"
 			}
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, "账号 ID").FontSize(12).TextColor(p.muted).Width(64)
-				ui.Text(c, idText).FontSize(12.5).FontWeight(500).TextColor(p.text).
-					Selectable().Grow(1)
-				if strings.TrimSpace(user.ID) != "" {
-					iconButton(c, p, iconCopy, 26, "复制账号 ID", func() {
-						c.WriteClipboard(user.ID)
-						a.showToast("账号 ID 已复制")
-					})
+			btn := ui.Row(c).Height(36).FillWidth().Radius(10).Center().
+				Border(1, p.border).Cursor(ui.CursorPointer).Label(label).OnClick(func() {
+				if a.confirmLogout {
+					a.confirmLogout = false
+					a.settingsOpen = false
+					a.logoutAndClear()
+				} else {
+					a.confirmLogout = true
 				}
 			})
+			hovered := btn.Hovered()
+			bg := btn.AnimateColor("logout-bg", pick(hovered, p.surfaceHov, p.bg), motionHover)
+			fg := btn.AnimateColor("logout-fg", p.danger, motionHover)
+			btn.Background(bg)
+			btn.Children(func() {
+				ui.Text(c, label).FontSize(13).FontWeight(540).TextColor(fg)
+			})
 		})
-
-		ui.Text(c, "今日消耗").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
-		a.renderUsageLedger(c, p)
-
-		label := "退出登录并清除本地缓存"
-		if a.confirmLogout {
-			label = "再次点击确认退出登录并清除缓存"
+		if !a.settingsSearching() {
+			ui.Text(c, "DeepMac "+Version+" · 登录凭证保存在系统 WebKit 会话中；Keychain 默认不创建任何项，本地缓存只含会话标题、消息与设置。").
+				FontSize(11).LineHeight(1.6).TextColor(p.faint)
 		}
-		btn := ui.Row(c).Height(36).FillWidth().Radius(10).Center().
-			Border(1, p.border).Cursor(ui.CursorPointer).Label(label).OnClick(func() {
-			if a.confirmLogout {
-				a.confirmLogout = false
-				a.settingsOpen = false
-				a.logoutAndClear()
-			} else {
-				a.confirmLogout = true
-			}
-		})
-		hovered := btn.Hovered()
-		bg := btn.AnimateColor("logout-bg", pick(hovered, p.surfaceHov, p.bg), motionHover)
-		fg := btn.AnimateColor("logout-fg", p.danger, motionHover)
-		btn.Background(bg)
-		btn.Children(func() {
-			ui.Text(c, label).FontSize(13).FontWeight(540).TextColor(fg)
-		})
-		ui.Text(c, "DeepMac "+Version+" · 登录凭证保存在系统 WebKit 会话中；Keychain 默认不创建任何项，本地缓存只含会话标题、消息与设置。").
-			FontSize(11).LineHeight(1.6).TextColor(p.faint)
 	})
 }
 
 // settingsData groups every local-data control in one place: the official
 // privacy/share/export options, the daily usage ledger and cache summary.
 func (a *App) settingsData(c *ui.Context, p palette, snap service.Snapshot) {
-	ui.Column(c).Gap(12).Padding(0, 2).Children(func() {
-		ui.Text(c, "隐私与分享").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
-		ui.Column(c).FillWidth().Background(p.surface).Border(1, p.border).Radius(14).Children(func() {
+	ui.Column(c).Gap(12).Children(func() {
+		if !a.settingsSearching() {
+			ui.Text(c, "隐私与分享").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
+		}
+		group := ui.Column(c).FillWidth().Radius(14)
+		if !a.settingsSearching() {
+			group.Background(p.surface).Border(1, p.border)
+		}
+		group.Children(func() {
 			// 1) 数据用于优化体验：真实读取/更新账号设置，等待时显示呼吸点。
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(13, 16).Children(func() {
-				ui.Column(c).Grow(1).Gap(3).Children(func() {
-					ui.Text(c, "数据用于优化体验").FontSize(13.5).FontWeight(500).TextColor(p.text)
-					ui.Text(c, "允许我们将你的对话内容用于优化 DeepSeek 的使用体验。我们保障你的数据隐私安全。").
-						FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
-				})
-				switch {
-				case a.dataOptLoading || a.dataOptBusy:
-					settingsBusyDots(c, p)
-				case a.dataOptErr && !a.dataOptLoaded:
-					dataPillButton(c, p, "data-opt-retry", "重试", nil, false, func() { a.loadDataOptimization() })
-				default:
-					toggleSwitch(c, p, "toggle:data-opt", a.dataOptValue, false, func() {
-						a.toggleDataOptimization(!a.dataOptValue)
-					})
+			a.settingsItem(c, p, "数据用于优化体验", func() {
+				pad := float32(13)
+				if a.settingsSearching() {
+					pad = 0
 				}
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(pad, 16).Children(func() {
+					ui.Column(c).Grow(1).Gap(3).Children(func() {
+						ui.Text(c, "数据用于优化体验").FontSize(13.5).FontWeight(500).TextColor(p.text)
+						ui.Text(c, "允许我们将你的对话内容用于优化 DeepSeek 的使用体验。我们保障你的数据隐私安全。").
+							FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+					})
+					switch {
+					case a.dataOptLoading || a.dataOptBusy:
+						settingsBusyDots(c, p)
+					case a.dataOptErr && !a.dataOptLoaded:
+						dataPillButton(c, p, "data-opt-retry", "重试", nil, false, func() { a.loadDataOptimization() })
+					default:
+						toggleSwitch(c, p, "toggle:data-opt", a.dataOptValue, false, func() {
+							a.toggleDataOptimization(!a.dataOptValue)
+						})
+					}
+				})
 			})
-			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			a.settingsDivider(c, p)
 			// 2) 我共享的链接
-			a.dataActionRow(c, p, "我共享的链接", "查看并管理你通过账号分享的公开链接。", "管理", func() {
-				a.openSharedLinks()
+			a.settingsItem(c, p, "我共享的链接", func() {
+				a.dataActionRow(c, p, "我共享的链接", "查看并管理你通过账号分享的公开链接。", "管理", func() {
+					a.openSharedLinks()
+				})
 			})
-			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			a.settingsDivider(c, p)
 			// 3) 导出所有历史对话
-			a.exportHistoryRow(c, p)
+			a.settingsItem(c, p, "导出所有历史对话", func() { a.exportHistoryRow(c, p) })
 		})
 
-		ui.Text(c, "本地数据").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
+		if !a.settingsSearching() {
+			ui.Text(c, "本地数据").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
+		}
 		cachedSessions := len(snap.Sessions)
 		if cachedSessions > 0 {
 			cachedSessions-- // the draft row is not a cached conversation
 		}
-		ui.Column(c).FillWidth().Background(p.surface).Border(1, p.border).Radius(14).
-			Padding(13, 16).Gap(8).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Icon(c, iconUsage).Size(14, 14).TextColor(p.accent)
-				ui.Text(c, "本地缓存").FontSize(12.5).FontWeight(620).TextColor(p.text).Grow(1)
-				ui.Text(c, "仅存本机").FontSize(10).TextColor(p.faint)
-			})
-			ui.Row(c).FillWidth().Gap(8).Children(func() {
-				a.cacheStat(c, p, strconvItoa(cachedSessions), "对话")
-				a.cacheStat(c, p, strconvItoa(len(snap.Messages)), "消息")
-				a.cacheStat(c, p, "已同步", "设置")
+		a.settingsItem(c, p, "本地缓存", func() {
+			box := ui.Column(c).FillWidth().Radius(14).Gap(8)
+			if !a.settingsSearching() {
+				box.Background(p.surface).Border(1, p.border).Padding(13, 16)
+			}
+			box.Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Icon(c, iconUsage).Size(14, 14).TextColor(p.accent)
+					ui.Text(c, "本地缓存").FontSize(12.5).FontWeight(620).TextColor(p.text).Grow(1)
+					ui.Text(c, "仅存本机").FontSize(10).TextColor(p.faint)
+				})
+				ui.Row(c).FillWidth().Gap(8).Children(func() {
+					a.cacheStat(c, p, strconvItoa(cachedSessions), "对话")
+					a.cacheStat(c, p, strconvItoa(len(snap.Messages)), "消息")
+					a.cacheStat(c, p, "已同步", "设置")
+				})
 			})
 		})
-		ui.Text(c, "生成速度、Token 用量与用时在本机保留 7 天，到期后自动清除；重启应用仍可查看未过期数据。").
-			FontSize(11).LineHeight(1.5).TextColor(p.faint)
+		if !a.settingsSearching() {
+			ui.Text(c, "生成速度、Token 用量与用时在本机保留 7 天，到期后自动清除；重启应用仍可查看未过期数据。").
+				FontSize(11).LineHeight(1.5).TextColor(p.faint)
+		}
 	})
+}
+
+func (a *App) settingsRowPadding(normal, search float32) float32 {
+	if a.settingsSearching() {
+		return search
+	}
+	return normal
 }
 
 // dataActionRow renders a titled row with a capsule action button inside a
 // grouped settings card.
 func (a *App) dataActionRow(c *ui.Context, p palette, title, desc, action string, onClick func()) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(13, 16).Children(func() {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).
+		Padding(a.settingsRowPadding(13, 0), 16).Children(func() {
 		ui.Column(c).Grow(1).Gap(3).Children(func() {
 			ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.text)
 			ui.Text(c, desc).FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
@@ -860,7 +961,8 @@ func settingsBusyDots(c *ui.Context, p palette) {
 // EMPTY → 导出, PENDING → 导出中…, FINISHED → 下载 (plus inline 重新导出).
 func (a *App) exportHistoryRow(c *ui.Context, p palette) {
 	info := a.exportInfo
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(13, 16).Children(func() {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).
+		Padding(a.settingsRowPadding(13, 0), 16).Children(func() {
 		ui.Column(c).Grow(1).Gap(3).Children(func() {
 			ui.Text(c, "导出所有历史对话").FontSize(13.5).FontWeight(500).TextColor(p.text)
 			switch {
@@ -1436,17 +1538,19 @@ func strconvItoa(v int) string {
 }
 
 func (a *App) toggleRow(c *ui.Context, p palette, title, desc string, value bool, onChange func(bool)) {
-	hl := a.settingsHighlight != "" && a.settingsHighlight == title
-	row := ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2)
-	if hl {
-		row.Padding(8, 10, 8, 10).Radius(11).Background(p.accent.Alpha(0.09)).Border(1, p.accent.Alpha(0.18))
-	}
-	row.Children(func() {
-		ui.Column(c).Grow(1).Gap(3).Children(func() {
-			ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.text)
-			ui.Text(c, desc).FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+	a.settingsItem(c, p, title, func() {
+		hl := a.settingsHighlight != "" && a.settingsHighlight == title
+		row := ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2)
+		if hl {
+			row.Padding(8, 10, 8, 10).Radius(11).Background(p.accent.Alpha(0.09)).Border(1, p.accent.Alpha(0.18))
+		}
+		row.Children(func() {
+			ui.Column(c).Grow(1).Gap(3).Children(func() {
+				ui.Text(c, title).FontSize(13.5).FontWeight(500).TextColor(p.text)
+				ui.Text(c, desc).FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+			})
+			toggleSwitch(c, p, "toggle:"+title, value, false, func() { onChange(!value) })
 		})
-		toggleSwitch(c, p, "toggle:"+title, value, false, func() { onChange(!value) })
 	})
 }
 

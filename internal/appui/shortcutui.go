@@ -12,66 +12,84 @@ import (
 // borderless style of the memory page: soft panels, icon rows and actions that
 // fade in on hover.
 func (a *App) settingsShortcuts(c *ui.Context, p palette, snap service.Snapshot) {
-	ui.Column(c).Gap(16).Padding(0, 2).Children(func() {
-		ui.Text(c, "输入框指令").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
-		ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(11).Background(p.sidebarSolid).
-			Radius(16).Padding(13, 15).Children(func() {
-			badge := ui.Box(c).Size(30, 30).Radius(9).Background(p.accent.Alpha(0.13)).Center().Shrink(0)
-			badge.Children(func() {
-				ui.Icon(c, iconSliders).Size(15, 15).TextColor(p.accent)
-			})
-			ui.Column(c).Grow(1).Gap(4).Children(func() {
-				ui.Text(c, "在输入框中输入 / 即可打开指令面板，选中后以标签形式加入输入框，发送时自动附带对应内容。").
-					FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
-				ui.Text(c, "指令只保存在本机，可随时新增、修改或删除；触发名不区分大小写。").
-					FontSize(11.5).LineHeight(1.55).TextColor(p.faint)
-			})
-		})
-
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(0, 2).Children(func() {
-			ui.Text(c, "我的指令").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
-			if n := len(snap.Shortcuts); n > 0 {
-				ui.Text(c, strconvItoa(n)).FontSize(11).FontWeight(560).TextColor(p.muted).
-					Background(p.surfaceHov).Padding(1, 6).Radius(8)
-			}
-			ui.Spacer(c)
-			a.memoryQuietButton(c, p, "sc-add", "添加指令", iconPlus, false, func() {
-				a.openShortcutEditor(nil)
-			})
-		})
-
-		if a.shortcutEditOpen {
-			a.shortcutEditor(c, p)
+	a.settingsItem(c, p, "快捷指令", func() {
+		gap := float32(16)
+		if a.settingsSearching() {
+			gap = 10
 		}
-
-		ui.Column(c).Key("sc-list").FillWidth().Background(p.sidebarSolid).Radius(18).
-			Padding(8, 8).Gap(2).Children(func() {
-			if len(snap.Shortcuts) == 0 {
-				ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(7).Padding(26, 18).Children(func() {
-					tile := ui.Box(c).Size(42, 42).Radius(21).Background(p.surface).Center()
-					tile.Children(func() {
-						ui.Icon(c, iconSliders).Size(18, 18).TextColor(p.faint)
-					})
-					ui.Text(c, "还没有指令").FontSize(13).FontWeight(550).TextColor(p.text)
-					ui.Text(c, "点击上方「添加指令」，或恢复默认指令。").
-						FontSize(11.5).TextColor(p.muted)
+		ui.Column(c).Gap(gap).Children(func() {
+			if !a.settingsSearching() {
+				ui.Text(c, "输入框指令").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
+			}
+			intro := ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(11).Radius(16)
+			if !a.settingsSearching() {
+				intro.Background(p.sidebarSolid).Padding(13, 15)
+			}
+			intro.Children(func() {
+				badge := ui.Box(c).Size(30, 30).Radius(9).Background(p.accent.Alpha(0.13)).Center().Shrink(0)
+				badge.Children(func() {
+					ui.Icon(c, iconSliders).Size(15, 15).TextColor(p.accent)
 				})
-				return
-			}
-			for _, sc := range snap.Shortcuts {
-				sc := sc
-				a.shortcutRow(c, p, sc)
-			}
-		})
-
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			softButton(c, p, "恢复默认指令", false, func() {
-				a.svc.ResetShortcuts()
-				a.showToast("已恢复默认指令")
-				a.redraw()
+				ui.Column(c).Grow(1).Gap(4).Children(func() {
+					ui.Text(c, "在输入框中输入 / 即可打开指令面板，选中后以标签形式加入输入框，发送时自动附带对应内容。").
+						FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
+					ui.Text(c, "指令只保存在本机，可随时新增、修改或删除；触发名不区分大小写。").
+						FontSize(11.5).LineHeight(1.55).TextColor(p.faint)
+				})
 			})
-			ui.Spacer(c)
-			ui.Text(c, "选中后以图标标签加入输入框，可继续补充文字").FontSize(10.5).TextColor(p.faint)
+
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				if !a.settingsSearching() {
+					ui.Text(c, "我的指令").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
+					if n := len(snap.Shortcuts); n > 0 {
+						ui.Text(c, strconvItoa(n)).FontSize(11).FontWeight(560).TextColor(p.muted).
+							Background(p.surfaceHov).Padding(1, 6).Radius(8)
+					}
+				} else {
+					ui.Text(c, "快捷指令").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
+				}
+				ui.Spacer(c)
+				a.memoryQuietButton(c, p, "sc-add", "添加指令", iconPlus, false, func() {
+					a.openShortcutEditor(nil)
+				})
+			})
+
+			if a.shortcutEditOpen {
+				a.shortcutEditor(c, p)
+			}
+
+			scList := ui.Column(c).Key("sc-list").FillWidth().Radius(18).Gap(2)
+			if !a.settingsSearching() {
+				scList.Background(p.sidebarSolid).Padding(8, 8)
+			}
+			scList.Children(func() {
+				if len(snap.Shortcuts) == 0 {
+					ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(7).Padding(26, 18).Children(func() {
+						tile := ui.Box(c).Size(42, 42).Radius(21).Background(p.surface).Center()
+						tile.Children(func() {
+							ui.Icon(c, iconSliders).Size(18, 18).TextColor(p.faint)
+						})
+						ui.Text(c, "还没有指令").FontSize(13).FontWeight(550).TextColor(p.text)
+						ui.Text(c, "点击上方「添加指令」，或恢复默认指令。").
+							FontSize(11.5).TextColor(p.muted)
+					})
+					return
+				}
+				for _, sc := range snap.Shortcuts {
+					sc := sc
+					a.shortcutRow(c, p, sc)
+				}
+			})
+
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				softButton(c, p, "恢复默认指令", false, func() {
+					a.svc.ResetShortcuts()
+					a.showToast("已恢复默认指令")
+					a.redraw()
+				})
+				ui.Spacer(c)
+				ui.Text(c, "选中后以图标标签加入输入框，可继续补充文字").FontSize(10.5).TextColor(p.faint)
+			})
 		})
 	})
 }

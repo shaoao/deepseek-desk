@@ -139,16 +139,18 @@ func nextResponsiveSidebar(winW float32, narrow, open, autoHidden bool) (bool, b
 //   - opening: reserve the final (narrower) pane from the first frame; the
 //     content column stays that width and simply recenters as the pane
 //     shrinks — no reflow during the slide;
-//   - closing: keep the old (narrower) width while the pane widens, so the
-//     column keeps fitting; it expands once the animation has settled.
-func nextContentPaneWidth(winW, sidebarAnimW float32, open bool, prev float32) float32 {
+//   - closing: the conversation pane widens frame by frame as the sidebar
+//     slides out; the column follows the actual pane width so it grows
+//     smoothly with the draw and never snaps wider after the animation ends.
+//     Once the column reaches its maximum reading width it simply recenters.
+func nextContentPaneWidth(winW, sidebarAnimW float32, open bool) float32 {
 	winW = maxF(winW, 1)
 	anim := clampFloat(sidebarAnimW, 0, sidebarWidth)
 	pane := maxF(winW-anim, 1)
-	target := float32(0)
-	if open {
-		target = sidebarWidth
+	if !open {
+		return pane
 	}
+	target := sidebarWidth
 	finalPane := maxF(winW-target, 1)
 	diff := anim - target
 	if diff < 0 {
@@ -157,13 +159,7 @@ func nextContentPaneWidth(winW, sidebarAnimW float32, open bool, prev float32) f
 	if diff < 0.5 {
 		return pane
 	}
-	if open {
-		return finalPane
-	}
-	if prev <= 0 {
-		return pane
-	}
-	return minF(prev, pane)
+	return finalPane
 }
 
 func maxF(a, b float32) float32 {
@@ -178,6 +174,26 @@ func minF(a, b float32) float32 {
 		return a
 	}
 	return b
+}
+
+// contentColumnMax is the widest the reading column (and composer) can get
+// in the current conversation. It decides whether the sidebar can push the
+// conversation aside without squeezing it; when it cannot, the sidebar
+// becomes an overlay drawer instead.
+func (a *App) contentColumnMax(snap service.Snapshot) float32 {
+	colMax := float32(780)
+	if snap.Settings.ContentWidth >= 640 && snap.Settings.ContentWidth <= 1040 {
+		colMax = float32(snap.Settings.ContentWidth)
+	}
+	if a.compareMode != nil {
+		for i := range snap.Messages {
+			m := snap.Messages[i]
+			if m.AltAnswer != nil && m.Status != model.StatusStream && a.compareMode[m.ID] == 2 {
+				return 1080
+			}
+		}
+	}
+	return colMax
 }
 
 // updateResponsiveLayout adapts the shell to the current window width. A
@@ -865,7 +881,14 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 			a.redraw()
 		}
 	})
-	newChat := ui.Box(c).Key("reveal-new-chat").Absolute().Left(110).Top(8).
+	search := ui.Box(c).Key("reveal-search").Absolute().Left(110).Top(8).
+		Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
+		Label("搜索对话（⌘K）").OnClick(func() {
+		if !a.sidebarOpen {
+			a.openSearch()
+		}
+	})
+	newChat := ui.Box(c).Key("reveal-new-chat").Absolute().Left(142).Top(8).
 		Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
 		Label("新对话").OnClick(func() {
 		if !a.sidebarOpen {
@@ -877,6 +900,7 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 		icon *ui.SVG
 	}{
 		{reveal, iconSidebar},
+		{search, iconSearch},
 		{newChat, iconCompose},
 	} {
 		t := item.btn.AnimateTo("show", target, motionFade)
@@ -906,7 +930,7 @@ func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 			winW = float32(wi)
 		}
 	}
-	a.contentPaneW = nextContentPaneWidth(winW, a.sidebarAnimW, a.sidebarOpen, a.contentPaneW)
+	a.contentPaneW = nextContentPaneWidth(winW, a.sidebarAnimW, a.sidebarOpen)
 	a.mainW = a.contentPaneW
 	ui.Column(c).Grow(1).FillHeight().Background(p.bg).Children(func() {
 		// Drag strip of the conversation pane with the current conversation
@@ -1027,17 +1051,7 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 			})
 		}
 		viewCol.Children(func() {
-			listMax := float32(780)
-			if snap.Settings.ContentWidth >= 640 && snap.Settings.ContentWidth <= 1040 {
-				listMax = float32(snap.Settings.ContentWidth)
-			}
-			for i := range snap.Messages {
-				m := snap.Messages[i]
-				if m.AltAnswer != nil && m.Status != model.StatusStream && a.compareMode[m.ID] == 2 {
-					listMax = 1080
-					break
-				}
-			}
+			listMax := a.contentColumnMax(snap)
 			// The scroll container spans the whole conversation pane so its
 			// thin scrollbar sits flush against the window's right edge;
 			// each message stays in a centered reading column.

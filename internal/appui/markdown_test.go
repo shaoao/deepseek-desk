@@ -53,15 +53,18 @@ func TestInitMarkdownOptionsKeepsGFM(t *testing.T) {
 }
 
 // TestRefBadgeMatchesTextHeight guards the visual regression where a fixed
-// badge height made the citation chip taller than the surrounding glyphs.
+// badge height made the citation chip much taller than the surrounding
+// glyphs. The chip sits 6% taller than the text by design so it reads a
+// touch more comfortably without disturbing the line height.
 func TestRefBadgeMatchesTextHeight(t *testing.T) {
 	for _, size := range []float32{12, 15, 18, 22} {
 		o, ok := refLinkIcon(refDestFor("m1", 2), size)
 		if !ok {
 			t.Fatalf("no inline object at size %v", size)
 		}
-		if got := float64(o.Height + o.Depth); math.Abs(got-float64(size)) > 0.01 {
-			t.Fatalf("size %v: badge height = %v, want %v", size, got, size)
+		want := float64(size * 1.06)
+		if got := float64(o.Height + o.Depth); math.Abs(got-want) > 0.01 {
+			t.Fatalf("size %v: badge height = %v, want %v", size, got, want)
 		}
 		if o.Width < 16 || o.Width > size*2 {
 			t.Fatalf("size %v: badge width = %v", size, o.Width)

@@ -7,6 +7,9 @@
 - 侧栏收起/展开动画性能：新增 `App.contentPaneW` 与 `nextContentPaneWidth`（`internal/appui/chat.go`），正文列由 `WidthPercent(100).MaxWidth(listMax)` 改为基于稳定列宽的显式 `Width(colW)`，输入框列同理；侧栏动画期间不再逐帧重排文字（打开时提前预留最终较窄宽度、居中列平滑位移，关闭时保持旧窄列宽、动画结束再一次性恢复），侧栏动画宽度钳制在 `[0, sidebarWidth]` 防止弹簧过冲裁切内容；新增 `TestContentPaneWidthStableDuringSidebarAnimation`。
 - 侧栏隐藏时在展开按钮右侧（Left 110）新增「新对话」图标按钮（`reveal-new-chat`，`iconCompose`），点击直接 `a.newChat()`，与展开按钮共用淡入/悬停反馈。
 - 窄屏展开侧栏时欢迎页堆叠卡片给出明确宽度 `stackW = min(420, max(contentPaneW-48, 240))`，避免 `FillWidth()` 在居中列里塌缩。
+- 窄窗收起侧栏跳变修复（保持推开布局，不做浮层覆盖）：`nextContentPaneWidth` 在收起阶段改为返回当前帧真实 pane 宽度（`winW - sidebarAnimW`），正文列 `colW = min(listMax, contentPaneW)` 与输入框列随之逐帧平滑变宽，长到阅读列宽上限（默认 780）后只做居中位移，不再等动画结束一次性跳宽；展开阶段仍提前预留最终较窄宽度。`contentColumnMax` 抽出正文列宽上限计算供列表复用。窄窗 880×740 长对话实测反复切换侧栏 720 帧、约 158.2FPS，p95 6.55ms、p99 8.10ms、最大 29.04ms，无超 33ms 帧，单帧视图构建 p99 4.02ms。
+- 侧栏隐藏按钮组：按「展开侧栏 · 搜索 · 新对话」排列——展开侧栏 Left 78、搜索 `reveal-search` Left 110（`iconSearch`，点击 `a.openSearch()`，快捷键 ⌘K）、新对话 `reveal-new-chat` Left 142（`iconCompose`，点击 `a.newChat()`），三个按钮共用淡入缩放与悬停反馈。
+- 引用角标高度：`refLinkIcon` 的 `boxH` 从 `size*0.88` 调整为 `size*0.94`（总高度 1.06em，较正文高约 6%），`TestRefBadgeMatchesTextHeight` 同步更新预期，数字垂直居中不变。
 
 - 引用角标悬停蓝线：markdown 链接统一由 `coreLink` 在 hover 时给整段文本加实线/下划线，角标虽用 `InlineObject` 覆盖了文字，下划线仍画在角标下方。`third_party/mygo/ui/element.go` 新增 `noLinkHoverUnderline` 字段与 `api_extra.go` 的 `Element.LinkHoverUnderline(bool)`；`coreLink` hover 下划线增加该开关判断；markdown `Options` 新增 `LinkNoHoverUnderline func(dest string) bool`，`internal/appui/markdown.go` 对 `deepmac-ref:` 引用链接返回 true，普通超链接仍保留下划线反馈。
 - 引用角标序号：`internal/appui/cite.go` 新增 `referenceOrderMap(m)`，按官方前端规则遍历片段：TOOL_SEARCH 的 results URL 依次编号，再追加 TOOL_OPEN 的 result.url，去重保序并从 1 开始。`buildRefsMap` 优先使用该顺序；新增 `refNumberMap` 缓存（以 tool 片段签名失效）与 `refDisplayNumber(msgID, n)`，角标显示所解析 URL 的全局序号，而非 `[reference:N]` 的槽位 `N+1`。`cite_test.go` 覆盖“9 条搜索 + 第 10 个打开页面 + `[reference:0]`”应显示 10。

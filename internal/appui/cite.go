@@ -431,7 +431,7 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 	tw, _ := m.Size()
 	// Height above the baseline plus Depth below it sum to the body size, so
 	// the badge stays level with the surrounding glyphs at every reading size.
-	boxH := size * 0.88
+	boxH := size * 0.94
 	boxD := size * 0.12
 	boxW := tw + size*0.46
 	if minW := size * 0.96; boxW < minW {

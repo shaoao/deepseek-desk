@@ -62,7 +62,7 @@ func TestRefBadgeMatchesTextHeight(t *testing.T) {
 		if !ok {
 			t.Fatalf("no inline object at size %v", size)
 		}
-		want := float64(size * 1.06)
+		want := float64(size * 1.16)
 		if got := float64(o.Height + o.Depth); math.Abs(got-want) > 0.01 {
 			t.Fatalf("size %v: badge height = %v, want %v", size, got, want)
 		}

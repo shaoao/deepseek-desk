@@ -646,8 +646,37 @@ func (a *App) fontMenuOverlay(c *ui.Context, p palette, s model.Settings) {
 	})
 }
 
-// updatesModalOverlay shows the changelog as a clean sheet: large title,
-// segmented range control and a timeline of versions without heavy cards.
+const updatesPageVersions = 4
+
+// resetUpdatesSheet prepares the changelog for a fresh open: start with the
+// first page of versions, collapse long item lists, and scroll back to top.
+func (a *App) resetUpdatesSheet() {
+	a.updatesShown = updatesPageVersions
+	a.updatesExpanded = nil
+	a.updatesScroll = ui.ScrollState{}
+}
+
+// releaseItemHead splits the leading clause of a changelog line so it can be
+// set as a bold headline with the detail underneath, the way Apple's release
+// notes read: short title first, one quiet explanatory sentence second. Lines
+// without a short "：" prefix stay as a single paragraph.
+func releaseItemHead(item string) (head, body string) {
+	item = strings.TrimSpace(item)
+	if i := strings.Index(item, "："); i > 0 {
+		h := strings.TrimSpace(item[:i])
+		b := strings.TrimSpace(item[i+len("："):])
+		if b != "" && len([]rune(h)) >= 2 && len([]rune(h)) <= 26 {
+			return h, b
+		}
+	}
+	return "", item
+}
+
+// updatesModalOverlay shows the changelog as a calm macOS-style sheet: a
+// clear typographic hierarchy (big title, version pill, date rail), generous
+// spacing, hairline dividers instead of card stacks, and lazy rendering —
+// versions load a page at a time as the list nears the bottom, while long
+// item lists reveal a few highlights first and expand on demand.
 func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 	if !a.updatesOpen && a.updatesRange == "" {
 		return
@@ -674,6 +703,7 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 	})
 	if a.updatesRange == "" {
 		a.updatesRange = "all"
+		a.resetUpdatesSheet()
 	}
 	if a.updatesRangeIdx < 0 || a.updatesRangeIdx > 2 {
 		a.updatesRangeIdx = 0
@@ -682,78 +712,177 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 	if !p.dark {
 		shadowA = 0.18
 	}
+	slide := (1 - saEaseOutCubic(clamp01(v))) * 12
 	layer.Children(func() {
-		panel := ui.Column(c).Key("updates-panel").Width(640).MaxWidthPercent(92).Height(540).MaxHeightPercent(88).
-			Background(p.surface).Border(1, p.borderStrong).Radius(22).
-			Shadow(0, 26, 70, 0, ui.RGBA(0, 0, 0, shadowA*clamp01(v))).
-			Opacity(clamp01((v - 0.08) / 0.92)).Clip()
+		panel := ui.Column(c).Key("updates-panel").Width(700).MaxWidthPercent(92).
+			Height(610).MaxHeightPercent(88).
+			Background(p.surface).Border(1, p.borderStrong).Radius(26).
+			Shadow(0, 28, 78, 0, ui.RGBA(0, 0, 0, shadowA*clamp01(v))).
+			Opacity(clamp01((v-0.06)/0.94)).Translate(0, slide).Clip()
 		// Absorb clicks inside the sheet.
 		panel.OnClick(func() {})
 		panel.Children(func() {
 			ui.Column(c).FillWidth().FillHeight().Children(func() {
-				// Header
-				ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(12).Padding(22, 24, 12, 24).Children(func() {
-					ui.Column(c).Grow(1).Gap(4).Children(func() {
-						ui.Text(c, "更新日志").FontSize(22).FontWeight(700).LetterSpacing(-0.4).TextColor(p.text)
-						ui.Text(c, "DeepMac v"+Version+" · 近期改进一目了然").FontSize(12).TextColor(p.muted)
+				// Header: title + live version pill, one quiet subtitle.
+				ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(12).Padding(26, 28, 14, 28).Children(func() {
+					ui.Column(c).Grow(1).Gap(5).Children(func() {
+						ui.Row(c).AlignItems(ui.Center).Gap(9).Children(func() {
+							ui.Text(c, "更新日志").FontSize(25).FontWeight(720).LetterSpacing(-0.5).TextColor(p.text)
+							ui.Row(c).Height(22).Padding(0, 9).Radius(11).Background(p.accent.Alpha(0.12)).
+								AlignItems(ui.Center).Children(func() {
+								ui.Text(c, "v"+Version).FontSize(11).FontWeight(650).TextColor(p.accent)
+							})
+						})
+						ui.Text(c, "DeepMac 的每一次改进，都按时间收在这里").
+							FontSize(12.5).LineHeight(1.45).TextColor(p.muted)
 					})
-					iconButton(c, p, iconX, 28, "关闭更新内容", func() {
+					iconButton(c, p, iconX, 30, "关闭更新内容", func() {
 						a.updatesOpen = false
 						a.redraw()
 					})
 				})
-				// Range control
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(0, 24, 14, 24).Children(func() {
+				// Range control + version count.
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(0, 28, 16, 28).Children(func() {
 					seg := ui.Segmented(c, &a.updatesRangeIdx, "全部版本", "最近 5 版", "最近 3 版")
 					if seg.Changed() {
 						a.updatesRange = []string{"all", "5", "3"}[a.updatesRangeIdx]
+						a.updatesShown = updatesPageVersions
+						a.updatesExpanded = nil
 						a.updatesScroll = ui.ScrollState{}
 						a.redraw()
 					}
 					ui.Box(c).Grow(1)
-					ui.Row(c).Height(24).Padding(0, 9).Radius(12).Background(p.accent.Alpha(0.11)).
-						AlignItems(ui.Center).Children(func() {
-						ui.Text(c, "当前 v"+Version).FontSize(11).FontWeight(600).TextColor(p.accent)
-					})
+					ui.Text(c, fmt.Sprintf("共 %d 个版本", len(filteredReleaseNotes(a.updatesRange)))).
+						FontSize(11.5).FontWeight(500).TextColor(p.faint)
 				})
 				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 
-				// Timeline list
+				// Timeline list, lazily paged by version.
 				ui.Scroll(c).Key("updates-scroll").FillWidth().Grow(1).TrackScroll(&a.updatesScroll).Children(func() {
-					ui.Column(c).FillWidth().Padding(4, 24, 18, 24).Children(func() {
-						notes := filteredReleaseNotes(a.updatesRange)
+					ui.Column(c).FillWidth().Padding(8, 28, 26, 28).Children(func() {
+						allNotes := filteredReleaseNotes(a.updatesRange)
+						if a.updatesShown <= 0 {
+							a.updatesShown = updatesPageVersions
+						}
+						if a.updatesShown > len(allNotes) {
+							a.updatesShown = len(allNotes)
+						}
+						notes := allNotes[:a.updatesShown]
 						for i, rel := range notes {
 							rel := rel
-							latest := i == 0
-							ui.Row(c).Key("rel:"+rel.Version).FillWidth().AlignItems(ui.Start).Gap(14).
-								Padding(14, 0).Children(func() {
-								// Version capsule aligned with the title row.
-								pillBg := p.accent.Alpha(0.12)
-								pillFg := p.accent
-								if latest {
-									pillBg = p.accent
-									pillFg = p.accentInk
-								}
-								ui.Row(c).Width(66).Height(24).Radius(12).Center().Background(pillBg).
-									Margin(0, 1, 0, 0).Children(func() {
-									ui.Text(c, "v"+rel.Version).FontSize(11.5).FontWeight(650).TextColor(pillFg)
+							latest := rel.Version == Version
+							ui.Column(c).Key("rel:"+rel.Version).FillWidth().
+								Padding(18, 0, 22, 0).Gap(12).Children(func() {
+								// Version head: number left, date right.
+								ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(9).Children(func() {
+									verSize := float32(16.5)
+									if latest {
+										verSize = 19
+									}
+									ui.Text(c, "v"+rel.Version).FontSize(verSize).FontWeight(700).
+										LetterSpacing(-0.25).LineHeight(1.2).TextColor(p.text)
+									if latest {
+										ui.Row(c).Height(20).Padding(0, 8).Radius(10).
+											Background(p.accent).AlignItems(ui.Center).Children(func() {
+											ui.Text(c, "当前版本").FontSize(10.5).FontWeight(620).
+												TextColor(p.accentInk).MaxLines(1)
+										})
+									}
+									ui.Box(c).Grow(1)
+									ui.Text(c, rel.Date).FontSize(11.5).FontWeight(500).
+										LetterSpacing(0.1).TextColor(p.faint)
 								})
-								ui.Column(c).Grow(1).Gap(8).Children(func() {
-									ui.Row(c).FillWidth().AlignItems(ui.Center).Height(24).Children(func() {
-										ui.Box(c).Grow(1)
-										ui.Text(c, rel.Date).FontSize(11).TextColor(p.faint)
-									})
-									for _, item := range rel.Items {
-										ui.Row(c).AlignItems(ui.Start).Gap(8).Children(func() {
-											ui.Box(c).Size(4, 4).Radius(2).Background(p.accent.Alpha(0.55)).Margin(7, 0, 0, 0)
-											ui.Text(c, item).FontSize(12.5).LineHeight(1.6).TextColor(p.muted).Grow(1)
+
+								preview := 4
+								if latest {
+									preview = 5
+								}
+								expanded := a.updatesExpanded[rel.Version]
+								items := rel.Items
+								if !expanded && len(items) > preview {
+									items = items[:preview]
+								}
+								ui.Column(c).FillWidth().Gap(11).Children(func() {
+									for _, item := range items {
+										head, body := releaseItemHead(item)
+										ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(10).Children(func() {
+											dot := ui.Box(c).Size(5, 5).Radius(2.5).
+												Background(p.accent.Alpha(0.55))
+											dot.Margin(7, 0, 0, 0)
+											if head == "" {
+												ui.Text(c, body).FontSize(13).FontWeight(430).
+													LineHeight(1.62).TextColor(p.text).Grow(1)
+											} else {
+												ui.Column(c).Grow(1).Gap(2).Children(func() {
+													ui.Text(c, head).FontSize(13).FontWeight(600).
+														LineHeight(1.45).TextColor(p.text)
+													ui.Text(c, body).FontSize(12.5).FontWeight(420).
+														LineHeight(1.62).TextColor(p.muted)
+												})
+											}
 										})
 									}
 								})
+								if len(rel.Items) > preview {
+									remaining := len(rel.Items) - preview
+									toggleLabel := fmt.Sprintf("展开其余 %d 条更新", remaining)
+									if expanded {
+										toggleLabel = "收起更新内容"
+									}
+									toggle := ui.Row(c).Key("rel-more:"+rel.Version).Width(160).Height(28).
+										Padding(0, 10).Radius(14).Margin(2, 0, 0, 0).
+										AlignItems(ui.Center).Gap(4).Cursor(ui.CursorPointer).
+										Label(toggleLabel).OnClick(func() {
+										if a.updatesExpanded == nil {
+											a.updatesExpanded = map[string]bool{}
+										}
+										a.updatesExpanded[rel.Version] = !a.updatesExpanded[rel.Version]
+										a.redraw()
+									})
+									bgT := ui.Transparent
+									if toggle.Hovered() {
+										bgT = p.surfaceHov
+									}
+									toggle.Background(toggle.AnimateColor("rel-more-bg", bgT, motionHover))
+									toggle.Children(func() {
+										ui.Icon(c, iconChevronD).Size(11, 11).TextColor(p.accent)
+										ui.Text(c, toggleLabel).FontSize(12).FontWeight(560).
+											LineHeight(1).TextColor(p.accent).MaxLines(1)
+									})
+								}
 							})
-							if i < len(notes)-1 {
+							if i < len(notes)-1 || a.updatesShown < len(allNotes) {
 								ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 							}
+						}
+
+						// Lazy loading: one page of versions at a time, triggered
+						// when the scroll approaches the bottom (or when the first
+						// page doesn't fill the sheet yet).
+						if a.updatesShown < len(allNotes) {
+							more := ui.Row(c).Key("updates-more").Height(32).Padding(0, 16).
+								Radius(16).Background(p.surfaceHov).Center().
+								Cursor(ui.CursorPointer).Label("加载更多版本").
+								OnClick(func() {
+									a.updatesShown = min(a.updatesShown+updatesPageVersions, len(allNotes))
+									a.redraw()
+								})
+							more.Margin(16, 0, 0, 0)
+							more.Children(func() {
+								ui.Text(c, fmt.Sprintf("加载更多版本 · 还有 %d 个", len(allNotes)-a.updatesShown)).
+									FontSize(12).FontWeight(550).TextColor(p.muted)
+							})
+							nearBottom := a.updatesScroll.MaxY > 0 &&
+								a.updatesScroll.Y >= a.updatesScroll.MaxY-110
+							if nearBottom || a.updatesScroll.MaxY == 0 {
+								a.updatesShown = min(a.updatesShown+updatesPageVersions, len(allNotes))
+								c.After(24 * time.Millisecond)
+							}
+						} else if len(allNotes) > updatesPageVersions {
+							ui.Row(c).FillWidth().Height(30).Center().Margin(10, 0, 0, 0).Children(func() {
+								ui.Text(c, fmt.Sprintf("已显示全部 %d 个版本", len(allNotes))).
+									FontSize(11.5).TextColor(p.faint)
+							})
 						}
 					})
 				})

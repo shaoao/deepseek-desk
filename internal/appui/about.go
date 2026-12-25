@@ -27,7 +27,7 @@ func (a *App) settingsAbout(c *ui.Context, p palette) {
 		a.updatesOpen = true
 		a.updatesRange = "all"
 		a.updatesRangeIdx = 0
-		a.updatesScroll = ui.ScrollState{}
+		a.resetUpdatesSheet()
 		a.accentPopOpen = false
 		a.accentPopKey = ""
 		a.fontMenuOpen = ""

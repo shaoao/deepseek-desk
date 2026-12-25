@@ -149,6 +149,8 @@ type App struct {
 	updatesRange    string // "all", "5", "3"
 	updatesRangeIdx int
 	updatesScroll   ui.ScrollState
+	updatesShown    int             // versions lazily built so far
+	updatesExpanded map[string]bool // version -> show every item
 	redrawPending   atomic.Bool
 
 	// Live generation stats (ShowStats): smoothed animated numbers per message.
@@ -895,6 +897,7 @@ func (a *App) SettingsPopDev(kind string) {
 		a.updatesOpen = true
 		a.updatesRange = "all"
 		a.updatesRangeIdx = 0
+		a.resetUpdatesSheet()
 	}
 	a.redraw()
 }

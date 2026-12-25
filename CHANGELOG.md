@@ -41,6 +41,8 @@
 - 侧栏上下渐隐恢复为柔和渐变：移除此前挂在 `LinearGradient` 之后的 `glass.Blur`（材质会覆盖渐变并把 30/34pt 区域画成硬边灰矩形），`sess-fade` / `sess-fade-top` 恢复纯 `sidebarSolid → Transparent` 渐变，滑动期间不触发实时模糊，`-sidebar-perf` 复测 p99 7.14ms / 展开 p99 7.12ms。
 - 首页问候语扩充：`welcomeLines` 每个时段从 3 句扩到 8 句（共 56 句，带名字与不带名字各半），`welcomeGreeting` 未登录时也在多个无名字句子里按 `YearDay+slot` 轮换；同步扩充 `TestWelcomeGreetingIsShortAndVaries` 校验。
 - 发送动画新增「默认」「随机」：`sendAnimStyles` 增至 7 项（默认 / 气泡升起 / 流光 / 丝带 / 羽毛轻落 / 礼花绽放 / 随机）；`defaultSendAnimID="default"`，默认模式沿用行进入的 10pt 上浮淡入、不启用 overlay 与自定义绘制；`resolveSendAnim` 在发送时（`markSendAnimation`/`PlaySendAnimDev`）把 `random` 从 5 种连贯动画中随机解析并固定到 `sendAnimKind`，避免中途换风格；旧配置中已存的 `lift` 等 ID 保持不变，空值/未知值回退默认。设置分段器 7 项与搜索索引同步更新。
+- 回答头部精简：`renderAssistant` 移除固定的「DeepSeek」文字标签，`renderAssistantStatus` 在 `NeedsContinue()` 时直接返回、不再绘制「未完成」胶囊（下方原因横幅与继续/重新生成按钮已经承载该信息）。
+- 更新日志弹窗重做：`updatesModalOverlay` 改为宽 700 / 高 610 的圆角面板，头部「更新日志 + v0.6.44 胶囊」与副标题、右侧日期对齐、`releaseItemHead` 把含短「：」前缀的条目拆成加粗标题 + 说明两级排版、细分割线与宽松留白；新增 `updatesShown`/`updatesExpanded` 状态，版本每次加载 4 个（接近底部或内容未占满时自动追加，也可点击「加载更多版本」），当前版先展示 5 条、其余版本 4 条，超出部分提供「展开其余 N 条更新 / 收起更新内容」按钮；`resetUpdatesSheet` 在打开弹窗与切换范围时重置分页和滚动。
 ## 2026-12-25 — 修复续写消息业务码 2 与发送路径性能优化（0.6.42）
 
 - 用户反馈：在本机 App 对已有会话发送“不够直观”时提示“请求被服务端拒绝（业务码 2），请稍后重试”，网页端发送同一问题可以正常进入思考并回答。

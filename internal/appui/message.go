@@ -250,7 +250,6 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 				badge.Children(func() {
 					ui.Icon(c, iconSpark).Size(11, 11).TextColor(p.muted)
 				})
-				ui.Text(c, "DeepSeek").FontSize(12).FontWeight(600).LetterSpacing(0.1).TextColor(p.muted)
 				a.renderAssistantStatus(c, p, m, live, hasText, trace)
 				ui.Spacer(c)
 				if hasText || trace {
@@ -530,8 +529,12 @@ func (a *App) renderAssistantStatus(c *ui.Context, p palette, m model.Message, l
 		label, color, phase = "等待", p.muted, "wait"
 	case m.Status == model.StatusOK:
 		if m.NeedsContinue() {
-			label, color, phase = "未完成", p.warn, "warn"
-		} else if hasText || trace {
+			// Unfinished answers already show a prominent reason banner with
+			// continue/regenerate actions below; a second "未完成" capsule in
+			// the header is redundant noise.
+			return
+		}
+		if hasText || trace {
 			label, color, phase = "完成", p.muted, "done"
 		}
 	case m.Status == model.StatusStopped:

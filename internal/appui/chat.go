@@ -134,33 +134,16 @@ func nextResponsiveSidebar(winW float32, narrow, open, autoHidden bool) (bool, b
 	return narrow, open, autoHidden
 }
 
-// nextContentPaneWidth picks the stable conversation-pane width used for
-// laying out message text while the sidebar width animates. Text reflow is
-// expensive, so it must not run on every animation frame:
-//   - opening: reserve the final (narrower) pane from the first frame; the
-//     content column stays that width and simply recenters as the pane
-//     shrinks — no reflow during the slide;
-//   - closing: the conversation pane widens frame by frame as the sidebar
-//     slides out; the column follows the actual pane width so it grows
-//     smoothly with the draw and never snaps wider after the animation ends.
-//     Once the column reaches its maximum reading width it simply recenters.
+// nextContentPaneWidth returns the conversation-pane width for the current
+// sidebar animation frame. Both opening and closing follow the real pane width
+// (winW minus the sliding sidebar): the reading column briefly stays at its
+// old width, then narrows or widens with the pane frame by frame once the pane
+// is narrower than the reading column, so text never snaps all at once and the
+// first frame of the slide never has to reflow the whole transcript.
 func nextContentPaneWidth(winW, sidebarAnimW float32, open bool) float32 {
 	winW = maxF(winW, 1)
 	anim := clampFloat(sidebarAnimW, 0, sidebarWidth)
-	pane := maxF(winW-anim, 1)
-	if !open {
-		return pane
-	}
-	target := sidebarWidth
-	finalPane := maxF(winW-target, 1)
-	diff := anim - target
-	if diff < 0 {
-		diff = -diff
-	}
-	if diff < 0.5 {
-		return pane
-	}
-	return finalPane
+	return maxF(winW-anim, 1)
 }
 
 func maxF(a, b float32) float32 {
@@ -296,6 +279,7 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	a.shareDeleteConfirmOverlay(c, p)
 	a.deleteConfirmOverlay(c, p)
 	a.searchOverlay(c, p, snap)
+	a.sendAnimOverlay(c, p, snap)
 	a.toastLayer(c, p)
 	a.rendererOverlays(c, p)
 	a.rendererMermaidViewOverlay(c, p)
@@ -350,6 +334,12 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 	col.Children(func() {
 		inner := ui.Column(c).Width(sidebarWidth).FillHeight().Background(innerBG).
 			BorderWidth(0, 1, 0, 0).BorderColor(p.border)
+		if moving {
+			// The sidebar content keeps its fixed 258 pt layout for the whole
+			// slide; caching it as one layer lets each frame just clip that
+			// bitmap at the animated width instead of re-painting every row.
+			inner.Cache()
+		}
 		inner.Children(func() {
 			// Native traffic lights sit over the left part of this strip.
 			ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
@@ -450,13 +440,16 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 					topFade := ui.Box(c).Key("sess-fade-top").Absolute().Left(0).Right(0).Top(0).
 						Height(30).IgnoreInput(true)
 					tt := topFade.AnimateTo("fade", topTarget, motionFade)
-					topFade.Material(glass.Blur{Radius: 16}).Opacity(tt).LinearGradient(ui.LinearGradient{
+					topFade.Opacity(tt).LinearGradient(ui.LinearGradient{
 						Angle: 180,
 						Stops: []ui.GradientStop{
 							{Color: p.sidebarSolid, At: 0},
 							{Color: ui.Transparent, At: 1},
 						},
 					})
+					if !moving {
+						topFade.Material(glass.Blur{Radius: 16})
+					}
 
 					fadeTarget := float32(0)
 					if snap.HasMore || (a.sessScroll.MaxY > 0 && a.sessScroll.Y < a.sessScroll.MaxY-4) {
@@ -465,13 +458,16 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 					fade := ui.Box(c).Key("sess-fade").Absolute().Left(0).Right(0).Bottom(0).
 						Height(34).IgnoreInput(true)
 					ft := fade.AnimateTo("fade", fadeTarget, motionFade)
-					fade.Material(glass.Blur{Radius: 18}).Opacity(ft).LinearGradient(ui.LinearGradient{
+					fade.Opacity(ft).LinearGradient(ui.LinearGradient{
 						Angle: 180,
 						Stops: []ui.GradientStop{
 							{Color: ui.Transparent, At: 0},
 							{Color: p.sidebarSolid, At: 0.92},
 						},
 					})
+					if !moving {
+						fade.Material(glass.Blur{Radius: 18})
+					}
 				})
 
 				// Infinite scroll: request the next page as the bottom nears.
@@ -1196,33 +1192,94 @@ func (a *App) banner(c *ui.Context, p palette, kind, text, action string) {
 }
 
 // welcomeGreeting returns a short, poetic greeting chosen from the local time
-// of day and the account's display name.
+// of day. It stays brief (晚霞落窗，小奥 / 入夜了，小奥) and rotates through a
+// few witty lines each day; some lines include the user's name, some do not.
+// The pick is deterministic for the current hour so repaints never shuffle it.
+type welcomeLine struct {
+	withName bool
+	text     string
+}
+
+var welcomeLines = [][]welcomeLine{
+	{ // 5–8 清晨
+		{true, "晨光落窗，%s"},
+		{true, "早呀，%s"},
+		{false, "新的一天，慢慢来"},
+	},
+	{ // 8–11 上午
+		{true, "日光正好，%s"},
+		{true, "上午好，%s"},
+		{false, "风很轻，慢慢想"},
+	},
+	{ // 11–13 午间
+		{true, "午饭吃了吗，%s"},
+		{true, "午安，%s"},
+		{false, "歇一会儿再出发"},
+	},
+	{ // 13–17 下午
+		{true, "午后微光，%s"},
+		{true, "下午好，%s"},
+		{false, "茶还温着，慢慢聊"},
+	},
+	{ // 17–19 傍晚
+		{true, "晚霞落窗，%s"},
+		{true, "傍晚好，%s"},
+		{false, "暮色正温柔"},
+	},
+	{ // 19–23 晚上
+		{true, "入夜了，%s"},
+		{true, "晚上好，%s"},
+		{false, "灯火可亲，慢慢问"},
+	},
+	{ // 23–5 深夜
+		{true, "夜深了，%s"},
+		{true, "晚安，%s，早点睡"},
+		{false, "星河作伴，慢慢来"},
+	},
+}
+
+func welcomeHourSlot(h int) int {
+	switch {
+	case h >= 5 && h < 8:
+		return 0
+	case h >= 8 && h < 11:
+		return 1
+	case h >= 11 && h < 13:
+		return 2
+	case h >= 13 && h < 17:
+		return 3
+	case h >= 17 && h < 19:
+		return 4
+	case h >= 19 && h < 23:
+		return 5
+	default:
+		return 6
+	}
+}
+
 func welcomeGreeting(now time.Time, rawName string) string {
 	name := strings.TrimSpace(rawName)
 	rs := []rune(name)
-	if len(rs) > 8 {
-		name = string(rs[:8]) + "…"
+	if len(rs) > 6 {
+		name = string(rs[:6]) + "…"
 	}
+	slot := welcomeHourSlot(now.Hour())
+	lines := welcomeLines[slot]
 	if name == "" {
-		name = "朋友"
+		// Logged out / no name: use the line that reads well on its own.
+		for i := len(lines) - 1; i >= 0; i-- {
+			if !lines[i].withName {
+				return lines[i].text
+			}
+		}
+		return "今天想聊点什么？"
 	}
-	h := now.Hour()
-	switch {
-	case h >= 5 && h < 8:
-		return fmt.Sprintf("早安，%s。晨光很好，今天想探索什么？", name)
-	case h >= 8 && h < 11:
-		return fmt.Sprintf("上午好，%s。日光清亮，一起把问题想明白", name)
-	case h >= 11 && h < 13:
-		return fmt.Sprintf("午安，%s。忙里偷闲，想聊点什么？", name)
-	case h >= 13 && h < 17:
-		return fmt.Sprintf("下午好，%s。微风不燥，慢慢想，我陪你", name)
-	case h >= 17 && h < 19:
-		return fmt.Sprintf("傍晚好，%s。晚霞落窗，今天想分享什么？", name)
-	case h >= 19 && h < 23:
-		return fmt.Sprintf("晚上好，%s。夜色温柔，把问题交给清风吧", name)
-	default:
-		return fmt.Sprintf("夜深了，%s。星河作伴，慢慢问，我都在", name)
+	idx := (now.YearDay() + slot*2) % len(lines)
+	line := lines[idx]
+	if line.withName {
+		return fmt.Sprintf(line.text, name)
 	}
+	return line.text
 }
 
 func (a *App) welcome(c *ui.Context, p palette, snap service.Snapshot) {
@@ -1661,6 +1718,7 @@ func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot, kick 
 	}
 	m := btn.AnimateTo("send-morph", morphTarget, motionMorph)
 	btn.Background(bg).Scale(sc, sc).Disabled(!enabled)
+	a.sendBtnRect = btn.Bounds()
 
 	btn.Children(func() {
 		// The two icons cross-morph: the arrow turns out while the stop

@@ -467,3 +467,22 @@ func TestFetchSessionRefFallsBackToServerHistory(t *testing.T) {
 		t.Fatalf("local ref = %+v ok=%v", local, ok)
 	}
 }
+
+func TestMemoryCandidatesIgnoreShortcutPromptBodies(t *testing.T) {
+	raw := model.WithShortcutPrompt(
+		model.ShortcutPromptBlock("请将下面的内容翻译成中文（如果原文是中文则翻译成英文），保持原意与语气，只输出译文：\n我住在杭州，喜欢喝美式咖啡。"),
+		"今天也想聊聊旅行计划",
+	)
+	got := extractMemoryCandidates(raw, true)
+	for _, c := range got {
+		if strings.Contains(c, "翻译") || strings.Contains(c, "杭州") || strings.Contains(c, "美式") {
+			t.Fatalf("shortcut template leaked into memory candidates: %#v", got)
+		}
+	}
+	// User text outside the template is still eligible.
+	raw = model.WithShortcutPrompt(model.ShortcutPromptBlock("请用要点总结下面的内容："), "记住：我下个月打算去新疆玩")
+	got = extractMemoryCandidates(raw, true)
+	if len(got) == 0 {
+		t.Fatal("user text outside the shortcut template should still be extracted")
+	}
+}

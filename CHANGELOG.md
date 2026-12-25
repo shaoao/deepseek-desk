@@ -6,22 +6,22 @@
 - HTML 组件去内部滚动条并自动贴合高度：`htmlCardDocument` 统一隐藏 WebKit 滚动条（`::-webkit-scrollbar{display:none}` + `scrollbar-width:none`），并注入只通过 `document.title` 回报的尺寸监听脚本（`ResizeObserver` + load/图片加载/延时复测），`OnPageTitleUpdated` 解析 `dmh:` 前缀实时更新 `contentH`；`renderCardHTML` 不再只在内容比模型 `height` 矮时收紧，而是按实测内容高度上下自适应（120–1600px），内容变高、标签切换也能撑开且不裁切；渲染提示词升级 v9，明确禁止 `overflow:auto/scroll`、`max-height` 内部滚动与 `100vh`，要求高度按内容总高预估、宁可略高。
 - 转盘抽奖指针与色块对齐：修复扇区角度表达式 `float32(-90+i)*seg` 的运算优先级错误（实际变成 `(-90+i)*seg`，导致非 8 等分转盘整体错位、指针总落在黑色分隔线上）；抽出 `wheelSectorBounds` 与 `wheelTargetRotation`，`renderCardWheel` 统一使用，指针精确落在所选色块中心；新增 `TestWheelTargetAlwaysCentersSelectedSectorUnderPointer` 覆盖 2–16 个选项与连续多轮抽签。
 - 流式输出时「回到底部」按钮显示主题色环形指示：当回答仍在生成且用户向上滚动离开底部时，按钮内绘制 62% 弧长的主题色圆环，以 1.15 秒/圈匀速旋转，使用 `Painter.AnimationFrame()` 仅在可见时请求重绘（不增加布局与定时器负担），输出结束或回到底部即消失；系统开启减少动态效果时保持静态弧线。
-- 发送消息的苹果短信式动画：仅对刚发送的那条用户气泡播放——以右下角为原点，从 `scale 0.84`、右移 10pt、下移 24pt、透明状态通过 420ms 轻微回弹弹簧（bounce 0.20）升起展开；气泡下的复制/编辑操作延迟 150ms 再淡入上浮，避免突兀出现；历史消息、会话切换与滚动复用不重播，新会话从草稿获得服务端 ID 时动画可平滑延续。
-- 重做发送消息动画并提供 5 种设置项：新增 `internal/appui/sendanim.go`，`发送动画` 保存在 `Settings.SendAnim`，设置 → 对话可逐一选择：
-  - **星尘吸入**（默认，用户指定）：字符从气泡四周旋转加速吸入中心亮点，短暂闪光后带弹簧过冲地释放并铺满气泡，气泡背景与文字随后凝形；`sendAnimForeground` 逐帧绘制 12 个真实字形粒子（取消息内容）。
-  - **短信气泡**：右下角原点 `0.58→1.06→0.985→1` 弹性缩放，双层主题色涟漪与细小火花从角落散开，气泡底色由主题色高光过渡回常态。
-  - **墨染涟漪**：多层墨色晕团从中心扩散、颜色由主题色混入后沉淀为气泡底色，配两道缓慢椭圆涟漪与三滴落入的墨点。
-  - **羽毛轻落**：气泡从右上方沿曲线飘落并带 2.6°→0° 轻微旋转，右上方绘制一根带羽枝的小羽毛与 14 点渐隐微光轨迹。
-  - **礼花绽放**：气泡弹性落定，20 片系统色系彩屑（方块/圆点/纸条）从右下角扇形喷出并受重力下落，同时伴随一次柔光；所有绘制均由 `Painter.AnimationFrame()` 驱动，逐帧插值在 `Draw`/`DrawOver` 中完成，`Keyframes` 只驱动气泡缩放/位移/旋转/文字淡入；不依赖新挂载子树的进入过渡（上一版实机不播放的原因），因此每次发送必播；开启减少动态效果时自动退化为静态气泡。
-- 首页：欢迎页徽章从圆圈星形图标改为 `appIconSource()` 的软件自有图标（64×64、`Radius(15)`、柔和主题色投影）；「有什么可以帮你？」替换为 `welcomeGreeting(now, snap.User.Name)` 按 5–8 / 8–11 / 11–13 / 13–17 / 17–19 / 19–23 / 夜间七时段返回的诗意问候，自动拼接用户名（过长截断 8 字，未登录显示“朋友”）。
+- 重做发送消息动画（`Settings.SendAnim`，设置 → 对话 → 发送动画，5 种逐一可选）：新增 `internal/appui/sendanim.go`，所有动画均由 `Painter.AnimationFrame()` 逐帧绘制，不依赖新挂载子树的进入过渡，因此每次发送都真实播放、历史消息不重播；开启减少动态效果时退化为静态气泡。
+  - **气泡升起**（默认）：发送键处亮起一颗小气泡种子，沿三次贝塞尔弧线（先近垂直离开发送键，再横向弯入目标）一路上浮，尺寸从 30pt 圆点缓入式长成完整气泡，身后跟着一串渐隐光点；到达后轻微 1.022 倍过冲落定，与元素底色交叉淡入，文字随后浮现。
+  - **流光**：四层彗尾柔光（9pt 微光 + 3.4pt 主体 + 1.8pt 主题色 + 0.8pt 白芯）从发送键蜿蜒升到气泡下缘，光点带光晕抵达时爆开一圈扩散光环，随后一条 64pt 高光带在气泡圆角裁剪内扫过，气泡被点亮、文字淡入。
+  - **丝带**：46 段渐细圆点组成的主题色丝带从发送键升起，按曲线法线做 9pt 正弦飘动并叠加高光丝；抵达气泡右下角后，气泡从右向左以垂直光边擦除式铺开（圆角裁剪），擦除边带主题色细光，丝带尾端渐隐。
+  - **羽毛轻落**：气泡从右上方沿曲线飘落并带 2.6°→0° 轻微旋转，右上方绘制一根约 25pt、带 4 根羽枝的小羽毛与 14 点渐隐星尘。
+  - **礼花绽放**：气泡弹性落定（0.72→1.07→0.975→1.01→1），20 片六色系统彩屑（方块 / 圆点 / 纸条）从右下角扇形喷出并受重力下落，同时一次主题色柔光。
+  - 三种「从输入框到气泡」的动画由窗口级 `sendAnimOverlay` 绘制（位于输入框之上，不会被列表底边裁切），起点取自 `sendBtnRect` 的发送键中心，终点每帧跟踪 `sendBubbleRect`，消息列表随流式布局移动时动画始终贴合气泡；文字透明度与复制/编辑按钮淡入由 `Keyframes` 按同一时钟驱动。
+- 首页：欢迎页徽章使用软件自有图标（64×64、`Radius(15)`、主题色柔和投影）；「有什么可以帮你？」改为 `welcomeGreeting(now, snap.User.Name)` 的短句，如「晚霞落窗，小奥」「入夜了，小奥」「灯火可亲，慢慢问」；按时段与日期轮换（同一天同一时段稳定不闪），有的带用户名（超过 6 字截断）、有的不带，未登录时使用不带名字的句子。
+- / 快捷指令提示词不再进入长期记忆：发送时用 `model.ShortcutPromptBlock` 把指令自带提示词包进 `<!-- deepmac:shortcut:start --> … <!-- deepmac:shortcut:end -->`，并在前面加一个隐藏的策略块 `<!-- deepmac:shortcut-policy:start -->`，说明「指令模板只是本轮任务说明，不是用户本人信息，禁止从中提取任何长期记忆」；`model.StripToneBlocks` 隐藏策略块与标记但保留模板正文，聊天气泡显示不变；`MemoryOpsTaskBlock` 新增规则明确忽略指令模板；本地候选提取 `extractMemoryCandidates` 先调用 `model.StripShortcutPromptBlocks` 完全剔除模板正文；用户自己输入的文字位于标记之外，仍正常参与记忆判断。新增 `internal/model/shortcut_test.go` 与 `TestMemoryCandidatesIgnoreShortcutPromptBodies`。
 - 流式输出更丝滑：`markdown.Reveal` 调整为 `CatchUp: 95ms`、`Fade: 340ms`（原 70ms/240ms），`third_party/mygo/ui/markdown/reveal.go` 的透明度量化从 24 级提升到 64 级，缓出曲线下每帧连续变化、不再呈阶梯感。
-- 侧栏动画继续优化：`motionSidebar` 从 400ms 弹跳弹簧（bounce 0.10，存在过冲与长尾）改为 330ms ease-out 单段缓出；`sidebar` 宽度 `<0.5px` 时才停止绘制并归零，消除尾部 1.5px 的收尾跳动；滑动期间改用 `p.sidebarSolid` 纯色底替代实时 `glass.Blur` 毛玻璃（实时模糊会在宽度变化时每帧全高重栅格化），落定后立刻恢复磨砂质感。
+- 侧栏动画继续优化：`motionSidebar` 使用 330ms ease-out 单段缓出；`nextContentPaneWidth` 改为在展开和收起两个方向都返回当前帧真实 pane 宽度（`winW - sidebarAnimW`），不再在展开首帧一次性把正文列从 780 压到 642 导致整段文字集中重排，也保留收起时逐帧变宽不跳变的体验；正文列宽在 pane 宽于阅读列时保持 780 不变，低于后再随侧栏平滑伸缩。侧栏内容在滑动期间调用 `Cache()` 作为单层缓存，按动画宽度裁剪该位图而非重画整个会话列表；`sess-fade` 与 `sess-fade-top` 在滑动期间移除 `glass.Blur` 实时模糊、落定后恢复；根容器在移动时使用 `p.sidebarSolid` 纯色底。新增 `-sidebar-perf` 探针（`RunSidebarPerfDev`）：900×760 窗口连续 4 次收/展，收起 p99 7.17ms / max 8.99ms，展开 p99 7.10ms / max 7.10ms，0 帧超过 20ms（实测 144Hz 满帧，单帧视图构建展开 p99 2.26ms / max 6.44ms）。
 - 生成计时 Bug 修复（截图 `1362.04 秒`）：`statAnimState` 新增 `clock/clockAt`，`renderStats` 仅在真实渲染帧间累计活跃生成时间，间隔超过 3 秒（macOS 休眠/挂起）只按 0.25 秒计；`buildSnapshotLocked` 将不是当前活跃轮次的 `StatusStream` 残留消息归一为 `StatusStopped`（“已停止生成”），`renderAssistant` 的 `live` 同时要求 `snap.Streaming`，杜绝计时器无限跑；对旧版本已落盘的异常 `finalElapsed` 用 输出 token ÷ 速度 做合理性上限校正；超过 60 秒格式化为「X 分 YY.Y 秒」（`formatStatSeconds`）。
 - 引用角标悬停蓝线真正移除：`ui.Link` 构造返回时 `endBuild` 会立即执行 `afterInput` 回调，指针已悬停时下划线在 `LinkHoverUnderline(false)` 调用之前就已写入样式；`Element.LinkHoverUnderline(false)` 现在除设置 `noLinkHoverUnderline` 外，还会同步清除 `ts.underline/wavy/dotted/solid` 并置 `setUnderline`，后续重建帧同样先加后清，角标 hover 不再出现蓝线；普通链接悬停仍正常显示下划线（已用 headless UI 截图验证 hover 前后）。
-- 侧栏收起/展开动画性能：新增 `App.contentPaneW` 与 `nextContentPaneWidth`（`internal/appui/chat.go`），正文列由 `WidthPercent(100).MaxWidth(listMax)` 改为基于稳定列宽的显式 `Width(colW)`，输入框列同理；侧栏动画期间不再逐帧重排文字（打开时提前预留最终较窄宽度、居中列平滑位移，关闭时保持旧窄列宽、动画结束再一次性恢复），侧栏动画宽度钳制在 `[0, sidebarWidth]` 防止弹簧过冲裁切内容；新增 `TestContentPaneWidthStableDuringSidebarAnimation`。
+- 侧栏动画列宽管理：新增 `App.contentPaneW` 与 `nextContentPaneWidth`（`internal/appui/chat.go`），正文列由 `WidthPercent(100).MaxWidth(listMax)` 改为显式 `Width(colW)`，输入框列同理；侧栏保持推开布局（不做浮层覆盖正文），展开/收起时正文列宽与位置都跟随当前帧 pane 宽度，最小化布局跳变；侧栏动画宽度钳制在 `[0, sidebarWidth]` 防止过冲。
 - 侧栏隐藏时在展开按钮右侧（Left 110）新增「新对话」图标按钮（`reveal-new-chat`，`iconCompose`），点击直接 `a.newChat()`，与展开按钮共用淡入/悬停反馈。
 - 窄屏展开侧栏时欢迎页堆叠卡片给出明确宽度 `stackW = min(420, max(contentPaneW-48, 240))`，避免 `FillWidth()` 在居中列里塌缩。
-- 窄窗收起侧栏跳变修复（保持推开布局，不做浮层覆盖）：`nextContentPaneWidth` 在收起阶段改为返回当前帧真实 pane 宽度（`winW - sidebarAnimW`），正文列 `colW = min(listMax, contentPaneW)` 与输入框列随之逐帧平滑变宽，长到阅读列宽上限（默认 780）后只做居中位移，不再等动画结束一次性跳宽；展开阶段仍提前预留最终较窄宽度。`contentColumnMax` 抽出正文列宽上限计算供列表复用。窄窗 880×740 长对话实测反复切换侧栏 720 帧、约 158.2FPS，p95 6.55ms、p99 8.10ms、最大 29.04ms，无超 33ms 帧，单帧视图构建 p99 4.02ms。
 - 侧栏隐藏按钮组：按「展开侧栏 · 搜索 · 新对话」排列——展开侧栏 Left 78、搜索 `reveal-search` Left 110（`iconSearch`，点击 `a.openSearch()`，快捷键 ⌘K）、新对话 `reveal-new-chat` Left 142（`iconCompose`，点击 `a.newChat()`），三个按钮共用淡入缩放与悬停反馈。
 - 引用角标高度：`refLinkIcon` 的 `boxH` 从 `size*0.88` 调整为 `size*0.94`（总高度 1.06em，较正文高约 6%），`TestRefBadgeMatchesTextHeight` 同步更新预期，数字垂直居中不变。
 - 引用角标圆角：`third_party/mygo/ui/paint.go` 新增 `Painter.StrokeRadii(r, radii, c, width)`（四角独立半径，顺时针自左上）；`refLinkIcon` 改用 `corners := [4]float32{radius, radius, radius, 0}` 配合 `p.FillRadii`/`p.StrokeRadii`，形成左上、右上、右下圆角与左下直角的引用标签形状（已放大截图确认）。

@@ -49,20 +49,22 @@ func TestResponsiveSidebarRespectsManualChoice(t *testing.T) {
 	}
 }
 
-func TestContentPaneWidthStableDuringSidebarAnimation(t *testing.T) {
-	// Opening from 900px: reserve the final 642px pane at once, so the
-	// content column never changes width while the sidebar slides in.
-	if got := nextContentPaneWidth(900, 0, true); got != 642 {
-		t.Fatalf("opening first frame = %v, want 642", got)
+func TestContentPaneWidthFollowsSidebarSmoothly(t *testing.T) {
+	// Opening from 900px: the pane follows the sliding sidebar instead of
+	// reserving 642px on frame one (which reflowed the whole transcript at
+	// once). While the pane is still wider than the 780 reading column the
+	// column width does not change at all; once it dips below, width shrinks
+	// smoothly and never jumps.
+	if got := nextContentPaneWidth(900, 0, true); got != 900 {
+		t.Fatalf("opening first frame = %v, want 900", got)
 	}
-	if got := nextContentPaneWidth(900, 120, true); got != 642 {
-		t.Fatalf("opening mid frame = %v, want 642", got)
+	if got := nextContentPaneWidth(900, 60, true); got != 840 {
+		t.Fatalf("opening mid frame = %v, want 840", got)
 	}
 	if got := nextContentPaneWidth(900, 258, true); got != 642 {
 		t.Fatalf("opening settled = %v, want 642", got)
 	}
-	// Closing: the column follows the widening pane frame by frame, so the
-	// text grows with the sidebar slide instead of snapping after it ends.
+	// Closing follows the same rule, so both directions are symmetric.
 	if got := nextContentPaneWidth(900, 258, false); got != 642 {
 		t.Fatalf("closing start = %v, want 642", got)
 	}
@@ -77,13 +79,13 @@ func TestContentPaneWidthStableDuringSidebarAnimation(t *testing.T) {
 	}
 	// Wide window: the pane stays wider than the reading column at every
 	// frame, so the column width never changes.
-	if got := nextContentPaneWidth(1120, 0, true); got != 862 {
-		t.Fatalf("wide opening = %v, want 862", got)
+	if got := nextContentPaneWidth(1120, 0, true); got != 1120 {
+		t.Fatalf("wide opening start = %v, want 1120", got)
+	}
+	if got := nextContentPaneWidth(1120, 258, true); got != 862 {
+		t.Fatalf("wide opening settled = %v, want 862", got)
 	}
 	if got := nextContentPaneWidth(1120, 258, false); got != 862 {
 		t.Fatalf("wide closing start = %v, want 862", got)
-	}
-	if got := nextContentPaneWidth(900, 50, false); got != 850 {
-		t.Fatalf("closing near end = %v, want 850", got)
 	}
 }

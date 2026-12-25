@@ -121,6 +121,9 @@ type App struct {
 	sendAnimSession string
 	sendAnimDraft   bool    // send started in a draft chat that may get a server id mid-animation
 	sendAnimKind    string  // animation style captured when the message was sent
+	sendAnimSrc     saPoint // send button centre when the message was sent
+	sendBubbleRect  ui.Rect // last measured user-bubble rect for the send overlay
+	sendBtnRect     ui.Rect // last measured send-button rect (composer)
 	sidebarAnimW    float32 // sidebar width measured during the last shell build
 	sidebarMoving   bool    // sidebar is mid-slide: use a flat fill instead of live glass blur
 	toneSel         string  // live dropdown value for Settings → 回答语气
@@ -678,6 +681,11 @@ func (a *App) markSendAnimation(snap service.Snapshot) {
 			a.sendAnimSession = snap.CurrentID
 			a.sendAnimDraft = snap.CurrentID == ""
 			a.sendAnimKind = normalizeSendAnim(a.svc.Settings().SendAnim)
+			a.sendAnimSrc = saPoint{}
+			if c, ok := a.sendButtonCenter(); ok {
+				a.sendAnimSrc = c
+			}
+			a.sendBubbleRect = ui.Rect{}
 			return
 		}
 	}
@@ -707,13 +715,12 @@ func (a *App) submit(text string) bool {
 		}
 	}
 	// Chips chosen with "/" contribute their instructions ahead of the text.
+	// "/" command bodies travel inside a tagged template block with a hidden
+	// policy note, so the model still follows them as instructions while the
+	// memory protocol knows they are not facts about the user.
 	combined := text
 	if chipPrompt != "" {
-		if combined != "" {
-			combined = chipPrompt + "\n\n" + combined
-		} else {
-			combined = chipPrompt
-		}
+		combined = model.WithShortcutPrompt(model.ShortcutPromptBlock(chipPrompt), combined)
 	}
 	// Attach the excerpts of the conversations referenced by @ chips.
 	sendText := combined
@@ -994,6 +1001,11 @@ func (a *App) PlaySendAnimDev(style string) {
 			a.sendAnimSession = snap.CurrentID
 			a.sendAnimDraft = snap.CurrentID == ""
 			a.sendAnimKind = normalizeSendAnim(style)
+			a.sendAnimSrc = saPoint{}
+			if c, ok := a.sendButtonCenter(); ok {
+				a.sendAnimSrc = c
+			}
+			a.sendBubbleRect = ui.Rect{}
 			a.redraw()
 			return
 		}

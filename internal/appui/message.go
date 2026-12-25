@@ -109,6 +109,14 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 					}
 				})
 			})
+			if animateSend && sendAnimFromComposer(style) {
+				// The window-level overlay draws the flying bubble / beam /
+				// ribbon from the send button to this rect; record the latest
+				// measured box so the overlay tracks layout shifts.
+				if br := bubble.Bounds(); br.W > 2 && br.H > 2 {
+					a.sendBubbleRect = br
+				}
+			}
 		})
 		// Quiet actions under the user bubble: copy and edit. Right after a
 		// send they ease in behind the bubble instead of popping in at once.

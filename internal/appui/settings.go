@@ -237,7 +237,7 @@ var settingsSearchIndex = []settingsSearchItem{
 	{"chat", "默认开启深度思考", "深度思考 思考 推理 默认 think reasoning default"},
 	{"chat", "默认开启联网搜索", "联网 搜索 上网 网页 搜索网络 web search online"},
 	{"chat", "显示生成统计", "速度 token 统计 生成速度 用时 耗时 tokens speed stats"},
-	{"chat", "发送动画", "发送 动画 消息 气泡 短信 星尘 墨染 羽毛 礼花 send animation"},
+	{"chat", "发送动画", "发送 动画 消息 气泡 升起 流光 丝带 羽毛 礼花 send animation"},
 	{"chat", "重新生成时保留对比", "重新生成 对比 保留 旧回答 并排 regenerate compare"},
 	{"memory", "启用长期记忆", "记忆 长期记忆 开启 关闭 memory enable"},
 	{"memory", "自动整理记忆", "记忆 长期记忆 自动整理 自动记忆 memory auto"},

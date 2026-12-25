@@ -246,3 +246,55 @@ func (a *App) RunPerf(outPath string, secs float64) {
 func fmtStats(s perfStats) string {
 	return fmt.Sprintf("frames=%d fps=%.1f p95=%.2fms p99=%.2fms max=%.2fms", s.Frames, s.FPS, s.P95Ms, s.P99Ms, s.MaxMs)
 }
+
+// RunSidebarPerfDev toggles the sidebar several times in a narrow window and
+// records frame intervals separately for closing (phase 0) and opening
+// (phase 1). Development harness for checking 120 Hz sidebar motion.
+func (a *App) RunSidebarPerfDev(outPath string) {
+	if w := a.win; w != nil && !w.IsDestroyed() {
+		w.Focus()
+		w.Update(func() {})
+	}
+	rec := &perfRecorder{}
+	a.perfRec = rec
+	a.SetSidebarOpenDev(true)
+	time.Sleep(500 * time.Millisecond)
+	for cycle := 0; cycle < 4; cycle++ {
+		rec.setPhase(0)
+		a.toggleSidebar() // close
+		time.Sleep(460 * time.Millisecond)
+		rec.setPhase(1)
+		a.toggleSidebar() // open
+		time.Sleep(460 * time.Millisecond)
+	}
+	rec.mu.Lock()
+	closeStats := summarize(rec.intervals[0], rec.builds[0])
+	openStats := summarize(rec.intervals[1], rec.builds[1])
+	var openOut, closeOut []float64
+	for i, v := range rec.intervals[1] {
+		if v > 20 {
+			openOut = append(openOut, float64(i)+1)
+			openOut = append(openOut, v)
+		}
+	}
+	for i, v := range rec.intervals[0] {
+		if v > 20 {
+			closeOut = append(closeOut, float64(i)+1)
+			closeOut = append(closeOut, v)
+		}
+	}
+	rec.mu.Unlock()
+	a.perfRec = nil
+	report := map[string]any{
+		"generated_at": time.Now().Format(time.RFC3339),
+		"window":       "narrow preset from CLI (-win-size)",
+		"close_phase":  closeStats,
+		"open_phase":   openStats,
+		"close_over20": closeOut,
+		"open_over20":  openOut,
+	}
+	data, _ := json.MarshalIndent(report, "", "  ")
+	_ = os.WriteFile(outPath, data, 0o644)
+	log.Printf("[sidebar-perf] %s", string(data))
+	mygo.App.Quit()
+}

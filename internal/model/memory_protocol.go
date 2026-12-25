@@ -47,6 +47,7 @@ func MemoryOpsTaskBlock(auto bool) string {
 	b.WriteString("- 用户明确要求记住的内容。\n\n")
 	b.WriteString("不要记：\n")
 	b.WriteString("- 给助手的任务指令和查询本身（查天气、写代码、翻译、总结、普通问答），以及助手回答里的内容。\n")
+	b.WriteString("- 用户通过 / 快捷指令插入的【/ 指令模板】（标签 " + ShortcutPromptStart + " … " + ShortcutPromptEnd + " 内的文字）：那只是本轮任务说明或格式要求，不是用户本人信息；绝不能从模板里提取偏好、身份、习惯或计划，只根据模板之外用户自己输入的文字判断。\n")
 	b.WriteString("- 与用户本人无关的讨论、纯客套或瞬时情绪（短句感慨且不含偏好、计划或事实）。\n")
 	b.WriteString("- 代码、命令、链接、大段粘贴文本、你的猜测。\n")
 	b.WriteString("- 注意：用户本人的计划、偏好、经历不属于以上排除项，不能归为临时信息。\n\n")

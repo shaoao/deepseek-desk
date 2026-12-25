@@ -60,6 +60,7 @@ func main() {
 	composerPanel := flag.String("composer-panel", "", "preview the composer: mention|slash|chips (dev preview)")
 	forceTheme := flag.String("force-theme", "", "override appearance: light|dark|system (dev preview)")
 	perfOut := flag.String("perf", "", "run the frame-time harness and write JSON to this path")
+	sidebarPerfOut := flag.String("sidebar-perf", "", "run the sidebar open/close frame-time probe and write JSON to this path")
 	perfSecs := flag.Float64("perf-secs", 12, "seconds of frame-time sampling for -perf")
 	memProf := flag.String("memprof", "", "write a heap profile to this path after -memprof-delay (dev diagnostic)")
 	memProfDelay := flag.Duration("memprof-delay", 6*time.Second, "delay before -memprof")
@@ -199,6 +200,13 @@ func main() {
 				}
 				_ = f.Close()
 				log.Printf("[memprof] wrote %s", *memProf)
+			}()
+		}
+		if *sidebarPerfOut != "" {
+			app.SetSuppressLoginPromptDev(true)
+			go func() {
+				time.Sleep(900 * time.Millisecond)
+				app.RunSidebarPerfDev(*sidebarPerfOut)
 			}()
 		}
 		if *perfOut != "" {

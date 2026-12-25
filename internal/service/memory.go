@@ -365,6 +365,8 @@ func looksLikeDurableFact(s string) bool {
 // extractMemoryCandidates returns the memory items found in a user message:
 // explicit "记住…" requests always, durable self-facts only when auto is on.
 func extractMemoryCandidates(text string, auto bool) []string {
+	// Slash-command templates are task instructions, never user facts.
+	text = model.StripShortcutPromptBlocks(text)
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return nil

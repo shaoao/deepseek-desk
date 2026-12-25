@@ -5,7 +5,8 @@ import (
 	"math"
 	"strings"
 	"time"
-	"unicode"
+
+	"deepmac/internal/service"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -22,19 +23,19 @@ type sendAnimStyle struct {
 
 var sendAnimStyles = []sendAnimStyle{
 	{
-		ID:   "inhale",
-		Name: "星尘吸入",
-		Desc: "字符绕着气泡旋转着被吸进一点，再像星尘一样绽开，落成你的消息",
+		ID:   "lift",
+		Name: "气泡升起",
+		Desc: "发送键处亮起一颗小气泡，沿弧线一路上浮到消息位置，轻轻落定",
 	},
 	{
-		ID:   "imessage",
-		Name: "短信气泡",
-		Desc: "从右下角轻轻弹出，带一圈柔光和向外扩散的涟漪",
+		ID:   "beam",
+		Name: "流光",
+		Desc: "一束柔光从输入框蜿蜒而上，抵达时点亮气泡，光泽随之扫过",
 	},
 	{
-		ID:   "ink",
-		Name: "墨染涟漪",
-		Desc: "像墨滴落入清水，颜色缓缓晕开，气泡在涟漪里凝成形",
+		ID:   "ribbon",
+		Name: "丝带",
+		Desc: "一条细丝带从发送键轻扬而起，绕到消息处，把气泡从左到右铺展开",
 	},
 	{
 		ID:   "feather",
@@ -48,9 +49,10 @@ var sendAnimStyles = []sendAnimStyle{
 	},
 }
 
-const defaultSendAnimID = "inhale"
+const defaultSendAnimID = "lift"
 
-// normalizeSendAnim maps unknown or empty values to the default style.
+// normalizeSendAnim maps unknown or empty values to the default style. Old
+// IDs from earlier builds fall back to the default instead of breaking.
 func normalizeSendAnim(id string) string {
 	id = strings.TrimSpace(id)
 	for _, s := range sendAnimStyles {
@@ -78,31 +80,41 @@ func sendAnimStyleByID(id string) sendAnimStyle {
 
 func sendAnimDuration(style string) time.Duration {
 	switch normalizeSendAnim(style) {
-	case "inhale":
-		return 1050 * time.Millisecond
-	case "imessage":
-		return 760 * time.Millisecond
-	case "ink":
+	case "lift":
 		return 980 * time.Millisecond
+	case "beam":
+		return 1040 * time.Millisecond
+	case "ribbon":
+		return 1080 * time.Millisecond
 	case "feather":
 		return 900 * time.Millisecond
 	case "confetti":
 		return 880 * time.Millisecond
 	}
-	return 900 * time.Millisecond
+	return 1000 * time.Millisecond
+}
+
+// sendAnimFromComposer reports whether this style animates continuously from
+// the send button up to the message bubble (drawn by the window-level overlay
+// so the trail can leave the composer without being clipped by the list).
+func sendAnimFromComposer(style string) bool {
+	switch normalizeSendAnim(style) {
+	case "lift", "beam", "ribbon":
+		return true
+	}
+	return false
 }
 
 // sendAnimFreshWindow is a little longer than the longest animation so the
 // fresh row keeps its animation callbacks for the whole playback.
-const sendAnimFreshWindow = 1400 * time.Millisecond
+const sendAnimFreshWindow = 1500 * time.Millisecond
 
-// applySendAnimBubbleMotion drives the bubble's transform with deterministic
-// Keyframes. Unlike enter transitions on a newly mounted row (which can be
-// coalesced by the list), Keyframes starts on the first frame the property is
-// painted and keeps the keyed element animating without restarts.
+// applySendAnimBubbleMotion drives the bubble transform for the two settling
+// effects (feather and confetti) with deterministic Keyframes. The three
+// from-composer effects travel on their own draw pass instead.
 func applySendAnimBubbleMotion(el ui.Element, style string, rowKey int) {
 	style = normalizeSendAnim(style)
-	if style == "inhale" {
+	if style != "feather" && style != "confetti" {
 		return
 	}
 	d := sendAnimDuration(style)
@@ -113,24 +125,6 @@ func applySendAnimBubbleMotion(el ui.Element, style string, rowKey int) {
 	var scaleFrames, xFrames, yFrames []ui.Keyframe
 	var rotFrames []ui.Keyframe
 	switch style {
-	case "imessage":
-		scaleFrames = []ui.Keyframe{
-			{At: 0, Value: 0.58},
-			{At: 300 * time.Millisecond, Value: 1.06, Ease: ui.EaseOut},
-			{At: 500 * time.Millisecond, Value: 0.985, Ease: ui.EaseInOut},
-			{At: d, Value: 1},
-		}
-		xFrames = []ui.Keyframe{{At: 0, Value: 10}, {At: 300 * time.Millisecond, Value: -2, Ease: ui.EaseOut}, {At: 520 * time.Millisecond, Value: 0}, {At: d, Value: 0}}
-		yFrames = []ui.Keyframe{{At: 0, Value: 26}, {At: 300 * time.Millisecond, Value: -2, Ease: ui.EaseOut}, {At: 520 * time.Millisecond, Value: 0}, {At: d, Value: 0}}
-	case "ink":
-		scaleFrames = []ui.Keyframe{
-			{At: 0, Value: 0.90},
-			{At: 420 * time.Millisecond, Value: 1.012, Ease: ui.EaseOut},
-			{At: 700 * time.Millisecond, Value: 0.997, Ease: ui.EaseInOut},
-			{At: d, Value: 1},
-		}
-		xFrames = []ui.Keyframe{{At: 0, Value: 0}, {At: d, Value: 0}}
-		yFrames = []ui.Keyframe{{At: 0, Value: 14}, {At: 480 * time.Millisecond, Value: -1, Ease: ui.EaseOut}, {At: d, Value: 0}}
 	case "feather":
 		scaleFrames = []ui.Keyframe{
 			{At: 0, Value: 0.92},
@@ -178,7 +172,7 @@ func applySendAnimBubbleMotion(el ui.Element, style string, rowKey int) {
 }
 
 // sendAnimContentOpacity keeps the real text/files hidden while the bubble is
-// still being drawn by particles, then fades them in on the landing beat.
+// still being drawn by the animation, then fades them in on the landing beat.
 func sendAnimContentOpacity(el ui.Element, style string, rowKey int) float32 {
 	style = normalizeSendAnim(style)
 	d := sendAnimDuration(style)
@@ -187,26 +181,28 @@ func sendAnimContentOpacity(el ui.Element, style string, rowKey int) float32 {
 	}
 	var frames []ui.Keyframe
 	switch style {
-	case "inhale":
+	case "lift":
 		frames = []ui.Keyframe{
 			{At: 0, Value: 0},
-			{At: at(0.44), Value: 0},
-			{At: at(0.58), Value: 0.45, Ease: ui.EaseOut},
-			{At: at(0.86), Value: 1, Ease: ui.EaseOut},
+			{At: at(0.72), Value: 0},
+			{At: at(0.80), Value: 0.55, Ease: ui.EaseOut},
+			{At: at(0.90), Value: 1, Ease: ui.EaseOut},
 			{At: d, Value: 1},
 		}
-	case "imessage":
+	case "beam":
 		frames = []ui.Keyframe{
 			{At: 0, Value: 0},
-			{At: at(0.16), Value: 0},
-			{At: at(0.42), Value: 1, Ease: ui.EaseOut},
+			{At: at(0.64), Value: 0},
+			{At: at(0.78), Value: 0.6, Ease: ui.EaseOut},
+			{At: at(0.92), Value: 1, Ease: ui.EaseOut},
 			{At: d, Value: 1},
 		}
-	case "ink":
+	case "ribbon":
 		frames = []ui.Keyframe{
 			{At: 0, Value: 0},
-			{At: at(0.28), Value: 0},
-			{At: at(0.76), Value: 1, Ease: ui.EaseOut},
+			{At: at(0.84), Value: 0},
+			{At: at(0.90), Value: 0.6, Ease: ui.EaseOut},
+			{At: at(0.98), Value: 1, Ease: ui.EaseOut},
 			{At: d, Value: 1},
 		}
 	case "feather":
@@ -231,18 +227,25 @@ func sendAnimContentOpacity(el ui.Element, style string, rowKey int) float32 {
 // settles, using the same keyed-clock mechanism as the bubble.
 func applySendAnimActions(el ui.Element, style string, rowKey int) {
 	style = normalizeSendAnim(style)
+	d := sendAnimDuration(style)
+	startFrac, endFrac := float32(0.17), float32(0.40)
+	if sendAnimFromComposer(style) {
+		startFrac, endFrac = 0.74, 0.98
+	}
+	start := time.Duration(float32(d) * startFrac)
+	end := time.Duration(float32(d) * endFrac)
 	key := func(prop string) string {
 		return fmt.Sprintf("sa:%d:%s:act-%s", rowKey, style, prop)
 	}
 	op := el.Keyframes(key("op"), []ui.Keyframe{
 		{At: 0, Value: 0},
-		{At: 150 * time.Millisecond, Value: 0},
-		{At: 360 * time.Millisecond, Value: 1, Ease: ui.EaseOut},
+		{At: start, Value: 0},
+		{At: end, Value: 1, Ease: ui.EaseOut},
 	}, ui.KeyframeOptions{})
 	ty := el.Keyframes(key("ty"), []ui.Keyframe{
 		{At: 0, Value: 6},
-		{At: 150 * time.Millisecond, Value: 6},
-		{At: 360 * time.Millisecond, Value: 0, Ease: ui.EaseOut},
+		{At: start, Value: 6},
+		{At: end, Value: 0, Ease: ui.EaseOut},
 	}, ui.KeyframeOptions{})
 	el.Opacity(op).Translate(0, ty)
 }
@@ -263,9 +266,9 @@ func sendAnimElapsed(t0 time.Time, dur time.Duration) (float32, bool) {
 	return float32(elapsed) / float32(dur), true
 }
 
-// sendAnimBackground paints the bubble's own fill and any behind-bubble ink
-// glow. The bubble element itself is background-less while its animation is
-// running, giving exact frame-by-frame control over alpha and scale.
+// sendAnimBackground paints the bubble's own fill and any behind-bubble glow.
+// The bubble element itself is background-less while its animation is running,
+// giving exact frame-by-frame control over alpha and scale.
 func sendAnimBackground(pt *ui.Painter, r ui.Rect, p palette, style string, t0 time.Time, dur time.Duration) {
 	style = normalizeSendAnim(style)
 	t, running := sendAnimElapsed(t0, dur)
@@ -278,48 +281,27 @@ func sendAnimBackground(pt *ui.Painter, r ui.Rect, p palette, style string, t0 t
 	const rad float32 = 18
 
 	switch style {
-	case "inhale":
-		// Soft bloom gathering at the focus point before release.
-		if t > 0.28 && t < 0.64 {
-			u := clamp01((t - 0.28) / 0.36)
-			glow := 5 + 24*saEaseOutCubic(u)
-			alpha := (1 - u) * 0.30
-			pt.Fill(ui.Rect{X: cx - glow, Y: cy - glow, W: glow * 2, H: glow * 2}, p.accent.Alpha(alpha), glow)
+	case "lift", "beam", "ribbon":
+		// The travelling bubble/wipe is painted by the window-level overlay
+		// directly above the real bubble; hand off to this element fill at
+		// the exact handoff beat so the switch is invisible.
+		var a, tint float32
+		switch style {
+		case "lift":
+			// Element fill is complete before the overlay's flying bubble
+			// starts fading out, so the crossfade reveals the same colour.
+			a = saSmoothstep(0.66, 0.76, t)
+			tint = 0.10 * (1 - saSmoothstep(0.46, 0.72, t))
+		case "beam":
+			a = saSmoothstep(0.44, 0.64, t)
+			tint = 0.20 * (1 - saSmoothstep(0.44, 0.76, t))
+		case "ribbon":
+			a = saSmoothstep(0.78, 0.86, t)
+			tint = 0.16 * (1 - saSmoothstep(0.52, 0.82, t))
 		}
-		// The bubble grows in with a gentle overshoot as the characters land.
-		if t > 0.42 {
-			u := clamp01((t - 0.42) / 0.55)
-			sc := 0.86 + 0.14*saEaseOutBack(u)
-			w, h := r.W*sc, r.H*sc
-			rr := ui.Rect{X: cx - w/2, Y: cy - h/2, W: w, H: h}
-			pt.Fill(rr, p.userBubble.Alpha(saSmoothstep(0.42, 0.74, t)), rad)
+		if a > 0.002 {
+			pt.Fill(r, p.userBubble.Mix(p.accent, tint).Alpha(a), rad)
 		}
-	case "imessage":
-		a := saSmoothstep(0, 0.16, t)
-		tint := 0.18 * (1 - saSmoothstep(0, 0.52, t))
-		pt.Fill(r, p.userBubble.Mix(p.accent, tint).Alpha(a), rad)
-		if sa := (1 - saSmoothstep(0.05, 0.55, t)) * 0.36; sa > 0.002 {
-			pt.Stroke(r, p.accent.Alpha(sa), rad, 1.2)
-		}
-	case "ink":
-		// Watercolour blooms spreading from the centre behind the glassy
-		// bubble, then the bubble solidifies inside them.
-		bloom := saEaseOutCubic(clamp01(t / 0.78))
-		base := minFloat32(r.W, r.H) * 0.20
-		for k := 0; k < 3; k++ {
-			rad0 := base + float32(k)*8
-			rr := rad0 * (0.35 + 1.05*bloom) + float32(k)*4
-			ox := cx + (float32(k)-1)*9*bloom
-			oy := cy + (float32(k%2) - 0.5)*7*bloom
-			alpha := (1 - t) * (0.12 - float32(k)*0.028)
-			if alpha > 0.002 {
-				col := p.accent.Mix(p.userBubble, 0.35+float32(k)*0.14).Alpha(alpha)
-				pt.Fill(ui.Rect{X: ox - rr, Y: oy - rr, W: rr * 2, H: rr * 2}, col, rr)
-			}
-		}
-		a := saSmoothstep(0, 0.34, t)
-		tint := 0.16 * (1 - saSmoothstep(0.08, 0.78, t))
-		pt.Fill(r, p.userBubble.Mix(p.accent, tint).Alpha(a), rad)
 	case "feather":
 		a := saSmoothstep(0, 0.24, t)
 		tint := 0.10 * (1 - saSmoothstep(0, 0.55, t))
@@ -334,145 +316,27 @@ func sendAnimBackground(pt *ui.Painter, r ui.Rect, p palette, style string, t0 t
 		if t < 0.32 {
 			u := t / 0.32
 			gr := minFloat32(r.W, r.H)*0.5 + 18*u
-			pt.Fill(ui.Rect{X: cx - gr, Y: cy - gr, W: gr * 2, H: gr * 2}, p.accent.Alpha((1 - u) * 0.16), gr)
+			pt.Fill(ui.Rect{X: cx - gr, Y: cy - gr, W: gr * 2, H: gr * 2}, p.accent.Alpha((1-u)*0.16), gr)
 		}
 	default:
 		pt.Fill(r, p.userBubble, rad)
 	}
 }
 
-// sendAnimForeground paints the moving glyphs, ripples, feather and confetti
-// over the bubble content.
+// sendAnimForeground paints effects that sit on the bubble around it
+// (feather and confetti). The from-composer effects live in the overlay.
 func sendAnimForeground(pt *ui.Painter, r ui.Rect, p palette, style string, t0 time.Time, dur time.Duration, text string) {
 	style = normalizeSendAnim(style)
+	if sendAnimFromComposer(style) {
+		return
+	}
 	t, running := sendAnimElapsed(t0, dur)
 	if !running {
 		return
 	}
 	pt.AnimationFrame()
-	cx, cy := r.X+r.W/2, r.Y+r.H/2
 
 	switch style {
-	case "inhale":
-		glyphs := sendParticleGlyphs(text, 12)
-		n := float32(len(glyphs))
-		const inhaleEnd = float32(0.42)
-		const releaseStart = float32(0.46)
-
-		// Phase 1: characters spiral inward toward a single bright point.
-		if t < inhaleEnd+0.02 {
-			prog := clamp01(t / inhaleEnd)
-			e := prog * prog * prog
-			alphaIn := clamp01(prog * 5)
-			for i, g := range glyphs {
-				fi := float32(i)
-				ang := fi*2*math.Pi/n + 0.55
-				spin := ang + prog*2.3*math.Pi
-				rx := minF(maxF(r.W*0.58, 64), 240) + 10*float32(i%3)
-				ry := minF(maxF(r.H*0.72, 28), 90) + 9*float32((i+1)%3)
-				k := 1 - e
-				wob := float32(math.Sin(float64(prog*7+fi)))
-				x := cx + float32(math.Cos(float64(spin)))*rx*k
-				y := cy + float32(math.Sin(float64(spin)))*ry*k + wob*(1-k)*4
-				a := alphaIn * (1 - saSmoothstep(0.70, 1, prog))
-				size := 14.5 - 3.2*prog + float32(i%3)*1.0
-				col := p.text.Mix(p.accent, 0.32+0.30*prog).Alpha(a * 0.94)
-				saDrawGlyphCentered(pt, x, y, g, size, col)
-			}
-		}
-
-		// Flash ring at the gathering point.
-		if t >= 0.36 && t <= 0.64 {
-			u := clamp01((t - 0.36) / 0.28)
-			ring := 4 + 27*saEaseOutCubic(u)
-			pt.Stroke(ui.Rect{X: cx - ring, Y: cy - ring, W: ring * 2, H: ring * 2},
-				p.accent.Alpha((1 - u) * 0.58), ring, 1.8)
-			if u < 0.5 {
-				core := 3.5 * (1 - u/0.5)
-				pt.Fill(ui.Rect{X: cx - core, Y: cy - core, W: core * 2, H: core * 2},
-					p.accent.Alpha(0.95), core)
-			}
-		}
-
-		// Phase 2: characters burst outward and settle across the bubble.
-		if t > releaseStart {
-			prog := clamp01((t - releaseStart) / (1 - releaseStart))
-			e := 1 - float32(math.Exp(-5.4*float64(prog)))*float32(math.Cos(10.2*float64(prog)))
-			alphaOut := 1 - saSmoothstep(0.52, 0.97, prog)
-			cols := int(math.Ceil(math.Sqrt(float64(n*1.7))))
-			if cols < 2 {
-				cols = 2
-			}
-			innerW := maxF(r.W-44, 24)
-			innerH := minF(r.H*0.42, 20)
-			for i, g := range glyphs {
-				fi := float32(i)
-				// Scatter target: a left-to-right, slightly staggered grid
-				// inside the bubble so the release feels like letters landing.
-				gx := float32(i % cols)
-				gy := float32(i / cols)
-				tx := r.X + 22 + gx*innerW/maxF(float32(cols-1), 1)
-				ty := cy + (gy-0.5)*innerH + float32(math.Sin(float64(fi*2.1)))*3
-				x := cx + (tx-cx)*e
-				y := cy + (ty-cy)*e
-				size := 11.5 + float32(i%3)*1.2
-				col := p.accent.Mix(p.text, 0.25).Alpha(alphaOut * 0.95)
-				saDrawGlyphCentered(pt, x, y, g, size, col)
-			}
-		}
-	case "imessage":
-		ox, oy := r.X+r.W-6, r.Y+r.H-6
-		// Two soft ripples leave the bubble's lower-right corner.
-		for k := 0; k < 2; k++ {
-			delay := float32(k) * 0.10
-			u := clamp01((t - delay) / 0.58)
-			if u <= 0 || u >= 1 {
-				continue
-			}
-			rad := 10 + 72*saEaseOutCubic(u)
-			pt.Stroke(ui.Rect{X: ox - rad, Y: oy - rad, W: rad * 2, H: rad * 2},
-				p.accent.Alpha((1 - u) * (0.42 - float32(k)*0.12)), rad, 1.8)
-		}
-		// A handful of tiny sparks fan upward from the corner.
-		if t < 0.46 {
-			u := clamp01(t / 0.46)
-			spread := 26 + 34*saEaseOutCubic(u)
-			for k := 0; k < 6; k++ {
-				ang := -math.Pi*0.5 + (float32(k)-2.5)*0.30
-				x := ox + float32(math.Cos(float64(ang)))*spread
-				y := oy + float32(math.Sin(float64(ang)))*spread
-				rad := (1.9 - 1.2*u) * (0.7 + 0.3*float32(k%2))
-				col := p.accent.Mix(p.text, 0.25).Alpha((1 - u) * 0.55)
-				pt.Fill(ui.Rect{X: x - rad, Y: y - rad, W: rad * 2, H: rad * 2}, col, rad)
-			}
-		}
-	case "ink":
-		// Slow concentric ripples around the settling ink.
-		for k := 0; k < 2; k++ {
-			delay := float32(k) * 0.16
-			u := clamp01((t - delay) / 0.82)
-			if u <= 0 || u >= 1 {
-				continue
-			}
-			rad := 12 + 64*saEaseOutCubic(u)
-			pt.Stroke(ui.Rect{X: cx - rad, Y: cy - rad*0.82, W: rad * 2, H: rad * 1.64},
-				p.accent.Alpha((1 - u) * (0.22 - float32(k)*0.07)), rad, 1.3)
-		}
-		// A couple of drops falling in at the start.
-		if t < 0.34 {
-			u := t / 0.34
-			for k := 0; k < 3; k++ {
-				p0 := clamp01(u*1.2 - float32(k)*0.10)
-				if p0 <= 0 || p0 >= 1 {
-					continue
-				}
-				x := cx + (float32(k)-1)*minFloat32(r.W*0.28, 64)
-				y := cy - 28*(1-p0) + float32(k)*3*p0
-				rad := (2.4 - 1.4*p0) * (0.8 + 0.2*float32(k))
-				col := p.accent.Mix(p.text, 0.3).Alpha((1 - p0) * 0.5)
-				pt.Fill(ui.Rect{X: x - rad, Y: y - rad, W: rad * 2, H: rad * 2}, col, rad)
-			}
-		}
 	case "feather":
 		fade := 1 - saSmoothstep(0.58, 0.98, t)
 		if fade > 0.002 {
@@ -515,7 +379,7 @@ func sendAnimForeground(pt *ui.Painter, r ui.Rect, p palette, style string, t0 t
 		if t < 0.30 {
 			u := t / 0.30
 			gr := 5 + 20*saEaseOutCubic(u)
-			pt.Fill(ui.Rect{X: ox - gr, Y: oy - gr, W: gr * 2, H: gr * 2}, p.accent.Alpha((1 - u) * 0.38), gr)
+			pt.Fill(ui.Rect{X: ox - gr, Y: oy - gr, W: gr * 2, H: gr * 2}, p.accent.Alpha((1-u)*0.38), gr)
 		}
 		colors := [6]ui.Color{
 			p.accent,
@@ -554,32 +418,304 @@ func sendAnimForeground(pt *ui.Painter, r ui.Rect, p palette, style string, t0 t
 	}
 }
 
-func saDrawGlyphCentered(pt *ui.Painter, x, y float32, g rune, size float32, col ui.Color) {
-	w := size * 0.60
-	if g > 0x2E80 {
-		w = size
+// saPoint is a position in window coordinates.
+type saPoint struct{ x, y float32 }
+
+// sendButtonCenter returns the last measured centre of the composer's send
+// button, which is where the from-composer animations launch.
+func (a *App) sendButtonCenter() (saPoint, bool) {
+	r := a.sendBtnRect
+	if r.W <= 1 || r.H <= 1 {
+		return saPoint{}, false
 	}
-	pt.Text(x-w/2, y-size*0.62, string(g), size, col)
+	return saPoint{x: r.X + r.W/2, y: r.Y + r.H/2}, true
 }
 
-func sendParticleGlyphs(text string, maxN int) []rune {
-	var all []rune
-	for _, r := range text {
-		if !unicode.IsSpace(r) {
-			all = append(all, r)
+// sendAnimOverlay draws the three continuous "send button → bubble" effects
+// above the whole page, so the trail can visibly leave the composer instead of
+// being clipped at the transcript's bottom edge. It tracks the live bubble
+// rect every frame, so streaming layout shifts stay glued to the bubble.
+func (a *App) sendAnimOverlay(c *ui.Context, p palette, snap service.Snapshot) {
+	if a.sendAnimAt.IsZero() || rendererReduceMotion(c) {
+		return
+	}
+	style := normalizeSendAnim(a.sendAnimKind)
+	if !sendAnimFromComposer(style) {
+		return
+	}
+	dur := sendAnimDuration(style)
+	if time.Since(a.sendAnimAt) >= dur {
+		return
+	}
+	if !(a.sendAnimSession == snap.CurrentID || a.sendAnimDraft) {
+		return
+	}
+	r := a.sendBubbleRect
+	if r.W <= 2 || r.H <= 2 {
+		return
+	}
+	src := a.sendAnimSrc
+	if src.x == 0 && src.y == 0 {
+		src = saPoint{x: r.X + r.W - 26, y: r.Y + r.H + 150}
+	}
+	if src.y <= r.Y+r.H*0.6 {
+		// The recorded button is not below the bubble (layout changed
+		// drastically): fall back to a sensible launch point under it.
+		src = saPoint{x: r.X + r.W - 26, y: r.Y + r.H + 150}
+	}
+	t0 := a.sendAnimAt
+	ui.Box(c).Key("send-anim-overlay").Absolute().Left(0).Top(0).Right(0).Bottom(0).
+		IgnoreInput(true).Draw(func(pt *ui.Painter, _ ui.Rect) {
+		sendAnimOverlayPaint(pt, r, src, p, style, t0, dur)
+	})
+}
+
+// sendAnimOverlayPaint paints the travelling bubble / light / ribbon in window
+// coordinates. r is the final bubble rect and src is the send button centre.
+func sendAnimOverlayPaint(pt *ui.Painter, r ui.Rect, src saPoint, p palette, style string, t0 time.Time, dur time.Duration) {
+	t, running := sendAnimElapsed(t0, dur)
+	if !running {
+		return
+	}
+	pt.AnimationFrame()
+
+	// Lift grows into the bubble at its centre. Beam and ribbon land on the
+	// bubble's lower edge instead, so their trail never crosses the text; the
+	// ribbon lands near the right edge where its right-to-left wipe begins.
+	target := saPoint{x: r.X + r.W/2, y: r.Y + r.H/2}
+	switch style {
+	case "beam":
+		target = saPoint{x: r.X + r.W/2, y: r.Y + r.H + 1}
+	case "ribbon":
+		target = saPoint{x: r.X + r.W - 22, y: r.Y + r.H - 1}
+	}
+	p0, p1, p2, p3 := saSendPath(src, target)
+	cx, cy := target.x, target.y
+
+	// A tiny pulse on the send button as the animation launches.
+	if t < 0.20 {
+		u := t / 0.20
+		rad := 12 + 14*saEaseOutCubic(u)
+		pt.Stroke(saCircleRect(src, rad), p.accent.Alpha((1-u)*0.5), rad, 1.6)
+	}
+
+	switch style {
+	case "lift":
+		const travel = float32(0.68)
+		const end = float32(0.82)
+		if t >= end {
+			return
+		}
+		q := saEaseInOutCubic(clamp01(t / travel))
+		pos := saCubicAt(p0, p1, p2, p3, q)
+		// Start as a small seed at the send button and let it bloom into the
+		// full bubble only as it arrives, so a blank full-width rectangle never
+		// hangs in mid-air.
+		sizeT := saEaseInCubic(q)
+		w := saLerp(30, r.W, sizeT)
+		h := saLerp(30, r.H, sizeT)
+		rad := saLerp(15, 18, sizeT)
+		if t > travel {
+			u := clamp01((t - travel) / (end - travel))
+			sc := 1 + 0.022*float32(math.Sin(float64(u*math.Pi)))
+			w, h, rad = r.W*sc, r.H*sc, 18
+			pos = target
+		}
+
+		// Soft afterglow dots trailing down the path behind the seed bubble.
+		if q > 0.03 && t <= travel {
+			fadeTrail := 1 - saSmoothstep(0.62, 0.95, q)
+			for k := 1; k <= 9; k++ {
+				qq := q - float32(k)*0.038
+				if qq <= 0 {
+					break
+				}
+				gp := saCubicAt(p0, p1, p2, p3, qq)
+				gr := saLerp(6.5, 2.0, float32(k)/9)
+				ga := (1 - float32(k)/10) * 0.30 * fadeTrail
+				pt.Fill(saCircleRect(gp, gr*1.9), p.accent.Alpha(ga*0.25), gr*1.9)
+				pt.Fill(saCircleRect(gp, gr), p.accent.Alpha(ga), gr)
+			}
+		}
+
+		// The flying bubble is composited over the window background so it
+		// reads as one solid surface while crossing over messages. On landing
+		// it crossfades into the real bubble underneath, which already holds
+		// the text at the same tint/position.
+		flight := p.userBubble.Mix(p.accent, 0.34*(1-q)).Over(p.bg)
+		alpha := saSmoothstep(0, 0.05, t) * (1 - saSmoothstep(0.72, 0.82, t))
+		br := ui.Rect{X: pos.x - w/2, Y: pos.y - h/2, W: w, H: h}
+		pt.Fill(br, flight.Alpha(alpha), rad)
+		if sa := 0.34 * (1 - q) * alpha; sa > 0.004 {
+			pt.Stroke(br, p.accent.Alpha(sa), rad, 1.1)
+		}
+	case "beam":
+		const travel = float32(0.56)
+		const end = float32(0.82)
+		q := saEaseInOutCubic(clamp01(t / travel))
+		trailFade := 1 - saSmoothstep(0.58, 0.80, t)
+		if t < 0.80 && q > 0.005 {
+			// A tapered comet tail: wide faint glow, accent body, bright core.
+			tail := maxF(0, q-0.34)
+			if t > travel {
+				// On arrival the tail pulls into the bubble and dissolves.
+				pull := saSmoothstep(travel, 0.78, t)
+				tail = saLerp(tail, 1, pull)
+			}
+			if q-tail > 0.004 {
+				tailPath := saCubicPath(p0, p1, p2, p3, tail, q, 14)
+				pt.StrokePath(tailPath, 9.0, p.accent.Alpha(trailFade*0.09))
+				pt.StrokePath(tailPath, 3.4, p.accent.Alpha(trailFade*0.30))
+				bodyPath := saCubicPath(p0, p1, p2, p3, tail, q, 14)
+				pt.StrokePath(bodyPath, 1.8, p.accent.Alpha(trailFade*0.86))
+				corePath := saCubicPath(p0, p1, p2, p3, tail, q, 14)
+				pt.StrokePath(corePath, 0.8, ui.Hex("#ffffff").Alpha(trailFade*0.55))
+			}
+			head := saCubicAt(p0, p1, p2, p3, q)
+			hr := float32(8.0)
+			if t > travel {
+				hr *= 1 - saSmoothstep(travel, 0.72, t)
+			}
+			if hr > 0.4 {
+				pt.Fill(saCircleRect(head, hr*2.2), p.accent.Alpha(trailFade*0.15), hr*2.2)
+				pt.Fill(saCircleRect(head, hr*0.55), ui.Hex("#ffffff").Alpha(trailFade*0.85), hr*0.55)
+				pt.Fill(saCircleRect(head, hr*0.32), p.accent.Alpha(trailFade*0.95), hr*0.32)
+			}
+		}
+		// Burst of light where the beam lands, then a sheen across the bubble.
+		if t >= 0.50 && t <= 0.72 {
+			u := clamp01((t - 0.50) / 0.22)
+			ring := 6 + 26*saEaseOutCubic(u)
+			pt.Stroke(ui.Rect{X: cx - ring, Y: cy - ring, W: ring * 2, H: ring * 2},
+				p.accent.Alpha((1-u)*0.55), ring, 1.6)
+		}
+		if t >= 0.56 && t < end {
+			u := clamp01((t - 0.56) / (end - 0.56))
+			e := saEaseInOutCubic(u)
+			bandW := float32(64)
+			x := saLerp(r.X-90, r.X+r.W+90-bandW, e)
+			pt.Clip(r, 18, func() {
+				wipe := float32(math.Sin(float64(u * math.Pi)))
+				pt.Fill(ui.Rect{X: x, Y: r.Y - 2, W: bandW, H: r.H + 4},
+					ui.RGBA(255, 255, 255, 0.26*wipe*(1-0.4*u)), 20)
+				pt.Fill(ui.Rect{X: x + 18, Y: r.Y - 2, W: 18, H: r.H + 4},
+					p.accent.Alpha(0.20*wipe), 9)
+			})
+		}
+	case "ribbon":
+		const travel = float32(0.64)
+		const wipeStart = float32(0.56)
+		const wipeEnd = float32(0.86)
+		head := saEaseInOutCubic(clamp01(t / travel))
+		silkFade := 1 - saSmoothstep(0.66, 0.84, t)
+		if silkFade > 0.004 && head > 0.005 {
+			tail := maxF(0, head-0.44)
+			span := head - tail
+			if span > 0.004 {
+				steps := 46
+				for i := 0; i <= steps; i++ {
+					u := tail + span*float32(i)/float32(steps)
+					pos := saCubicAt(p0, p1, p2, p3, u)
+					// Perpendicular wave makes the ribbon flutter as it rises.
+					ahead := saCubicAt(p0, p1, p2, p3, minF(u+0.015, 1))
+					behind := saCubicAt(p0, p1, p2, p3, maxF(u-0.015, 0))
+					dx, dy := ahead.x-behind.x, ahead.y-behind.y
+					dl := float32(math.Sqrt(float64(dx*dx + dy*dy)))
+					if dl < 0.001 {
+						dl = 1
+					}
+					nx, ny := -dy/dl, dx/dl
+					within := float32(i) / float32(steps)
+					taper := float32(math.Sin(float64(within * math.Pi)))
+					amp := 9.0 * taper * (0.35 + 0.65*(1-head))
+					wave := float32(math.Sin(float64(u*10.5 - t*15.0)))
+					off := amp * wave
+					pos.x += nx * off
+					pos.y += ny * off
+					rad := 1.25 + 1.75*taper
+					a := silkFade * (0.30 + 0.66*within)
+					col := p.accent.Mix(ui.RGBA(255, 255, 255, 1), 0.20+0.25*taper)
+					pt.Fill(saCircleRect(pos, rad), col.Alpha(a*0.92), rad)
+					if taper > 0.35 {
+						hi := saPoint{x: pos.x - nx*1.0, y: pos.y - ny*1.0}
+						pt.Fill(saCircleRect(hi, rad*0.40), ui.RGBA(255, 255, 255, 255).Alpha(a*0.50), rad*0.40)
+					}
+				}
+				// A soft head glint.
+				hp := saCubicAt(p0, p1, p2, p3, head)
+				pt.Fill(saCircleRect(hp, 6.5), p.accent.Alpha(silkFade*0.16), 6.5)
+				pt.Fill(saCircleRect(hp, 2.4), ui.RGBA(255, 255, 255, 255).Alpha(silkFade*0.75), 2.4)
+			}
+		}
+		if t >= wipeStart && t < 0.94 {
+			w := saEaseOutCubic(clamp01((t - wipeStart) / (wipeEnd - wipeStart)))
+			if w > 0.002 {
+				solid := p.userBubble.Over(p.bg)
+				edgeX := r.X + r.W*(1-w)
+				pt.Clip(r, 18, func() {
+					pt.Fill(ui.Rect{X: edgeX, Y: r.Y - 2, W: r.X + r.W - edgeX, H: r.H + 4}, solid, 0)
+					if w < 0.995 {
+						pt.Fill(ui.Rect{X: edgeX - 1.2, Y: r.Y, W: 2.4, H: r.H},
+							p.accent.Alpha(0.55*(1-w)), 1.2)
+					}
+				})
+				if w < 0.995 {
+					pt.Fill(saCircleRect(saPoint{x: edgeX, y: r.Y + r.H - 12}, 9), p.accent.Alpha(0.12*(1-w)), 9)
+				}
+			}
 		}
 	}
-	if len(all) == 0 {
-		return []rune("✦✧✦")
+}
+
+// saSendPath builds a graceful launch curve from the send button (src, below)
+// to the bubble centre (dst): it leaves the button almost vertically, then
+// bends sideways and settles into the bubble.
+func saSendPath(src, dst saPoint) (p0, p1, p2, p3 saPoint) {
+	dx, dy := dst.x-src.x, dst.y-src.y
+	if dy > -8 {
+		dy = -8
 	}
-	if len(all) <= maxN {
-		return all
+	p0 = src
+	p1 = saPoint{x: src.x + dx*0.04, y: src.y + dy*0.40}
+	p2 = saPoint{x: dst.x + (src.x-dst.x)*0.22, y: dst.y + (-dy)*0.36}
+	p3 = dst
+	return
+}
+
+func saCubicAt(p0, p1, p2, p3 saPoint, t float32) saPoint {
+	t = clamp01(t)
+	u := 1 - t
+	u2, t2 := u*u, t*t
+	a, b, c, d := u2*u, 3*u2*t, 3*u*t2, t2*t
+	return saPoint{
+		x: a*p0.x + b*p1.x + c*p2.x + d*p3.x,
+		y: a*p0.y + b*p1.y + c*p2.y + d*p3.y,
 	}
-	out := make([]rune, 0, maxN)
-	for i := 0; i < maxN; i++ {
-		out = append(out, all[i*len(all)/maxN])
+}
+
+func saCubicPath(p0, p1, p2, p3 saPoint, from, to float32, steps int) *ui.Path {
+	if steps < 2 {
+		steps = 2
 	}
-	return out
+	from = clamp01(from)
+	to = clamp01(to)
+	path := &ui.Path{}
+	first := saCubicAt(p0, p1, p2, p3, from)
+	path.MoveTo(first.x, first.y)
+	for i := 1; i <= steps; i++ {
+		t := from + (to-from)*float32(i)/float32(steps)
+		p := saCubicAt(p0, p1, p2, p3, t)
+		path.LineTo(p.x, p.y)
+	}
+	return path
+}
+
+func saCircleRect(c saPoint, rad float32) ui.Rect {
+	return ui.Rect{X: c.x - rad, Y: c.y - rad, W: rad * 2, H: rad * 2}
+}
+
+func saLerp(a, b, t float32) float32 {
+	return a + (b-a)*clamp01(t)
 }
 
 func saHash(v float32) float32 {
@@ -596,16 +732,22 @@ func saSmoothstep(a, b, x float32) float32 {
 	return t * t * (3 - 2*t)
 }
 
+func saEaseInCubic(x float32) float32 {
+	x = clamp01(x)
+	return x * x * x
+}
+
 func saEaseOutCubic(x float32) float32 {
 	x = clamp01(x)
 	u := 1 - x
 	return 1 - u*u*u
 }
 
-func saEaseOutBack(x float32) float32 {
+func saEaseInOutCubic(x float32) float32 {
 	x = clamp01(x)
-	const c1 float32 = 1.70158
-	const c3 = c1 + 1
-	u := x - 1
-	return 1 + c3*u*u*u + c1*u*u
+	if x < 0.5 {
+		return 4 * x * x * x
+	}
+	u := -2*x + 2
+	return 1 - u*u*u/2
 }

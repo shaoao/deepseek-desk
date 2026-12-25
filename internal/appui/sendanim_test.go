@@ -1,6 +1,7 @@
 package appui
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -29,29 +30,67 @@ func TestSendAnimStylesAreCompleteAndUnique(t *testing.T) {
 	if normalizeSendAnim("") != defaultSendAnimID || normalizeSendAnim("nope") != defaultSendAnimID {
 		t.Fatalf("unknown/empty style should fall back to %q", defaultSendAnimID)
 	}
+	for _, oldID := range []string{"inhale", "imessage", "ink"} {
+		if normalizeSendAnim(oldID) != defaultSendAnimID {
+			t.Errorf("removed style %q should fall back to %q", oldID, defaultSendAnimID)
+		}
+	}
 	if normalizeSendAnim("confetti") != "confetti" {
 		t.Fatalf("known style not preserved")
 	}
+	fromComposer := 0
+	for _, st := range sendAnimStyles {
+		if sendAnimFromComposer(st.ID) {
+			fromComposer++
+		}
+	}
+	if fromComposer != 3 {
+		t.Fatalf("want 3 continuous send-button-to-bubble styles, got %d", fromComposer)
+	}
+	if sendAnimFromComposer("feather") || sendAnimFromComposer("confetti") {
+		t.Fatal("feather/confetti should keep their own bubble effects")
+	}
 }
 
-func TestWelcomeGreetingUsesNameAndTimeOfDay(t *testing.T) {
+func TestWelcomeGreetingIsShortAndVaries(t *testing.T) {
 	base := time.Date(2026, 12, 25, 9, 0, 0, 0, time.Local)
 	seen := map[string]bool{}
+	named := 0
 	for hour := 0; hour < 24; hour++ {
-		g := welcomeGreeting(base.Add(time.Duration(hour)*time.Hour), "小奥")
-		if !strings.Contains(g, "小奥") {
-			t.Errorf("hour %d greeting %q lost the user name", hour, g)
+		now := base.Add(time.Duration(hour) * time.Hour)
+		g := welcomeGreeting(now, "小奥")
+		if strings.TrimSpace(g) == "" {
+			t.Fatalf("hour %d produced empty greeting", hour)
+		}
+		if len([]rune(g)) > 16 {
+			t.Errorf("hour %d greeting %q should stay short", hour, g)
+		}
+		if strings.Contains(g, "%!") {
+			t.Errorf("hour %d greeting has formatting error: %q", hour, g)
+		}
+		if strings.Contains(g, "小奥") {
+			named++
 		}
 		seen[g] = true
+		if again := welcomeGreeting(now, "小奥"); again != g {
+			t.Errorf("greeting should be stable within the same hour: %q vs %q", g, again)
+		}
 	}
 	if len(seen) < 5 {
 		t.Errorf("expected time-of-day variants, got %d: %v", len(seen), seen)
 	}
-	if g := welcomeGreeting(base, "  "); !strings.Contains(g, "朋友") {
-		t.Errorf("empty name should use 朋友, got %q", g)
+	if named == 0 {
+		t.Error("at least some greetings should include the user name")
+	}
+	if named == 24 {
+		t.Error("some greetings should read well without the name")
+	}
+	noName := welcomeGreeting(base, "  ")
+	if strings.Contains(noName, "%") || len([]rune(noName)) > 16 {
+		t.Errorf("nameless greeting should be clean and short, got %q", noName)
 	}
 	long := welcomeGreeting(base, "一二三四五六七八九十")
-	if !strings.Contains(long, "一二三四五六七八…") {
+	if strings.Contains(long, "一二三四五六七八") {
 		t.Errorf("long name should be truncated, got %q", long)
 	}
 }
@@ -74,16 +113,39 @@ func TestFormatStatSeconds(t *testing.T) {
 	}
 }
 
-func TestSendParticleGlyphs(t *testing.T) {
-	if got := sendParticleGlyphs("", 12); len(got) == 0 {
-		t.Fatal("empty text should still provide fallback sparkles")
+func TestSendPathStartsAtButtonAndEndsAtBubble(t *testing.T) {
+	src := saPoint{x: 700, y: 900}
+	dst := saPoint{x: 620, y: 300}
+	p0, p1, p2, p3 := saSendPath(src, dst)
+	if p0 != src || p3 != dst {
+		t.Fatalf("path endpoints = %v .. %v, want %v .. %v", p0, p3, src, dst)
 	}
-	text := "你好呀，今天也想和你聊聊星星"
-	got := sendParticleGlyphs(text, 12)
-	if len(got) != 12 {
-		t.Fatalf("want 12 particles, got %d", len(got))
+	mid := saCubicAt(p0, p1, p2, p3, 0.5)
+	if mid.y >= src.y || mid.y <= dst.y {
+		t.Fatalf("curve midpoint %v should lie between button and bubble", mid)
 	}
-	if len(sendParticleGlyphs("短", 12)) != 1 {
-		t.Fatal("short text should keep all glyphs")
+	if gap := saDist(mid, dst); gap > 400 {
+		t.Fatalf("curve midpoint unexpectedly far from bubble: %v", mid)
 	}
+}
+
+func TestSendPathClampsOverlappingSource(t *testing.T) {
+	// A degenerate layout where the button overlaps the bubble must still
+	// produce a finite curve that leaves the button upward and bends back.
+	p0, p1, p2, p3 := saSendPath(saPoint{x: 400, y: 300}, saPoint{x: 400, y: 320})
+	if p1.y >= p0.y {
+		t.Fatalf("curve should leave the button upward, got p0=%v p1=%v", p0, p1)
+	}
+	if p2.y <= p3.y {
+		t.Fatalf("curve should bend back into the bubble, got p2=%v p3=%v", p2, p3)
+	}
+	mid := saCubicAt(p0, p1, p2, p3, 0.5)
+	if mid.x != 400 || mid.y < 200 || mid.y > 400 {
+		t.Fatalf("degenerate curve midpoint out of range: %v", mid)
+	}
+}
+
+func saDist(a, b saPoint) float32 {
+	dx, dy := a.x-b.x, a.y-b.y
+	return float32(math.Sqrt(float64(dx*dx + dy*dy)))
 }

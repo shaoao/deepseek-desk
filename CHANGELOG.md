@@ -1,6 +1,6 @@
 # 更新内容
 
-## 2026-12-25 — 引用序号与悬停修复、响应式布局、新 Logo（0.6.43）
+## 2026-12-25 — 引用序号与悬停修复、响应式布局、新 Logo、连贯发送动画与侧栏细节（0.6.44）
 
 **同版本补充（重新打包合并到本次更新日志）：**
 - HTML 组件去内部滚动条并自动贴合高度：`htmlCardDocument` 统一隐藏 WebKit 滚动条（`::-webkit-scrollbar{display:none}` + `scrollbar-width:none`），并注入只通过 `document.title` 回报的尺寸监听脚本（`ResizeObserver` + load/图片加载/延时复测），`OnPageTitleUpdated` 解析 `dmh:` 前缀实时更新 `contentH`；`renderCardHTML` 不再只在内容比模型 `height` 矮时收紧，而是按实测内容高度上下自适应（120–1600px），内容变高、标签切换也能撑开且不裁切；渲染提示词升级 v9，明确禁止 `overflow:auto/scroll`、`max-height` 内部滚动与 `100vh`，要求高度按内容总高预估、宁可略高。

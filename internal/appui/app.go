@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.48"
+const Version = "0.6.49"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {

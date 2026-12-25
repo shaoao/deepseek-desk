@@ -441,16 +441,9 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 									// Keep the slot mounted for the whole transition so
 									// its row never replays an enter animation on exit;
 									// only its height/opacity animate on the shared clock.
-									slotH, slotA := float32(36*(1-selT)), clamp01(1-selT*1.6)
-									if selT <= 0.02 {
-										// Land exactly at the resting height so rows
-										// settle in one step instead of drifting the
-										// last fraction of a point after the pill snaps.
-										slotH, slotA = 36, 1
-									}
 									slot := ui.Box(c).Key("draft-slot").FillWidth().
-										Height(slotH).Clip().
-										Opacity(slotA).IgnoreInput(selT > 0.25)
+										Height(36 * (1 - selT)).Clip().
+										Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.25)
 									slot.Children(func() {
 										a.sessionRow(c, p, snap, snap.Sessions[i], selT)
 									})
@@ -918,7 +911,7 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 		}
 		// Main click area: icon + title. In selection mode the whole row
 		// toggles the check circle instead of switching conversations.
-		main := ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center).Gap(7).
+		main := ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center).Gap(0).
 			Padding(0, 2, 0, 2).Cursor(ui.CursorPointer)
 		main.OnClick(func() {
 			if a.selectMode && !s.Draft {
@@ -943,13 +936,19 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 		})
 		main.Children(func() {
 			if s.Draft {
-				ui.Icon(c, iconCompose).Size(15, 15).TextColor(fg)
+				// 7pt trailing slot matches the row gap so the title keeps the
+				// exact same inset as before.
+				ui.Box(c).Width(22).Height(16).Children(func() {
+					ui.Icon(c, iconCompose).Size(15, 15).TextColor(fg)
+				})
 			}
-			if !s.Draft && selT > 0.003 {
-				// The circular checkbox grows out of the row's leading edge;
-				// its width on the shared selection clock pushes the title
-				// right smoothly instead of popping.
-				cbWrap := ui.Box(c).Key("cb:" + key).Width(23 * selT).Height(22).
+			if !s.Draft {
+				// The circular checkbox grows out of the row's leading edge and
+				// owns the following 7pt gap inside its own animated width.
+				// Folding the gap with the checkbox (instead of a fixed Row gap
+				// that vanished at the last frame) lets the title glide all the
+				// way back to its resting x-position instead of snapping left.
+				cbWrap := ui.Box(c).Key("cb:" + key).Width(30 * selT).Height(22).
 					Opacity(clamp01(selT)).Clip().IgnoreInput(selT < 0.6)
 				cbWrap.Children(func() {
 					circleBg := ui.Transparent
@@ -967,34 +966,37 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 					})
 				})
 			}
-			title := s.DisplayTitle()
-			if s.Draft {
-				title = T("新对话")
-			} else {
-				title = chatTitleDisplay(title)
-			}
-			colTarget := p.text
-			if !selected {
-				colTarget = p.muted
-			}
-			if s.Draft {
-				colTarget = fg
-			}
-			if a.selectMode && !s.Draft {
-				colTarget = p.text
-			}
-			// Keep the title color static during the selection transition:
-			// re-rasterizing every row's glyphs each frame on a color animation
-			// was the other source of exit jank. The checkbox slide, row colors
-			// and footer swap already carry the motion.
-			col := ui.Color(colTarget)
-			ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(col).MaxLines(1).Grow(1)
-			if s.Draft {
-				ui.Text(c, "⌘N").FontSize(11).FontWeight(500).TextColor(col).Opacity(0.55)
-			}
-			if !s.Draft && s.Pinned && selT < 0.4 {
-				ui.Icon(c, iconPin).Size(11, 11).TextColor(p.accent)
-			}
+			titleRow := ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center).Gap(7)
+			titleRow.Children(func() {
+				title := s.DisplayTitle()
+				if s.Draft {
+					title = T("新对话")
+				} else {
+					title = chatTitleDisplay(title)
+				}
+				colTarget := p.text
+				if !selected {
+					colTarget = p.muted
+				}
+				if s.Draft {
+					colTarget = fg
+				}
+				if a.selectMode && !s.Draft {
+					colTarget = p.text
+				}
+				// Keep the title color static during the selection transition:
+				// re-rasterizing every row's glyphs each frame on a color animation
+				// was the other source of exit jank. The checkbox slide, row colors
+				// and footer swap already carry the motion.
+				col := ui.Color(colTarget)
+				ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(col).MaxLines(1).Grow(1)
+				if s.Draft {
+					ui.Text(c, "⌘N").FontSize(11).FontWeight(500).TextColor(col).Opacity(0.55)
+				}
+				if !s.Draft && s.Pinned && selT < 0.4 {
+					ui.Icon(c, iconPin).Size(11, 11).TextColor(p.accent)
+				}
+			})
 		})
 		if !s.Draft && !a.selectMode && (selected || hovered || a.menuSession == s.ID) {
 			a.sessionMoreButton(c, p, s)

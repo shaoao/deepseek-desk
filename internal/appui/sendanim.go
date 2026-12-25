@@ -3,6 +3,7 @@ package appui
 import (
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"strings"
 	"time"
 
@@ -22,6 +23,11 @@ type sendAnimStyle struct {
 }
 
 var sendAnimStyles = []sendAnimStyle{
+	{
+		ID:   "default",
+		Name: "默认",
+		Desc: "轻轻上浮并淡入的朴素入场，克制安静，不抢注意力",
+	},
 	{
 		ID:   "lift",
 		Name: "气泡升起",
@@ -47,9 +53,21 @@ var sendAnimStyles = []sendAnimStyle{
 		Name: "礼花绽放",
 		Desc: "气泡落定的一瞬，细小的彩屑向四周欢快地散开",
 	},
+	{
+		ID:   "random",
+		Name: "随机",
+		Desc: "每次发送随机启用一种连贯动画，常换常新，总有惊喜",
+	},
 }
 
-const defaultSendAnimID = "lift"
+const (
+	defaultSendAnimID = "default"
+	randomSendAnimID  = "random"
+)
+
+// sendAnimRandomPool holds the five bespoke effects the random mode chooses
+// from (default and random itself are not part of the draw).
+var sendAnimRandomPool = []string{"lift", "beam", "ribbon", "feather", "confetti"}
 
 // normalizeSendAnim maps unknown or empty values to the default style. Old
 // IDs from earlier builds fall back to the default instead of breaking.
@@ -61,6 +79,17 @@ func normalizeSendAnim(id string) string {
 		}
 	}
 	return defaultSendAnimID
+}
+
+// resolveSendAnim picks the concrete animation for one send. Random is rolled
+// once at send time and stored on the App, so every frame of that send plays
+// the same effect instead of re-rolling mid-flight.
+func resolveSendAnim(id string) string {
+	id = normalizeSendAnim(id)
+	if id == randomSendAnimID {
+		return sendAnimRandomPool[rand.IntN(len(sendAnimRandomPool))]
+	}
+	return id
 }
 
 func sendAnimIndex(id string) int {
@@ -80,6 +109,8 @@ func sendAnimStyleByID(id string) sendAnimStyle {
 
 func sendAnimDuration(style string) time.Duration {
 	switch normalizeSendAnim(style) {
+	case "default":
+		return 420 * time.Millisecond
 	case "lift":
 		return 980 * time.Millisecond
 	case "beam":

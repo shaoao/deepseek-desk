@@ -680,7 +680,7 @@ func (a *App) markSendAnimation(snap service.Snapshot) {
 			a.sendAnimRow = i
 			a.sendAnimSession = snap.CurrentID
 			a.sendAnimDraft = snap.CurrentID == ""
-			a.sendAnimKind = normalizeSendAnim(a.svc.Settings().SendAnim)
+			a.sendAnimKind = resolveSendAnim(a.svc.Settings().SendAnim)
 			a.sendAnimSrc = saPoint{}
 			if c, ok := a.sendButtonCenter(); ok {
 				a.sendAnimSrc = c
@@ -1000,7 +1000,7 @@ func (a *App) PlaySendAnimDev(style string) {
 			a.sendAnimRow = i
 			a.sendAnimSession = snap.CurrentID
 			a.sendAnimDraft = snap.CurrentID == ""
-			a.sendAnimKind = normalizeSendAnim(style)
+			a.sendAnimKind = resolveSendAnim(style)
 			a.sendAnimSrc = saPoint{}
 			if c, ok := a.sendButtonCenter(); ok {
 				a.sendAnimSrc = c

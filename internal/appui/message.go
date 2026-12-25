@@ -56,21 +56,29 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 		style = normalizeSendAnim(snap.Settings.SendAnim)
 	}
 	style = normalizeSendAnim(style)
+	if style == randomSendAnimID {
+		// Random is resolved once when the send starts; if it ever reaches
+		// the row unrolled (e.g. a preview without a send), fall back quietly.
+		style = defaultSendAnimID
+	}
 	// Only the bubble the user just sent plays the chosen send animation;
 	// history rows keep the quiet 10pt rise.
 	freshSend := a.sendAnimRow == rowKey && !a.sendAnimAt.IsZero() &&
 		time.Since(a.sendAnimAt) < sendAnimFreshWindow &&
 		(a.sendAnimSession == snap.CurrentID || a.sendAnimDraft)
-	animateSend := freshSend && !rendererReduceMotion(c)
+	plainSend := style == defaultSendAnimID
+	animateSend := freshSend && !plainSend && !rendererReduceMotion(c)
 	ui.Column(c).Key(fmt.Sprintf("u-%d", rowKey)).FillWidth().AlignItems(ui.End).Gap(2).Children(func() {
 		rowTransition := ui.ElementTransition{
 			Animation: &motionSend,
 			Enter:     &ui.Motion{Y: 10, Opacity: 0},
 			Position:  true,
 		}
-		if freshSend {
+		if freshSend && (!plainSend || rendererReduceMotion(c)) {
 			// The bubble itself carries the chosen entrance, anchored at its
 			// lower-right corner so it grows out toward the send button.
+			// Reduced motion skips any entrance rather than falling back to
+			// the plain one.
 			rowTransition.Enter = nil
 		}
 		row := ui.Row(c).Key(fmt.Sprintf("urow-%d", rowKey)).Transition(rowTransition).

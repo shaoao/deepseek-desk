@@ -8,8 +8,8 @@ import (
 )
 
 func TestSendAnimStylesAreCompleteAndUnique(t *testing.T) {
-	if len(sendAnimStyles) != 5 {
-		t.Fatalf("want 5 send animations, got %d", len(sendAnimStyles))
+	if len(sendAnimStyles) != 7 {
+		t.Fatalf("want default + 5 effects + random, got %d", len(sendAnimStyles))
 	}
 	seen := map[string]bool{}
 	for _, st := range sendAnimStyles {
@@ -20,7 +20,11 @@ func TestSendAnimStylesAreCompleteAndUnique(t *testing.T) {
 			t.Errorf("duplicate style id %q", st.ID)
 		}
 		seen[st.ID] = true
-		if sendAnimDuration(st.ID) < 600*time.Millisecond {
+		minDur := 600 * time.Millisecond
+		if st.ID == defaultSendAnimID {
+			minDur = 300 * time.Millisecond
+		}
+		if sendAnimDuration(st.ID) < minDur {
 			t.Errorf("style %s is too short to read", st.ID)
 		}
 		if got := sendAnimIndex(st.ID); sendAnimStyles[got].ID != st.ID {
@@ -49,6 +53,30 @@ func TestSendAnimStylesAreCompleteAndUnique(t *testing.T) {
 	}
 	if sendAnimFromComposer("feather") || sendAnimFromComposer("confetti") {
 		t.Fatal("feather/confetti should keep their own bubble effects")
+	}
+	if sendAnimFromComposer("default") || sendAnimFromComposer("random") {
+		t.Fatal("default/random should not run the composer overlay")
+	}
+	// Random resolves once to one of the five bespoke effects, never to
+	// default or random itself.
+	allowed := map[string]bool{}
+	for _, id := range sendAnimRandomPool {
+		allowed[id] = true
+	}
+	if len(sendAnimRandomPool) != 5 {
+		t.Fatalf("random pool should hold the 5 effects, got %v", sendAnimRandomPool)
+	}
+	for i := 0; i < 200; i++ {
+		got := resolveSendAnim("random")
+		if !allowed[got] {
+			t.Fatalf("resolveSendAnim(random) = %q, not in pool", got)
+		}
+	}
+	if resolveSendAnim("lift") != "lift" || resolveSendAnim("default") != "default" {
+		t.Fatal("non-random styles should pass through untouched")
+	}
+	if resolveSendAnim("nope") != defaultSendAnimID {
+		t.Fatal("unknown style should resolve to the plain default")
 	}
 }
 
@@ -88,6 +116,17 @@ func TestWelcomeGreetingIsShortAndVaries(t *testing.T) {
 	noName := welcomeGreeting(base, "  ")
 	if strings.Contains(noName, "%") || len([]rune(noName)) > 16 {
 		t.Errorf("nameless greeting should be clean and short, got %q", noName)
+	}
+	plainSeen := map[string]bool{}
+	for day := 0; day < 12; day++ {
+		g := welcomeGreeting(base.AddDate(0, 0, day), "")
+		if strings.Contains(g, "%") || len([]rune(g)) > 16 {
+			t.Errorf("nameless greeting should stay clean and short, got %q", g)
+		}
+		plainSeen[g] = true
+	}
+	if len(plainSeen) < 3 {
+		t.Errorf("nameless greetings should rotate over several lines, got %v", plainSeen)
 	}
 	long := welcomeGreeting(base, "一二三四五六七八九十")
 	if strings.Contains(long, "一二三四五六七八") {

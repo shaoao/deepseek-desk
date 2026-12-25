@@ -431,8 +431,12 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 						}
 					})
 
-					// Frosted fade at the junction with the 新对话 button: rows
-					// scroll under a soft blurred edge instead of clipping hard.
+					// Soft frosted fade at the junction with the 新对话 button and
+					// the footer: rows dissolve into the sidebar surface instead of
+					// clipping at a hard edge. The gradient is the visible layer (a
+					// bare Blur material would paint a hard-edged rectangle); keeping
+					// it gradient-only also means the fade costs nothing per frame
+					// while the sidebar slides.
 					topTarget := float32(0)
 					if a.sessScroll.Y > 4 {
 						topTarget = 1
@@ -447,9 +451,6 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 							{Color: ui.Transparent, At: 1},
 						},
 					})
-					if !moving {
-						topFade.Material(glass.Blur{Radius: 16})
-					}
 
 					fadeTarget := float32(0)
 					if snap.HasMore || (a.sessScroll.MaxY > 0 && a.sessScroll.Y < a.sessScroll.MaxY-4) {
@@ -465,9 +466,6 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 							{Color: p.sidebarSolid, At: 0.92},
 						},
 					})
-					if !moving {
-						fade.Material(glass.Blur{Radius: 18})
-					}
 				})
 
 				// Infinite scroll: request the next page as the bottom nears.
@@ -1193,8 +1191,9 @@ func (a *App) banner(c *ui.Context, p palette, kind, text, action string) {
 
 // welcomeGreeting returns a short, poetic greeting chosen from the local time
 // of day. It stays brief (晚霞落窗，小奥 / 入夜了，小奥) and rotates through a
-// few witty lines each day; some lines include the user's name, some do not.
-// The pick is deterministic for the current hour so repaints never shuffle it.
+// handful of witty lines each day; some lines include the user's name, some
+// do not. The pick is deterministic for the current hour so repaints never
+// shuffle it.
 type welcomeLine struct {
 	withName bool
 	text     string
@@ -1204,37 +1203,72 @@ var welcomeLines = [][]welcomeLine{
 	{ // 5–8 清晨
 		{true, "晨光落窗，%s"},
 		{true, "早呀，%s"},
+		{true, "%s，天亮了"},
+		{true, "清晨好，%s"},
 		{false, "新的一天，慢慢来"},
+		{false, "先伸个懒腰吧"},
+		{false, "早安，今天也发光"},
+		{false, "风刚睡醒，你呢"},
 	},
 	{ // 8–11 上午
 		{true, "日光正好，%s"},
 		{true, "上午好，%s"},
+		{true, "%s，元气满格"},
+		{true, "上午的茶，%s"},
 		{false, "风很轻，慢慢想"},
+		{false, "先喝口水再继续"},
+		{false, "今天也慢慢来"},
+		{false, "阳光正好，别着急"},
 	},
 	{ // 11–13 午间
-		{true, "午饭吃了吗，%s"},
+		{true, "%s，午饭吃了吗"},
 		{true, "午安，%s"},
+		{true, "%s，记得吃饭"},
+		{true, "午间小憩，%s"},
 		{false, "歇一会儿再出发"},
+		{false, "先吃饭，天大的事"},
+		{false, "午安，做个好梦"},
+		{false, "填饱肚子再说"},
 	},
 	{ // 13–17 下午
 		{true, "午后微光，%s"},
 		{true, "下午好，%s"},
+		{true, "%s，来杯茶吗"},
+		{true, "晒晒太阳，%s"},
 		{false, "茶还温着，慢慢聊"},
+		{false, "下午容易犯困呀"},
+		{false, "伸个懒腰，继续"},
+		{false, "窗外有风，慢慢说"},
 	},
 	{ // 17–19 傍晚
 		{true, "晚霞落窗，%s"},
 		{true, "傍晚好，%s"},
+		{true, "%s，下班了吗"},
+		{true, "暮色里，%s"},
 		{false, "暮色正温柔"},
+		{false, "今天辛苦了"},
+		{false, "晚霞替你收个尾"},
+		{false, "风把黄昏吹来了"},
 	},
 	{ // 19–23 晚上
 		{true, "入夜了，%s"},
 		{true, "晚上好，%s"},
+		{true, "%s，星星出来了"},
+		{true, "灯下，%s"},
 		{false, "灯火可亲，慢慢问"},
+		{false, "今晚想聊点什么"},
+		{false, "夜色正好，慢慢说"},
+		{false, "月亮今晚值班"},
 	},
 	{ // 23–5 深夜
 		{true, "夜深了，%s"},
 		{true, "晚安，%s，早点睡"},
+		{true, "%s，别熬太晚"},
+		{true, "夜猫子%s"},
 		{false, "星河作伴，慢慢来"},
+		{false, "快去睡吧，明天见"},
+		{false, "月亮都打哈欠了"},
+		{false, "夜很静，早点休息"},
 	},
 }
 
@@ -1266,15 +1300,20 @@ func welcomeGreeting(now time.Time, rawName string) string {
 	slot := welcomeHourSlot(now.Hour())
 	lines := welcomeLines[slot]
 	if name == "" {
-		// Logged out / no name: use the line that reads well on its own.
-		for i := len(lines) - 1; i >= 0; i-- {
-			if !lines[i].withName {
-				return lines[i].text
+		// Logged out / no name: rotate through the lines that read well on
+		// their own instead of pinning one fixed sentence per time slot.
+		plain := make([]welcomeLine, 0, len(lines))
+		for _, l := range lines {
+			if !l.withName {
+				plain = append(plain, l)
 			}
 		}
-		return "今天想聊点什么？"
+		if len(plain) == 0 {
+			return "今天想聊点什么？"
+		}
+		return plain[(now.YearDay()+slot)%len(plain)].text
 	}
-	idx := (now.YearDay() + slot*2) % len(lines)
+	idx := (now.YearDay() + slot*3) % len(lines)
 	line := lines[idx]
 	if line.withName {
 		return fmt.Sprintf(line.text, name)

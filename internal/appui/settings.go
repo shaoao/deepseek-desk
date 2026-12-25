@@ -237,7 +237,7 @@ var settingsSearchIndex = []settingsSearchItem{
 	{"chat", "默认开启深度思考", "深度思考 思考 推理 默认 think reasoning default"},
 	{"chat", "默认开启联网搜索", "联网 搜索 上网 网页 搜索网络 web search online"},
 	{"chat", "显示生成统计", "速度 token 统计 生成速度 用时 耗时 tokens speed stats"},
-	{"chat", "发送动画", "发送 动画 消息 气泡 升起 流光 丝带 羽毛 礼花 send animation"},
+	{"chat", "发送动画", "发送 动画 消息 气泡 升起 流光 丝带 羽毛 礼花 默认 随机 send animation"},
 	{"chat", "重新生成时保留对比", "重新生成 对比 保留 旧回答 并排 regenerate compare"},
 	{"memory", "启用长期记忆", "记忆 长期记忆 开启 关闭 memory enable"},
 	{"memory", "自动整理记忆", "记忆 长期记忆 自动整理 自动记忆 memory auto"},
@@ -678,8 +678,9 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 	})
 }
 
-// settingsSendAnimPicker lets the user choose one of five bespoke send-message
-// animations; the description under the segmented control updates live.
+// settingsSendAnimPicker lets the user choose the plain default, one of five
+// bespoke send-message animations, or random; the description under the
+// segmented control updates live.
 func (a *App) settingsSendAnimPicker(c *ui.Context, p palette) {
 	labels := make([]string, len(sendAnimStyles))
 	for i, st := range sendAnimStyles {
@@ -689,7 +690,7 @@ func (a *App) settingsSendAnimPicker(c *ui.Context, p palette) {
 		ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
 			ui.Column(c).Grow(1).Gap(3).Children(func() {
 				ui.Text(c, "发送动画").FontSize(13.5).FontWeight(500).TextColor(p.text)
-				ui.Text(c, "每次发出消息时新气泡的入场动画，五种可逐一体验").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+				ui.Text(c, "每次发出消息时新气泡的入场动画，可选默认、五种连贯动画或随机").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 			})
 		})
 		seg := ui.Segmented(c, &a.settingsSendAnimIdx, labels...)

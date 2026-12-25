@@ -1,5 +1,10 @@
 # 更新内容
 
+## 2026-12-25 — 多选退出背景块全程贴合、英文发送动画两行排版（0.6.48）
+
+- 多选退出背景块更顺滑：`chat.go` 移除 `selectExitPend` 隐藏再落位逻辑，`sessionRow` 每帧记录选中行实时位置，退出期间 `slidingIndicator` 以 `track` 模式直接贴合行的当前位置（`Jump` 位置/高度）并让透明度随 `motionHover` 淡入，背景块跟着「新对话」占位展开一路下滑，不再突然出现或二次跳动。
+- 英文发送动画选项换行：`settings.go` 在 `i18n.English()` 下用 `.Wrap()` 的自定义分段轨道渲染 7 个选项（`Default / Bubble rise / Light sweep / Ribbon / Feather drift / Confetti bloom / Random`），自动排成两行且保留选中胶囊与 hover 反馈；中文仍使用原生 `ui.Segmented`。
+
 ## 2026-12-25 — 修复退出多选后选中背景块跳动（0.6.47）
 
 - 修复退出多选时当前对话选中背景块二次跳动：`chat.go` 的 `landing` 阶段在列表落定帧隐藏 `sess-indicator`，等 `sessionRow` 回调写回最新 `sessSelPrev` 后再于下一帧 `sessIndSnap` 直接 Jump 到正确位置，不再先落到折叠前的旧坐标再动画一次；同时在 `selT <= 0.02` 时把 `draft-slot` 高度/透明度锁定为最终值（36 / 1），避免行在最后一帧出现亚像素漂移。

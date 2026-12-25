@@ -421,24 +421,19 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 						// The draft row paints its own solid accent fill; hide
 						// the translucent selection pill underneath it so no
 						// tinted edge peeks out around the button.
-						landing := a.selectExitPend && selT <= 0.02
-						if landing {
-							// The list has settled this frame, but the selected
-							// row's final bounds are only measured below. Keep
-							// the pill hidden for this one frame and snap it to
-							// the freshly measured row next frame; otherwise it
-							// first jumps to the stale (pre-collapse) position
-							// and then animates a second time, which reads as
-							// one bounce after returning from multi-select.
-							a.selectExitPend = false
-						}
-						indVisible := a.sessIndValid && !a.selectMode && selT <= 0.02 && !landing
+						// The selection pill stays visible throughout the exit
+						// (fading back in) and follows the selected row each
+						// frame instead of appearing only after the list has
+						// settled, so returning from multi-select never reads
+						// as a sudden pop or a second bounce.
+						exitTracking := !a.selectMode && selT > 0.001
+						indVisible := a.sessIndValid && !a.selectMode
 						if snap.CurrentID == "" {
 							indVisible = false
 						}
 						listCol.Children(func() {
 							a.slidingIndicator(c, p, "sess-indicator",
-								a.sessIndY, a.sessIndH, indVisible, a.sessIndSnap, 10, 10)
+								a.sessIndY, a.sessIndH, indVisible, a.sessIndSnap, exitTracking, 10, 10)
 							a.sessIndSnap = false
 							for i := range snap.Sessions {
 								if snap.Sessions[i].Draft {
@@ -496,11 +491,6 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 							a.sessIndY = a.sessSelPrev.Y - listPrev.Y
 							a.sessIndH = a.sessSelPrev.H
 							a.sessIndValid = true
-							if landing {
-								// Use the settled row bounds measured this frame
-								// as the snap target for the next one.
-								a.sessIndSnap = true
-							}
 						} else {
 							a.sessIndValid = false
 						}
@@ -661,7 +651,6 @@ func (a *App) enterSelectMode(seed string) {
 	a.confirmDelete = ""
 	a.shareConfirm = ""
 	a.selectMode = true
-	a.selectExitPend = false
 	a.selectIDs = map[string]bool{}
 	if seed != "" {
 		a.selectIDs[seed] = true
@@ -675,7 +664,6 @@ func (a *App) exitSelectMode() {
 		return
 	}
 	a.selectMode = false
-	a.selectExitPend = true
 	a.selectIDs = nil
 	a.deleteBatch = nil
 	a.redraw()
@@ -837,7 +825,7 @@ func (a *App) brandHeader(c *ui.Context, p palette) {
 // position and height spring toward the measured bounds of the active row,
 // so changing selection glides the block across the list instead of
 // cross-fading each row's background in place.
-func (a *App) slidingIndicator(c *ui.Context, p palette, key string, top, height float32, visible, snap bool, insetL, insetR float32) {
+func (a *App) slidingIndicator(c *ui.Context, p palette, key string, top, height float32, visible, snap, track bool, insetL, insetR float32) {
 	ind := ui.Box(c).Key(key).Absolute().Left(insetL).Right(insetR).Radius(9).
 		Background(p.accent.Alpha(0.14)).IgnoreInput(true)
 	alpha := float32(0)
@@ -851,6 +839,14 @@ func (a *App) slidingIndicator(c *ui.Context, p palette, key string, top, height
 		y = ind.Jump("ind-y", top)
 		h = ind.Jump("ind-h", height)
 		al = ind.Jump("ind-a", alpha)
+	} else if track {
+		// During the multi-select exit the pill is glued to the row's live
+		// position (measured last frame) while its opacity eases in, so it
+		// rides down with the expanding 新对话 slot instead of lagging or
+		// popping into place at the end.
+		y = ind.Jump("ind-y", top)
+		h = ind.Jump("ind-h", height)
+		al = ind.AnimateTo("ind-a", alpha, motionHover)
 	} else {
 		y = ind.AnimateTo("ind-y", top, motionIndicator)
 		h = ind.AnimateTo("ind-h", height, motionIndicator)
@@ -1004,7 +1000,10 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 			a.sessionMoreButton(c, p, s)
 		}
 	})
-	if selected && !a.selectMode && selT <= 0.02 {
+	if selected && !s.Draft {
+		// Track the active row every frame, including while multi-select is
+		// open and during its exit, so the selection pill finds the row at
+		// its live position instead of a stale pre-collapse coordinate.
 		a.sessSelPrev = row.Bounds()
 	}
 }

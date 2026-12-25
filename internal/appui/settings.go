@@ -2,11 +2,13 @@ package appui
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
 	"time"
 
+	"deepmac/internal/i18n"
 	"deepmac/internal/model"
 	"deepmac/internal/service"
 	"deepmac/internal/transport"
@@ -359,7 +361,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 	side.Children(func() {
 		if strings.TrimSpace(a.settingsQuery) == "" {
 			a.slidingIndicator(c, p, "settings-indicator",
-				a.settingsIndY, a.settingsIndH, a.settingsValid, a.settingsSnap, 8, 8)
+				a.settingsIndY, a.settingsIndH, a.settingsValid, a.settingsSnap, false, 8, 8)
 			a.settingsSnap = false
 		}
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(4, 10, 10, 10).Children(func() {
@@ -719,17 +721,48 @@ func (a *App) settingsSendAnimPicker(c *ui.Context, p palette) {
 				ui.Text(c, T("每次发出消息时新气泡的入场动画，可选默认、五种连贯动画或随机")).FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 			})
 		})
-		seg := ui.Segmented(c, &a.settingsSendAnimIdx, labels...)
-		if seg.Changed() {
-			idx := a.settingsSendAnimIdx
-			if idx < 0 {
-				idx = 0
+		if i18n.English() {
+			// Seven English labels are wider than the settings column, so use
+			// a wrapping segmented track: options flow onto a second line
+			// instead of clipping off the right edge, while keeping the same
+			// raised-pill grammar as the native control.
+			ui.Row(c).Key("send-anim-seg").FillWidth().Wrap().AlignItems(ui.Center).Gap(4).
+				Padding(4).Radius(10).Background(p.surface).Border(1, p.border).Children(func() {
+				for i, label := range labels {
+					idx := i
+					active := a.settingsSendAnimIdx == i
+					opt := ui.Row(c).Key(fmt.Sprintf("send-anim-opt-%d", i)).Height(28).
+						Padding(0, 12).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					opt.OnClick(func() {
+						a.settingsSendAnimIdx = idx
+						id := sendAnimStyles[idx].ID
+						a.svc.PatchSettings(func(st *model.Settings) { st.SendAnim = id })
+						a.redraw()
+					})
+					if active {
+						opt.Background(p.bg).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.12))
+					} else if opt.Hovered() {
+						opt.Background(p.surfaceHov)
+					}
+					opt.Children(func() {
+						ui.Text(c, label).FontSize(12.5).FontWeight(500).
+							TextColor(pick(active, p.text, p.muted))
+					})
+				}
+			})
+		} else {
+			seg := ui.Segmented(c, &a.settingsSendAnimIdx, labels...)
+			if seg.Changed() {
+				idx := a.settingsSendAnimIdx
+				if idx < 0 {
+					idx = 0
+				}
+				if idx >= len(sendAnimStyles) {
+					idx = len(sendAnimStyles) - 1
+				}
+				id := sendAnimStyles[idx].ID
+				a.svc.PatchSettings(func(st *model.Settings) { st.SendAnim = id })
 			}
-			if idx >= len(sendAnimStyles) {
-				idx = len(sendAnimStyles) - 1
-			}
-			id := sendAnimStyles[idx].ID
-			a.svc.PatchSettings(func(st *model.Settings) { st.SendAnim = id })
 		}
 		cur := sendAnimStyles[0]
 		if a.settingsSendAnimIdx >= 0 && a.settingsSendAnimIdx < len(sendAnimStyles) {

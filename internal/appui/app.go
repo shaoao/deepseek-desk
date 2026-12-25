@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.47"
+const Version = "0.6.48"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -200,9 +200,8 @@ type App struct {
 	deleteBatch     []string // multi-select delete confirmation targets
 
 	// Sidebar multi-select mode.
-	selectMode     bool
-	selectIDs      map[string]bool
-	selectExitPend bool // re-snap the selection pill once the exit settles
+	selectMode bool
+	selectIDs  map[string]bool
 
 	// Full-text conversation search modal.
 	searchOpen     bool

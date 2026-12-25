@@ -51,11 +51,17 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 	if text == "" && len(files) == 0 {
 		return
 	}
-	// Only the bubble the user just sent plays the Messages-style entrance;
+	style := a.sendAnimKind
+	if style == "" {
+		style = normalizeSendAnim(snap.Settings.SendAnim)
+	}
+	style = normalizeSendAnim(style)
+	// Only the bubble the user just sent plays the chosen send animation;
 	// history rows keep the quiet 10pt rise.
 	freshSend := a.sendAnimRow == rowKey && !a.sendAnimAt.IsZero() &&
-		time.Since(a.sendAnimAt) < 1200*time.Millisecond &&
+		time.Since(a.sendAnimAt) < sendAnimFreshWindow &&
 		(a.sendAnimSession == snap.CurrentID || a.sendAnimDraft)
+	animateSend := freshSend && !rendererReduceMotion(c)
 	ui.Column(c).Key(fmt.Sprintf("u-%d", rowKey)).FillWidth().AlignItems(ui.End).Gap(2).Children(func() {
 		rowTransition := ui.ElementTransition{
 			Animation: &motionSend,
@@ -63,7 +69,7 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 			Position:  true,
 		}
 		if freshSend {
-			// The bubble itself carries the rise/scale/fade, anchored at its
+			// The bubble itself carries the chosen entrance, anchored at its
 			// lower-right corner so it grows out toward the send button.
 			rowTransition.Enter = nil
 		}
@@ -71,32 +77,44 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 			FillWidth().Justify(ui.End)
 		row.Children(func() {
 			bubble := ui.Column(c).Key(fmt.Sprintf("ububble-%d", rowKey)).MaxWidth(560).
-				Background(p.userBubble).Radius(18).Padding(10, 14).Gap(8)
-			if freshSend {
-				bubble.TransformOrigin(1, 1).Transition(ui.ElementTransition{
-					Animation: &motionSendBubble,
-					Enter:     &ui.Motion{Y: 24, X: 10, Scale: 0.84, Opacity: 0},
+				Radius(18).Padding(10, 14).TransformOrigin(1, 1)
+			if animateSend {
+				// The bubble's fill and particles are painted by one Draw pass
+				// per frame; Keyframes drives its transform and text fade on
+				// the same clock. This is deterministic, so every send plays.
+				t0 := a.sendAnimAt
+				dur := sendAnimDuration(style)
+				bubble.Draw(func(pt *ui.Painter, r ui.Rect) {
+					sendAnimBackground(pt, r, p, style, t0, dur)
+				}).DrawOver(func(pt *ui.Painter, r ui.Rect) {
+					sendAnimForeground(pt, r, p, style, t0, dur, text)
 				})
+				applySendAnimBubbleMotion(bubble, style, rowKey)
+			} else {
+				bubble.Background(p.userBubble)
 			}
 			bubble.Children(func() {
-				if len(files) > 0 {
-					a.renderFiles(c, p, m)
+				content := ui.Column(c).Key(fmt.Sprintf("ucontent-%d", rowKey)).FillWidth().Gap(8)
+				if animateSend {
+					content.Opacity(sendAnimContentOpacity(content, style, rowKey))
 				}
-				if text != "" {
-					st := snap.Settings
-					ui.Text(c, text).FontSize(float32(st.FontSize)).LineHeight(float32(st.LineHeight)).
-						LetterSpacing(float32(st.LetterSpacing)).TextColor(p.text).Selectable()
-				}
+				content.Children(func() {
+					if len(files) > 0 {
+						a.renderFiles(c, p, m)
+					}
+					if text != "" {
+						st := snap.Settings
+						ui.Text(c, text).FontSize(float32(st.FontSize)).LineHeight(float32(st.LineHeight)).
+							LetterSpacing(float32(st.LetterSpacing)).TextColor(p.text).Selectable()
+					}
+				})
 			})
 		})
 		// Quiet actions under the user bubble: copy and edit. Right after a
 		// send they ease in behind the bubble instead of popping in at once.
 		actions := ui.Row(c).Key(fmt.Sprintf("uact-%d", rowKey)).Gap(1).AlignItems(ui.Center).Padding(0, 4, 2, 0)
-		if freshSend {
-			actions.Transition(ui.ElementTransition{
-				Animation: &motionSendActions,
-				Enter:     &ui.Motion{Y: 6, Opacity: 0},
-			})
+		if animateSend {
+			applySendAnimActions(actions, style, rowKey)
 		}
 		actions.Children(func() {
 			copied := a.copiedID == m.ID && m.ID != ""
@@ -197,7 +215,7 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 	trace := hasTrace(m)
 	raw := model.VisibleAssistantText(m.Text(), m.Status == model.StatusStream)
 	hasText := hasVisibleText(raw)
-	live := m.Status == model.StatusStream
+	live := m.Status == model.StatusStream && snap.Streaming
 	ls := float32(snap.Settings.LetterSpacing)
 
 	compareMode := 0
@@ -653,6 +671,12 @@ type statAnimState struct {
 	rateEMA      float64
 	live         bool
 	saved        bool // final numbers already written to the 7-day local store
+
+	// clock accumulates only active generation time. Wall-clock gaps from
+	// macOS sleep or the app being suspended are ignored, so a short reply
+	// can never come back showing 1362 seconds.
+	clock   float64
+	clockAt time.Time
 }
 
 type statSample struct {
@@ -739,6 +763,20 @@ func usageOutputTokens(u *model.UsageBreakdown) int64 {
 	return out
 }
 
+// formatStatSeconds keeps short answers readable in seconds and switches to
+// minutes once the duration passes a minute, instead of showing "1362.04 秒".
+func formatStatSeconds(sec float64) string {
+	if sec < 0 {
+		sec = 0
+	}
+	if sec < 60 {
+		return strconv.FormatFloat(sec, 'f', 2, 64) + " 秒"
+	}
+	m := int(sec) / 60
+	rest := sec - float64(m*60)
+	return fmt.Sprintf("%d 分 %04.1f 秒", m, rest)
+}
+
 // renderStats draws the optional live generation statistics row: output speed,
 // token count and elapsed time. Numbers ease toward their targets so counting
 // feels animated rather than jumping.
@@ -815,11 +853,25 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 	targetElapsed := float64(0)
 	targetSpeed := float64(0)
 	if live {
-		if start := a.statStart[m.ID]; !start.IsZero() {
-			targetElapsed = now.Sub(start).Seconds()
-			if targetElapsed < 0.1 {
-				targetElapsed = 0.1
+		if !st.live {
+			st.clock = 0
+			st.clockAt = time.Time{}
+		}
+		if st.clockAt.IsZero() {
+			st.clockAt = now
+		} else if dtc := now.Sub(st.clockAt).Seconds(); dtc > 0 {
+			st.clockAt = now
+			// Normal frames are milliseconds apart; a multi-second gap is a
+			// sleep/suspend. Count only a small tick for it so the timer stays
+			// an honest measure of active generation time.
+			if dtc > 3 {
+				dtc = 0.25
 			}
+			st.clock += dtc
+		}
+		targetElapsed = st.clock
+		if targetElapsed < 0.1 {
+			targetElapsed = 0.1
 		}
 		// Record a token sample only when the count actually changes, plus a
 		// trailing sample so a stall ages old samples out of the window.
@@ -854,9 +906,12 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 		if st.live {
 			st.live = false
 			st.rateWindow = nil
-			// Freeze the real elapsed time and report a consistent average:
+			// Freeze the active elapsed time and report a consistent average:
 			// exact output tokens divided by the measured generation time.
-			if start := a.statStart[m.ID]; !start.IsZero() {
+			st.clockAt = time.Time{}
+			if st.clock > 0.05 {
+				st.finalElapsed = st.clock
+			} else if start := a.statStart[m.ID]; !start.IsZero() {
 				st.finalElapsed = now.Sub(start).Seconds()
 			} else if st.elapsed > 0 {
 				st.finalElapsed = float64(st.elapsed)
@@ -874,6 +929,20 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 			st.finalExact = true
 			if st.saved {
 				saveStat(int64(math.Round(targetTokens)))
+			}
+		}
+		if st.finalSpeed > 0.1 && outTokens > 0 {
+			// A previously persisted sample from an older build could contain
+			// wall-clock time inflated by sleep/stale streaming. An elapsed time
+			// far beyond output-tokens ÷ speed cannot be real; clamp it back to
+			// the plausible active duration.
+			plausible := outTokens / st.finalSpeed
+			if plausible > 0.15 && st.finalElapsed > plausible*1.7+3 {
+				st.finalElapsed = plausible
+				st.elapsed = float32(plausible)
+				if st.saved && !a.statStart[m.ID].IsZero() {
+					st.saved = false
+				}
 			}
 		}
 		if st.finalSpeed > 0 {
@@ -966,7 +1035,7 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 		}
 		if (st.hasRate || live) && (st.elapsed > 0.05 || live) {
 			sep()
-			ui.Text(c, strconv.FormatFloat(float64(st.elapsed), 'f', 2, 64)+" 秒").
+			ui.Text(c, formatStatSeconds(float64(st.elapsed))).
 				FontSize(11.5).TextColor(p.muted)
 		}
 	})

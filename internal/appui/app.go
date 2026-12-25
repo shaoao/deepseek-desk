@@ -79,6 +79,7 @@ type App struct {
 	settingsSpaceIdx    int    // letter-spacing preset index
 	settingsSpeedIdx    int    // read-aloud speed preset index
 	settingsWidthIdx    int    // content width preset index
+	settingsSendAnimIdx int    // send-message animation preset index
 	sidebarOpen         bool
 	// Responsive shell state: below collapseWidth the sidebar retracts on its
 	// own (and comes back above expandWidth unless the user changed it);
@@ -119,7 +120,9 @@ type App struct {
 	sendAnimRow     int
 	sendAnimSession string
 	sendAnimDraft   bool    // send started in a draft chat that may get a server id mid-animation
+	sendAnimKind    string  // animation style captured when the message was sent
 	sidebarAnimW    float32 // sidebar width measured during the last shell build
+	sidebarMoving   bool    // sidebar is mid-slide: use a flat fill instead of live glass blur
 	toneSel         string  // live dropdown value for Settings → 回答语气
 	settingsTheme   int     // 0 system, 1 light, 2 dark
 	accentID        string  // current theme accent id (also read by markdown paint callbacks)
@@ -674,6 +677,7 @@ func (a *App) markSendAnimation(snap service.Snapshot) {
 			a.sendAnimRow = i
 			a.sendAnimSession = snap.CurrentID
 			a.sendAnimDraft = snap.CurrentID == ""
+			a.sendAnimKind = normalizeSendAnim(a.svc.Settings().SendAnim)
 			return
 		}
 	}
@@ -979,6 +983,23 @@ func (a *App) ComposerPanelDev(kind string) {
 }
 
 // SelectSessionDev selects a cached session before Start (dev preview flag).
+// PlaySendAnimDev replays a send animation on the newest user bubble for
+// offline visual verification of the five send styles.
+func (a *App) PlaySendAnimDev(style string) {
+	snap := a.svc.Snapshot()
+	for i := len(snap.Messages) - 1; i >= 0; i-- {
+		if snap.Messages[i].Role == model.RoleUser {
+			a.sendAnimAt = time.Now()
+			a.sendAnimRow = i
+			a.sendAnimSession = snap.CurrentID
+			a.sendAnimDraft = snap.CurrentID == ""
+			a.sendAnimKind = normalizeSendAnim(style)
+			a.redraw()
+			return
+		}
+	}
+}
+
 func (a *App) SelectSessionDev(id string) {
 	a.svc.SelectSession(id)
 }

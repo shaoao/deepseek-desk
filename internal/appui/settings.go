@@ -40,6 +40,7 @@ func (a *App) syncSettingsIndices(s model.Settings) {
 	a.settingsSpaceIdx = nearestIdx(s.LetterSpacing, spacePresets)
 	a.settingsSpeedIdx = nearestIdx(s.ReadSpeed, speedPresets)
 	a.settingsWidthIdx = nearestIdx(s.ContentWidth, widthPresets)
+	a.settingsSendAnimIdx = sendAnimIndex(s.SendAnim)
 }
 
 func (a *App) openSettings() {
@@ -236,6 +237,7 @@ var settingsSearchIndex = []settingsSearchItem{
 	{"chat", "默认开启深度思考", "深度思考 思考 推理 默认 think reasoning default"},
 	{"chat", "默认开启联网搜索", "联网 搜索 上网 网页 搜索网络 web search online"},
 	{"chat", "显示生成统计", "速度 token 统计 生成速度 用时 耗时 tokens speed stats"},
+	{"chat", "发送动画", "发送 动画 消息 气泡 短信 星尘 墨染 羽毛 礼花 send animation"},
 	{"chat", "重新生成时保留对比", "重新生成 对比 保留 旧回答 并排 regenerate compare"},
 	{"memory", "启用长期记忆", "记忆 长期记忆 开启 关闭 memory enable"},
 	{"memory", "自动整理记忆", "记忆 长期记忆 自动整理 自动记忆 memory auto"},
@@ -551,6 +553,9 @@ func (a *App) settingsBodyTab(c *ui.Context, p palette, snap service.Snapshot, t
 			s.ShowStats, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) { st.ShowStats = v })
 			})
+		a.settingsItem(c, p, "发送动画", func() {
+			a.settingsSendAnimPicker(c, p)
+		})
 		a.toggleRow(c, p, "重新生成时保留对比", "重新生成回答时保留旧回答，可在「新回答 / 旧回答 / 并排」之间一眼对比",
 			s.KeepRegenCompare, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) { st.KeepRegenCompare = v })
@@ -670,6 +675,40 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 				})
 			})
 		}
+	})
+}
+
+// settingsSendAnimPicker lets the user choose one of five bespoke send-message
+// animations; the description under the segmented control updates live.
+func (a *App) settingsSendAnimPicker(c *ui.Context, p palette) {
+	labels := make([]string, len(sendAnimStyles))
+	for i, st := range sendAnimStyles {
+		labels[i] = st.Name
+	}
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Column(c).Grow(1).Gap(3).Children(func() {
+				ui.Text(c, "发送动画").FontSize(13.5).FontWeight(500).TextColor(p.text)
+				ui.Text(c, "每次发出消息时新气泡的入场动画，五种可逐一体验").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+			})
+		})
+		seg := ui.Segmented(c, &a.settingsSendAnimIdx, labels...)
+		if seg.Changed() {
+			idx := a.settingsSendAnimIdx
+			if idx < 0 {
+				idx = 0
+			}
+			if idx >= len(sendAnimStyles) {
+				idx = len(sendAnimStyles) - 1
+			}
+			id := sendAnimStyles[idx].ID
+			a.svc.PatchSettings(func(st *model.Settings) { st.SendAnim = id })
+		}
+		cur := sendAnimStyles[0]
+		if a.settingsSendAnimIdx >= 0 && a.settingsSendAnimIdx < len(sendAnimStyles) {
+			cur = sendAnimStyles[a.settingsSendAnimIdx]
+		}
+		ui.Text(c, cur.Desc).FontSize(11.5).LineHeight(1.5).TextColor(p.muted).FillWidth()
 	})
 }
 

@@ -328,14 +328,27 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 	w := clampFloat(col.AnimateTo("width", target, motionSidebar), 0, sidebarWidth)
 	a.sidebarAnimW = w
 	col.Width(w)
-	if w < 1.5 {
+	if w < 0.5 {
+		a.sidebarAnimW = 0
 		return
 	}
-	// Frosted material with a translucent tint on top: only the sidebar,
-	// floating layers and the composer use glass.
-	col.Material(glass.Blur{Radius: 26})
+	// Live glass blur re-rasterizes a full-height layer every time its width
+	// changes. While the sidebar is sliding, use the matching solid tint so
+	// the 120 Hz width animation stays cheap, then restore frosted glass the
+	// instant it lands.
+	moving := math.Abs(float64(w-target)) > 0.01
+	a.sidebarMoving = moving
+	innerBG := p.sidebar
+	if moving {
+		col.Background(p.sidebarSolid)
+		innerBG = ui.Transparent
+	} else {
+		// Frosted material with a translucent tint on top: only the sidebar,
+		// floating layers and the composer use glass.
+		col.Material(glass.Blur{Radius: 26})
+	}
 	col.Children(func() {
-		inner := ui.Column(c).Width(sidebarWidth).FillHeight().Background(p.sidebar).
+		inner := ui.Column(c).Width(sidebarWidth).FillHeight().Background(innerBG).
 			BorderWidth(0, 1, 0, 0).BorderColor(p.border)
 		inner.Children(func() {
 			// Native traffic lights sit over the left part of this strip.
@@ -1182,6 +1195,36 @@ func (a *App) banner(c *ui.Context, p palette, kind, text, action string) {
 	})
 }
 
+// welcomeGreeting returns a short, poetic greeting chosen from the local time
+// of day and the account's display name.
+func welcomeGreeting(now time.Time, rawName string) string {
+	name := strings.TrimSpace(rawName)
+	rs := []rune(name)
+	if len(rs) > 8 {
+		name = string(rs[:8]) + "…"
+	}
+	if name == "" {
+		name = "朋友"
+	}
+	h := now.Hour()
+	switch {
+	case h >= 5 && h < 8:
+		return fmt.Sprintf("早安，%s。晨光很好，今天想探索什么？", name)
+	case h >= 8 && h < 11:
+		return fmt.Sprintf("上午好，%s。日光清亮，一起把问题想明白", name)
+	case h >= 11 && h < 13:
+		return fmt.Sprintf("午安，%s。忙里偷闲，想聊点什么？", name)
+	case h >= 13 && h < 17:
+		return fmt.Sprintf("下午好，%s。微风不燥，慢慢想，我陪你", name)
+	case h >= 17 && h < 19:
+		return fmt.Sprintf("傍晚好，%s。晚霞落窗，今天想分享什么？", name)
+	case h >= 19 && h < 23:
+		return fmt.Sprintf("晚上好，%s。夜色温柔，把问题交给清风吧", name)
+	default:
+		return fmt.Sprintf("夜深了，%s。星河作伴，慢慢问，我都在", name)
+	}
+}
+
 func (a *App) welcome(c *ui.Context, p palette, snap service.Snapshot) {
 	col := ui.Column(c).Key("welcome").Grow(1).FillWidth().Center().Padding(0, 24)
 	if !a.bootPaint {
@@ -1193,13 +1236,22 @@ func (a *App) welcome(c *ui.Context, p palette, snap service.Snapshot) {
 	}
 	col.Children(func() {
 		ui.Column(c).AlignItems(ui.Center).Gap(10).MaxWidth(700).Children(func() {
-			badge := ui.Column(c).Size(48, 48).Radius(24).Background(p.surface).
-				Border(1, p.border).Center().Margin(0, 0, 2, 0)
+			badge := ui.Column(c).Size(64, 64).Radius(15).Clip().
+				Shadow(0, 8, 22, 0, p.accent.Alpha(0.20)).Center().Margin(0, 0, 4, 0)
 			badge.Children(func() {
-				ui.Icon(c, iconSpark).Size(23, 23).TextColor(p.text)
+				if src := appIconSource(); src != nil {
+					ui.Image(c, src).Size(64, 64).Fit(ui.Cover)
+				} else {
+					ui.Box(c).Size(64, 64).Background(p.accent)
+				}
 			})
-			ui.Text(c, "有什么可以帮你？").FontSize(30).FontWeight(650).
-				LetterSpacing(-0.5).TextColor(p.text)
+			greeting := welcomeGreeting(time.Now(), snap.User.Name)
+			fontSize := float32(30)
+			if len([]rune(greeting)) > 20 {
+				fontSize = 27
+			}
+			ui.Text(c, greeting).FontSize(fontSize).FontWeight(650).
+				LetterSpacing(-0.5).TextColor(p.text).MaxWidth(700).TextAlign(ui.Center)
 			ui.Text(c, "原生 macOS 客户端 · 公式与代码原生排版").
 				FontSize(13.5).LetterSpacing(0.1).TextColor(p.muted)
 

@@ -33,7 +33,10 @@ var (
 	// quiet copy/edit actions settle in just after it lands.
 	motionSendBubble  = ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.20}}
 	motionSendActions = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut, Delay: 150 * time.Millisecond}
-	motionSidebar     = ui.Animation{Spring: ui.SpringOptions{Duration: 400 * time.Millisecond, Bounce: 0.10}} // response .40, damping .90
+	// Sidebar slide: one clean ease-out over ~330 ms. No spring overshoot or
+	// long tail, so the last frame lands exactly on the target and the content
+	// pane never snaps or settles twice.
+	motionSidebar = ui.Animation{Duration: 330 * time.Millisecond, Ease: ui.EaseOut}
 	// Composer: focusing lifts the card into place; every keystroke gives it
 	// a tiny spring kick so typing feels physical rather than static.
 	motionInputFocus = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.16}}

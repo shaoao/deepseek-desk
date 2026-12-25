@@ -37,14 +37,14 @@ func initMarkdownOptions(opts *markdown.Options) {
 	opts.Extensions = parser.Default | parser.ExtDollarMath
 	mathrender.Bind(opts)
 	opts.Theme = mdLight
-	// Streamed text arrives in soft, overlapping waves: a short catch-up
-	// window keeps the pace tied closely to the network so it never lags in
-	// bursts, while a longer ease-out fade lets each word materialize like
-	// ink settling into paper instead of popping in.
+	// Streamed text arrives in soft, overlapping waves: a ~95 ms catch-up
+	// keeps the pace tied closely to the network so it never lags in bursts,
+	// while a longer ease-out fade lets each word materialize like ink
+	// settling into paper instead of popping in.
 	opts.Reveal = &markdown.Reveal{
 		Unit:    markdown.ByWord,
-		CatchUp: 70 * time.Millisecond,
-		Fade:    240 * time.Millisecond,
+		CatchUp: 95 * time.Millisecond,
+		Fade:    340 * time.Millisecond,
 	}
 	opts.CodeBlock = func(c *ui.Context, b *markdown.CodeBlockView) { deepmacCodeBlock(c, b, false) }
 	// Citation chips, hover source cards and link handling. These read the

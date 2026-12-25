@@ -433,9 +433,29 @@ func (s *Service) buildSnapshotLocked() Snapshot {
 	}
 
 	if list := s.msgs[s.current]; len(list) > 0 {
+		// A cached transcript can contain a message still marked streaming
+		// from an interrupted app run (quit, crash, macOS sleep). Only the turn
+		// this service is actively running may stay streaming; everything else
+		// is finalised as stopped so its timer can never tick forever.
+		activeAssist := ""
+		if s.active != nil && s.active.running && s.active.sessionID == s.current {
+			activeAssist = s.active.assistLocalID
+		}
 		snap.Messages = make([]model.Message, len(list))
 		for i, m := range list {
-			snap.Messages[i] = m.Clone()
+			copyM := m.Clone()
+			if copyM.Role == model.RoleAssistant && copyM.Status == model.StatusStream &&
+				(activeAssist == "" || copyM.ID != activeAssist) {
+				copyM.Status = model.StatusStopped
+				if copyM.Error == "" {
+					copyM.Error = "已停止生成"
+				}
+				list[i].Status = model.StatusStopped
+				if list[i].Error == "" {
+					list[i].Error = "已停止生成"
+				}
+			}
+			snap.Messages[i] = copyM
 			if len(m.Fragments) > 0 {
 				// Clone is shallow for fragment strings, which are immutable.
 			}

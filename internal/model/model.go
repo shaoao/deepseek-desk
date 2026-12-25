@@ -559,6 +559,7 @@ type Settings struct {
 	AccentRecent            []string  `json:"accent_recent,omitempty"`             // recently used accent colors (preset ids or #RRGGBB)
 	MemoryEnabled           bool      `json:"memory_enabled"`                      // inject and store long-term memories
 	MemoryAuto              bool      `json:"memory_auto"`                         // extract new memories from what the user types
+	SendAnim                string    `json:"send_anim,omitempty"`                 // send-message animation style id
 }
 
 // Typography defaults and bounds for the reading-style settings.

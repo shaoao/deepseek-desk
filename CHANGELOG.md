@@ -7,6 +7,16 @@
 - 转盘抽奖指针与色块对齐：修复扇区角度表达式 `float32(-90+i)*seg` 的运算优先级错误（实际变成 `(-90+i)*seg`，导致非 8 等分转盘整体错位、指针总落在黑色分隔线上）；抽出 `wheelSectorBounds` 与 `wheelTargetRotation`，`renderCardWheel` 统一使用，指针精确落在所选色块中心；新增 `TestWheelTargetAlwaysCentersSelectedSectorUnderPointer` 覆盖 2–16 个选项与连续多轮抽签。
 - 流式输出时「回到底部」按钮显示主题色环形指示：当回答仍在生成且用户向上滚动离开底部时，按钮内绘制 62% 弧长的主题色圆环，以 1.15 秒/圈匀速旋转，使用 `Painter.AnimationFrame()` 仅在可见时请求重绘（不增加布局与定时器负担），输出结束或回到底部即消失；系统开启减少动态效果时保持静态弧线。
 - 发送消息的苹果短信式动画：仅对刚发送的那条用户气泡播放——以右下角为原点，从 `scale 0.84`、右移 10pt、下移 24pt、透明状态通过 420ms 轻微回弹弹簧（bounce 0.20）升起展开；气泡下的复制/编辑操作延迟 150ms 再淡入上浮，避免突兀出现；历史消息、会话切换与滚动复用不重播，新会话从草稿获得服务端 ID 时动画可平滑延续。
+- 重做发送消息动画并提供 5 种设置项：新增 `internal/appui/sendanim.go`，`发送动画` 保存在 `Settings.SendAnim`，设置 → 对话可逐一选择：
+  - **星尘吸入**（默认，用户指定）：字符从气泡四周旋转加速吸入中心亮点，短暂闪光后带弹簧过冲地释放并铺满气泡，气泡背景与文字随后凝形；`sendAnimForeground` 逐帧绘制 12 个真实字形粒子（取消息内容）。
+  - **短信气泡**：右下角原点 `0.58→1.06→0.985→1` 弹性缩放，双层主题色涟漪与细小火花从角落散开，气泡底色由主题色高光过渡回常态。
+  - **墨染涟漪**：多层墨色晕团从中心扩散、颜色由主题色混入后沉淀为气泡底色，配两道缓慢椭圆涟漪与三滴落入的墨点。
+  - **羽毛轻落**：气泡从右上方沿曲线飘落并带 2.6°→0° 轻微旋转，右上方绘制一根带羽枝的小羽毛与 14 点渐隐微光轨迹。
+  - **礼花绽放**：气泡弹性落定，20 片系统色系彩屑（方块/圆点/纸条）从右下角扇形喷出并受重力下落，同时伴随一次柔光；所有绘制均由 `Painter.AnimationFrame()` 驱动，逐帧插值在 `Draw`/`DrawOver` 中完成，`Keyframes` 只驱动气泡缩放/位移/旋转/文字淡入；不依赖新挂载子树的进入过渡（上一版实机不播放的原因），因此每次发送必播；开启减少动态效果时自动退化为静态气泡。
+- 首页：欢迎页徽章从圆圈星形图标改为 `appIconSource()` 的软件自有图标（64×64、`Radius(15)`、柔和主题色投影）；「有什么可以帮你？」替换为 `welcomeGreeting(now, snap.User.Name)` 按 5–8 / 8–11 / 11–13 / 13–17 / 17–19 / 19–23 / 夜间七时段返回的诗意问候，自动拼接用户名（过长截断 8 字，未登录显示“朋友”）。
+- 流式输出更丝滑：`markdown.Reveal` 调整为 `CatchUp: 95ms`、`Fade: 340ms`（原 70ms/240ms），`third_party/mygo/ui/markdown/reveal.go` 的透明度量化从 24 级提升到 64 级，缓出曲线下每帧连续变化、不再呈阶梯感。
+- 侧栏动画继续优化：`motionSidebar` 从 400ms 弹跳弹簧（bounce 0.10，存在过冲与长尾）改为 330ms ease-out 单段缓出；`sidebar` 宽度 `<0.5px` 时才停止绘制并归零，消除尾部 1.5px 的收尾跳动；滑动期间改用 `p.sidebarSolid` 纯色底替代实时 `glass.Blur` 毛玻璃（实时模糊会在宽度变化时每帧全高重栅格化），落定后立刻恢复磨砂质感。
+- 生成计时 Bug 修复（截图 `1362.04 秒`）：`statAnimState` 新增 `clock/clockAt`，`renderStats` 仅在真实渲染帧间累计活跃生成时间，间隔超过 3 秒（macOS 休眠/挂起）只按 0.25 秒计；`buildSnapshotLocked` 将不是当前活跃轮次的 `StatusStream` 残留消息归一为 `StatusStopped`（“已停止生成”），`renderAssistant` 的 `live` 同时要求 `snap.Streaming`，杜绝计时器无限跑；对旧版本已落盘的异常 `finalElapsed` 用 输出 token ÷ 速度 做合理性上限校正；超过 60 秒格式化为「X 分 YY.Y 秒」（`formatStatSeconds`）。
 - 引用角标悬停蓝线真正移除：`ui.Link` 构造返回时 `endBuild` 会立即执行 `afterInput` 回调，指针已悬停时下划线在 `LinkHoverUnderline(false)` 调用之前就已写入样式；`Element.LinkHoverUnderline(false)` 现在除设置 `noLinkHoverUnderline` 外，还会同步清除 `ts.underline/wavy/dotted/solid` 并置 `setUnderline`，后续重建帧同样先加后清，角标 hover 不再出现蓝线；普通链接悬停仍正常显示下划线（已用 headless UI 截图验证 hover 前后）。
 - 侧栏收起/展开动画性能：新增 `App.contentPaneW` 与 `nextContentPaneWidth`（`internal/appui/chat.go`），正文列由 `WidthPercent(100).MaxWidth(listMax)` 改为基于稳定列宽的显式 `Width(colW)`，输入框列同理；侧栏动画期间不再逐帧重排文字（打开时提前预留最终较窄宽度、居中列平滑位移，关闭时保持旧窄列宽、动画结束再一次性恢复），侧栏动画宽度钳制在 `[0, sidebarWidth]` 防止弹簧过冲裁切内容；新增 `TestContentPaneWidthStableDuringSidebarAnimation`。
 - 侧栏隐藏时在展开按钮右侧（Left 110）新增「新对话」图标按钮（`reveal-new-chat`，`iconCompose`），点击直接 `a.newChat()`，与展开按钮共用淡入/悬停反馈。

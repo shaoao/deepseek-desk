@@ -53,6 +53,7 @@ func main() {
 	rendererBench := flag.Int("renderer-bench", 0, "open N unique Mermaid diagrams for memory measurement (dev preview)")
 	lightboxDemo := flag.String("lightbox-demo", "", "open the zoomable viewer on a rendered item: chart|image (dev preview)")
 	collapsed := flag.Bool("collapsed", false, "start with the sidebar collapsed (dev preview)")
+	sendAnimDemo := flag.String("send-anim-demo", "", "replay this send animation on the newest user bubble (dev preview: inhale|imessage|ink|feather|confetti)")
 	skipLogin := flag.Bool("skip-login", false, "start directly on the native chat UI without the embedded login pane (dev preview)")
 	demoStream := flag.Bool("demo-stream", false, "start a synthetic local streaming answer at launch (offline preview)")
 	issueDemo := flag.Bool("issue-demo", false, "append a sample unfinished answer at launch (dev preview)")
@@ -121,6 +122,10 @@ func main() {
 		}
 		if *collapsed {
 			app.SetSidebarOpenDev(false)
+		}
+		if *sendAnimDemo != "" {
+			style := *sendAnimDemo
+			time.AfterFunc(900*time.Millisecond, func() { app.PlaySendAnimDev(style) })
 		}
 		if *newChat {
 			app.NewChatDev()

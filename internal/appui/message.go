@@ -244,23 +244,25 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 	}
 	ui.Row(c).Key(fmt.Sprintf("arow-%d", rowKey)).FillWidth().Justify(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MaxWidth(maxW).Gap(9).Children(func() {
-			// Quiet identity row + top-right copy action.
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-				badge := ui.Box(c).Size(20, 20).Radius(10).Background(p.surfaceHov).Center()
-				badge.Children(func() {
-					ui.Icon(c, iconSpark).Size(11, 11).TextColor(p.muted)
+			// Quiet status row. The assistant avatar is gone, and when there
+			// is a thinking trace the copy action sits on the 已思考 line
+			// instead of floating on a mostly empty row above it.
+			showHeaderCopy := !trace && (hasText || trace)
+			showStatus := assistantStatusPhase(p, m, live, hasText, trace).label != ""
+			if showStatus || showHeaderCopy {
+				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+					a.renderAssistantStatus(c, p, m, live, hasText, trace)
+					if showHeaderCopy {
+						ui.Spacer(c)
+						copied := a.copiedID == m.ID && m.ID != ""
+						a.actionButton(c, p, actionOpts{
+							key: fmt.Sprintf("acopy-%d", rowKey), icon: pickIcon(copied, iconCheck, iconCopy),
+							active: copied, tip: pickText(copied, "已复制", "复制回答"),
+							onClick: func() { a.copyMessage(m) },
+						})
+					}
 				})
-				a.renderAssistantStatus(c, p, m, live, hasText, trace)
-				ui.Spacer(c)
-				if hasText || trace {
-					copied := a.copiedID == m.ID && m.ID != ""
-					a.actionButton(c, p, actionOpts{
-						key: fmt.Sprintf("acopy-%d", rowKey), icon: pickIcon(copied, iconCheck, iconCopy),
-						active: copied, tip: pickText(copied, "已复制", "复制回答"),
-						onClick: func() { a.copyMessage(m) },
-					})
-				}
-			})
+			}
 
 			if m.AltAnswer != nil && !live {
 				a.renderCompareBar(c, p, snap, m)
@@ -276,7 +278,7 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 				}
 			}
 			if trace {
-				a.renderTrace(c, p, snap, m, live, hasText)
+				a.renderTrace(c, p, snap, m, live, hasText, rowKey)
 			}
 			if hasText {
 				a.mdRefMsg = m
@@ -512,39 +514,47 @@ func shimmeringStatusText(c *ui.Context, p palette, label string) {
 	})
 }
 
-// renderAssistantStatus shows one unambiguous phase capsule in the identity
-// row: 等待 / 思考中 / 生成正文 while live, and 完成 / 已停止 / 出错 once the turn
-// settles. It lives inside the fixed-height header row so it can never cover
-// message text or cause layout jumps.
-func (a *App) renderAssistantStatus(c *ui.Context, p palette, m model.Message, live, hasText, trace bool) {
-	label := ""
-	color := p.muted
-	phase := "ok"
+type assistantStatusInfo struct {
+	label string
+	color ui.Color
+	phase string
+}
+
+// assistantStatusPhase decides which phase capsule (if any) belongs in the
+// assistant row. Unfinished answers already show their reason banner and
+// continue/regenerate actions below, so they get no second capsule here.
+func assistantStatusPhase(p palette, m model.Message, live, hasText, trace bool) assistantStatusInfo {
 	switch {
 	case live && hasText:
-		label, color, phase = "生成正文", p.accent, "write"
+		return assistantStatusInfo{"生成正文", p.accent, "write"}
 	case live && trace:
-		label, color, phase = "思考中", p.accent, "think"
+		return assistantStatusInfo{"思考中", p.accent, "think"}
 	case live:
-		label, color, phase = "等待", p.muted, "wait"
+		return assistantStatusInfo{"等待", p.muted, "wait"}
 	case m.Status == model.StatusOK:
 		if m.NeedsContinue() {
-			// Unfinished answers already show a prominent reason banner with
-			// continue/regenerate actions below; a second "未完成" capsule in
-			// the header is redundant noise.
-			return
+			return assistantStatusInfo{}
 		}
 		if hasText || trace {
-			label, color, phase = "完成", p.muted, "done"
+			return assistantStatusInfo{"完成", p.muted, "done"}
 		}
 	case m.Status == model.StatusStopped:
-		label, color, phase = "已停止", p.muted, "stopped"
+		return assistantStatusInfo{"已停止", p.muted, "stopped"}
 	case m.Status == model.StatusError, m.Status == model.StatusTimeout, m.Status == model.StatusFiltered:
-		label, color, phase = "出错", p.danger, "error"
+		return assistantStatusInfo{"出错", p.danger, "error"}
 	}
-	if label == "" {
+	return assistantStatusInfo{}
+}
+
+// renderAssistantStatus shows one unambiguous phase capsule while live, and
+// 完成 / 已停止 / 出错 once the turn settles. It lives inside the fixed-height
+// header row so it can never cover message text or cause layout jumps.
+func (a *App) renderAssistantStatus(c *ui.Context, p palette, m model.Message, live, hasText, trace bool) {
+	st := assistantStatusPhase(p, m, live, hasText, trace)
+	if st.label == "" {
 		return
 	}
+	label, color, phase := st.label, st.color, st.phase
 	pill := ui.Row(c).Key("astatus:"+m.ID).Height(18).Padding(0, 7).Radius(9).
 		Background(p.surfaceHov).AlignItems(ui.Center).Gap(5).MaxLines(1)
 	pill.Children(func() {

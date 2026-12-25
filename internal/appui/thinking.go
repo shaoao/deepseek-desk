@@ -132,7 +132,7 @@ func thinkTail(s string, maxRunes int) (string, bool) {
 	return s[cut:], true
 }
 
-func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m model.Message, live, hasAnswer bool) {
+func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m model.Message, live, hasAnswer bool, rowKey int) {
 	frags := m.Fragments
 	id := m.ID
 	seconds := traceSeconds(frags)
@@ -161,24 +161,33 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 
 	ls := float32(a.svc.Settings().LetterSpacing)
 	ui.Column(c).Gap(7).Children(func() {
-		hdr := ui.Row(c).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-			Label("思考过程：" + label).OnClick(func() {
-			a.thinkOpen[id] = !open
-			a.redraw()
-		})
-		hdr.Children(func() {
-			ui.Icon(c, iconSpark).Size(14, 14).TextColor(p.muted)
-			ui.Text(c, label).FontSize(12.5).FontWeight(560).TextColor(p.muted)
-			if liveThinking {
-				breathingDot(c, p, 4, 4, 0, p.muted)
-			}
-			chev := ui.Icon(c, iconChevron)
-			rotTarget := float32(0)
-			if open {
-				rotTarget = 90
-			}
-			rot := chev.AnimateTo("rot", rotTarget, motionThink)
-			chev.Size(12, 12).TextColor(p.faint).Rotate(rot)
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+			hdr := ui.Row(c).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+				Label("思考过程：" + label).OnClick(func() {
+				a.thinkOpen[id] = !open
+				a.redraw()
+			})
+			hdr.Children(func() {
+				ui.Icon(c, iconSpark).Size(14, 14).TextColor(p.muted)
+				ui.Text(c, label).FontSize(12.5).FontWeight(560).TextColor(p.muted)
+				if liveThinking {
+					breathingDot(c, p, 4, 4, 0, p.muted)
+				}
+				chev := ui.Icon(c, iconChevron)
+				rotTarget := float32(0)
+				if open {
+					rotTarget = 90
+				}
+				rot := chev.AnimateTo("rot", rotTarget, motionThink)
+				chev.Size(12, 12).TextColor(p.faint).Rotate(rot)
+			})
+			ui.Spacer(c)
+			copied := a.copiedID == m.ID && m.ID != ""
+			a.actionButton(c, p, actionOpts{
+				key: fmt.Sprintf("acopy-%d", rowKey), icon: pickIcon(copied, iconCheck, iconCopy),
+				active: copied, tip: pickText(copied, "已复制", "复制回答"),
+				onClick: func() { a.copyMessage(m) },
+			})
 		})
 
 		// Manual collapse: the wrapper always stays mounted so closing never

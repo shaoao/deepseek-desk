@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"deepmac/internal/i18n"
 	"deepmac/internal/model"
 	"deepmac/internal/service"
 
@@ -289,15 +290,15 @@ func statusInfo(snap service.Snapshot) (label string, dot func(p palette) ui.Col
 	switch snap.Auth.Status {
 	case model.AuthAuthenticated:
 		if snap.Syncing {
-			return "同步中…", func(p palette) ui.Color { return p.muted }
+			return T("同步中…"), func(p palette) ui.Color { return p.muted }
 		}
-		return "已连接", func(p palette) ui.Color { return p.ok }
+		return T("已连接"), func(p palette) ui.Color { return p.ok }
 	case model.AuthUnauthenticated:
-		return "未登录", func(p palette) ui.Color { return p.warn }
+		return T("未登录"), func(p palette) ui.Color { return p.warn }
 	case model.AuthOffline:
-		return "离线 · 本地缓存", func(p palette) ui.Color { return p.faint }
+		return T("离线 · 本地缓存"), func(p palette) ui.Color { return p.faint }
 	default:
-		return "检查中…", func(p palette) ui.Color { return p.faint }
+		return T("检查中…"), func(p palette) ui.Color { return p.faint }
 	}
 }
 
@@ -353,9 +354,9 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 			ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
 				Padding(0, 12, 0, 12).Gap(2).Children(func() {
 				ui.Spacer(c)
-				searchBtn := iconButton(c, p, iconSearch, 26, "搜索对话（⌘K）", func() { a.openSearch() })
+				searchBtn := iconButton(c, p, iconSearch, 26, T("搜索对话（⌘K）"), func() { a.openSearch() })
 				searchBtn.Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.2)
-				sideBtn := iconButton(c, p, iconSidebar, 26, "收起侧边栏", func() { a.toggleSidebar() })
+				sideBtn := iconButton(c, p, iconSidebar, 26, T("收起侧边栏"), func() { a.toggleSidebar() })
 				sideBtn.Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.2)
 			})
 
@@ -371,17 +372,17 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 					// continuous motion rather than a hard swap.
 					ui.Box(c).Key("side-head").FillWidth().Height(42).Children(func() {
 						brand := ui.Column(c).Key("side-brand").Absolute().Left(0).Top(0).Right(0).Bottom(0).
-							Opacity(1-selT).Translate(0, -8*selT).IgnoreInput(selT > 0.4)
+							Opacity(clamp01(1-selT*1.9)).Translate(0, -10*selT).IgnoreInput(selT > 0.4)
 						brand.Children(func() { a.brandHeader(c, p) })
 						head := ui.Row(c).Key("side-select-head").Absolute().Left(0).Top(0).Right(0).Bottom(0).
 							AlignItems(ui.Center).Gap(8).Padding(0, 4, 0, 4).
 							Opacity(clamp01((selT-0.35)/0.65)).Translate(0, 10*(1-selT)).IgnoreInput(selT < 0.6)
 						head.Children(func() {
-							ui.Text(c, "选择对话").FontSize(15).FontWeight(660).LetterSpacing(0.2).
+							ui.Text(c, T("选择对话")).FontSize(15).FontWeight(660).LetterSpacing(0.2).
 								TextColor(p.text)
 							ui.Spacer(c)
 							closeBtn := ui.Box(c).Key("select-close").Size(26, 26).Radius(13).Center().
-								Cursor(ui.CursorPointer).Label("退出多选").OnClick(func() { a.exitSelectMode() })
+								Cursor(ui.CursorPointer).Label(T("退出多选")).OnClick(func() { a.exitSelectMode() })
 							closeHover := closeBtn.Hovered()
 							bgT := ui.Transparent
 							if closeHover {
@@ -420,7 +421,14 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 						// The draft row paints its own solid accent fill; hide
 						// the translucent selection pill underneath it so no
 						// tinted edge peeks out around the button.
-						indVisible := a.sessIndValid && !a.selectMode && selT < 0.5
+						if a.selectExitPend && selT <= 0.02 {
+							// The pill stays out of the way while the list
+							// settles, then lands directly on the active row
+							// instead of springing toward a moving target.
+							a.sessIndSnap = true
+							a.selectExitPend = false
+						}
+						indVisible := a.sessIndValid && !a.selectMode && selT <= 0.02
 						if snap.CurrentID == "" {
 							indVisible = false
 						}
@@ -430,25 +438,25 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 							a.sessIndSnap = false
 							for i := range snap.Sessions {
 								if snap.Sessions[i].Draft {
-									// The 新对话 button folds away in selection mode:
-									// its slot collapses while the list shifts up.
-									if selT < 0.998 {
-										slot := ui.Box(c).Key("draft-slot").FillWidth().
-											Height(36 * (1 - selT)).Clip().
-											Opacity(clamp01(1 - selT*1.4)).IgnoreInput(selT > 0.3)
-										slot.Children(func() {
-											a.sessionRow(c, p, snap, snap.Sessions[i], selT)
-										})
-									}
+									// The 新对话 button folds away in selection mode.
+									// Keep the slot mounted for the whole transition so
+									// its row never replays an enter animation on exit;
+									// only its height/opacity animate on the shared clock.
+									slot := ui.Box(c).Key("draft-slot").FillWidth().
+										Height(36 * (1 - selT)).Clip().
+										Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.25)
+									slot.Children(func() {
+										a.sessionRow(c, p, snap, snap.Sessions[i], selT)
+									})
 								}
 							}
 							for _, g := range groupSessions(snap.Sessions, time.Now()) {
 								ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).
-									Padding(10, 8, 3, 8).Children(func() {
+									Padding(10, 4, 3, 8).Children(func() {
 									if g.Pinned {
 										ui.Icon(c, iconPin).Size(10, 10).TextColor(p.accent)
 									}
-									ui.Text(c, g.Label).FontSize(11).FontWeight(600).LetterSpacing(0.4).
+									ui.Text(c, sessionGroupDisplay(g.Label)).FontSize(11).FontWeight(600).LetterSpacing(0.4).
 										TextColor(p.faint)
 									if g.Label == "今天" {
 										ui.Spacer(c)
@@ -532,7 +540,7 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 				// the same selection clock used by the header and rows.
 				ui.Box(c).Key("foot-swap").FillWidth().Height(50).Children(func() {
 					foot := ui.Column(c).Key("foot-normal").Absolute().Left(0).Top(0).Right(0).Bottom(0).
-						Padding(0, 10, 4, 10).Opacity(1-selT).Translate(0, 8*selT).IgnoreInput(selT > 0.4)
+						Padding(0, 10, 4, 10).Opacity(clamp01(1-selT*1.9)).Translate(0, 8*selT).IgnoreInput(selT > 0.4)
 					foot.Children(func() {
 						row := ui.Row(c).FillWidth().Height(46).Radius(12).
 							AlignItems(ui.Center).Gap(9).Padding(0, 8, 0, 6)
@@ -542,9 +550,9 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 						authed := snap.Auth.Status == model.AuthAuthenticated
 						if name == "" {
 							if authed {
-								name = "DeepSeek 账号"
+								name = T("DeepSeek 账号")
 							} else {
-								name = "未登录"
+								name = T("未登录")
 							}
 						}
 						rowBg := ui.Transparent
@@ -554,9 +562,9 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 						row.Background(row.AnimateColor("foot-bg", rowBg, motionHover))
 						row.Children(func() {
 							profile := ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(9).Clip().
-								Label("账号：" + name + "，" + label)
+								Label(T("账号：") + name + "，" + label)
 							if snap.Auth.Status == model.AuthUnauthenticated {
-								profile.Cursor(ui.CursorPointer).Label("登录").OnClick(func() { a.OpenLogin() })
+								profile.Cursor(ui.CursorPointer).Label(T("登录")).OnClick(func() { a.OpenLogin() })
 							}
 							profile.Children(func() {
 								avatar := ui.Box(c).Size(30, 30).Radius(15).Clip().
@@ -581,7 +589,7 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 									})
 								})
 							})
-							iconButton(c, p, iconGear, 30, "设置", func() {
+							iconButton(c, p, iconGear, 30, T("设置"), func() {
 								if a.settingsOpen {
 									a.closeSettings()
 								} else {
@@ -606,8 +614,10 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 // sidebarSelectButton is the quiet multi-select affordance on the 今天 group
 // header. It fades out on the shared selection clock as the sidebar switches.
 func (a *App) sidebarSelectButton(c *ui.Context, p palette, opacity float32) {
-	btn := ui.Box(c).Key("today-multi").Size(22, 22).Radius(6).Center().
-		Cursor(ui.CursorPointer).Label("多选对话").OnClick(func() { a.enterSelectMode("") })
+	// Same 24×24 footprint and right inset as the row's "..." button, so the
+	// two icons line up on the same vertical center line.
+	btn := ui.Box(c).Key("today-multi").Size(24, 24).Radius(7).Center().
+		Cursor(ui.CursorPointer).Label(T("多选对话")).OnClick(func() { a.enterSelectMode("") })
 	if opacity <= 0.02 {
 		btn.Opacity(0).IgnoreInput(true)
 	} else {
@@ -635,6 +645,7 @@ func (a *App) enterSelectMode(seed string) {
 	a.confirmDelete = ""
 	a.shareConfirm = ""
 	a.selectMode = true
+	a.selectExitPend = false
 	a.selectIDs = map[string]bool{}
 	if seed != "" {
 		a.selectIDs[seed] = true
@@ -648,6 +659,7 @@ func (a *App) exitSelectMode() {
 		return
 	}
 	a.selectMode = false
+	a.selectExitPend = true
 	a.selectIDs = nil
 	a.deleteBatch = nil
 	a.redraw()
@@ -697,9 +709,9 @@ func (a *App) selectActionBar(c *ui.Context, p palette, snap service.Snapshot) {
 			break
 		}
 	}
-	pinLabel := "置顶"
+	pinLabel := T("置顶")
 	if allPinned {
-		pinLabel = "取消置顶"
+		pinLabel = T("取消置顶")
 	}
 	a.selectActionButton(c, p, "sel-pin", iconPin, pinLabel, enabled, false, func() {
 		if !enabled || !a.selectMode {
@@ -708,7 +720,7 @@ func (a *App) selectActionBar(c *ui.Context, p palette, snap service.Snapshot) {
 		a.batchPinSessions(append([]string(nil), ids...), !allPinned)
 	})
 	ui.Box(c).Width(1).Height(20).Background(p.hairline).Margin(0, 12, 0, 12)
-	a.selectActionButton(c, p, "sel-del", iconTrash, "删除", enabled, true, func() {
+	a.selectActionButton(c, p, "sel-del", iconTrash, T("删除"), enabled, true, func() {
 		if !enabled || !a.selectMode {
 			return
 		}
@@ -774,13 +786,13 @@ func (a *App) batchPinSessions(ids []string, pinned bool) {
 		}
 		win.Update(func() {
 			if failed > 0 {
-				a.showToast(fmt.Sprintf("有 %d 个对话操作失败，请稍后重试", failed))
+				a.showToast(fmt.Sprintf(T("有 %d 个对话操作失败，请稍后重试"), failed))
 				return
 			}
 			if pinned {
-				a.showToast(fmt.Sprintf("已置顶 %d 个对话", len(ids)))
+				a.showToast(fmt.Sprintf(T("已置顶 %d 个对话"), len(ids)))
 			} else {
-				a.showToast(fmt.Sprintf("已取消置顶 %d 个对话", len(ids)))
+				a.showToast(fmt.Sprintf(T("已取消置顶 %d 个对话"), len(ids)))
 			}
 		})
 	}()
@@ -841,9 +853,15 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 	if s.Draft {
 		rowH, rowPad = 36, 10
 	}
+	// While the multi-select clock is running (entering or exiting), rows
+	// follow the collapsing checkbox / draft-slot directly instead of each
+	// chasing a moving target with its own 250 ms position transition. That
+	// double smoothing was what made exiting selection feel like it stuttered
+	// into place; normal list reorders keep the transition.
+	positionAnim := !a.selectMode && selT <= 0.001
 	row := ui.Row(c).Key(key).Transition(ui.ElementTransition{
 		Duration: 250 * time.Millisecond, Ease: ui.EaseOut,
-		Position: true, Size: true,
+		Position: positionAnim, Size: positionAnim,
 		Enter: &ui.Motion{Collapse: true, Opacity: 0},
 		Exit:  &ui.Motion{Collapse: true, Opacity: 0},
 	}).FillWidth().Height(rowH).Radius(10).AlignItems(ui.Center).Padding(0, rowPad, 0, rowPad)
@@ -938,6 +956,11 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 				})
 			}
 			title := s.DisplayTitle()
+			if s.Draft {
+				title = T("新对话")
+			} else {
+				title = chatTitleDisplay(title)
+			}
 			colTarget := p.text
 			if !selected {
 				colTarget = p.muted
@@ -948,12 +971,11 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 			if a.selectMode && !s.Draft {
 				colTarget = p.text
 			}
+			// Keep the title color static during the selection transition:
+			// re-rasterizing every row's glyphs each frame on a color animation
+			// was the other source of exit jank. The checkbox slide, row colors
+			// and footer swap already carry the motion.
 			col := ui.Color(colTarget)
-			if !s.Draft {
-				// Titles ease between muted and full contrast as selection
-				// mode enters / leaves, matching the check-circle clock.
-				col = row.AnimateColor("title-fg", colTarget, motionSelect)
-			}
 			ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(col).MaxLines(1).Grow(1)
 			if s.Draft {
 				ui.Text(c, "⌘N").FontSize(11).FontWeight(500).TextColor(col).Opacity(0.55)
@@ -966,7 +988,7 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 			a.sessionMoreButton(c, p, s)
 		}
 	})
-	if selected && !a.selectMode {
+	if selected && !a.selectMode && selT <= 0.02 {
 		a.sessSelPrev = row.Bounds()
 	}
 }
@@ -1030,7 +1052,7 @@ func (a *App) commitRename() {
 		if err := a.svc.RenameSession(ctx, id, title); err != nil {
 			win := a.win
 			if win != nil && !win.IsDestroyed() {
-				win.Update(func() { a.showToast("重命名失败：" + shortErr(err)) })
+				win.Update(func() { a.showToast(T("重命名失败：") + shortErr(err)) })
 			}
 		}
 	}()
@@ -1041,7 +1063,7 @@ func (a *App) commitRename() {
 // rename / pin / share / delete menu.
 func (a *App) sessionMoreButton(c *ui.Context, p palette, s model.Session) {
 	btn := ui.Box(c).Key("more:"+s.ID).Size(24, 24).Radius(7).Center().
-		Cursor(ui.CursorPointer).Label("对话操作")
+		Cursor(ui.CursorPointer).Label(T("对话操作"))
 	btn.OnClick(func() {
 		a.menuSession = s.ID
 		a.menuAnimSession = s.ID
@@ -1067,7 +1089,7 @@ func (a *App) sessionMoreButton(c *ui.Context, p palette, s model.Session) {
 func (a *App) sessionDelete(c *ui.Context, p palette, s model.Session) {
 	if a.confirmDelete == s.ID {
 		confirming := ui.Row(c).Height(24).Padding(0, 7).Radius(7).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Label("确认删除").OnClick(func() {
+			Cursor(ui.CursorPointer).Label(T("确认删除")).OnClick(func() {
 			a.confirmDelete = ""
 			a.svc.DeleteSession(s.ID)
 			a.forgetListSession(s.ID)
@@ -1075,12 +1097,12 @@ func (a *App) sessionDelete(c *ui.Context, p palette, s model.Session) {
 		bg := confirming.AnimateColor("del-bg", p.danger, motionHover)
 		confirming.Background(bg)
 		confirming.Children(func() {
-			ui.Text(c, "确认删除").FontSize(11).FontWeight(600).TextColor(p.inverseBg)
+			ui.Text(c, T("确认删除")).FontSize(11).FontWeight(600).TextColor(p.inverseBg)
 		})
 		return
 	}
 	btn := ui.Box(c).Size(24, 24).Radius(7).Center().Cursor(ui.CursorPointer).
-		Label("删除对话").OnClick(func() { a.confirmDelete = s.ID })
+		Label(T("删除对话")).OnClick(func() { a.confirmDelete = s.ID })
 	hovered := btn.Hovered()
 	bgTarget := ui.Transparent
 	if hovered {
@@ -1174,7 +1196,7 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 	}
 	reveal := ui.Box(c).Key("reveal-sidebar").Absolute().Left(78).Top(8).
 		Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
-		Label("展开侧边栏").OnClick(func() {
+		Label(T("展开侧边栏")).OnClick(func() {
 		if !a.sidebarOpen {
 			a.sidebarOpen = true
 			a.sidebarAutoHidden = false
@@ -1183,14 +1205,14 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 	})
 	search := ui.Box(c).Key("reveal-search").Absolute().Left(110).Top(8).
 		Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
-		Label("搜索对话（⌘K）").OnClick(func() {
+		Label(T("搜索对话（⌘K）")).OnClick(func() {
 		if !a.sidebarOpen {
 			a.openSearch()
 		}
 	})
 	newChat := ui.Box(c).Key("reveal-new-chat").Absolute().Left(142).Top(8).
 		Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
-		Label("新对话").OnClick(func() {
+		Label(T("新对话")).OnClick(func() {
 		if !a.sidebarOpen {
 			a.newChat()
 		}
@@ -1237,7 +1259,7 @@ func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 		// title centered as a quiet header.
 		ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
 			Justify(ui.Center).Padding(0, 72, 0, 16).Children(func() {
-			title := "新对话"
+			title := T("新对话")
 			for _, s := range snap.Sessions {
 				if s.ID == snap.CurrentID && !s.Draft && strings.TrimSpace(s.Title) != "" {
 					title = s.DisplayTitle()
@@ -1280,7 +1302,7 @@ func (a *App) mainSized(c *ui.Context, p palette, snap service.Snapshot, width f
 	ui.Column(c).Width(width).FillHeight().Background(p.bg).Children(func() {
 		ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
 			Justify(ui.Center).Padding(0, 72, 0, 16).Children(func() {
-			title := "新对话"
+			title := T("新对话")
 			for _, s := range snap.Sessions {
 				if s.ID == snap.CurrentID && !s.Draft && strings.TrimSpace(s.Title) != "" {
 					title = s.DisplayTitle()
@@ -1409,28 +1431,28 @@ const transcriptTopFadeH float32 = 20
 // notices.
 func (a *App) bannerFor(snap service.Snapshot) (kind, text, action string) {
 	if snap.Auth.Status == model.AuthUnauthenticated {
-		return "auth", "登录状态已失效或尚未登录。本地缓存仍保留。", "登录"
+		return "auth", T("登录状态已失效或尚未登录。本地缓存仍保留。"), T("登录")
 	}
 	if snap.Auth.Status == model.AuthOffline {
-		return "warn", "网络不可用，正在显示本地缓存；登录状态未受影响。", "重试"
+		return "warn", T("网络不可用，正在显示本地缓存；登录状态未受影响。"), T("重试")
 	}
 	if snap.VerifyRequired || snap.NoticeKind == "verify" {
 		text := snap.Notice
 		if text == "" {
-			text = "服务端拒绝了本次请求（业务码 1），需要完成安全验证。验证页已自动打开，验证完成后重新发送即可。"
+			text = T("服务端拒绝了本次请求（业务码 1），需要完成安全验证。验证页已自动打开，验证完成后重新发送即可。")
 		}
-		return "verify", text, "去验证"
+		return "verify", text, T("去验证")
 	}
 	if snap.Notice != "" {
 		switch snap.NoticeKind {
 		case "auth":
-			return "auth", snap.Notice, "登录"
+			return "auth", snap.Notice, T("登录")
 		case "error":
-			return "error", snap.Notice, "关闭"
+			return "error", snap.Notice, T("关闭")
 		case "warn":
-			return "warn", snap.Notice, "关闭"
+			return "warn", snap.Notice, T("关闭")
 		default:
-			return "info", snap.Notice, "关闭"
+			return "info", snap.Notice, T("关闭")
 		}
 	}
 	return "", "", ""
@@ -1601,16 +1623,38 @@ func welcomeGreeting(now time.Time, rawName string) string {
 			}
 		}
 		if len(plain) == 0 {
-			return "今天想聊点什么？"
+			return T("今天想聊点什么？")
 		}
-		return plain[(now.YearDay()+slot)%len(plain)].text
+		return T(plain[(now.YearDay()+slot)%len(plain)].text)
 	}
 	idx := (now.YearDay() + slot*3) % len(lines)
 	line := lines[idx]
 	if line.withName {
-		return fmt.Sprintf(line.text, name)
+		return fmt.Sprintf(T(line.text), name)
 	}
-	return line.text
+	return T(line.text)
+}
+
+// chatTitleDisplay translates built-in placeholder titles without touching
+// user-authored chat titles.
+func chatTitleDisplay(title string) string {
+	switch strings.TrimSpace(title) {
+	case "", "新对话", "对话", "未命名会话":
+		return T("新对话")
+	}
+	return title
+}
+
+// sessionGroupDisplay translates a canonical sidebar group label for display.
+// Dated groups keep a machine-readable Chinese pattern internally so they can
+// be recognized regardless of the active interface language.
+func sessionGroupDisplay(label string) string {
+	if i18n.English() {
+		if t, err := time.Parse("2006年1月2日", label); err == nil {
+			return t.Format("Jan 2, 2006")
+		}
+	}
+	return T(label)
 }
 
 func (a *App) welcome(c *ui.Context, p palette, snap service.Snapshot) {
@@ -1640,7 +1684,7 @@ func (a *App) welcome(c *ui.Context, p palette, snap service.Snapshot) {
 			}
 			ui.Text(c, greeting).FontSize(fontSize).FontWeight(650).
 				LetterSpacing(-0.5).TextColor(p.text).MaxWidth(700).TextAlign(ui.Center)
-			ui.Text(c, "原生 macOS 客户端 · 公式与代码原生排版").
+			ui.Text(c, T("原生 macOS 客户端 · 公式与代码原生排版")).
 				FontSize(13.5).LetterSpacing(0.1).TextColor(p.muted)
 
 			if a.mainW > 0 && a.mainW < 720 {
@@ -1654,13 +1698,13 @@ func (a *App) welcome(c *ui.Context, p palette, snap service.Snapshot) {
 				}
 				ui.Column(c).Gap(8).Margin(14, 0, 0, 0).Width(stackW).Children(func() {
 					for i, q := range suggestions {
-						a.suggestionCard(c, p, q, i, true)
+						a.suggestionCard(c, p, T(q), i, true)
 					}
 				})
 			} else {
 				ui.Row(c).Gap(10).Margin(18, 0, 0, 0).AlignItems(ui.Stretch).Children(func() {
 					for i, q := range suggestions {
-						a.suggestionCard(c, p, q, i, false)
+						a.suggestionCard(c, p, T(q), i, false)
 					}
 				})
 			}
@@ -1703,7 +1747,7 @@ func (a *App) suggestionCard(c *ui.Context, p palette, q string, idx int, fullWi
 		ui.Text(c, q).FontSize(13.5).FontWeight(540).LineHeight(1.42).
 			TextColor(p.text).Grow(1).MaxLines(2)
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "试试这样问").FontSize(11).LetterSpacing(0.1).TextColor(p.faint).Grow(1)
+			ui.Text(c, T("试试这样问")).FontSize(11).LetterSpacing(0.1).TextColor(p.faint).Grow(1)
 			arrow := ui.Box(c).Size(22, 22).Radius(11).Background(p.surfaceHov).Center()
 			arrow.Children(func() {
 				ui.Icon(c, iconArrowUp).Size(12, 12).TextColor(p.muted).Rotate(45)
@@ -1756,8 +1800,8 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 					a.attachmentsRow(c, p)
 					a.composerChipsRow(c, p)
 					ta := ui.TextArea(c.Key("composer-input:"+snap.CurrentID), &a.input).
-						Label("消息").
-						Placeholder("给 DeepSeek 发送消息…").
+						Label(T("消息")).
+						Placeholder(T("给 DeepSeek 发送消息…")).
 						PlaceholderColor(p.faint).
 						FontSize(float32(snap.Settings.FontSize)).
 						LineHeight(float32(snap.Settings.LineHeight)).
@@ -1908,15 +1952,15 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 						a.focusInput = false
 					}
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(0, 4, 0, 4).Children(func() {
-						toggleChip(c, p, iconSpark, "深度思考", snap.Settings.Thinking, func() { a.svc.ToggleThinking() })
-						toggleChip(c, p, iconGlobe, "联网搜索", snap.Settings.Search, func() { a.svc.ToggleSearch() })
+						toggleChip(c, p, iconSpark, T("深度思考"), snap.Settings.Thinking, func() { a.svc.ToggleThinking() })
+						toggleChip(c, p, iconGlobe, T("联网搜索"), snap.Settings.Search, func() { a.svc.ToggleSearch() })
 						ui.Spacer(c)
 						a.attachButton(c, p)
 						a.sendControl(c, p, snap, kb)
 					})
 				})
 			})
-			ui.Text(c, "内容由 AI 生成，请仔细甄别").
+			ui.Text(c, T("内容由 AI 生成，请仔细甄别")).
 				FontSize(11.5).LetterSpacing(0.1).TextColor(p.faint).AlignSelf(ui.Center)
 		})
 	})
@@ -2007,7 +2051,7 @@ func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot, kick 
 	enabled := !empty || stopMode
 
 	btn := ui.Box(c).Key("send-btn").Size(32, 32).Radius(16).Center().
-		Cursor(ui.CursorPointer).Label(pickText(stopMode, "停止生成", "发送")).
+		Cursor(ui.CursorPointer).Label(pickText(stopMode, T("停止生成"), T("发送"))).
 		OnClick(func() {
 			if stopMode {
 				a.svc.Stop()
@@ -2084,7 +2128,7 @@ func (a *App) scrollToEndButton(c *ui.Context, p palette, snap service.Snapshot)
 		}
 	}
 	btn := ui.Box(c).Key("to-end").Absolute().Right(28).Bottom(148).Size(34, 34).
-		Radius(17).Center().Cursor(ui.CursorPointer).Label("回到底部").
+		Radius(17).Center().Cursor(ui.CursorPointer).Label(T("回到底部")).
 		OnClick(func() {
 			if show {
 				// Glide back to the bottom through the list's own follow glide

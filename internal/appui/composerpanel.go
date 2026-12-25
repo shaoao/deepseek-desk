@@ -292,18 +292,18 @@ func (a *App) mentionPanelContent(c *ui.Context, p palette, snap service.Snapsho
 	panel.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(5, 10, 5, 10).Children(func() {
 			ui.Icon(c, iconChat).Size(12, 12).TextColor(p.faint)
-			ui.Text(c, "引用会话").FontSize(11).FontWeight(600).TextColor(p.faint)
+			ui.Text(c, T("引用会话")).FontSize(11).FontWeight(600).TextColor(p.faint)
 			if len(items) > 0 {
 				ui.Text(c, strconvItoa(len(items))).FontSize(10.5).TextColor(p.faint)
 			}
 			ui.Spacer(c)
-			ui.Text(c, "↑↓ 选择 · Enter 确认 · Esc 取消").FontSize(10.5).TextColor(p.faint)
+			ui.Text(c, T("↑↓ 选择 · Enter 确认 · Esc 取消")).FontSize(10.5).TextColor(p.faint)
 		})
 		if len(items) == 0 {
 			ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(3).Padding(16, 12).Children(func() {
-				ui.Text(c, "没有匹配的会话").FontSize(12.5).TextColor(p.muted)
+				ui.Text(c, T("没有匹配的会话")).FontSize(12.5).TextColor(p.muted)
 				if a.mentionQuery != "" {
-					ui.Text(c, "换个关键词，或清空 @ 后查看全部会话").FontSize(11).TextColor(p.faint)
+					ui.Text(c, T("换个关键词，或清空 @ 后查看全部会话")).FontSize(11).TextColor(p.faint)
 				}
 			})
 			return
@@ -338,7 +338,7 @@ func (a *App) mentionPanelContent(c *ui.Context, p palette, snap service.Snapsho
 						ui.Text(c, s.DisplayTitle()).FontSize(13).FontWeight(540).
 							TextColor(pickColor(selected, p.accent, p.text)).Grow(1).MaxLines(1)
 						if s.ID == snap.CurrentID {
-							ui.Text(c, "当前").FontSize(10).FontWeight(560).TextColor(p.faint).
+							ui.Text(c, T("当前")).FontSize(10).FontWeight(560).TextColor(p.faint).
 								Background(p.surfaceHov).Padding(1, 6).Radius(6)
 						}
 						ui.Text(c, shortTimeLabel(s.UpdatedAt)).FontSize(10.5).TextColor(p.faint)
@@ -356,11 +356,11 @@ func (a *App) slashPanelContent(c *ui.Context, p palette, snap service.Snapshot,
 	panel.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(5, 10, 5, 10).Children(func() {
 			ui.Icon(c, iconTerminal).Size(12, 12).TextColor(p.faint)
-			ui.Text(c, "指令").FontSize(11).FontWeight(600).TextColor(p.faint).Grow(1)
-			ui.Text(c, "↑↓ 选择 · Enter 选择 · Esc 取消").FontSize(10.5).TextColor(p.faint)
+			ui.Text(c, T("指令")).FontSize(11).FontWeight(600).TextColor(p.faint).Grow(1)
+			ui.Text(c, T("↑↓ 选择 · Enter 选择 · Esc 取消")).FontSize(10.5).TextColor(p.faint)
 		})
 		if len(items) == 0 {
-			ui.Text(c, "没有匹配的指令，可在 设置 → 指令 中添加").FontSize(12.5).TextColor(p.muted).Padding(8, 10)
+			ui.Text(c, T("没有匹配的指令，可在 设置 → 指令 中添加")).FontSize(12.5).TextColor(p.muted).Padding(8, 10)
 			return
 		}
 		ui.Scroll(c).Key("slash-scroll").FillWidth().MaxHeight(300).
@@ -390,9 +390,9 @@ func (a *App) slashPanelContent(c *ui.Context, p palette, snap service.Snapshot,
 							fg = p.accent
 						}
 						ui.Text(c, "/"+sc.Name).Font(cardCodeFont(p)).FontSize(12.5).FontWeight(560).TextColor(fg)
-						ui.Text(c, sc.Title).FontSize(12.5).FontWeight(540).
+						ui.Text(c, T(sc.Title)).FontSize(12.5).FontWeight(540).
 							TextColor(pickColor(selected, p.accent, p.text))
-						ui.Text(c, firstLine(sc.Body)).FontSize(11).TextColor(p.faint).Grow(1).MaxLines(1)
+						ui.Text(c, T(firstLine(sc.Body))).FontSize(11).TextColor(p.faint).Grow(1).MaxLines(1)
 					})
 				}
 			})
@@ -476,7 +476,7 @@ func (a *App) resolveMentionRefAsync(s model.Session, title string) {
 		}
 		if !ok {
 			a.dropMentionRef(title)
-			a.showToast("无法读取该会话的内容，请先打开它一次")
+			a.showToast(T("无法读取该会话的内容，请先打开它一次"))
 			a.redraw()
 			return
 		}
@@ -579,12 +579,12 @@ func (a *App) composerChipsRow(c *ui.Context, p palette) {
 			i, ch := i, ch
 			chip := ui.Row(c).Key("chip:"+ch.Name).Height(26).Padding(0, 4, 0, 9).Radius(13).
 				Gap(5).AlignItems(ui.Center).Background(p.accent.Alpha(0.10)).
-				Label("指令：" + ch.Title)
+				Label(T("指令：") + T(ch.Title))
 			chip.Children(func() {
 				ui.Icon(c, ch.Icon).Size(12, 12).TextColor(p.accent)
-				ui.Text(c, ch.Title).FontSize(11.5).FontWeight(540).TextColor(p.text).MaxLines(1)
+				ui.Text(c, T(ch.Title)).FontSize(11.5).FontWeight(540).TextColor(p.text).MaxLines(1)
 				x := ui.Box(c).Size(18, 18).Radius(9).Center().Cursor(ui.CursorPointer).
-					Label("移除指令 " + ch.Title).OnClick(func() { a.removeComposerChip(i) })
+					Label(T("移除指令 ") + T(ch.Title)).OnClick(func() { a.removeComposerChip(i) })
 				xbg := ui.Transparent
 				if x.Hovered() {
 					xbg = p.surfaceHov
@@ -599,16 +599,16 @@ func (a *App) composerChipsRow(c *ui.Context, p palette) {
 			pending := strings.TrimSpace(ref.Text) == ""
 			chip := ui.Row(c).Key("mchip:"+ref.Title).Height(26).Padding(0, 6, 0, 9).Radius(8).
 				Gap(5).AlignItems(ui.Center).Background(p.surface).Border(1, p.border).
-				Label("引用会话：" + ref.Title)
+				Label(T("引用会话：") + ref.Title)
 			chip.Children(func() {
 				ui.Text(c, "@").Font(cardCodeFont(p)).FontSize(12).FontWeight(600).
 					TextColor(p.accent).LineHeight(1)
 				ui.Text(c, ref.Title).FontSize(11.5).FontWeight(540).TextColor(p.text).MaxLines(1)
 				if pending {
-					ui.Text(c, "读取中…").FontSize(10).TextColor(p.faint).MaxLines(1)
+					ui.Text(c, T("读取中…")).FontSize(10).TextColor(p.faint).MaxLines(1)
 				}
 				x := ui.Box(c).Size(18, 18).Radius(9).Center().Cursor(ui.CursorPointer).
-					Label("移除引用 " + ref.Title).OnClick(func() { a.removeMentionRef(i) })
+					Label(T("移除引用 ") + ref.Title).OnClick(func() { a.removeMentionRef(i) })
 				xbg := ui.Transparent
 				if x.Hovered() {
 					xbg = p.surfaceHov
@@ -692,7 +692,7 @@ func shortTimeLabel(ms int64) string {
 	case day.Equal(today):
 		return t.Format("15:04")
 	case day.Equal(today.AddDate(0, 0, -1)):
-		return "昨天"
+		return T("昨天")
 	case y1 == y2:
 		return t.Format("01-02")
 	default:

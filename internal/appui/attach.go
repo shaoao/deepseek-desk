@@ -104,15 +104,15 @@ func humanSize(n int64) string {
 // UI thread (view build / win.Update callback).
 func (a *App) addAttachmentBytes(name, mime string, data []byte) {
 	if len(a.attachments) >= maxAttachCount {
-		a.showToast("最多上传 20 个文件")
+		a.showToast(T("最多上传 20 个文件"))
 		return
 	}
 	if len(data) == 0 {
-		a.showToast("文件为空，未添加")
+		a.showToast(T("文件为空，未添加"))
 		return
 	}
 	if len(data) > maxAttachBytes {
-		a.showToast("文件超过 100 MB，无法上传")
+		a.showToast(T("文件超过 100 MB，无法上传"))
 		return
 	}
 	if name == "" {
@@ -246,20 +246,20 @@ func isSupportedAttachName(name string) bool {
 
 func (a *App) pickFiles() {
 	if len(a.attachments) >= maxAttachCount {
-		a.showToast("最多上传 20 个文件")
+		a.showToast(T("最多上传 20 个文件"))
 		return
 	}
 	win := a.win
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:      win,
-			Title:       "选择要上传的文件",
-			ButtonLabel: "上传",
-			Message:     "支持 PDF、DOC、XLSX、PPT、图片、文本和代码文件，最多 20 个，每个 100 MB",
+			Title:       T("选择要上传的文件"),
+			ButtonLabel: T("上传"),
+			Message:     T("支持 PDF、DOC、XLSX、PPT、图片、文本和代码文件，最多 20 个，每个 100 MB"),
 			Multiple:    true,
 			Filters: []mygo.FileFilter{
-				{Name: "文档、图片、文本与代码", Extensions: supportedAttachExts},
-				{Name: "所有文件", Extensions: []string{"*"}},
+				{Name: T("文档、图片、文本与代码"), Extensions: supportedAttachExts},
+				{Name: T("所有文件"), Extensions: []string{"*"}},
 			},
 		})
 		if err != nil || len(paths) == 0 {
@@ -304,12 +304,12 @@ func (a *App) importAttachmentPaths(paths []string) {
 				return
 			}
 			if info.Size() > maxAttachBytes {
-				a.showToastOnUI("文件超过 100 MB，已跳过：" + name)
+				a.showToastOnUI(T("文件超过 100 MB，已跳过：") + name)
 				return
 			}
 			data, readErr := os.ReadFile(pth)
 			if readErr != nil {
-				a.showToastOnUI("无法读取文件：" + name)
+				a.showToastOnUI(T("无法读取文件：") + name)
 				return
 			}
 			nm := name
@@ -320,7 +320,7 @@ func (a *App) importAttachmentPaths(paths []string) {
 	}
 	wg.Wait()
 	if len(skipped) > 0 {
-		a.showToastOnUI("不支持该文件格式：" + skipped[0] + "（支持 PDF、DOC、XLSX、PPT、图片、文本、代码）")
+		a.showToastOnUI(T("不支持该文件格式：") + skipped[0] + T("（支持 PDF、DOC、XLSX、PPT、图片、文本、代码）"))
 	}
 }
 
@@ -383,7 +383,7 @@ func (a *App) handlePaste(c *ui.Context) func(string) bool {
 					if f == transfer.PNG {
 						mime = "image/png"
 					}
-					name = "粘贴的图片"
+					name = T("粘贴的图片")
 					break
 				}
 			}
@@ -403,13 +403,13 @@ func (a *App) handlePaste(c *ui.Context) func(string) bool {
 		// the composer stays compact and readable.
 		if text != "" && len([]rune(text)) >= 3000 {
 			if len(a.attachments) >= maxAttachCount {
-				a.showToast("最多上传 20 个文件")
+				a.showToast(T("最多上传 20 个文件"))
 				return false
 			}
 			a.attachSeq++
 			data := []byte(text)
 			att := &attachment{
-				Key: fmt.Sprintf("att-%d", a.attachSeq), Name: "粘贴的长文本.txt",
+				Key: fmt.Sprintf("att-%d", a.attachSeq), Name: T("粘贴的长文本.txt"),
 				Mime: "text/plain", Data: data, Size: int64(len(data)),
 				Uploading: true, Pasted: true, TextLen: len([]rune(text)),
 			}
@@ -445,7 +445,7 @@ func (a *App) acceptPastedImage(data []byte, mime, name string) {
 	go func() {
 		png, ok := transcodeImageToPNG(raw, name)
 		if !ok {
-			a.showToastOnUI("无法读取剪贴板中的图片格式")
+			a.showToastOnUI(T("无法读取剪贴板中的图片格式"))
 			return
 		}
 		a.runOnUI(func() {
@@ -555,8 +555,8 @@ func (a *App) clearAttachments() {
 // tooltip matching the upload limits.
 func (a *App) attachButton(c *ui.Context, p palette) {
 	btn := ui.Box(c).Key("attach-btn").Size(28, 28).Radius(8).Center().
-		Cursor(ui.CursorPointer).Label("上传文件").
-		Tooltip("上传文件，支持各类文档和图片 最多 20 个，每个 100 MB").
+		Cursor(ui.CursorPointer).Label(T("上传文件")).
+		Tooltip(T("上传文件，支持各类文档和图片 最多 20 个，每个 100 MB")).
 		OnClick(func() { a.pickFiles() })
 	hovered, pressed := btn.Hovered(), btn.Pressed()
 	bgTarget := ui.Transparent
@@ -598,7 +598,7 @@ func (a *App) attachmentChip(c *ui.Context, p palette, att *attachment) {
 	box := ui.Box(c).Key(key).Size(58, 60).Radius(12).Clip().
 		Background(p.surfaceHov).Border(1, pickColor(att.Err != "", p.danger, p.border))
 	if att.Preview != nil {
-		box = box.Cursor(ui.CursorPointer).Label("查看图片 " + att.Name).OnClick(func() {
+		box = box.Cursor(ui.CursorPointer).Label(T("查看图片 ") + att.Name).OnClick(func() {
 			a.openLightbox(key, att.Preview)
 		})
 	}
@@ -639,7 +639,7 @@ func (a *App) attachmentChip(c *ui.Context, p palette, att *attachment) {
 		// and never cut off at the corner; hovering turns it red and lifts it.
 		rm := ui.Box(c).Size(20, 20).Radius(10).Center().
 			Absolute().Right(2).Top(2).
-			Cursor(ui.CursorPointer).Label("移除附件 " + att.Name).
+			Cursor(ui.CursorPointer).Label(T("移除附件 ") + att.Name).
 			OnClick(func() { a.removeAttachment(att.Key) })
 		rh := rm.Hovered()
 		rbgT := ui.RGBA(0, 0, 0, 0.68)
@@ -668,18 +668,18 @@ func (a *App) pastedAttachmentChip(c *ui.Context, p palette, att *attachment) {
 			ui.Icon(c, iconPage).Size(15, 15).TextColor(p.accent)
 		})
 		ui.Column(c).Grow(1).Gap(1).Children(func() {
-			ui.Text(c, "粘贴的长文本").FontSize(12.5).FontWeight(560).TextColor(p.text).MaxLines(1)
-			sub := fmt.Sprintf("%s 字 · 发送时作为文本附件", formatCount(att.TextLen))
+			ui.Text(c, T("粘贴的长文本")).FontSize(12.5).FontWeight(560).TextColor(p.text).MaxLines(1)
+			sub := fmt.Sprintf(T("%s 字 · 发送时作为文本附件"), formatCount(att.TextLen))
 			switch {
 			case att.Uploading:
-				sub = fmt.Sprintf("%s 字 · 正在整理…", formatCount(att.TextLen))
+				sub = fmt.Sprintf(T("%s 字 · 正在整理…"), formatCount(att.TextLen))
 			case att.Err != "":
-				sub = "上传失败，可移除后重试"
+				sub = T("上传失败，可移除后重试")
 			}
 			ui.Text(c, sub).FontSize(10.5).TextColor(pickColor(att.Err != "", p.danger, p.muted)).MaxLines(1)
 		})
 		rm := ui.Box(c).Size(24, 24).Radius(12).Center().Cursor(ui.CursorPointer).
-			Label("移除长文本附件").OnClick(func() { a.removeAttachment(att.Key) })
+			Label(T("移除长文本附件")).OnClick(func() { a.removeAttachment(att.Key) })
 		bgT := ui.Transparent
 		fgT := p.faint
 		if rm.Hovered() {
@@ -763,7 +763,7 @@ func (a *App) renderFiles(c *ui.Context, p palette, m model.Message) {
 			if f.IsImage {
 				if src := a.fileImageSource(f); src != nil {
 					box := ui.Box(c).Size(168, 112).Radius(10).Clip().Background(p.surfaceHov).
-						Cursor(ui.CursorPointer).Label("查看图片：" + f.FileName).
+						Cursor(ui.CursorPointer).Label(T("查看图片：") + f.FileName).
 						OnClick(func() { a.openLightbox("file:"+f.ID.String(), src) })
 					box.Children(func() {
 						ui.Image(c, src).Size(168, 112).Fit(ui.Cover)
@@ -782,7 +782,7 @@ func (a *App) renderFiles(c *ui.Context, p palette, m model.Message) {
 
 func (a *App) fileTile(c *ui.Context, p palette, f model.FileInfo, u string) {
 	box := ui.Box(c).Key("file:"+f.ID.String()).Size(168, 112).Radius(10).Clip().
-		Background(p.surfaceHov).Cursor(ui.CursorPointer).Label("图片附件：" + f.FileName).
+		Background(p.surfaceHov).Cursor(ui.CursorPointer).Label(T("图片附件：") + f.FileName).
 		OnClick(func() { c.OpenURL(u) })
 	box.Children(func() {
 		netimage.Image(c, u, netimage.Options{MaxSide: 640, Fit: ui.Cover, Placeholder: p.surfaceHov}).
@@ -795,12 +795,12 @@ func (a *App) fileTile(c *ui.Context, p palette, f model.FileInfo, u string) {
 func (a *App) fileChip(c *ui.Context, p palette, f model.FileInfo) {
 	name := strings.TrimSpace(f.FileName)
 	if name == "" {
-		name = "附件"
+		name = T("附件")
 	}
 	row := ui.Row(c).Key("file:"+f.ID.String()).Height(44).MaxWidth(240).Padding(6, 10).Radius(10).
 		Background(p.surfaceHov).Gap(8).AlignItems(ui.Center)
 	if u := fileURL(f); u != "" {
-		row.Cursor(ui.CursorPointer).Label("打开附件：" + name).OnClick(func() { c.OpenURL(u) })
+		row.Cursor(ui.CursorPointer).Label(T("打开附件：") + name).OnClick(func() { c.OpenURL(u) })
 	}
 	row.Children(func() {
 		ui.Icon(c, iconPage).Size(16, 16).TextColor(p.muted)
@@ -839,11 +839,11 @@ func (a *App) submitEdit(snap service.Snapshot, m model.Message) {
 		return
 	}
 	if snap.Streaming {
-		a.showToast("正在生成回复，请稍候再编辑")
+		a.showToast(T("正在生成回复，请稍候再编辑"))
 		return
 	}
 	if !a.svc.EditMessage(snap.CurrentID, m.ID, text, nil) {
-		a.showToast("发送编辑失败，请稍后重试")
+		a.showToast(T("发送编辑失败，请稍后重试"))
 		return
 	}
 	a.editID = ""

@@ -50,93 +50,93 @@ func chartParse(source string) (*chartSpec, error) {
 	dec.UseNumber()
 	var raw map[string]json.RawMessage
 	if err := dec.Decode(&raw); err != nil {
-		return nil, fmt.Errorf("JSON 格式有误：%v", simplifyJSONErr(err))
+		return nil, errf("JSON 格式有误：%v", simplifyJSONErr(err))
 	}
 	if len(raw) == 0 {
-		return nil, fmt.Errorf("内容为空，需要一个 JSON 对象")
+		return nil, errf("内容为空，需要一个 JSON 对象")
 	}
 	var spec chartSpec
 	if err := json.Unmarshal([]byte(fixed), &spec); err != nil {
-		return nil, fmt.Errorf("字段类型不正确：%v", simplifyJSONErr(err))
+		return nil, errf("字段类型不正确：%v", simplifyJSONErr(err))
 	}
 	spec.Type = strings.ToLower(strings.TrimSpace(spec.Type))
 	switch spec.Type {
 	case "bar", "line", "pie", "radar", "sankey":
 	case "":
-		return nil, fmt.Errorf("缺少 type 字段（可选 bar、line、pie、radar、sankey）")
+		return nil, errf("缺少 type 字段（可选 bar、line、pie、radar、sankey）")
 	default:
-		return nil, fmt.Errorf("不支持的图表类型 %q（可选 bar、line、pie、radar、sankey）", spec.Type)
+		return nil, errf("不支持的图表类型 %q（可选 bar、line、pie、radar、sankey）", spec.Type)
 	}
 	if strings.TrimSpace(spec.Title) == "" {
-		spec.Title = "数据图表"
+		spec.Title = T("数据图表")
 	}
 	if spec.Type == "sankey" {
 		if len(spec.Nodes) < 2 {
-			return nil, fmt.Errorf("桑基图至少需要 2 个 nodes")
+			return nil, errf("桑基图至少需要 2 个 nodes")
 		}
 		if len(spec.Links) == 0 {
-			return nil, fmt.Errorf("桑基图缺少 links")
+			return nil, errf("桑基图缺少 links")
 		}
 		seen := map[string]bool{}
 		for _, n := range spec.Nodes {
 			if strings.TrimSpace(n) == "" {
-				return nil, fmt.Errorf("nodes 中存在空名称")
+				return nil, errf("nodes 中存在空名称")
 			}
 			if seen[n] {
-				return nil, fmt.Errorf("nodes 中存在重复名称 %q", n)
+				return nil, errf("nodes 中存在重复名称 %q", n)
 			}
 			seen[n] = true
 		}
 		for i, l := range spec.Links {
 			if !seen[l.Source] || !seen[l.Target] {
-				return nil, fmt.Errorf("links[%d] 的 source 或 target 不在 nodes 中", i)
+				return nil, errf("links[%d] 的 source 或 target 不在 nodes 中", i)
 			}
 			if l.Source == l.Target {
-				return nil, fmt.Errorf("links[%d] 不能从节点指向自己", i)
+				return nil, errf("links[%d] 不能从节点指向自己", i)
 			}
 			if !(l.Value > 0) || math.IsInf(l.Value, 0) || math.IsNaN(l.Value) {
-				return nil, fmt.Errorf("links[%d].value 必须大于 0", i)
+				return nil, errf("links[%d].value 必须大于 0", i)
 			}
 		}
 		if len(spec.Links) > 200 {
-			return nil, fmt.Errorf("桑基图连线过多（最多 200 条）")
+			return nil, errf("桑基图连线过多（最多 200 条）")
 		}
 		return &spec, nil
 	}
 	if len(spec.Labels) == 0 {
-		return nil, fmt.Errorf("缺少 labels（类别名称）")
+		return nil, errf("缺少 labels（类别名称）")
 	}
 	if len(spec.Labels) > 120 {
-		return nil, fmt.Errorf("labels 过多（最多 120 项）")
+		return nil, errf("labels 过多（最多 120 项）")
 	}
 	if len(spec.Series) == 0 {
-		return nil, fmt.Errorf("缺少 series（数据系列）")
+		return nil, errf("缺少 series（数据系列）")
 	}
 	if len(spec.Series) > 12 {
-		return nil, fmt.Errorf("series 过多（最多 12 组）")
+		return nil, errf("series 过多（最多 12 组）")
 	}
 	for i := range spec.Labels {
 		spec.Labels[i] = strings.TrimSpace(spec.Labels[i])
 		if spec.Labels[i] == "" {
-			spec.Labels[i] = "类别 " + strconv.Itoa(i+1)
+			spec.Labels[i] = T("类别 ") + strconv.Itoa(i+1)
 		}
 	}
 	for si := range spec.Series {
 		s := &spec.Series[si]
 		if strings.TrimSpace(s.Name) == "" {
-			s.Name = "系列 " + strconv.Itoa(si+1)
+			s.Name = T("系列 ") + strconv.Itoa(si+1)
 		}
 		if len(s.Data) != len(spec.Labels) {
-			return nil, fmt.Errorf("series[%d]（%s）的数据长度 %d 与 labels 长度 %d 不一致", si, s.Name, len(s.Data), len(spec.Labels))
+			return nil, errf("series[%d]（%s）的数据长度 %d 与 labels 长度 %d 不一致", si, s.Name, len(s.Data), len(spec.Labels))
 		}
 		for di, v := range s.Data {
 			if math.IsNaN(v) || math.IsInf(v, 0) {
-				return nil, fmt.Errorf("series[%d].data[%d] 不是有效数字", si, di)
+				return nil, errf("series[%d].data[%d] 不是有效数字", si, di)
 			}
 		}
 	}
 	if (spec.Type == "pie") && len(spec.Series) > 1 {
-		return nil, fmt.Errorf("饼图只支持 1 组 series（当前 %d 组）", len(spec.Series))
+		return nil, errf("饼图只支持 1 组 series（当前 %d 组）", len(spec.Series))
 	}
 	return &spec, nil
 }
@@ -145,25 +145,25 @@ func simplifyJSONErr(err error) string {
 	msg := err.Error()
 	switch {
 	case strings.Contains(msg, "unexpected end of JSON input"):
-		return "内容不完整"
+		return T("内容不完整")
 	case strings.Contains(msg, "unexpected EOF"):
-		return "内容不完整"
+		return T("内容不完整")
 	case strings.Contains(msg, "invalid character"):
-		return "出现了非法字符"
+		return T("出现了非法字符")
 	case strings.Contains(msg, "cannot unmarshal"):
 		parts := strings.SplitN(msg, "cannot unmarshal ", 2)
 		if len(parts) == 2 {
-			return "字段 " + strings.TrimSpace(parts[1])
+			return T("字段 ") + strings.TrimSpace(parts[1])
 		}
 	}
-	return "请检查括号、引号和逗号"
+	return T("请检查括号、引号和逗号")
 }
 
 func (a *App) parseChartJob(key, source string) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("[chart] recovered panic: %v\n%s", r, debug.Stack())
-			a.rendererSetStatus(key, rendererErr, "图表数据解析失败，可点「让模型修复」重试")
+			a.rendererSetStatus(key, rendererErr, T("图表数据解析失败，可点「让模型修复」重试"))
 		}
 	}()
 	spec, err := chartParse(source)
@@ -250,7 +250,7 @@ func (a *App) renderChartPreview(c *ui.Context, p palette, st *rendererUIState, 
 	if spec == nil || len(spec.Labels) == 0 && len(spec.Links) == 0 {
 		ui.Column(c).FillWidth().Height(120).Center().Gap(6).Children(func() {
 			ui.Icon(c, iconUsage).Size(18, 18).TextColor(p.faint)
-			ui.Text(c, "暂无可绘制的数据").FontSize(12).TextColor(p.muted)
+			ui.Text(c, T("暂无可绘制的数据")).FontSize(12).TextColor(p.muted)
 		})
 		return
 	}
@@ -273,7 +273,7 @@ func (a *App) renderChartPreview(c *ui.Context, p palette, st *rendererUIState, 
 			ui.Column(c).Gap(2).Children(func() {
 				ui.Text(c, spec.Title).FontSize(15.5).FontWeight(620).LetterSpacing(-0.2).TextColor(p.text)
 				if spec.Unit != "" {
-					ui.Text(c, "单位 · "+spec.Unit).FontSize(11).LetterSpacing(0.1).TextColor(p.faint)
+					ui.Text(c, T("单位 · ")+spec.Unit).FontSize(11).LetterSpacing(0.1).TextColor(p.faint)
 				}
 			})
 			ui.Spacer(c)
@@ -316,7 +316,7 @@ func (a *App) renderChartPreview(c *ui.Context, p palette, st *rendererUIState, 
 				}
 			}
 			exp := ui.Box(c).Key("chart-expand:"+e.key).Size(28, 28).Radius(8).Center().
-				Cursor(ui.CursorPointer).Tooltip("放大查看").Label("放大查看").
+				Cursor(ui.CursorPointer).Tooltip(T("放大查看")).Label(T("放大查看")).
 				OnClick(func() { a.openChartLightbox(e.key, spec, activeType, st.legendOff) })
 			ebg := ui.Transparent
 			if exp.Hovered() {
@@ -335,7 +335,7 @@ func (a *App) renderChartPreview(c *ui.Context, p palette, st *rendererUIState, 
 					off := st.legendOff != nil && st.legendOff[i]
 					btn := ui.Row(c).Key("clegend:"+strconv.Itoa(i)).Height(24).Padding(0, 7).Radius(8).
 						AlignItems(ui.Center).Gap(6).Cursor(ui.CursorPointer).
-						Label("图例：" + s.Name).OnClick(func() {
+						Label(T("图例：") + s.Name).OnClick(func() {
 						if st.legendOff == nil {
 							st.legendOff = map[int]bool{}
 						}
@@ -404,15 +404,15 @@ func ifFloat(cond bool, a, b float32) float32 {
 func chartTypeName(t string) string {
 	switch t {
 	case "bar":
-		return "柱状"
+		return T("柱状")
 	case "line":
-		return "折线"
+		return T("折线")
 	case "pie":
-		return "饼图"
+		return T("饼图")
 	case "radar":
-		return "雷达"
+		return T("雷达")
 	case "sankey":
-		return "桑基"
+		return T("桑基")
 	}
 	return t
 }
@@ -727,7 +727,7 @@ func chartDrawXY(pt *ui.Painter, r ui.Rect, spec *chartSpec, t string, st *rende
 
 	vis := chartVisibleSeries(spec, st)
 	if len(vis) == 0 {
-		pt.Text(r.X+r.W/2-60, r.Y+r.H/2, "已在图例中隐藏全部系列", 12, p.faint)
+		pt.Text(r.X+r.W/2-60, r.Y+r.H/2, T("已在图例中隐藏全部系列"), 12, p.faint)
 		return
 	}
 
@@ -945,7 +945,7 @@ func chartDrawPie(pt *ui.Painter, r ui.Rect, spec *chartSpec, st *rendererUIStat
 	}
 	cx, cy, rOut, rIn, lx := chartPieGeom(r)
 	if total <= 0 {
-		pt.Text(r.X+r.W/2-36, r.Y+r.H/2, "数值需大于 0", 12, p.faint)
+		pt.Text(r.X+r.W/2-36, r.Y+r.H/2, T("数值需大于 0"), 12, p.faint)
 		return
 	}
 	hoverIdx := -1
@@ -978,13 +978,13 @@ func chartDrawPie(pt *ui.Painter, r ui.Rect, spec *chartSpec, st *rendererUIStat
 		start += sweep
 	}
 	// Center metric.
-	centerTitle := "总计"
+	centerTitle := T("总计")
 	centerVal := formatChartNum(total)
 	centerSub := ""
 	if spec.Unit != "" && spec.Unit != "%" {
 		centerSub = spec.Unit
 	} else {
-		centerSub = fmt.Sprintf("共 %d 项", len(data))
+		centerSub = fmt.Sprintf(T("共 %d 项"), len(data))
 	}
 	if hoverIdx >= 0 {
 		centerTitle = truncateText(spec.Labels[hoverIdx], 8)
@@ -1066,7 +1066,7 @@ func chartDrawRadar(pt *ui.Painter, r ui.Rect, spec *chartSpec, st *rendererUISt
 	radius := float32(math.Min(float64(box.w), float64(box.h))) / 2 * 0.80
 	n := len(spec.Labels)
 	if n < 3 {
-		pt.Text(r.X+r.W/2-64, r.Y+r.H/2, "雷达图至少需要 3 个类别", 12, p.faint)
+		pt.Text(r.X+r.W/2-64, r.Y+r.H/2, T("雷达图至少需要 3 个类别"), 12, p.faint)
 		return
 	}
 	_, hi := chartRange(spec, st)
@@ -1405,7 +1405,7 @@ func chartDrawSankey(pt *ui.Painter, r ui.Rect, spec *chartSpec, st *rendererUIS
 		mx, my := g.xAt(0.5), g.yTopAt(0.5)+g.W/2
 		l := spec.Links[hoverLink]
 		label := l.Source + " → " + l.Target
-		tSpec := &chartSpec{Labels: []string{label}, Unit: spec.Unit, Series: []chartSeries{{Name: "流量", Data: []float64{l.Value}}}}
+		tSpec := &chartSpec{Labels: []string{label}, Unit: spec.Unit, Series: []chartSeries{{Name: T("流量"), Data: []float64{l.Value}}}}
 		drawChartTooltip(pt, r, mx, my-30, tSpec, 0, []int{0}, colors, p)
 	}
 }

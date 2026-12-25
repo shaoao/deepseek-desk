@@ -535,7 +535,7 @@ func (s *Service) markVerifyRequiredLocked(err error) {
 		s.verifyChallenge = nil
 	}
 	s.verifyRequired = true
-	s.notice = msg
+	s.notice = tr(msg)
 	s.noticeKind = "verify"
 }
 
@@ -651,7 +651,7 @@ func (s *Service) CheckAuth(ctx context.Context) model.AuthStatus {
 		s.mu.Lock()
 		s.auth.Status = model.AuthOffline
 		s.auth.Checked = time.Now()
-		s.auth.Detail = "bridge 页面尚未就绪"
+		s.auth.Detail = tr("bridge 页面尚未就绪")
 		s.mu.Unlock()
 		s.changed()
 		return model.AuthOffline
@@ -671,14 +671,14 @@ func (s *Service) CheckAuth(ctx context.Context) model.AuthStatus {
 	case transport.IsAuth(err):
 		status = model.AuthUnauthenticated
 		s.user = model.User{}
-		s.auth.Detail = "服务端明确返回登录已失效"
-		s.notice, s.noticeKind = "登录状态已失效，请重新登录。本地缓存仍保留。", "auth"
+		s.auth.Detail = tr("服务端明确返回登录已失效")
+		s.notice, s.noticeKind = tr("登录状态已失效，请重新登录。本地缓存仍保留。"), "auth"
 	default:
 		status = model.AuthOffline
 		s.auth.Detail = sanitizeErr(err)
 		if s.auth.Status != model.AuthAuthenticated {
 			if s.notice == "" {
-				s.notice, s.noticeKind = "网络不可用，正在显示本地缓存；登录状态未受影响。", "warn"
+				s.notice, s.noticeKind = tr("网络不可用，正在显示本地缓存；登录状态未受影响。"), "warn"
 			}
 		}
 	}
@@ -707,10 +707,10 @@ func (s *Service) ReportAuth(status model.AuthStatus, detail string) {
 	switch status {
 	case model.AuthUnauthenticated:
 		s.user = model.User{}
-		s.notice, s.noticeKind = "登录状态已失效或尚未登录，请重新登录。本地缓存仍保留。", "auth"
+		s.notice, s.noticeKind = tr("登录状态已失效或尚未登录，请重新登录。本地缓存仍保留。"), "auth"
 	case model.AuthOffline:
 		if prev != model.AuthAuthenticated {
-			s.notice, s.noticeKind = "网络不可用，正在显示本地缓存；登录状态未受影响。", "warn"
+			s.notice, s.noticeKind = tr("网络不可用，正在显示本地缓存；登录状态未受影响。"), "warn"
 		}
 	case model.AuthAuthenticated:
 		s.notice, s.noticeKind = "", ""
@@ -737,8 +737,8 @@ func (s *Service) Logout() {
 	s.auth.Status = model.AuthUnauthenticated
 	s.user = model.User{}
 	s.auth.Checked = time.Now()
-	s.auth.Detail = "用户主动退出登录"
-	s.notice, s.noticeKind = "已退出登录，本机缓存已清除。", "info"
+	s.auth.Detail = tr("用户主动退出登录")
+	s.notice, s.noticeKind = tr("已退出登录，本机缓存已清除。"), "info"
 	if s.st != nil {
 		_ = s.st.ClearAll()
 	}
@@ -923,16 +923,16 @@ func (s *Service) handleSyncErr(err error, what string) {
 		s.mu.Lock()
 		s.auth.Status = model.AuthUnauthenticated
 		s.auth.Checked = time.Now()
-		s.auth.Detail = "同步时服务端返回登录失效"
-		s.notice, s.noticeKind = "登录状态已失效，请重新登录。本地缓存仍保留。", "auth"
+		s.auth.Detail = tr("同步时服务端返回登录失效")
+		s.notice, s.noticeKind = tr("登录状态已失效，请重新登录。本地缓存仍保留。"), "auth"
 		s.mu.Unlock()
 		s.changed()
 		return
 	}
 	s.mu.Lock()
-	text := "同步" + what + "失败：" + sanitizeErr(err)
+	text := tr("同步") + tr(what) + tr("失败：") + sanitizeErr(err)
 	if transport.KindOf(err) == transport.ErrRateLimit {
-		text = "请求过于频繁，已暂停同步；登录状态已保留，请稍后再试。"
+		text = tr("请求过于频繁，已暂停同步；登录状态已保留，请稍后再试。")
 	}
 	s.notice, s.noticeKind = text, "warn"
 	s.mu.Unlock()
@@ -1173,7 +1173,7 @@ func (s *Service) DeleteSession(id string) {
 	s.mu.Lock()
 	if s.active != nil && s.active.running && s.active.sessionID == id {
 		s.mu.Unlock()
-		s.SetNotice("warn", "该会话正在生成回复，请先停止再删除。")
+		s.SetNotice("warn", tr("该会话正在生成回复，请先停止再删除。"))
 		return
 	}
 	s.removeSessionLocked(id)
@@ -1245,7 +1245,7 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 	s.mu.Lock()
 	if s.auth.Status == model.AuthUnauthenticated {
 		s.mu.Unlock()
-		s.SetNotice("auth", "请先登录 DeepSeek，登录后会自动同步并发送。")
+		s.SetNotice("auth", tr("请先登录 DeepSeek，登录后会自动同步并发送。"))
 		return false
 	}
 	preempted := false
@@ -1382,83 +1382,83 @@ func errText(err error) string {
 	if !ok {
 		switch transport.KindOf(err) {
 		case transport.ErrAuth:
-			return "登录状态已失效，请重新登录"
+			return tr("登录状态已失效，请重新登录")
 		case transport.ErrVerify:
-			return "服务端要求完成安全验证，请在软件内验证后重试"
+			return tr("服务端要求完成安全验证，请在软件内验证后重试")
 		case transport.ErrCanceled:
 			return ""
 		default:
-			return "请求失败，请稍后重试（登录状态已保留）"
+			return tr("请求失败，请稍后重试（登录状态已保留）")
 		}
 	}
 	if te.Verify && te.Kind != transport.ErrAuth {
-		return "服务端拒绝回答并要求安全验证（验证码），请在软件内完成验证后重试"
+		return tr("服务端拒绝回答并要求安全验证（验证码），请在软件内完成验证后重试")
 	}
 	switch te.Kind {
 	case transport.ErrNetwork:
-		return "网络连接失败，请检查网络后重试（登录状态已保留）"
+		return tr("网络连接失败，请检查网络后重试（登录状态已保留）")
 	case transport.ErrTimeout:
-		return "请求超时，请稍后重试（登录状态已保留）"
+		return tr("请求超时，请稍后重试（登录状态已保留）")
 	case transport.ErrRateLimit:
-		return "请求过于频繁或触发了人机校验，已自动退避；请稍后再试（登录状态已保留）"
+		return tr("请求过于频繁或触发了人机校验，已自动退避；请稍后再试（登录状态已保留）")
 	case transport.ErrServer:
-		return "DeepSeek 服务暂时不可用，请稍后重试（登录状态已保留）"
+		return tr("DeepSeek 服务暂时不可用，请稍后重试（登录状态已保留）")
 	case transport.ErrAuth:
-		return "登录状态已失效，请重新登录"
+		return tr("登录状态已失效，请重新登录")
 	case transport.ErrPoW:
-		return "人机验证（PoW）未通过，请稍后重试（登录状态已保留）"
+		return tr("人机验证（PoW）未通过，请稍后重试（登录状态已保留）")
 	case transport.ErrVerify:
-		return "服务端要求完成安全验证（验证码），请在软件内完成验证后重试"
+		return tr("服务端要求完成安全验证（验证码），请在软件内完成验证后重试")
 	case transport.ErrProtocol:
 		if te.Code == 1 {
-			return "请求被服务端拒绝（业务码 1），可能触发了安全验证（验证码），请在软件内完成验证后重试"
+			return tr("请求被服务端拒绝（业务码 1），可能触发了安全验证（验证码），请在软件内完成验证后重试")
 		}
 		if te.Code > 0 {
-			return fmt.Sprintf("请求被服务端拒绝（业务码 %d），请稍后重试", te.Code)
+			return fmt.Sprintf(tr("请求被服务端拒绝（业务码 %d），请稍后重试"), te.Code)
 		}
-		return "请求被服务端拒绝，请稍后重试"
+		return tr("请求被服务端拒绝，请稍后重试")
 	case transport.ErrCanceled:
 		return ""
 	default:
-		return "请求失败，请稍后重试"
+		return tr("请求失败，请稍后重试")
 	}
 }
 
 func sanitizeErr(err error) string {
 	if te, ok := err.(*transport.Error); ok {
 		if te.Verify || te.Kind == transport.ErrVerify {
-			return "需要安全验证"
+			return tr("需要安全验证")
 		}
 		if te.Kind == transport.ErrNetwork {
-			return "网络连接失败"
+			return tr("网络连接失败")
 		}
 		if te.Kind == transport.ErrTimeout {
-			return "请求超时"
+			return tr("请求超时")
 		}
 		if te.Kind == transport.ErrRateLimit {
-			return "请求过于频繁或触发风控校验"
+			return tr("请求过于频繁或触发风控校验")
 		}
 		if te.Kind == transport.ErrServer {
 			if te.Status != 0 {
-				return fmt.Sprintf("服务端错误 %d", te.Status)
+				return fmt.Sprintf(tr("服务端错误 %d"), te.Status)
 			}
-			return "服务端错误"
+			return tr("服务端错误")
 		}
 		if te.Kind == transport.ErrAuth {
-			return "登录已失效"
+			return tr("登录已失效")
 		}
 		if te.Kind == transport.ErrPoW {
-			return "人机验证失败"
+			return tr("人机验证失败")
 		}
-		return "请求被拒绝"
+		return tr("请求被拒绝")
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
-		return "请求超时"
+		return tr("请求超时")
 	}
 	if errors.Is(err, context.Canceled) {
-		return "已取消"
+		return tr("已取消")
 	}
-	return "请求失败"
+	return tr("请求失败")
 }
 
 // runSend creates the session when needed and consumes one completion stream.
@@ -1710,8 +1710,8 @@ func (s *Service) consumeStream(ctx context.Context, active *activeStream, strea
 				if ev.Err != nil && transport.IsAuth(ev.Err) {
 					s.auth.Status = model.AuthUnauthenticated
 					s.auth.Checked = time.Now()
-					s.auth.Detail = "生成时服务端返回登录失效"
-					s.notice, s.noticeKind = "登录状态已失效，请重新登录。本地缓存仍保留。", "auth"
+					s.auth.Detail = tr("生成时服务端返回登录失效")
+					s.notice, s.noticeKind = tr("登录状态已失效，请重新登录。本地缓存仍保留。"), "auth"
 				} else if ev.Err != nil && transport.NeedsVerifyPrompt(ev.Err) {
 					s.markVerifyRequiredLocked(ev.Err)
 				}
@@ -1814,7 +1814,7 @@ func (s *Service) ContinueGeneration(sessionID, assistantID string) bool {
 	}
 	ct, ok := s.tr.(transport.Continuer)
 	if !ok {
-		s.SetNotice("warn", "当前连接不支持继续生成。")
+		s.SetNotice("warn", tr("当前连接不支持继续生成。"))
 		return false
 	}
 	s.mu.Lock()

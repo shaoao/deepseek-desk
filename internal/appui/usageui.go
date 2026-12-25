@@ -43,9 +43,9 @@ func ledgerDayLabel(day string) string {
 	diff := int(today.Sub(t).Hours() / 24)
 	switch diff {
 	case 0:
-		return "今天"
+		return T("今天")
 	case 1:
-		return "昨天"
+		return T("昨天")
 	default:
 		if t.Year() == now.Year() {
 			return t.Format("01/02")
@@ -71,22 +71,22 @@ func (a *App) renderUsageLedger(c *ui.Context, p palette) {
 	ui.Column(c).FillWidth().Background(p.surface).Border(1, p.border).Radius(14).
 		Padding(16, 16, 14, 16).Gap(14).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, "今日消耗").FontSize(13).FontWeight(620).TextColor(p.text)
+			ui.Text(c, T("今日消耗")).FontSize(13).FontWeight(620).TextColor(p.text)
 			ui.Text(c, "· "+ledgerFullDate(todayKey)).FontSize(11).TextColor(p.faint).Grow(1)
 			badge := ui.Row(c).Height(22).Padding(0, 9).Radius(11).AlignItems(ui.Center).
 				Background(p.accent.Alpha(0.12))
 			badge.Children(func() {
-				ui.Text(c, fmt.Sprintf("%d 轮", today.Turns)).FontSize(11).FontWeight(560).TextColor(p.accent)
+				ui.Text(c, fmt.Sprintf(T("%d 轮"), today.Turns)).FontSize(11).FontWeight(560).TextColor(p.accent)
 			})
 		})
 
 		// Three-column metric row with hairline dividers.
 		ui.Row(c).FillWidth().AlignItems(ui.Stretch).Children(func() {
-			a.ledgerMetric(c, p, "TOKENS", formatUsageThousands(today.Tokens), "今日累计", true)
+			a.ledgerMetric(c, p, "TOKENS", formatUsageThousands(today.Tokens), T("今日累计"), true)
 			ui.Box(c).Width(1).Background(p.hairline).Margin(6, 0)
-			a.ledgerMetric(c, p, "金额", formatLedgerCost(today.CostCNY), "官方明细 / 估算", false)
+			a.ledgerMetric(c, p, T("金额"), formatLedgerCost(today.CostCNY), T("官方明细 / 估算"), false)
 			ui.Box(c).Width(1).Background(p.hairline).Margin(6, 0)
-			a.ledgerMetric(c, p, "对话", strconvItoa(today.Turns), "今日轮次", false)
+			a.ledgerMetric(c, p, T("对话数"), strconvItoa(today.Turns), T("今日轮次"), false)
 		})
 
 		// Seven-day activity strip: a subtle bar for each recent day.
@@ -94,8 +94,8 @@ func (a *App) renderUsageLedger(c *ui.Context, p palette) {
 			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 			ui.Column(c).FillWidth().Gap(6).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					ui.Text(c, "近 7 日").FontSize(10.5).FontWeight(560).TextColor(p.faint).Grow(1)
-					ui.Text(c, "本地记录 · 自动保存").FontSize(10).TextColor(p.faint)
+					ui.Text(c, T("近 7 日")).FontSize(10.5).FontWeight(560).TextColor(p.faint).Grow(1)
+					ui.Text(c, T("本地记录 · 自动保存")).FontSize(10).TextColor(p.faint)
 				})
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).Children(func() {
 					for _, b := range bars {
@@ -115,13 +115,13 @@ func (a *App) renderUsageLedger(c *ui.Context, p palette) {
 	ui.Column(c).FillWidth().Background(p.surface).Border(1, p.border).Radius(14).
 		Padding(12, 16, 10, 16).Gap(4).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, "每日明细").FontSize(13).FontWeight(620).TextColor(p.text).Grow(1)
-			ui.Text(c, "点击展开").FontSize(10.5).TextColor(p.faint)
+			ui.Text(c, T("每日明细")).FontSize(13).FontWeight(620).TextColor(p.text).Grow(1)
+			ui.Text(c, T("点击展开")).FontSize(10.5).TextColor(p.faint)
 		})
 		if len(a.usageDays) == 0 {
 			ui.Column(c).FillWidth().Padding(14, 0, 10, 0).Gap(4).Children(func() {
-				ui.Text(c, "还没有消耗记录").FontSize(12).FontWeight(540).TextColor(p.muted)
-				ui.Text(c, "完成一次回答后，这里会自动记录当日 Token 与金额明细。").
+				ui.Text(c, T("还没有消耗记录")).FontSize(12).FontWeight(540).TextColor(p.muted)
+				ui.Text(c, T("完成一次回答后，这里会自动记录当日 Token 与金额明细。")).
 					FontSize(11).LineHeight(1.5).TextColor(p.faint)
 			})
 			return
@@ -130,7 +130,7 @@ func (a *App) renderUsageLedger(c *ui.Context, p palette) {
 			d := d
 			open := a.usageOpenDays[d.Day]
 			row := ui.Column(c).Key("usage-day:"+d.Day).FillWidth().Padding(9, 0, 9, 0).Gap(6).
-				Cursor(ui.CursorPointer).Label("展开 " + d.Day + " 消耗明细").
+				Cursor(ui.CursorPointer).Label(T("展开 ") + d.Day + T(" 消耗明细")).
 				OnClick(func() {
 					if a.usageOpenDays == nil {
 						a.usageOpenDays = map[string]bool{}
@@ -148,7 +148,7 @@ func (a *App) renderUsageLedger(c *ui.Context, p palette) {
 				ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
 					ui.Column(c).Grow(1).Gap(2).Children(func() {
 						ui.Text(c, ledgerDayLabel(d.Day)).FontSize(12.5).FontWeight(560).TextColor(p.text)
-						ui.Text(c, fmt.Sprintf("%d 轮 · %s tokens", d.Turns, formatUsageThousands(d.Tokens))).
+						ui.Text(c, fmt.Sprintf(T("%d 轮 · %s tokens"), d.Turns, formatUsageThousands(d.Tokens))).
 							FontSize(10.5).TextColor(p.faint)
 					})
 					ui.Text(c, formatLedgerCost(d.CostCNY)).FontSize(12.5).FontWeight(600).TextColor(p.text)
@@ -221,7 +221,7 @@ func ledgerFullDate(day string) string {
 	if err != nil {
 		return day
 	}
-	return t.Format("2006 年 01 月 02 日")
+	return t.Format(T("2006 年 01 月 02 日"))
 }
 
 type ledgerBar struct {
@@ -263,7 +263,7 @@ func (a *App) ledgerBars(c *ui.Context, p palette, todayKey string) []ledgerBar 
 		}
 		label := d.Format("01/02")
 		if i == len(days)-1 {
-			label = "今"
+			label = T("今")
 		}
 		color := p.surfacePress
 		if vals[i] > 0 {

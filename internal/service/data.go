@@ -7,7 +7,7 @@ import (
 	"deepmac/internal/transport"
 )
 
-var errDataUnsupported = errors.New("当前连接不支持此操作")
+var errDataUnsupported = errors.New(tr("当前连接不支持此操作"))
 
 // DataPrivacy reads the account's "数据用于优化体验" setting from the server.
 func (s *Service) DataPrivacy(ctx context.Context) (bool, error) {

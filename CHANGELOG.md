@@ -1,5 +1,15 @@
 # 更新内容
 
+## 2026-12-25 — 多选对齐与退场优化、界面语言（中文 / English）与中文原生菜单（0.6.46）
+
+- 多选入口对齐：`chat.go` 的「今天 / 昨天 / 7 天内 / 30 天内」分组行改为 `Padding(10,4,3,8)` 并统一为 24×24、圆角 7 的 `sidebarSelectButton`，与会话行最右「...」按钮中线对齐。
+- 退出多选动画优化：`sessionRow` 在 `!selectMode && selT <= 0.001` 时不再重建位置动画，退出后通过 `selectExitPend` 在 `selT <= 0.02` 时一次性落位；`indVisible` / `sessSelPrev` 仅在稳定态更新；`draft-slot` 保持常驻折叠（高度与透明度随时间还原、过期后禁用命中）；标题颜色改为静态，品牌栏与底栏按 `clamp01(1-selT*1.9)` 先行淡出，选择栏/操作栏按 `clamp01((selT-0.35)/0.65)` 后进淡入，消除整体归位时的卡顿。
+- 界面语言：新增共享 `internal/i18n` 包（`SetEnglish` / `English` / `T` / `Tf`）与约 1070 条精准英文字典；`model.Settings` 增加 `Language` 字段，设置 → 外观首项新增「界面语言」分段控件（中文 / English），切换后写入设置、即时刷新界面并通过 `setupMenu()` 重建菜单；`Start()` 启动前同步已存语言；`main.go` 新增 `-ui-lang zh|en` 预览参数；设置搜索索引加入「界面语言 / interface language」等关键词，英文搜索可命中。
+- 全界面覆盖：`internal/appui` 所有界面文案（设置、侧栏、会话、多选、搜索、弹窗、toast、用量、安全验证、关于、登录、附件、渲染卡片/图表/HTML/Mermaid/天气等）与服务层用户可见提示均通过 `T()` / `tr()` 翻译；renderer 内部格式错误改为 `errf(...)` 生成恒定格式串；整理多处启动时冻结的中文全局数据（关于特性卡、首页问候与建议、发送动画名称、音色名、主题色名、字重、设置分类、语气选项、内置快捷指令显示标题与预览等）。英文仅影响界面，模型提示词、记忆算法、会话与演示内容、renderer JSON schema 与单位判断保持原样。
+- 英文排版适配：字体行英文宽度 `titleW=92 / weightW=142` 防止 `Interface font`、`Weight · Default` 截断；数据卡 `Chat` 单复数与 `T` 轴标签、底部 `Now`、设置分类、快捷指令名称与描述等按英文长度调整，不出现溢出。
+- 原生菜单中英文：`app.go` 的 `setupMenu()` 按当前语言显式构建 App / File / Edit / View / Window 全部菜单项与角色项；中文模式为「关于 DeepMac / 服务 / 隐藏 DeepMac / 隐藏其他 / 全部显示 / 退出 DeepMac」「新建对话 / 搜索对话… / 刷新 / 设置… / 关闭窗口」「撤销 / 重做 / 剪切 / 拷贝 / 粘贴 / 粘贴并匹配样式 / 删除 / 全选 / 开始朗读 / 停止朗读」「切换侧边栏 / 刷新会话列表 / 进入全屏幕」「最小化 / 缩放 / 前置全部窗口」；单独拆分菜单用「停止朗读（菜单）」→ `Stop Speaking`，避免与操作按钮文案冲突。
+- 更新日志保持中文：更新日志条目、日期与弹窗标题/筛选/展开按钮在英文界面下仍显示中文（`appearance.go` 中 `releaseLabel` 固定返回中文，不随界面语言切换），移除更新日志英文翻译文件并恢复原 160 宽度。
+
 ## 2026-12-25 — 头部与气泡精简、侧栏多选与批量操作（0.6.45）
 
 - 回答头部去掉状态胶囊：`internal/appui/message.go` 不再渲染 `renderAssistantStatus`，并删除 `assistantStatusInfo` / `assistantStatusPhase` / `renderAssistantStatus`；无思考过程的回答仍保留右对齐复制按钮行，有思考过程时复制按钮继续位于「已思考（用时 N 秒）」行最右。

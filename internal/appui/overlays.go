@@ -80,7 +80,7 @@ func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot
 			return
 		}
 		menu.Children(func() {
-			a.menuRow(c, p, "rename", iconPencil, "重命名", false, func() {
+			a.menuRow(c, p, "rename", iconPencil, T("重命名"), false, func() {
 				a.closeSessionMenu()
 				a.renameID = sess.ID
 				a.renameText = sess.Title
@@ -88,9 +88,9 @@ func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot
 				a.confirmDelete = ""
 				a.redraw()
 			})
-			pinLabel := "置顶"
+			pinLabel := T("置顶")
 			if sess.Pinned {
-				pinLabel = "取消置顶"
+				pinLabel = T("取消置顶")
 			}
 			a.menuRow(c, p, "pin", iconPin, pinLabel, false, func() {
 				id, pinned := sess.ID, !sess.Pinned
@@ -105,26 +105,26 @@ func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot
 					}
 					win.Update(func() {
 						if err != nil {
-							a.showToast("置顶失败：" + shortErr(err))
+							a.showToast(T("置顶失败：") + shortErr(err))
 						} else if pinned {
-							a.showToast("已置顶对话")
+							a.showToast(T("已置顶对话"))
 						} else {
-							a.showToast("已取消置顶")
+							a.showToast(T("已取消置顶"))
 						}
 					})
 				}()
 			})
-			a.menuRow(c, p, "share", iconShare, "分享", false, func() {
+			a.menuRow(c, p, "share", iconShare, T("分享"), false, func() {
 				id := sess.ID
 				a.closeSessionMenu()
 				a.shareSession(id)
 			})
-			a.menuRow(c, p, "multi", iconMultiSelect, "多选", false, func() {
+			a.menuRow(c, p, "multi", iconMultiSelect, T("多选"), false, func() {
 				id := sess.ID
 				a.closeSessionMenu()
 				a.enterSelectMode(id)
 			})
-			a.menuRow(c, p, "delete", iconTrash, "删除", true, func() {
+			a.menuRow(c, p, "delete", iconTrash, T("删除"), true, func() {
 				a.closeSessionMenu()
 				a.deleteTarget = sess.ID
 				a.deleteTitle = sess.DisplayTitle()
@@ -158,7 +158,7 @@ func (a *App) menuRow(c *ui.Context, p palette, key string, icon *ui.SVG, label 
 }
 
 func (a *App) shareSession(sessionID string) {
-	a.showToast("正在生成分享链接…")
+	a.showToast(T("正在生成分享链接…"))
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -169,12 +169,12 @@ func (a *App) shareSession(sessionID string) {
 		}
 		win.Update(func() {
 			if err != nil {
-				a.showToast("分享失败：" + shortErr(err))
+				a.showToast(T("分享失败：") + shortErr(err))
 				return
 			}
 			link := "https://chat.deepseek.com/share/" + id
 			mygo.Clipboard.WriteText(link)
-			a.showToast("分享链接已复制到剪贴板")
+			a.showToast(T("分享链接已复制到剪贴板"))
 		})
 	}()
 }
@@ -191,14 +191,14 @@ func (a *App) deleteConfirmOverlay(c *ui.Context, p palette) {
 		a.deleteBatch = nil
 		a.redraw()
 	}
-	title := "删除对话？"
-	body := "将永久删除“" + a.deleteTitle + "”，该对话生成的分享链接也会失效，此操作不可恢复。"
-	confirmLabel := "删除"
+	title := T("删除对话？")
+	body := T("将永久删除“") + a.deleteTitle + T("”，该对话生成的分享链接也会失效，此操作不可恢复。")
+	confirmLabel := T("删除")
 	if batch {
 		n := len(a.deleteBatch)
-		title = fmt.Sprintf("删除 %d 个对话？", n)
-		body = fmt.Sprintf("将永久删除选中的 %d 个对话，相关分享链接也会失效，此操作不可恢复。", n)
-		confirmLabel = fmt.Sprintf("删除 %d 个", n)
+		title = fmt.Sprintf(T("删除 %d 个对话？"), n)
+		body = fmt.Sprintf(T("将永久删除选中的 %d 个对话，相关分享链接也会失效，此操作不可恢复。"), n)
+		confirmLabel = fmt.Sprintf(T("删除 %d 个"), n)
 	}
 	layer := ui.Box(c).Key("delete-layer").Absolute().Left(0).Top(0).Right(0).Bottom(0).
 		Modal().Center().Material(glass.Blur{Radius: 26}).
@@ -215,7 +215,7 @@ func (a *App) deleteConfirmOverlay(c *ui.Context, p palette) {
 			ui.Text(c, body).FontSize(12.5).LineHeight(1.6).TextColor(p.muted)
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Spacer(c)
-				pillGhostButton(c, p, "取消", clear)
+				pillGhostButton(c, p, T("取消"), clear)
 				btn := ui.Row(c).Height(32).Padding(0, 15).Radius(16).Center().
 					Cursor(ui.CursorPointer).Label(confirmLabel).OnClick(func() {
 					if batch {
@@ -394,7 +394,7 @@ func searchSpans(parts transport.SearchParts, base, hi ui.Color, size float32, w
 		spans = append(spans, ui.Span{Text: p.Text, Size: size, Weight: w, Color: col})
 	}
 	if len(spans) == 0 {
-		spans = append(spans, ui.Span{Text: "（无文本内容）", Size: size, Weight: weight, Color: base})
+		spans = append(spans, ui.Span{Text: T("（无文本内容）"), Size: size, Weight: weight, Color: base})
 	}
 	return spans
 }
@@ -416,7 +416,7 @@ func formatSearchTime(ts float64) string {
 	yesterday := now.AddDate(0, 0, -1)
 	yy, ym, yd := yesterday.Date()
 	if y1 == yy && m1 == ym && d1 == yd {
-		return "昨天"
+		return T("昨天")
 	}
 	if y1 == y2 {
 		return t.Format("01-02")
@@ -475,7 +475,7 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 				field.Children(func() {
 					ui.Icon(c, iconSearch).Size(16, 16).TextColor(p.muted).Shrink(0)
 					input := ui.TextInputBase(c, &a.searchQuery).Grow(1).Height(26).
-						FontSize(15.5).TextColor(p.text).Placeholder("搜索全部对话").
+						FontSize(15.5).TextColor(p.text).Placeholder(T("搜索全部对话")).
 						PlaceholderColor(p.faint).CaretWidth(2).CaretColor(p.accent)
 					if a.searchFocus {
 						input.AutoFocus()
@@ -495,7 +495,7 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 					})
 					if a.searchQuery != "" {
 						clr := ui.Row(c).Height(22).Padding(0, 7).Radius(6).AlignItems(ui.Center).
-							Cursor(ui.CursorPointer).Label("清除搜索").OnClick(func() {
+							Cursor(ui.CursorPointer).Label(T("清除搜索")).OnClick(func() {
 							a.searchQuery = ""
 							a.searchLast = ""
 							a.searchKickAt = time.Now()
@@ -505,7 +505,7 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 						bg := clr.AnimateColor("clr-bg", pick(clr.Hovered(), p.surfaceHov, ui.Transparent), motionHover)
 						clr.Background(bg)
 						clr.Children(func() {
-							ui.Text(c, "清除").FontSize(11.5).TextColor(p.muted)
+							ui.Text(c, T("清除")).FontSize(11.5).TextColor(p.muted)
 						})
 					}
 					// No focus highlight or ring here: the field only carries
@@ -534,7 +534,7 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 						borderTarget = p.accent.Alpha(clamp01(0.28 + 0.10*kb))
 					}
 					field.BorderColor(field.AnimateColor("search-border", borderTarget, motionInputFocus))
-					iconButton(c, p, iconX, 26, "关闭搜索", func() { a.closeSearch() })
+					iconButton(c, p, iconX, 26, T("关闭搜索"), func() { a.closeSearch() })
 				})
 			})
 			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
@@ -546,28 +546,28 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 			if a.searchLoading {
 				ui.Row(c).Grow(1).FillWidth().Center().Gap(8).Children(func() {
 					spinner(c, p, 15)
-					ui.Text(c, "正在搜索全部对话…").FontSize(12.5).TextColor(p.muted)
+					ui.Text(c, T("正在搜索全部对话…")).FontSize(12.5).TextColor(p.muted)
 				})
 				return
 			}
 			if a.searchError != "" {
 				ui.Column(c).Grow(1).FillWidth().Center().Gap(6).Children(func() {
-					ui.Text(c, "搜索失败").FontSize(13).FontWeight(560).TextColor(p.text)
+					ui.Text(c, T("搜索失败")).FontSize(13).FontWeight(560).TextColor(p.text)
 					ui.Text(c, a.searchError).FontSize(12).TextColor(p.muted)
 				})
 				return
 			}
 			if strings.TrimSpace(a.searchQuery) == "" {
 				ui.Column(c).Grow(1).FillWidth().Center().Gap(5).Children(func() {
-					ui.Text(c, "搜索全部对话").FontSize(13).FontWeight(560).TextColor(p.muted)
-					ui.Text(c, "输入关键词查找对话标题与消息内容，支持实时高亮").FontSize(11.5).TextColor(p.faint)
+					ui.Text(c, T("搜索全部对话")).FontSize(13).FontWeight(560).TextColor(p.muted)
+					ui.Text(c, T("输入关键词查找对话标题与消息内容，支持实时高亮")).FontSize(11.5).TextColor(p.faint)
 				})
 				return
 			}
 			if len(a.searchResults) == 0 {
 				ui.Column(c).Grow(1).FillWidth().Center().Gap(5).Children(func() {
-					ui.Text(c, "未找到相关内容").FontSize(13).FontWeight(560).TextColor(p.text)
-					ui.Text(c, "换个关键词试试，支持搜索全部历史消息").FontSize(11.5).TextColor(p.faint)
+					ui.Text(c, T("未找到相关内容")).FontSize(13).FontWeight(560).TextColor(p.text)
+					ui.Text(c, T("换个关键词试试，支持搜索全部历史消息")).FontSize(11.5).TextColor(p.faint)
 				})
 				return
 			}
@@ -595,7 +595,7 @@ func (a *App) searchResultRow(c *ui.Context, p palette, snap service.Snapshot, i
 			Position:  true,
 		}).
 		Padding(10, 10, 10, 10).Radius(12).Gap(3).
-		Cursor(ui.CursorPointer).Label("打开搜索结果").OnClick(func() {
+		Cursor(ui.CursorPointer).Label(T("打开搜索结果")).OnClick(func() {
 		a.openSearchResult(item)
 	})
 	hovered := row.Hovered()
@@ -638,7 +638,7 @@ func (a *App) searchResultRow(c *ui.Context, p palette, snap service.Snapshot, i
 				})
 				subtitle := ""
 				if item.Type == "sessionTitle" {
-					subtitle = "对话标题匹配"
+					subtitle = T("对话标题匹配")
 				} else if len(item.Files) > 0 && item.Content.Text() == "" {
 					names := make([]string, 0, len(item.Files))
 					for _, f := range item.Files {
@@ -647,7 +647,7 @@ func (a *App) searchResultRow(c *ui.Context, p palette, snap service.Snapshot, i
 						}
 					}
 					if len(names) > 0 {
-						subtitle = "附件：" + strings.Join(names, "、")
+						subtitle = T("附件：") + strings.Join(names, "、")
 					}
 				}
 				if subtitle != "" {
@@ -655,7 +655,7 @@ func (a *App) searchResultRow(c *ui.Context, p palette, snap service.Snapshot, i
 				} else if len(item.Content.Parts) > 0 {
 					spans := searchSpans(item.Content, p.muted, p.accent, 12.5, 450, 300)
 					if item.IsThink {
-						spans = append([]ui.Span{{Text: "思考：", Size: 12.5, Weight: 520, Color: p.faint}}, spans...)
+						spans = append([]ui.Span{{Text: T("思考："), Size: 12.5, Weight: 520, Color: p.faint}}, spans...)
 					}
 					ui.RichText(c, spans...).MaxLines(2).LineHeight(1.5)
 				}
@@ -669,35 +669,35 @@ func (a *App) searchResultRow(c *ui.Context, p palette, snap service.Snapshot, i
 func (a *App) OpenSearchPreviewDev() {
 	now := float64(time.Now().Unix())
 	a.searchOpen = true
-	a.searchQuery = "英语"
-	a.searchLast = "英语"
+	a.searchQuery = T("英语")
+	a.searchLast = T("英语")
 	a.searchResults = []transport.SearchItem{
 		{
 			Type: "message", ID: "s1-m1", SessionID: "s-math", MessageID: "m1",
 			MessageRole: "USER", Timestamp: now - 120,
-			SessionTitle: transport.SearchParts{Parts: []transport.SearchPart{{Text: "英语语法口诀与学习计划"}}},
+			SessionTitle: transport.SearchParts{Parts: []transport.SearchPart{{Text: T("英语语法口诀与学习计划")}}},
 			Content: transport.SearchParts{Parts: []transport.SearchPart{
-				{Text: "有没有好记的"}, {Text: "英语", Highlight: true}, {Text: "语法口诀？比如时态和从句的口诀。"},
+				{Text: T("有没有好记的")}, {Text: T("英语"), Highlight: true}, {Text: T("语法口诀？比如时态和从句的口诀。")},
 			}},
 		},
 		{
 			Type: "message", ID: "s2-m3", SessionID: "s-search", MessageID: "q2",
 			MessageRole: "ASSISTANT", Timestamp: now - 3600,
-			SessionTitle: transport.SearchParts{Parts: []transport.SearchPart{{Text: "今天的学习笔记"}}},
+			SessionTitle: transport.SearchParts{Parts: []transport.SearchPart{{Text: T("今天的学习笔记")}}},
 			Content: transport.SearchParts{Parts: []transport.SearchPart{
-				{Text: "可以按场景整理"}, {Text: "英语", Highlight: true}, {Text: "常用表达，并配合每天十分钟的听力练习。"},
+				{Text: T("可以按场景整理")}, {Text: T("英语"), Highlight: true}, {Text: T("常用表达，并配合每天十分钟的听力练习。")},
 			}},
 		},
 		{
 			Type: "sessionTitle", ID: "session-title-s3", SessionID: "s-code", Timestamp: now - 90000,
-			SessionTitle: transport.SearchParts{Parts: []transport.SearchPart{{Text: "用 "}, {Text: "英语", Highlight: true}, {Text: "注释写一个 LRU 缓存"}}},
+			SessionTitle: transport.SearchParts{Parts: []transport.SearchPart{{Text: T("用 ")}, {Text: T("英语"), Highlight: true}, {Text: T("注释写一个 LRU 缓存")}}},
 		},
 		{
 			Type: "message", ID: "s4-m8", SessionID: "s-long", MessageID: "m8",
 			MessageRole: "USER", Timestamp: now - 86400*2,
-			SessionTitle: transport.SearchParts{Parts: []transport.SearchPart{{Text: "旅行计划"}}},
+			SessionTitle: transport.SearchParts{Parts: []transport.SearchPart{{Text: T("旅行计划")}}},
 			Content: transport.SearchParts{Parts: []transport.SearchPart{
-				{Text: "去英国旅行需要准备哪些"}, {Text: "英语", Highlight: true}, {Text: "常用句子？"},
+				{Text: T("去英国旅行需要准备哪些")}, {Text: T("英语"), Highlight: true}, {Text: T("常用句子？")},
 			}},
 		},
 	}

@@ -192,7 +192,7 @@ func (a *App) openCaptcha(ch *transport.Challenge, p palette) {
 func (a *App) createCaptchaWeb(gen int, doc, bg string) {
 	win := a.win
 	if win == nil || win.IsDestroyed() {
-		a.setCaptchaErr(gen, "窗口不可用")
+		a.setCaptchaErr(gen, T("窗口不可用"))
 		return
 	}
 	web, err := win.NewWebView(mygo.WebViewOptions{
@@ -205,7 +205,7 @@ func (a *App) createCaptchaWeb(gen int, doc, bg string) {
 		ScrollToContainer: false,
 	})
 	if err != nil {
-		a.setCaptchaErr(gen, "无法创建验证窗口，请重试")
+		a.setCaptchaErr(gen, T("无法创建验证窗口，请重试"))
 		return
 	}
 	a.capMu.Lock()
@@ -222,7 +222,7 @@ func (a *App) createCaptchaWeb(gen int, doc, bg string) {
 	web.Page().LoadHTML(doc, "https://chat.deepseek.com/")
 	web.Page().OnDidFinishLoad(func() { a.redraw() })
 	web.Page().OnDidFailLoad(func(e *mygo.LoadError) {
-		a.setCaptchaErr(gen, "验证码加载失败，请刷新重试")
+		a.setCaptchaErr(gen, T("验证码加载失败，请刷新重试"))
 	})
 	a.redraw()
 	go a.pollCaptcha(gen, web)
@@ -290,7 +290,7 @@ func (a *App) pollCaptcha(gen int, web *mygo.WebView) {
 			}
 		case "error":
 			if time.Since(started) > 1200*time.Millisecond {
-				a.setCaptchaErr(gen, "验证码加载失败，请刷新重试")
+				a.setCaptchaErr(gen, T("验证码加载失败，请刷新重试"))
 				return
 			}
 		}
@@ -320,11 +320,11 @@ func (a *App) finishCaptcha(gen int, token string) {
 		}
 		win.Update(func() {
 			if err == nil && a.svc.RetryAfterVerify() {
-				a.showToast("验证通过，已重新发送刚才的消息")
+				a.showToast(T("验证通过，已重新发送刚才的消息"))
 				return
 			}
 			a.svc.ClearVerify()
-			a.showToast("验证已完成，可以重新发送刚才的消息")
+			a.showToast(T("验证已完成，可以重新发送刚才的消息"))
 		})
 	}()
 }
@@ -442,7 +442,7 @@ func (a *App) captchaOverlay(c *ui.Context, p palette) {
 			Opacity(clamp01(t)).Translate(0, (1-t)*8)
 		col.OnClick(func() {})
 		col.Children(func() {
-			ui.Text(c, "请完成真人验证后继续").FontSize(15).FontWeight(600).
+			ui.Text(c, T("请完成真人验证后继续")).FontSize(15).FontWeight(600).
 				TextColor(ui.RGBA(255, 255, 255, 0.94))
 			card := ui.Column(c).Key("captcha-card").Width(372).MaxWidthPercent(92).
 				Background(p.surface).Border(1, p.borderStrong).Radius(20).
@@ -452,8 +452,8 @@ func (a *App) captchaOverlay(c *ui.Context, p palette) {
 			card.Children(func() {
 				ui.Row(c).FillWidth().Height(26).AlignItems(ui.Center).Gap(2).Children(func() {
 					ui.Spacer(c)
-					iconButton(c, p, iconRetry, 26, "刷新验证码", func() { a.reloadCaptcha() })
-					iconButton(c, p, iconX, 26, "关闭验证", func() { a.closeCaptcha() })
+					iconButton(c, p, iconRetry, 26, T("刷新验证码"), func() { a.reloadCaptcha() })
+					iconButton(c, p, iconX, 26, T("关闭验证"), func() { a.closeCaptcha() })
 				})
 				body := ui.Column(c).Key("captcha-body").FillWidth().
 					Height(captchaBodyHeight).Radius(12).Clip()
@@ -464,7 +464,7 @@ func (a *App) captchaOverlay(c *ui.Context, p palette) {
 							ui.Icon(c, iconAlert).Size(20, 20).TextColor(p.warn)
 							ui.Text(c, errMsg).FontSize(12.5).TextColor(p.muted).
 								TextAlign(ui.Center).MaxWidth(280)
-							softButton(c, p, "重新加载", true, func() { a.reloadCaptcha() })
+							softButton(c, p, T("重新加载"), true, func() { a.reloadCaptcha() })
 						})
 					case web != nil && !web.IsDestroyed():
 						ui.WebView(c, web).Key("captcha-web").Fill()
@@ -479,7 +479,7 @@ func (a *App) captchaOverlay(c *ui.Context, p palette) {
 								bar1.Opacity(0.35 + 0.55*v)
 								bar2.Opacity(0.35 + 0.55*v)
 							}
-							ui.Text(c, "正在加载验证码…").FontSize(11.5).TextColor(p.faint).
+							ui.Text(c, T("正在加载验证码…")).FontSize(11.5).TextColor(p.faint).
 								TextAlign(ui.Center).FillWidth()
 						})
 					}
@@ -488,7 +488,7 @@ func (a *App) captchaOverlay(c *ui.Context, p palette) {
 					ui.Text(c, "ID: "+ch.TraceID).FontSize(11).TextColor(p.faint).
 						TextAlign(ui.Center).FillWidth().MaxLines(1)
 				}
-				ui.Text(c, "验证通过后会自动继续刚才的请求").FontSize(11.5).TextColor(p.faint).
+				ui.Text(c, T("验证通过后会自动继续刚才的请求")).FontSize(11.5).TextColor(p.faint).
 					TextAlign(ui.Center).FillWidth()
 			})
 		})

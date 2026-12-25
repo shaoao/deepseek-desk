@@ -26,7 +26,7 @@ func navUserSummary(m model.Message) string {
 	text := strings.TrimSpace(model.StripToneBlocks(m.Text()))
 	if text == "" {
 		if len(messageFiles(m)) > 0 {
-			return "附件"
+			return T("附件")
 		}
 		return ""
 	}
@@ -116,7 +116,7 @@ func (a *App) messageNav(c *ui.Context, p palette, snap service.Snapshot) {
 	// it easy to hit at the window edge.
 	ticks := ui.Column(c).Key("msg-ticks").Absolute().Right(4).Top(ticksTop).
 		AlignItems(ui.End).Gap(gap).Padding(10, 10, 10, 10).Radius(12).
-		Cursor(ui.CursorPointer).Label("消息导航")
+		Cursor(ui.CursorPointer).Label(T("消息导航"))
 	ticks.Children(func() {
 		for i := range items {
 			h := tickH

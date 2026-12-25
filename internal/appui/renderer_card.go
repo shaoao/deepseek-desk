@@ -163,7 +163,7 @@ type cardSpec struct {
 func cardParse(source string) (*cardSpec, error) {
 	var spec cardSpec
 	if err := json.Unmarshal([]byte(repairJSONSource(source)), &spec); err != nil {
-		return nil, fmt.Errorf("JSON 格式或字段类型有误：%s", simplifyJSONErr(err))
+		return nil, errf("JSON 格式或字段类型有误：%s", simplifyJSONErr(err))
 	}
 	spec.Type = strings.ToLower(strings.TrimSpace(spec.Type))
 	switch spec.Type {
@@ -193,139 +193,139 @@ func cardParse(source string) (*cardSpec, error) {
 	switch spec.Type {
 	case "quiz":
 		if len(spec.Questions) == 0 {
-			return nil, fmt.Errorf("quiz 缺少 questions")
+			return nil, errf("quiz 缺少 questions")
 		}
 		if len(spec.Questions) > 40 {
-			return nil, fmt.Errorf("quiz 题目过多（最多 40 题）")
+			return nil, errf("quiz 题目过多（最多 40 题）")
 		}
 		for i, q := range spec.Questions {
 			if strings.TrimSpace(q.Q) == "" {
-				return nil, fmt.Errorf("questions[%d] 缺少题目 q", i)
+				return nil, errf("questions[%d] 缺少题目 q", i)
 			}
 			if len(q.Options) < 2 || len(q.Options) > 8 {
-				return nil, fmt.Errorf("questions[%d].options 需要 2–8 个选项", i)
+				return nil, errf("questions[%d].options 需要 2–8 个选项", i)
 			}
 			if q.Answer < 0 || q.Answer >= len(q.Options) {
-				return nil, fmt.Errorf("questions[%d].answer 超出选项范围", i)
+				return nil, errf("questions[%d].answer 超出选项范围", i)
 			}
 		}
 	case "flashcard":
 		if len(spec.Cards) == 0 {
-			return nil, fmt.Errorf("flashcard 缺少 cards")
+			return nil, errf("flashcard 缺少 cards")
 		}
 		if len(spec.Cards) > 200 {
-			return nil, fmt.Errorf("flashcard 卡片过多（最多 200 张）")
+			return nil, errf("flashcard 卡片过多（最多 200 张）")
 		}
 		for i, c := range spec.Cards {
 			if strings.TrimSpace(c.Front) == "" || strings.TrimSpace(c.Back) == "" {
-				return nil, fmt.Errorf("cards[%d] 需要同时有 front 和 back", i)
+				return nil, errf("cards[%d] 需要同时有 front 和 back", i)
 			}
 		}
 	case "compare":
 		if len(spec.Options) < 2 || len(spec.Options) > 6 {
-			return nil, fmt.Errorf("compare 需要 2–6 个 options")
+			return nil, errf("compare 需要 2–6 个 options")
 		}
 		if len(spec.Rows) == 0 {
-			return nil, fmt.Errorf("compare 缺少 rows")
+			return nil, errf("compare 缺少 rows")
 		}
 		if len(spec.Rows) > 40 {
-			return nil, fmt.Errorf("compare 行数过多（最多 40 行）")
+			return nil, errf("compare 行数过多（最多 40 行）")
 		}
 		for i, r := range spec.Rows {
 			if len(r.Values) != len(spec.Options) {
-				return nil, fmt.Errorf("rows[%d].values 长度 %d 与 options 长度 %d 不一致", i, len(r.Values), len(spec.Options))
+				return nil, errf("rows[%d].values 长度 %d 与 options 长度 %d 不一致", i, len(r.Values), len(spec.Options))
 			}
 		}
 	case "recipe":
 		if len(spec.StepsRaw) > 0 {
 			if err := json.Unmarshal(spec.StepsRaw, &spec.Steps); err != nil {
-				return nil, fmt.Errorf("recipe.steps 格式有误：%s", simplifyJSONErr(err))
+				return nil, errf("recipe.steps 格式有误：%s", simplifyJSONErr(err))
 			}
 		}
 		if len(spec.Ingredients) == 0 || len(spec.Steps) == 0 {
-			return nil, fmt.Errorf("recipe 需要 ingredients 和 steps")
+			return nil, errf("recipe 需要 ingredients 和 steps")
 		}
 		if len(spec.Ingredients) > 100 || len(spec.Steps) > 60 {
-			return nil, fmt.Errorf("recipe 内容过多")
+			return nil, errf("recipe 内容过多")
 		}
 	case "itinerary":
 		if len(spec.DaysRaw) == 0 {
-			return nil, fmt.Errorf("itinerary 缺少 days")
+			return nil, errf("itinerary 缺少 days")
 		}
 		if err := json.Unmarshal(spec.DaysRaw, &spec.Days); err != nil {
-			return nil, fmt.Errorf("itinerary.days 格式有误：%s", simplifyJSONErr(err))
+			return nil, errf("itinerary.days 格式有误：%s", simplifyJSONErr(err))
 		}
 		if len(spec.Days) == 0 {
-			return nil, fmt.Errorf("itinerary 缺少 days")
+			return nil, errf("itinerary 缺少 days")
 		}
 		if len(spec.Days) > 30 {
-			return nil, fmt.Errorf("itinerary 天数过多（最多 30 天）")
+			return nil, errf("itinerary 天数过多（最多 30 天）")
 		}
 		for i, d := range spec.Days {
 			if len(d.Items) == 0 {
-				return nil, fmt.Errorf("days[%d] 缺少 items", i)
+				return nil, errf("days[%d] 缺少 items", i)
 			}
 		}
 	case "timer":
 		if spec.Seconds <= 0 {
-			return nil, fmt.Errorf("timer.seconds 必须大于 0")
+			return nil, errf("timer.seconds 必须大于 0")
 		}
 		if spec.Seconds > 24*3600 {
-			return nil, fmt.Errorf("timer.seconds 最大为 86400（24 小时）")
+			return nil, errf("timer.seconds 最大为 86400（24 小时）")
 		}
 	case "weather":
 		if strings.TrimSpace(spec.Location) == "" {
-			return nil, fmt.Errorf("weather 缺少 location（城市名）")
+			return nil, errf("weather 缺少 location（城市名）")
 		}
 		spec.Unit = strings.ToLower(strings.TrimSpace(spec.Unit))
 		if spec.Unit == "" {
 			spec.Unit = "celsius"
 		}
 		if spec.Unit != "celsius" && spec.Unit != "fahrenheit" && spec.Unit != "c" && spec.Unit != "f" {
-			return nil, fmt.Errorf("weather.unit 仅支持 celsius 或 fahrenheit")
+			return nil, errf("weather.unit 仅支持 celsius 或 fahrenheit")
 		}
 		if spec.Current == nil {
-			return nil, fmt.Errorf("weather 缺少 current（当前天气数据）")
+			return nil, errf("weather 缺少 current（当前天气数据）")
 		}
 		if len(spec.DaysRaw) > 0 {
 			if err := json.Unmarshal(spec.DaysRaw, &spec.WDays); err != nil {
-				return nil, fmt.Errorf("weather.days 格式有误：%s", simplifyJSONErr(err))
+				return nil, errf("weather.days 格式有误：%s", simplifyJSONErr(err))
 			}
 		}
 		if len(spec.WDays) > 10 {
-			return nil, fmt.Errorf("weather.days 最多 10 天")
+			return nil, errf("weather.days 最多 10 天")
 		}
 	case "stats":
 		if len(spec.ItemsRaw) == 0 {
-			return nil, fmt.Errorf("stats 缺少 items")
+			return nil, errf("stats 缺少 items")
 		}
 		if err := json.Unmarshal(spec.ItemsRaw, &spec.Stats); err != nil {
-			return nil, fmt.Errorf("stats.items 格式有误：%s", simplifyJSONErr(err))
+			return nil, errf("stats.items 格式有误：%s", simplifyJSONErr(err))
 		}
 		if len(spec.Stats) == 0 || len(spec.Stats) > 12 {
-			return nil, fmt.Errorf("stats.items 需要 1–12 项")
+			return nil, errf("stats.items 需要 1–12 项")
 		}
 		for i := range spec.Stats {
 			spec.Stats[i].Label = strings.TrimSpace(spec.Stats[i].Label)
 			spec.Stats[i].Value = strings.TrimSpace(spec.Stats[i].Value)
 			if spec.Stats[i].Label == "" || spec.Stats[i].Value == "" {
-				return nil, fmt.Errorf("stats.items[%d] 需要 label 和 value", i)
+				return nil, errf("stats.items[%d] 需要 label 和 value", i)
 			}
 		}
 	case "checklist":
 		if len(spec.ItemsRaw) == 0 {
-			return nil, fmt.Errorf("checklist 缺少 items")
+			return nil, errf("checklist 缺少 items")
 		}
 		if err := json.Unmarshal(spec.ItemsRaw, &spec.Checklist); err != nil {
-			return nil, fmt.Errorf("checklist.items 格式有误：%s", simplifyJSONErr(err))
+			return nil, errf("checklist.items 格式有误：%s", simplifyJSONErr(err))
 		}
 		if len(spec.Checklist) == 0 || len(spec.Checklist) > 100 {
-			return nil, fmt.Errorf("checklist.items 需要 1–100 项")
+			return nil, errf("checklist.items 需要 1–100 项")
 		}
 		for i := range spec.Checklist {
 			spec.Checklist[i].Text = strings.TrimSpace(spec.Checklist[i].Text)
 			if spec.Checklist[i].Text == "" {
-				return nil, fmt.Errorf("checklist.items[%d] 缺少 text", i)
+				return nil, errf("checklist.items[%d] 缺少 text", i)
 			}
 		}
 	case "wheel":
@@ -333,12 +333,12 @@ func cardParse(source string) (*cardSpec, error) {
 			_ = json.Unmarshal(spec.ItemsRaw, &spec.Options)
 		}
 		if len(spec.Options) < 2 || len(spec.Options) > 16 {
-			return nil, fmt.Errorf("wheel.options 需要 2–16 个选项")
+			return nil, errf("wheel.options 需要 2–16 个选项")
 		}
 		for i := range spec.Options {
 			spec.Options[i] = strings.TrimSpace(spec.Options[i])
 			if spec.Options[i] == "" {
-				return nil, fmt.Errorf("wheel.options[%d] 不能为空", i)
+				return nil, errf("wheel.options[%d] 不能为空", i)
 			}
 		}
 	case "mortgage":
@@ -378,16 +378,16 @@ func cardParse(source string) (*cardSpec, error) {
 			}}
 		}
 		if len(spec.Words) == 0 {
-			return nil, fmt.Errorf("word 缺少 word 或 words")
+			return nil, errf("word 缺少 word 或 words")
 		}
 		if len(spec.Words) > 100 {
-			return nil, fmt.Errorf("word 单词过多（最多 100 个）")
+			return nil, errf("word 单词过多（最多 100 个）")
 		}
 		for i := range spec.Words {
 			spec.Words[i].Word = strings.TrimSpace(spec.Words[i].Word)
 			spec.Words[i].Meaning = strings.TrimSpace(spec.Words[i].Meaning)
 			if spec.Words[i].Word == "" || spec.Words[i].Meaning == "" {
-				return nil, fmt.Errorf("words[%d] 需要 word 和 meaning", i)
+				return nil, errf("words[%d] 需要 word 和 meaning", i)
 			}
 		}
 	case "tutorial":
@@ -396,7 +396,7 @@ func cardParse(source string) (*cardSpec, error) {
 				spec.TutorialSteps = nil
 				var strSteps []string
 				if err2 := json.Unmarshal(spec.StepsRaw, &strSteps); err2 != nil {
-					return nil, fmt.Errorf("tutorial.steps 格式有误：%s", simplifyJSONErr(err))
+					return nil, errf("tutorial.steps 格式有误：%s", simplifyJSONErr(err))
 				}
 				for _, st := range strSteps {
 					spec.TutorialSteps = append(spec.TutorialSteps, cardTutorialStep{Title: st})
@@ -404,51 +404,51 @@ func cardParse(source string) (*cardSpec, error) {
 			}
 		}
 		if len(spec.TutorialSteps) == 0 {
-			return nil, fmt.Errorf("tutorial 缺少 steps")
+			return nil, errf("tutorial 缺少 steps")
 		}
 		if len(spec.TutorialSteps) > 30 {
-			return nil, fmt.Errorf("tutorial 步骤过多（最多 30 步）")
+			return nil, errf("tutorial 步骤过多（最多 30 步）")
 		}
 		for i := range spec.TutorialSteps {
 			spec.TutorialSteps[i].Title = strings.TrimSpace(spec.TutorialSteps[i].Title)
 			if spec.TutorialSteps[i].Title == "" {
-				return nil, fmt.Errorf("steps[%d] 缺少 title", i)
+				return nil, errf("steps[%d] 缺少 title", i)
 			}
 		}
 	case "poll":
 		spec.Question = strings.TrimSpace(spec.Question)
 		if len(spec.Options) < 2 || len(spec.Options) > 12 {
-			return nil, fmt.Errorf("poll.options 需要 2–12 个选项")
+			return nil, errf("poll.options 需要 2–12 个选项")
 		}
 		for i := range spec.Options {
 			spec.Options[i] = strings.TrimSpace(spec.Options[i])
 			if spec.Options[i] == "" {
-				return nil, fmt.Errorf("poll.options[%d] 不能为空", i)
+				return nil, errf("poll.options[%d] 不能为空", i)
 			}
 		}
 		if len(spec.Votes) > 0 && len(spec.Votes) != len(spec.Options) {
-			return nil, fmt.Errorf("poll.votes 长度需要与 options 一致")
+			return nil, errf("poll.votes 长度需要与 options 一致")
 		}
 		for _, v := range spec.Votes {
 			if v < 0 {
-				return nil, fmt.Errorf("poll.votes 不能为负数")
+				return nil, errf("poll.votes 不能为负数")
 			}
 		}
 	case "rating":
 		if len(spec.ItemsRaw) == 0 {
-			return nil, fmt.Errorf("rating 缺少 items")
+			return nil, errf("rating 缺少 items")
 		}
 		if err := json.Unmarshal(spec.ItemsRaw, &spec.Ratings); err != nil {
-			return nil, fmt.Errorf("rating.items 格式有误：%s", simplifyJSONErr(err))
+			return nil, errf("rating.items 格式有误：%s", simplifyJSONErr(err))
 		}
 		if len(spec.Ratings) == 0 || len(spec.Ratings) > 30 {
-			return nil, fmt.Errorf("rating.items 需要 1–30 项")
+			return nil, errf("rating.items 需要 1–30 项")
 		}
 		for i := range spec.Ratings {
 			it := &spec.Ratings[i]
 			it.Name = strings.TrimSpace(it.Name)
 			if it.Name == "" {
-				return nil, fmt.Errorf("rating.items[%d] 缺少 name", i)
+				return nil, errf("rating.items[%d] 缺少 name", i)
 			}
 			if it.Max <= 0 {
 				it.Max = 5
@@ -465,71 +465,71 @@ func cardParse(source string) (*cardSpec, error) {
 		}
 	case "timeline":
 		if len(spec.Events) == 0 {
-			return nil, fmt.Errorf("timeline 缺少 events")
+			return nil, errf("timeline 缺少 events")
 		}
 		if len(spec.Events) > 40 {
-			return nil, fmt.Errorf("timeline 事件过多（最多 40 个）")
+			return nil, errf("timeline 事件过多（最多 40 个）")
 		}
 		for i := range spec.Events {
 			spec.Events[i].Title = strings.TrimSpace(spec.Events[i].Title)
 			if spec.Events[i].Title == "" {
-				return nil, fmt.Errorf("timeline.events[%d] 缺少 title", i)
+				return nil, errf("timeline.events[%d] 缺少 title", i)
 			}
 		}
 	case "proscons":
 		if len(spec.Pros)+len(spec.Cons) == 0 {
-			return nil, fmt.Errorf("proscons 需要 pros 或 cons")
+			return nil, errf("proscons 需要 pros 或 cons")
 		}
 		if len(spec.Pros) > 20 || len(spec.Cons) > 20 {
-			return nil, fmt.Errorf("proscons 条目过多（最多各 20 条）")
+			return nil, errf("proscons 条目过多（最多各 20 条）")
 		}
 		for i := range spec.Pros {
 			spec.Pros[i] = strings.TrimSpace(spec.Pros[i])
 			if spec.Pros[i] == "" {
-				return nil, fmt.Errorf("pros[%d] 不能为空", i)
+				return nil, errf("pros[%d] 不能为空", i)
 			}
 		}
 		for i := range spec.Cons {
 			spec.Cons[i] = strings.TrimSpace(spec.Cons[i])
 			if spec.Cons[i] == "" {
-				return nil, fmt.Errorf("cons[%d] 不能为空", i)
+				return nil, errf("cons[%d] 不能为空", i)
 			}
 		}
 	case "faq":
 		if len(spec.ItemsRaw) == 0 {
-			return nil, fmt.Errorf("faq 缺少 items")
+			return nil, errf("faq 缺少 items")
 		}
 		if err := json.Unmarshal(spec.ItemsRaw, &spec.Faq); err != nil {
-			return nil, fmt.Errorf("faq.items 格式有误：%s", simplifyJSONErr(err))
+			return nil, errf("faq.items 格式有误：%s", simplifyJSONErr(err))
 		}
 		if len(spec.Faq) == 0 || len(spec.Faq) > 30 {
-			return nil, fmt.Errorf("faq.items 需要 1–30 项")
+			return nil, errf("faq.items 需要 1–30 项")
 		}
 		for i := range spec.Faq {
 			spec.Faq[i].Q = strings.TrimSpace(spec.Faq[i].Q)
 			spec.Faq[i].A = strings.TrimSpace(spec.Faq[i].A)
 			if spec.Faq[i].Q == "" || spec.Faq[i].A == "" {
-				return nil, fmt.Errorf("faq.items[%d] 需要 q 和 a", i)
+				return nil, errf("faq.items[%d] 需要 q 和 a", i)
 			}
 		}
 	case "budget":
 		if len(spec.ItemsRaw) == 0 {
-			return nil, fmt.Errorf("budget 缺少 items")
+			return nil, errf("budget 缺少 items")
 		}
 		if err := json.Unmarshal(spec.ItemsRaw, &spec.Budget); err != nil {
-			return nil, fmt.Errorf("budget.items 格式有误：%s", simplifyJSONErr(err))
+			return nil, errf("budget.items 格式有误：%s", simplifyJSONErr(err))
 		}
 		if len(spec.Budget) == 0 || len(spec.Budget) > 40 {
-			return nil, fmt.Errorf("budget.items 需要 1–40 项")
+			return nil, errf("budget.items 需要 1–40 项")
 		}
 		for i := range spec.Budget {
 			it := &spec.Budget[i]
 			it.Label = strings.TrimSpace(it.Label)
 			if it.Label == "" {
-				return nil, fmt.Errorf("budget.items[%d] 缺少 label", i)
+				return nil, errf("budget.items[%d] 缺少 label", i)
 			}
 			if math.IsNaN(it.Amount) || math.IsInf(it.Amount, 0) {
-				return nil, fmt.Errorf("budget.items[%d].amount 不是有效数字", i)
+				return nil, errf("budget.items[%d].amount 不是有效数字", i)
 			}
 		}
 		if strings.TrimSpace(spec.Unit) == "" {
@@ -538,10 +538,10 @@ func cardParse(source string) (*cardSpec, error) {
 	case "html":
 		spec.HTML = stripHTMLCardFence(spec.HTML)
 		if strings.TrimSpace(spec.HTML) == "" {
-			return nil, fmt.Errorf("html 缺少 html 字段（请提供自包含的 HTML/CSS/JS 组件片段）")
+			return nil, errf("html 缺少 html 字段（请提供自包含的 HTML/CSS/JS 组件片段）")
 		}
 		if len(spec.HTML) > 160*1024 {
-			return nil, fmt.Errorf("html 组件代码过长（最多 160KB）")
+			return nil, errf("html 组件代码过长（最多 160KB）")
 		}
 		if spec.Height <= 0 {
 			spec.Height = 260
@@ -553,17 +553,17 @@ func cardParse(source string) (*cardSpec, error) {
 			spec.Height = 1200
 		}
 	default:
-		return nil, fmt.Errorf("未知的卡片类型 %q（支持 quiz、flashcard、compare、recipe、itinerary、timer、weather、stats、checklist、wheel、mortgage、word、tutorial、poll、rating、timeline、proscons、faq、budget、html）", spec.Type)
+		return nil, errf("未知的卡片类型 %q（支持 quiz、flashcard、compare、recipe、itinerary、timer、weather、stats、checklist、wheel、mortgage、word、tutorial、poll、rating、timeline、proscons、faq、budget、html）", spec.Type)
 	}
 	if strings.TrimSpace(spec.Title) == "" {
 		spec.Title = map[string]string{
-			"quiz": "随堂测验", "flashcard": "记忆卡片", "compare": "方案对比",
-			"recipe": "食谱", "itinerary": "行程", "timer": "计时器",
-			"weather": "天气", "stats": "数据概览", "checklist": "清单",
-			"wheel": "转盘抽签", "mortgage": "房贷计算", "word": "单词卡片",
-			"tutorial": "分步教程", "poll": "投票", "rating": "评分",
-			"timeline": "时间线", "proscons": "优缺点", "faq": "常见问题",
-			"budget": "预算明细", "html": "自定义组件",
+			"quiz": T("随堂测验"), "flashcard": T("记忆卡片"), "compare": T("方案对比"),
+			"recipe": T("食谱"), "itinerary": T("行程"), "timer": T("计时器"),
+			"weather": T("天气"), "stats": T("数据概览"), "checklist": T("清单"),
+			"wheel": T("转盘抽签"), "mortgage": T("房贷计算"), "word": T("单词卡片"),
+			"tutorial": T("分步教程"), "poll": T("投票"), "rating": T("评分"),
+			"timeline": T("时间线"), "proscons": T("优缺点"), "faq": T("常见问题"),
+			"budget": T("预算明细"), "html": T("自定义组件"),
 		}[spec.Type]
 	}
 	return &spec, nil
@@ -573,7 +573,7 @@ func (a *App) parseCardJob(key, source string) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("[card] recovered panic: %v\n%s", r, debug.Stack())
-			a.rendererSetStatus(key, rendererErr, "卡片数据解析失败，可点「让模型修复」重试")
+			a.rendererSetStatus(key, rendererErr, T("卡片数据解析失败，可点「让模型修复」重试"))
 		}
 	}()
 	spec, err := cardParse(source)
@@ -680,7 +680,7 @@ func (a *App) resetCardState(hash string) {
 func (a *App) renderCardPreview(c *ui.Context, p palette, st *rendererUIState, e *rendererEntry, expanded bool, uiKey string) {
 	spec := e.card
 	if spec == nil {
-		a.rendererErrorCard(c, p, e.kind, e.source, "卡片数据为空", 0)
+		a.rendererErrorCard(c, p, e.kind, e.source, T("卡片数据为空"), 0)
 		return
 	}
 	if !st.cardLoaded {
@@ -902,9 +902,9 @@ func (a *App) renderCardQuiz(c *ui.Context, p palette, st *rendererUIState, spec
 				picked := st.quizPick[qi]
 				ok := picked == q.Answer
 				col := pickColor(ok, p.ok, p.danger)
-				msg := "回答正确"
+				msg := T("回答正确")
 				if !ok {
-					msg = fmt.Sprintf("正确答案是 %s · %s", string(rune('A'+q.Answer)), q.Options[q.Answer])
+					msg = fmt.Sprintf(T("正确答案是 %s · %s"), string(rune('A'+q.Answer)), q.Options[q.Answer])
 				}
 				ui.Column(c).FillWidth().Background(col.Alpha(0.075)).Radius(12).
 					Padding(10, 12, 10, 12).Gap(3).Children(func() {
@@ -933,7 +933,7 @@ func (a *App) renderCardQuiz(c *ui.Context, p palette, st *rendererUIState, spec
 			drawQuestion(idx)
 		})
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			cardCircleButton(c, p, iconChevron, "上一题", 180, idx > 0, func() {
+			cardCircleButton(c, p, iconChevron, T("上一题"), 180, idx > 0, func() {
 				if st.quizIndex > 0 {
 					st.quizIndex--
 					a.cardStateSave(st.cardHash, st)
@@ -953,7 +953,7 @@ func (a *App) renderCardQuiz(c *ui.Context, p palette, st *rendererUIState, spec
 				}
 			}
 			ui.Spacer(c)
-			cardCircleButton(c, p, iconChevron, "下一题", 0, idx < total-1, func() {
+			cardCircleButton(c, p, iconChevron, T("下一题"), 0, idx < total-1, func() {
 				if st.quizIndex < total-1 {
 					st.quizIndex++
 					a.cardStateSave(st.cardHash, st)
@@ -964,7 +964,7 @@ func (a *App) renderCardQuiz(c *ui.Context, p palette, st *rendererUIState, spec
 	}
 	if doneCount > 0 {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			softButton(c, p, "重新作答", false, func() {
+			softButton(c, p, T("重新作答"), false, func() {
 				st.quizPick = map[int]int{}
 				st.quizDone = map[int]bool{}
 				st.quizIndex = 0
@@ -973,7 +973,7 @@ func (a *App) renderCardQuiz(c *ui.Context, p palette, st *rendererUIState, spec
 			})
 			ui.Spacer(c)
 			if doneCount == total {
-				ui.Text(c, "全部完成").FontSize(12).FontWeight(580).TextColor(p.ok)
+				ui.Text(c, T("全部完成")).FontSize(12).FontWeight(580).TextColor(p.ok)
 			}
 		})
 	}
@@ -992,17 +992,17 @@ func (a *App) renderCardFlash(c *ui.Context, p palette, st *rendererUIState, spe
 	cardData := spec.Cards[idx]
 	flipped := st.flashFlip[idx]
 	text := cardData.Front
-	caption := "正面"
+	caption := T("正面")
 	if flipped {
 		text = cardData.Back
-		caption = "背面"
+		caption = T("背面")
 	}
 	cardTitleRow(c, p, spec.Title, fmt.Sprintf("%d / %d", idx+1, len(spec.Cards)))
 
 	face := ui.Column(c).Key("flash-face:"+strconv.Itoa(idx)+":"+strconv.Itoa(boolInt(flipped))).
 		FillWidth().MinHeight(float32(ifElseInt(expanded, 220, 168))).Radius(16).Border(1, p.hairline).
 		Background(p.surfaceHov).Padding(22, 24, 22, 24).Center().Gap(10).
-		Cursor(ui.CursorPointer).Label("翻转卡片").OnClick(func() {
+		Cursor(ui.CursorPointer).Label(T("翻转卡片")).OnClick(func() {
 		st.flashFlip[idx] = !st.flashFlip[idx]
 		a.cardStateSave(st.cardHash, st)
 		a.redraw()
@@ -1020,10 +1020,10 @@ func (a *App) renderCardFlash(c *ui.Context, p palette, st *rendererUIState, spe
 	face.Children(func() {
 		ui.Text(c, caption).FontSize(10.5).FontWeight(580).LetterSpacing(0.6).TextColor(p.accent.Alpha(0.85))
 		ui.Text(c, text).FontSize(17).LineHeight(1.55).LetterSpacing(-0.1).TextColor(p.text).TextAlign(ui.Center)
-		ui.Text(c, "点击翻转").FontSize(10.5).TextColor(p.faint)
+		ui.Text(c, T("点击翻转")).FontSize(10.5).TextColor(p.faint)
 	})
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-		cardCircleButton(c, p, iconChevron, "上一张", 180, idx > 0, func() {
+		cardCircleButton(c, p, iconChevron, T("上一张"), 180, idx > 0, func() {
 			if st.flashIndex > 0 {
 				st.flashIndex--
 				a.cardStateSave(st.cardHash, st)
@@ -1043,7 +1043,7 @@ func (a *App) renderCardFlash(c *ui.Context, p palette, st *rendererUIState, spe
 			}
 		}
 		ui.Spacer(c)
-		cardCircleButton(c, p, iconChevron, "下一张", 0, idx < len(spec.Cards)-1, func() {
+		cardCircleButton(c, p, iconChevron, T("下一张"), 0, idx < len(spec.Cards)-1, func() {
 			if st.flashIndex < len(spec.Cards)-1 {
 				st.flashIndex++
 				a.cardStateSave(st.cardHash, st)
@@ -1071,7 +1071,7 @@ func boolInt(b bool) int {
 // ---- compare ---------------------------------------------------------------
 
 func (a *App) renderCardCompare(c *ui.Context, p palette, spec *cardSpec) {
-	cardTitleRow(c, p, spec.Title, fmt.Sprintf("%d 项对比", len(spec.Rows)))
+	cardTitleRow(c, p, spec.Title, fmt.Sprintf(T("%d 项对比"), len(spec.Rows)))
 	// Wide comparisons (5–6 columns) tighten gutters and type slightly so all
 	// columns remain legible instead of overflowing or wrapping every word.
 	labelW := float32(82)
@@ -1088,7 +1088,7 @@ func (a *App) renderCardCompare(c *ui.Context, p palette, spec *cardSpec) {
 	table.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Background(p.surfaceHov).
 			Padding(11, padX, 11, padX).Gap(gap).Children(func() {
-			ui.Text(c, "对比项").FontSize(labelSz).FontWeight(520).TextColor(p.faint).Width(labelW)
+			ui.Text(c, T("对比项")).FontSize(labelSz).FontWeight(520).TextColor(p.faint).Width(labelW)
 			for i, opt := range spec.Options {
 				ui.Column(c).Key("cmp-h:" + strconv.Itoa(i)).Grow(1).Basis(0).Children(func() {
 					ui.Text(c, opt).FontSize(headSz).FontWeight(630).LetterSpacing(-0.1).LineHeight(1.4).TextColor(p.text)
@@ -1130,7 +1130,7 @@ func (a *App) renderCardRecipe(c *ui.Context, p palette, st *rendererUIState, sp
 	cardTitleRow(c, p, spec.Title, "")
 	if spec.Time != "" || spec.Servings != "" {
 		ui.Row(c).FillWidth().Wrap().Gap(6).Children(func() {
-			for _, chip := range []struct{ k, v string }{{"时间", spec.Time}, {"份量", spec.Servings}} {
+			for _, chip := range []struct{ k, v string }{{T("时间"), spec.Time}, {T("份量"), spec.Servings}} {
 				if chip.v == "" {
 					continue
 				}
@@ -1143,7 +1143,7 @@ func (a *App) renderCardRecipe(c *ui.Context, p palette, st *rendererUIState, sp
 		})
 	}
 	ui.Column(c).FillWidth().Gap(2).Children(func() {
-		cardSectionCaption(c, p, "食材")
+		cardSectionCaption(c, p, T("食材"))
 		for i, ing := range spec.Ingredients {
 			i, ing := i, ing
 			checked := st.checks[i]
@@ -1171,7 +1171,7 @@ func (a *App) renderCardRecipe(c *ui.Context, p palette, st *rendererUIState, sp
 		}
 	})
 	ui.Column(c).FillWidth().Gap(9).Children(func() {
-		cardSectionCaption(c, p, "步骤")
+		cardSectionCaption(c, p, T("步骤"))
 		for i, step := range spec.Steps {
 			ui.Row(c).Key("step:" + strconv.Itoa(i)).FillWidth().AlignItems(ui.Start).Gap(10).Children(func() {
 				badge := ui.Box(c).Size(22, 22).Radius(11).Background(p.accent.Alpha(0.12)).Center()
@@ -1193,7 +1193,7 @@ func cardSectionCaption(c *ui.Context, p palette, text string) {
 // ---- itinerary -------------------------------------------------------------
 
 func (a *App) renderCardItinerary(c *ui.Context, p palette, spec *cardSpec) {
-	cardTitleRow(c, p, spec.Title, fmt.Sprintf("%d 天", len(spec.Days)))
+	cardTitleRow(c, p, spec.Title, fmt.Sprintf(T("%d 天"), len(spec.Days)))
 	for di, day := range spec.Days {
 		di, day := di, day
 		ui.Column(c).Key("itin-day:" + strconv.Itoa(di)).FillWidth().Gap(2).Children(func() {
@@ -1248,8 +1248,8 @@ func (a *App) renderCardTimer(c *ui.Context, p palette, st *rendererUIState, spe
 				st.timerNotified = true
 				a.cardStateSave(st.cardHash, st)
 				n := mygo.NewNotification(mygo.NotificationOptions{
-					Title: "计时结束 · " + spec.Title,
-					Body: "时间到了" + func() string {
+					Title: T("计时结束 · ") + spec.Title,
+					Body: T("时间到了") + func() string {
 						if spec.Note != "" {
 							return "：" + spec.Note
 						}
@@ -1267,7 +1267,7 @@ func (a *App) renderCardTimer(c *ui.Context, p palette, st *rendererUIState, spe
 	clock := fmt.Sprintf("%02d:%02d", mm, ss)
 	finished := remaining == 0
 	frac := float32(remaining) / float32(maxInt(spec.Seconds, 1))
-	cardTitleRow(c, p, spec.Title, "系统通知")
+	cardTitleRow(c, p, spec.Title, T("系统通知"))
 
 	ui.Column(c).FillWidth().Center().Padding(4, 0, 4, 0).Children(func() {
 		stack := ui.Column(c).Key("timer-stack").Width(196).Height(196)
@@ -1297,7 +1297,7 @@ func (a *App) renderCardTimer(c *ui.Context, p palette, st *rendererUIState, spe
 			center.Children(func() {
 				ui.Text(c, clock).FontSize(44).FontWeight(600).LetterSpacing(-0.8).LineHeight(1).TextColor(p.text)
 				if finished {
-					ui.Text(c, "计时完成").FontSize(12).FontWeight(580).TextColor(p.ok)
+					ui.Text(c, T("计时完成")).FontSize(12).FontWeight(580).TextColor(p.ok)
 				} else if spec.Note != "" {
 					ui.Text(c, spec.Note).FontSize(11.5).LineHeight(1.45).TextColor(p.muted).MaxLines(2).TextAlign(ui.Center)
 				}
@@ -1305,11 +1305,11 @@ func (a *App) renderCardTimer(c *ui.Context, p palette, st *rendererUIState, spe
 		})
 	})
 	ui.Column(c).FillWidth().Center().Gap(10).Children(func() {
-		label := "开始"
+		label := T("开始")
 		if st.timerRun {
-			label = "暂停"
+			label = T("暂停")
 		} else if finished {
-			label = "重新开始"
+			label = T("重新开始")
 		}
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			softButton(c, p, label, true, func() {
@@ -1329,7 +1329,7 @@ func (a *App) renderCardTimer(c *ui.Context, p palette, st *rendererUIState, spe
 				a.cardStateSave(st.cardHash, st)
 				a.redraw()
 			})
-			softButton(c, p, "重置", false, func() {
+			softButton(c, p, T("重置"), false, func() {
 				st.timerRun = false
 				st.timerEnd = 0
 				st.timerRemain = 0
@@ -1345,7 +1345,7 @@ func (a *App) renderCardTimer(c *ui.Context, p palette, st *rendererUIState, spe
 // ---- stats -----------------------------------------------------------------
 
 func (a *App) renderCardStats(c *ui.Context, p palette, spec *cardSpec) {
-	cardTitleRow(c, p, spec.Title, fmt.Sprintf("%d 项指标", len(spec.Stats)))
+	cardTitleRow(c, p, spec.Title, fmt.Sprintf(T("%d 项指标"), len(spec.Stats)))
 	n := len(spec.Stats)
 	cols := 1
 	if n > 1 {
@@ -1437,14 +1437,14 @@ func (a *App) renderCardChecklist(c *ui.Context, p palette, st *rendererUIState,
 	})
 	if done > 0 {
 		ui.Row(c).FillWidth().Children(func() {
-			softButton(c, p, "清空勾选", false, func() {
+			softButton(c, p, T("清空勾选"), false, func() {
 				st.checks = map[int]bool{}
 				a.cardStateSave(st.cardHash, st)
 				a.redraw()
 			})
 			ui.Spacer(c)
 			if done == len(spec.Checklist) {
-				ui.Text(c, "全部完成").FontSize(12).FontWeight(580).TextColor(p.ok)
+				ui.Text(c, T("全部完成")).FontSize(12).FontWeight(580).TextColor(p.ok)
 			}
 		})
 	}

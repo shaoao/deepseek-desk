@@ -39,7 +39,7 @@ func (s *Service) SessionRef(id string) (model.RefSession, bool) {
 		return model.RefSession{}, false
 	}
 	if title == "" {
-		title = "未命名会话"
+		title = tr("未命名会话")
 	}
 	return model.RefSession{Title: title, Text: text}, true
 }
@@ -75,7 +75,7 @@ func (s *Service) FetchSessionRef(ctx context.Context, id string) (model.RefSess
 		title = hist.Session.Title
 	}
 	if title == "" {
-		title = "未命名会话"
+		title = tr("未命名会话")
 	}
 	return model.RefSession{Title: title, Text: text}, true
 }

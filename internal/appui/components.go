@@ -99,7 +99,7 @@ func toggleSwitch(c *ui.Context, p palette, key string, on bool, disabled bool, 
 	if disabled {
 		sw.Disabled(true)
 	} else {
-		sw.Cursor(ui.CursorPointer).Label("开关")
+		sw.Cursor(ui.CursorPointer).Label(T("开关"))
 	}
 	target := float32(0)
 	if on {

@@ -610,32 +610,32 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 	entry := a.rendererEnsure(kind, source, dark)
 	wrap := ui.Column(c).Key("renderer:" + hash).FillWidth().Role(ui.RoleGroup)
 	wrap.ContextMenu(func(m *ui.Menu) {
-		if m.Item("复制源码").Chosen() {
+		if m.Item(T("复制源码")).Chosen() {
 			c.WriteClipboard(source)
 			a.rendererMarkCopied(hash)
 		}
-		if m.Item("导出…").Chosen() {
+		if m.Item(T("导出…")).Chosen() {
 			a.rendererExport(kind, source, entry)
 		}
 		if kind == rendererKindHTMLApp {
-			if m.Item("在右侧预览").Chosen() {
+			if m.Item(T("在右侧预览")).Chosen() {
 				a.openHTMLPreviewPanel(source)
 			}
 		} else {
-			if m.Item("在右侧画布打开").Chosen() {
+			if m.Item(T("在右侧画布打开")).Chosen() {
 				a.openRendererCanvas(kind, source, hash, rendererLabel(kind))
 			}
-			if m.Item("全屏查看").Chosen() {
+			if m.Item(T("全屏查看")).Chosen() {
 				a.openRendererFullscreen(kind, source, hash)
 			}
 		}
-		if m.Item("切换预览 / 源码").Chosen() {
+		if m.Item(T("切换预览 / 源码")).Chosen() {
 			st.showSource = !st.showSource
 			a.redraw()
 		}
 		if kind == rendererKindCard {
 			m.Separator()
-			if m.Item("重置卡片进度").Chosen() {
+			if m.Item(T("重置卡片进度")).Chosen() {
 				a.resetCardState(hash)
 				a.redraw()
 			}
@@ -677,12 +677,12 @@ func (a *App) renderCommandScriptBlock(c *ui.Context, p palette, script, hash st
 			ui.Text(c, "bash").FontSize(11.5).FontWeight(600).LetterSpacing(0.2).TextColor(p.faint)
 			ui.Spacer(c)
 			copyBtn := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("复制命令脚本")
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(T("复制命令脚本"))
 			copyBtn.Background(copyBtn.AnimateColor("code-copy-bg", copyHoverColor(copyBtn.Hovered(), p), motionHover))
 			copyBtn.Children(func() {
-				icon, label := iconCopy, "复制"
+				icon, label := iconCopy, T("复制")
 				if copied {
-					icon, label = iconCheck, "已复制"
+					icon, label = iconCheck, T("已复制")
 				}
 				ui.Icon(c, icon).Size(13, 13).TextColor(p.muted)
 				ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.muted)
@@ -737,13 +737,13 @@ func (a *App) rendererToolButton(c *ui.Context, p palette, icon *ui.SVG, label, 
 func rendererKindLabel(kind string) string {
 	switch kind {
 	case rendererKindMermaid:
-		return "Mermaid 图"
+		return T("Mermaid 图")
 	case rendererKindChart:
-		return "数据图表"
+		return T("数据图表")
 	case rendererKindHTMLApp:
-		return "HTML 沙盒"
+		return T("HTML 沙盒")
 	case rendererKindCard:
-		return "原生卡片"
+		return T("原生卡片")
 	}
 	return kind
 }
@@ -766,7 +766,7 @@ func rendererKindIcon(kind string) *ui.SVG {
 
 func (a *App) rendererMarkCopied(hash string) {
 	a.rend.copiedAt[hash] = time.Now()
-	a.showToast("已复制源码")
+	a.showToast(T("已复制源码"))
 	a.redraw()
 }
 
@@ -797,7 +797,7 @@ func (a *App) rendererErrorCard(c *ui.Context, p palette, kind, source, msg stri
 			ui.Row(c).AlignItems(ui.Center).Gap(9).Children(func() {
 				ui.Icon(c, iconAlert).Size(15, 15).TextColor(p.warn)
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, "内容暂时无法渲染").FontSize(13).FontWeight(600).TextColor(p.text)
+					ui.Text(c, T("内容暂时无法渲染")).FontSize(13).FontWeight(600).TextColor(p.text)
 					ui.Text(c, msg).FontSize(11.5).LineHeight(1.5).TextColor(p.muted).MaxLines(3)
 				})
 			})
@@ -807,16 +807,16 @@ func (a *App) rendererErrorCard(c *ui.Context, p palette, kind, source, msg stri
 					TextColor(p.muted)
 			})
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				softButton(c, p, "让模型修复", true, func() { a.requestRendererFix(kind, source, msg) })
+				softButton(c, p, T("让模型修复"), true, func() { a.requestRendererFix(kind, source, msg) })
 			})
 		})
 	})
 }
 
 func (a *App) requestRendererFix(kind, source, errMsg string) {
-	text := fmt.Sprintf("下面这个 %s 内容块无法渲染：%s\n请输出修正后的完整代码块，保持同样内容目的，只返回一个代码块：\n```%s\n%s\n```", kind, errMsg, kind, strings.TrimSpace(source))
+	text := fmt.Sprintf(T("下面这个 %s 内容块无法渲染：%s\n请输出修正后的完整代码块，保持同样内容目的，只返回一个代码块：\n```%s\n%s\n```"), kind, errMsg, kind, strings.TrimSpace(source))
 	if a.svc != nil && a.svc.SendWithAttachments(text, nil) {
-		a.showToast("已发送修复请求")
+		a.showToast(T("已发送修复请求"))
 		a.redraw()
 	}
 }
@@ -877,7 +877,7 @@ func (a *App) rendererExport(kind, source string, entry *rendererEntry) {
 	switch kind {
 	case rendererKindMermaid:
 		if entry == nil || entry.merm == nil || entry.merm.svg == "" {
-			a.showToast("图还没渲染完成")
+			a.showToast(T("图还没渲染完成"))
 			return
 		}
 		if im := entry.merm.images[a.rend.lastDark]; im != nil && len(im.png) > 0 {
@@ -887,7 +887,7 @@ func (a *App) rendererExport(kind, source string, entry *rendererEntry) {
 		}
 	case rendererKindChart:
 		if entry == nil || entry.chart == nil {
-			a.showToast("图表还没解析完成")
+			a.showToast(T("图表还没解析完成"))
 			return
 		}
 		name, data, err = "deepmac-chart-"+ts+".csv", []byte(chartCSV(entry.chart)), nil
@@ -897,29 +897,29 @@ func (a *App) rendererExport(kind, source string, entry *rendererEntry) {
 		name, data = "deepmac-card-"+ts+".json", []byte(source)
 	}
 	if err != nil {
-		a.showToast("导出失败")
+		a.showToast(T("导出失败"))
 		return
 	}
 	saved, err := saveRendererFile(name, data)
 	if err != nil {
-		a.showToast("导出失败，请检查「下载」文件夹权限")
+		a.showToast(T("导出失败，请检查「下载」文件夹权限"))
 		return
 	}
-	a.showToast("已导出到下载文件夹：" + saved)
+	a.showToast(T("已导出到下载文件夹：") + saved)
 }
 
 func (a *App) rendererExportMermaidFormat(kind, source string, dark bool, format string) {
 	entry := a.rend.get(rendererHash(kind, source))
 	if entry == nil || entry.merm == nil {
-		a.showToast("图还没渲染完成")
+		a.showToast(T("图还没渲染完成"))
 		return
 	}
 	ts := time.Now().Format("20060102-150405")
 	if format == "svg" {
 		if saved, err := saveRendererFile("deepmac-mermaid-"+ts+".svg", []byte(entry.merm.svg)); err == nil {
-			a.showToast("已导出到下载文件夹：" + saved)
+			a.showToast(T("已导出到下载文件夹：") + saved)
 		} else {
-			a.showToast("导出失败")
+			a.showToast(T("导出失败"))
 		}
 		return
 	}
@@ -928,13 +928,13 @@ func (a *App) rendererExportMermaidFormat(kind, source string, dark bool, format
 		im = entry.merm.images[!dark]
 	}
 	if im == nil || len(im.png) == 0 {
-		a.showToast("PNG 还在生成")
+		a.showToast(T("PNG 还在生成"))
 		return
 	}
 	if saved, err := saveRendererFile("deepmac-mermaid-"+ts+".png", im.png); err == nil {
-		a.showToast("已导出到下载文件夹：" + saved)
+		a.showToast(T("已导出到下载文件夹：") + saved)
 	} else {
-		a.showToast("导出失败")
+		a.showToast(T("导出失败"))
 	}
 }
 
@@ -1052,7 +1052,7 @@ func (a *App) rendererCanvasOverlay(c *ui.Context, p palette) {
 					i := i
 					active := i == r.canvasIdx
 					btn := ui.Row(c).Key("canvas-ver:"+strconv.Itoa(i)).Height(24).Padding(0, 8).Radius(7).
-						AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(fmt.Sprintf("版本 %d", i+1)).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(fmt.Sprintf(T("版本 %d"), i+1)).
 						OnClick(func() {
 							r.canvasIdx = i
 							a.redraw()
@@ -1073,7 +1073,7 @@ func (a *App) rendererCanvasOverlay(c *ui.Context, p palette) {
 				}
 			}
 			ui.Spacer(c)
-			a.rendererToolButton(c, p, iconX, "关闭", "关闭画布（Esc）", func() {
+			a.rendererToolButton(c, p, iconX, T("关闭"), T("关闭画布（Esc）"), func() {
 				r.canvasOpen = false
 				a.redraw()
 			})
@@ -1111,7 +1111,7 @@ func (a *App) rendererFullscreenOverlay(c *ui.Context, p palette) {
 			}
 			if ev.Mods == ui.Cmd && (ev.Key == ui.KeyC) {
 				c.WriteClipboard(ver.source)
-				a.showToast("已复制源码")
+				a.showToast(T("已复制源码"))
 				return true
 			}
 		}
@@ -1128,8 +1128,8 @@ func (a *App) rendererFullscreenOverlay(c *ui.Context, p palette) {
 				ui.Icon(c, rendererKindIcon(ver.kind)).Size(15, 15).TextColor(p.accent)
 				ui.Text(c, rendererKindLabel(ver.kind)).FontSize(13.5).FontWeight(620).TextColor(p.text)
 				ui.Spacer(c)
-				ui.Text(c, "Esc 关闭 · ⌘C 复制 · ⌘S 导出").FontSize(11).TextColor(p.faint)
-				a.rendererToolButton(c, p, iconX, "关闭", "关闭全屏", func() {
+				ui.Text(c, T("Esc 关闭 · ⌘C 复制 · ⌘S 导出")).FontSize(11).TextColor(p.faint)
+				a.rendererToolButton(c, p, iconX, T("关闭"), T("关闭全屏"), func() {
 					r.fullscreen = false
 					a.redraw()
 				})
@@ -1170,12 +1170,12 @@ func (a *App) rendererPreview(c *ui.Context, p palette, st *rendererUIState, e *
 	case rendererKindCard:
 		a.renderCardPreview(c, p, st, e, expanded, uiKey)
 	default:
-		a.rendererErrorCard(c, p, e.kind, e.source, "未知的内容类型", 0)
+		a.rendererErrorCard(c, p, e.kind, e.source, T("未知的内容类型"), 0)
 	}
 }
 
 func (a *App) rendererPreviewPending(c *ui.Context, p palette, st *rendererUIState, uiKey string) {
-	a.rendererLoading(c, p, "正在准备渲染…", 168)
+	a.rendererLoading(c, p, T("正在准备渲染…"), 168)
 }
 
 func clampFloat(v, lo, hi float32) float32 {
@@ -1392,7 +1392,7 @@ func (a *App) rendererCardFallback(c *ui.Context, p palette, source, errMsg stri
 	card.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Icon(c, iconAlert).Size(14, 14).TextColor(p.warn)
-			ui.Text(c, "无法识别为已支持的卡片").FontSize(12.5).FontWeight(560).TextColor(p.text)
+			ui.Text(c, T("无法识别为已支持的卡片")).FontSize(12.5).FontWeight(560).TextColor(p.text)
 		})
 		if errMsg != "" {
 			ui.Text(c, errMsg).FontSize(11).LineHeight(1.5).TextColor(p.muted)
@@ -1402,7 +1402,7 @@ func (a *App) rendererCardFallback(c *ui.Context, p palette, source, errMsg stri
 			ui.Text(c, truncateRendererSource(source, 2400)).FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
 		})
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			softButton(c, p, "让模型修复", true, func() { a.requestRendererFix(rendererKindCard, source, errMsg) })
+			softButton(c, p, T("让模型修复"), true, func() { a.requestRendererFix(rendererKindCard, source, errMsg) })
 		})
 	})
 }
@@ -1414,10 +1414,10 @@ func (a *App) OpenRendererBenchDev(n int) {
 		n = 10
 	}
 	var b strings.Builder
-	b.WriteString("## Mermaid 图 × " + strconv.Itoa(n) + "（内存测量）\n\n")
+	b.WriteString(T("## Mermaid 图 × ") + strconv.Itoa(n) + T("（内存测量）\n\n"))
 	for i := 0; i < n; i++ {
 		id := strconv.Itoa(i + 1)
-		b.WriteString("```mermaid\nflowchart LR\n  A" + id + "[用户提问 " + id + "] --> B" + id + "{需要图表?}\n  B" + id + " -->|是| C" + id + "[生成图表 " + id + "]\n  B" + id + " -->|否| D" + id + "[文字回答 " + id + "]\n  C" + id + " --> E" + id + "[原生显示 " + id + "]\n```\n\n")
+		b.WriteString("```mermaid\nflowchart LR\n  A" + id + T("[用户提问 ") + id + "] --> B" + id + T("{需要图表?}\n  B") + id + T(" -->|是| C") + id + T("[生成图表 ") + id + "]\n  B" + id + T(" -->|否| D") + id + T("[文字回答 ") + id + "]\n  C" + id + " --> E" + id + T("[原生显示 ") + id + "]\n```\n\n")
 	}
 	a.rend.demoOpen = true
 	a.rend.demoForce = true

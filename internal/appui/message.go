@@ -27,7 +27,7 @@ func (a *App) renderMessageSafe(c *ui.Context, p palette, snap service.Snapshot,
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("[ui] recovered message render panic (index %d): %v\n%s", rowKey, r, debug.Stack())
-			ui.Text(c, "这条消息暂时无法显示").FontSize(12).TextColor(p.faint)
+			ui.Text(c, T("这条消息暂时无法显示")).FontSize(12).TextColor(p.faint)
 		}
 	}()
 	a.renderMessage(c, p, snap, m, rowKey)
@@ -150,14 +150,14 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 				copied := a.copiedID == m.ID && m.ID != ""
 				a.actionButton(c, p, actionOpts{
 					key: fmt.Sprintf("ucopy-%d", rowKey), icon: pickIcon(copied, iconCheck, iconCopy),
-					active: copied, tip: pickText(copied, "已复制", "复制"),
+					active: copied, tip: pickText(copied, T("已复制"), T("复制")),
 					onClick: func() { a.copyMessage(m) },
 				})
 				canEdit := m.ID != "" && !isLocalMessage(m.ID) && !m.BanEdit && !snap.Streaming
 				a.actionButton(c, p, actionOpts{
 					key:      fmt.Sprintf("uedit-%d", rowKey),
 					icon:     iconPencil,
-					tip:      "编辑消息",
+					tip:      T("编辑消息"),
 					disabled: !canEdit,
 					onClick:  func() { a.startEdit(m) },
 				})
@@ -176,7 +176,7 @@ func (a *App) renderUserEditor(c *ui.Context, p palette, snap service.Snapshot, 
 	box.Children(func() {
 		a.attachmentsRow(c, p)
 		ta := ui.TextArea(c, &a.editText).
-			Label("编辑消息").
+			Label(T("编辑消息")).
 			FontSize(float32(snap.Settings.FontSize)).LineHeight(float32(snap.Settings.LineHeight)).Lines(1, 10).
 			Background(ui.Transparent).Border(0, p.border).
 			Padding(6, 6, 2, 6).
@@ -203,8 +203,8 @@ func (a *App) renderUserEditor(c *ui.Context, p palette, snap service.Snapshot, 
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(0, 2, 0, 2).Children(func() {
 			ui.Spacer(c)
 			a.attachButton(c, p)
-			pillGhostButton(c, p, "取消", func() { a.cancelEdit() })
-			primaryButton(c, p, "发送", func() {
+			pillGhostButton(c, p, T("取消"), func() { a.cancelEdit() })
+			primaryButton(c, p, T("发送"), func() {
 				a.submitEditText(snap, m, strings.TrimSpace(a.editText))
 			})
 		})
@@ -216,16 +216,16 @@ func (a *App) submitEditText(snap service.Snapshot, m model.Message, text string
 		return
 	}
 	if snap.Streaming {
-		a.showToast("正在生成回复，请稍候再编辑")
+		a.showToast(T("正在生成回复，请稍候再编辑"))
 		return
 	}
 	atts, ok := a.readyAttachments()
 	if !ok {
-		a.showToast("附件仍在上传或上传失败，请稍候再发送")
+		a.showToast(T("附件仍在上传或上传失败，请稍候再发送"))
 		return
 	}
 	if !a.svc.EditMessage(snap.CurrentID, m.ID, text, atts) {
-		a.showToast("发送编辑失败，请稍后重试")
+		a.showToast(T("发送编辑失败，请稍后重试"))
 		return
 	}
 	if len(atts) > 0 {
@@ -269,7 +269,7 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 					copied := a.copiedID == m.ID && m.ID != ""
 					a.actionButton(c, p, actionOpts{
 						key: fmt.Sprintf("acopy-%d", rowKey), icon: pickIcon(copied, iconCheck, iconCopy),
-						active: copied, tip: pickText(copied, "已复制", "复制回答"),
+						active: copied, tip: pickText(copied, T("已复制"), T("复制回答")),
 						onClick: func() { a.copyMessage(m) },
 					})
 				})
@@ -342,13 +342,13 @@ func latestAssistantID(snap service.Snapshot) string {
 func memoryNoticeLabel(snap service.Snapshot) string {
 	var parts []string
 	if snap.MemoryRemembered > 0 {
-		parts = append(parts, "已记住 "+strconvItoa(snap.MemoryRemembered)+" 条")
+		parts = append(parts, T("已记住 ")+strconvItoa(snap.MemoryRemembered)+T(" 条"))
 	}
 	if snap.MemoryUpdated > 0 {
-		parts = append(parts, "已更新 "+strconvItoa(snap.MemoryUpdated)+" 条")
+		parts = append(parts, T("已更新 ")+strconvItoa(snap.MemoryUpdated)+T(" 条"))
 	}
 	if snap.MemoryForgotten > 0 {
-		parts = append(parts, "已忘掉 "+strconvItoa(snap.MemoryForgotten)+" 条")
+		parts = append(parts, T("已忘掉 ")+strconvItoa(snap.MemoryForgotten)+T(" 条"))
 	}
 	return strings.Join(parts, " · ")
 }
@@ -364,10 +364,10 @@ func hasMemoryNotice(snap service.Snapshot) bool {
 func (a *App) memoryTraceLabel(snap service.Snapshot, m model.Message, live bool) (string, bool) {
 	latest := latestAssistantID(snap)
 	if live && snap.MemoryActivity == "reading" {
-		return "正在读取记忆", true
+		return T("正在读取记忆"), true
 	}
 	if snap.MemoryActivity == "writing" && (live || (latest != "" && m.ID == latest)) {
-		return "正在整理记忆", true
+		return T("正在整理记忆"), true
 	}
 	if !live && hasMemoryNotice(snap) && latest != "" && m.ID == latest {
 		return memoryNoticeLabel(snap), false
@@ -383,16 +383,16 @@ func organizingLabel(state string, snap service.Snapshot, bucket int) (string, b
 	working := true
 	switch state {
 	case "reading":
-		variants = []string{"正在读取记忆", "正在回忆相关记忆"}
+		variants = []string{T("正在读取记忆"), T("正在回忆相关记忆")}
 	case "writing":
-		variants = []string{"正在整理记忆", "正在归纳长期记忆", "正在更新记忆库"}
+		variants = []string{T("正在整理记忆"), T("正在归纳长期记忆"), T("正在更新记忆库")}
 	case "remembered":
 		if label := memoryNoticeLabel(snap); label != "" {
 			return label, false
 		}
 		return "", false
 	case "thinking", "default":
-		return "正在梳理回答", true
+		return T("正在梳理回答"), true
 	default:
 		return "", false
 	}
@@ -533,10 +533,10 @@ func (a *App) renderCompareBar(c *ui.Context, p palette, snap service.Snapshot, 
 		ui.Row(c).Height(24).Padding(0, 8).Radius(7).Background(p.surfaceHov).
 			AlignItems(ui.Center).Justify(ui.Center).Gap(4).Children(func() {
 			ui.Icon(c, iconSpark).Size(11, 11).TextColor(p.accent)
-			ui.Text(c, "重新生成对比").FontSize(11.5).FontWeight(560).
+			ui.Text(c, T("重新生成对比")).FontSize(11.5).FontWeight(560).
 				LineHeight(1).TextColor(p.muted).MaxLines(1)
 		})
-		labels := []string{"新回答", "旧回答", "并排"}
+		labels := []string{T("新回答"), T("旧回答"), T("并排")}
 		for i, label := range labels {
 			idx := i
 			active := mode == idx
@@ -568,7 +568,7 @@ func (a *App) renderCompareBar(c *ui.Context, p palette, snap service.Snapshot, 
 			})
 		}
 		ui.Spacer(c)
-		ui.Text(c, "旧回答为只读快照，可随时切回新回答继续操作").FontSize(10.5).
+		ui.Text(c, T("旧回答为只读快照，可随时切回新回答继续操作")).FontSize(10.5).
 			LineHeight(1).TextColor(p.faint).MaxLines(1)
 	})
 }
@@ -579,12 +579,12 @@ func (a *App) renderAltAnswer(c *ui.Context, p palette, snap service.Snapshot, m
 	}
 	ui.Column(c).Key(fmt.Sprintf("alt-%s", m.ID)).FillWidth().Gap(6).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Text(c, "旧回答").FontSize(11.5).FontWeight(600).TextColor(p.muted)
+			ui.Text(c, T("旧回答")).FontSize(11.5).FontWeight(600).TextColor(p.muted)
 			ui.Spacer(c)
 			copied := a.copiedID == alt.ID && alt.ID != ""
 			a.actionButton(c, p, actionOpts{
 				key: fmt.Sprintf("alt-copy-%d", rowKey), icon: pickIcon(copied, iconCheck, iconCopy),
-				active: copied, tip: pickText(copied, "已复制旧回答", "复制旧回答"),
+				active: copied, tip: pickText(copied, T("已复制旧回答"), T("复制旧回答")),
 				onClick: func() {
 					ac := alt.Clone()
 					if ac.ID == "" {
@@ -603,12 +603,12 @@ func (a *App) renderAltAnswer(c *ui.Context, p palette, snap service.Snapshot, m
 
 func (a *App) renderComparePane(c *ui.Context, p palette, snap service.Snapshot, m model.Message, old bool) {
 	ui.Column(c).Grow(1).Gap(8).Children(func() {
-		tag := "新回答"
+		tag := T("新回答")
 		body := m
 		key := m.ID
 		source := model.VisibleAssistantText(m.Text(), false)
 		if old && m.AltAnswer != nil {
-			tag = "旧回答"
+			tag = T("旧回答")
 			body = *m.AltAnswer
 			key = m.ID + ":old"
 			source = model.VisibleAssistantText(m.AltAnswer.Text(), false)
@@ -623,7 +623,7 @@ func (a *App) renderComparePane(c *ui.Context, p palette, snap service.Snapshot,
 			Padding(10, 12).Gap(6)
 		box.Children(func() {
 			if source == "" {
-				ui.Text(c, "（此回答没有正文内容）").FontSize(12).TextColor(p.faint)
+				ui.Text(c, T("（此回答没有正文内容）")).FontSize(12).TextColor(p.faint)
 				return
 			}
 			a.mdRefMsg = body
@@ -734,7 +734,7 @@ func usageOutputTokens(u *model.UsageBreakdown) int64 {
 	for _, sec := range u.Sections {
 		for _, it := range sec.Items {
 			title := strings.ToLower(strings.TrimSpace(it.Title))
-			if strings.Contains(title, "输出") || strings.Contains(title, "output") {
+			if strings.Contains(title, T("输出")) || strings.Contains(title, "output") {
 				if n := model.ParseUsageQuantity(it.Quantity); n > 0 {
 					out += n
 				}
@@ -751,11 +751,11 @@ func formatStatSeconds(sec float64) string {
 		sec = 0
 	}
 	if sec < 60 {
-		return strconv.FormatFloat(sec, 'f', 2, 64) + " 秒"
+		return strconv.FormatFloat(sec, 'f', 2, 64) + T(" 秒")
 	}
 	m := int(sec) / 60
 	rest := sec - float64(m*60)
-	return fmt.Sprintf("%d 分 %04.1f 秒", m, rest)
+	return fmt.Sprintf(T("%d 分 %04.1f 秒"), m, rest)
 }
 
 // renderStats draws the optional live generation statistics row: output speed,
@@ -1028,8 +1028,8 @@ func (a *App) copyButton(c *ui.Context, p palette, m model.Message) {
 	id := m.ID
 	copied := a.copiedID == id && id != ""
 	btn := ui.Row(c).Height(26).Padding(0, 7).Radius(7).Gap(4).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip("复制回答（含 Markdown / TeX 源码）").
-		Label("复制回答")
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(T("复制回答（含 Markdown / TeX 源码）")).
+		Label(T("复制回答"))
 	hovered := btn.Hovered()
 	bgTarget := ui.Transparent
 	fgTarget := p.faint
@@ -1050,7 +1050,7 @@ func (a *App) copyButton(c *ui.Context, p palette, m model.Message) {
 		}
 		ui.Icon(c, icon).Size(14, 14).TextColor(fg)
 		if copied {
-			ui.Text(c, "已复制").FontSize(11.5).FontWeight(540).TextColor(fg)
+			ui.Text(c, T("已复制")).FontSize(11.5).FontWeight(540).TextColor(fg)
 		}
 	})
 	if btn.Clicked() {

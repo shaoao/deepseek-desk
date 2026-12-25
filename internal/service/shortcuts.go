@@ -21,15 +21,15 @@ func (s *Service) Shortcuts() []model.Shortcut {
 func (s *Service) SaveShortcut(origName, name, title, body string) (model.Shortcut, error) {
 	name = model.NormalizeShortcutName(name)
 	if !model.ValidShortcutName(name) {
-		return model.Shortcut{}, errors.New("名称需为 1–24 个字符，且不能包含空格、/ 或 @")
+		return model.Shortcut{}, errors.New(tr("名称需为 1–24 个字符，且不能包含空格、/ 或 @"))
 	}
 	title = strings.TrimSpace(title)
 	body = strings.TrimSpace(body)
 	if body == "" {
-		return model.Shortcut{}, errors.New("指令内容不能为空")
+		return model.Shortcut{}, errors.New(tr("指令内容不能为空"))
 	}
 	if len([]rune(body)) > model.ShortcutBodyMax {
-		return model.Shortcut{}, errors.New("指令内容过长")
+		return model.Shortcut{}, errors.New(tr("指令内容过长"))
 	}
 	if title == "" {
 		title = name
@@ -42,7 +42,7 @@ func (s *Service) SaveShortcut(origName, name, title, body string) (model.Shortc
 			idx = i
 		} else if s.shortcuts[i].Name == name && s.shortcuts[i].Name != origName {
 			s.mu.Unlock()
-			return model.Shortcut{}, errors.New("已存在同名的指令")
+			return model.Shortcut{}, errors.New(tr("已存在同名的指令"))
 		}
 	}
 	var out model.Shortcut
@@ -58,7 +58,7 @@ func (s *Service) SaveShortcut(origName, name, title, body string) (model.Shortc
 	} else {
 		if len(s.shortcuts) >= 100 {
 			s.mu.Unlock()
-			return model.Shortcut{}, errors.New("最多保存 100 条指令")
+			return model.Shortcut{}, errors.New(tr("最多保存 100 条指令"))
 		}
 		out = model.Shortcut{Name: name, Title: title, Body: body, CreatedAt: now, UpdatedAt: now}
 		s.shortcuts = append(s.shortcuts, out)

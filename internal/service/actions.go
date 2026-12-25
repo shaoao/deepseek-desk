@@ -18,7 +18,7 @@ func (s *Service) Regenerate(sessionID, assistantID string) bool {
 	}
 	rg, ok := s.tr.(transport.Regenerator)
 	if !ok {
-		s.SetNotice("warn", "当前连接不支持重新生成。")
+		s.SetNotice("warn", tr("当前连接不支持重新生成。"))
 		return false
 	}
 	s.mu.Lock()
@@ -140,7 +140,7 @@ func (s *Service) editMessageInternal(sessionID, userMsgID, newText string, atts
 	}
 	ed, ok := s.tr.(transport.Editor)
 	if !ok {
-		s.SetNotice("warn", "当前连接不支持编辑消息。")
+		s.SetNotice("warn", tr("当前连接不支持编辑消息。"))
 		return false
 	}
 	s.mu.Lock()
@@ -295,7 +295,7 @@ func (s *Service) editMessageInternal(sessionID, userMsgID, newText string, atts
 func (s *Service) SetFeedback(sessionID, messageID, feedbackType string) {
 	fs, ok := s.tr.(transport.FeedbackSender)
 	if !ok {
-		s.SetNotice("warn", "当前连接不支持消息反馈。")
+		s.SetNotice("warn", tr("当前连接不支持消息反馈。"))
 		return
 	}
 	if sessionID == "" || messageID == "" {
@@ -305,7 +305,7 @@ func (s *Service) SetFeedback(sessionID, messageID, feedbackType string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		if err := fs.SendFeedback(ctx, sessionID, messageID, feedbackType); err != nil {
-			s.SetNotice("warn", "反馈提交失败："+sanitizeErr(err))
+			s.SetNotice("warn", tr("反馈提交失败：")+sanitizeErr(err))
 			return
 		}
 		s.mu.Lock()

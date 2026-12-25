@@ -37,14 +37,14 @@ func (a *App) settingsAbout(c *ui.Context, p palette) {
 		a.redraw()
 	}
 	if a.settingsSearching() {
-		a.settingsItem(c, p, "检查更新", func() {
+		a.settingsItem(c, p, T("检查更新"), func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
 				ui.Column(c).Grow(1).Gap(3).Children(func() {
-					ui.Text(c, "检查更新").FontSize(13.5).FontWeight(500).TextColor(p.text)
-					ui.Text(c, "当前版本 DeepMac "+Version+"，查看近期更新内容").FontSize(11.5).TextColor(p.muted)
+					ui.Text(c, T("检查更新")).FontSize(13.5).FontWeight(500).TextColor(p.text)
+					ui.Text(c, T("当前版本 DeepMac ")+Version+T("，查看近期更新内容")).FontSize(11.5).TextColor(p.muted)
 				})
 				btn := ui.Row(c).Height(28).Padding(0, 12).Radius(14).AlignItems(ui.Center).Gap(5).
-					Cursor(ui.CursorPointer).Label("查看更新").OnClick(openUpdates)
+					Cursor(ui.CursorPointer).Label(T("查看更新")).OnClick(openUpdates)
 				bgT := p.accent
 				if btn.Hovered() {
 					bgT = p.accentHover
@@ -52,7 +52,7 @@ func (a *App) settingsAbout(c *ui.Context, p palette) {
 				btn.Background(btn.AnimateColor("upd-search-bg", bgT, motionHover))
 				btn.Children(func() {
 					ui.Icon(c, iconRefresh).Size(11, 11).TextColor(p.accentInk)
-					ui.Text(c, "查看更新").FontSize(11.5).FontWeight(600).TextColor(p.accentInk)
+					ui.Text(c, T("查看更新")).FontSize(11.5).FontWeight(600).TextColor(p.accentInk)
 				})
 			})
 		})
@@ -74,15 +74,15 @@ func (a *App) settingsAbout(c *ui.Context, p palette) {
 			ui.Icon(c, iconSpark).Size(27, 27).TextColor(p.accentInk)
 		})
 		ui.Text(c, "DeepMac").FontSize(22).FontWeight(700).LetterSpacing(-0.4).TextColor(p.text)
-		ui.Text(c, "原生渲染 · 本地优先 · 轻快干净").FontSize(12).TextColor(p.muted)
+		ui.Text(c, T("原生渲染 · 本地优先 · 轻快干净")).FontSize(12).TextColor(p.muted)
 
 		ui.Row(c).AlignItems(ui.Center).Gap(9).Margin(2, 0, 0, 0).Children(func() {
 			ui.Row(c).Height(28).Padding(0, 11).Radius(14).Background(p.bg).
 				Border(1, p.hairline).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, "版本 "+Version).FontSize(11.5).FontWeight(560).TextColor(p.muted)
+				ui.Text(c, T("版本 ")+Version).FontSize(11.5).FontWeight(560).TextColor(p.muted)
 			})
 			btn := ui.Row(c).Height(28).Padding(0, 12).Radius(14).AlignItems(ui.Center).Gap(5).
-				Cursor(ui.CursorPointer).Label("查看更新")
+				Cursor(ui.CursorPointer).Label(T("查看更新"))
 			bgT := p.accent
 			if btn.Hovered() {
 				bgT = p.accentHover
@@ -93,7 +93,7 @@ func (a *App) settingsAbout(c *ui.Context, p palette) {
 			btn.OnClick(openUpdates)
 			btn.Children(func() {
 				ui.Icon(c, iconRefresh).Size(11, 11).TextColor(p.accentInk)
-				ui.Text(c, "查看更新").FontSize(11.5).FontWeight(600).TextColor(p.accentInk)
+				ui.Text(c, T("查看更新")).FontSize(11.5).FontWeight(600).TextColor(p.accentInk)
 			})
 		})
 	})
@@ -119,8 +119,8 @@ func (a *App) settingsAbout(c *ui.Context, p palette) {
 					ui.Icon(c, cp.icon).Size(15, 15).TextColor(p.accent)
 				})
 				ui.Column(c).Grow(1).Gap(1).Children(func() {
-					ui.Text(c, cp.title).FontSize(12.5).FontWeight(600).TextColor(p.text)
-					ui.Text(c, cp.desc).FontSize(11.5).LineHeight(1.4).TextColor(p.muted).MaxLines(1)
+					ui.Text(c, T(cp.title)).FontSize(12.5).FontWeight(600).TextColor(p.text)
+					ui.Text(c, T(cp.desc)).FontSize(11.5).LineHeight(1.4).TextColor(p.muted).MaxLines(1)
 				})
 			})
 			if i < len(aboutCapabilities)-1 {
@@ -135,9 +135,9 @@ func (a *App) settingsAbout(c *ui.Context, p palette) {
 		Transition(*enter(90))
 	tips.Children(func() {
 		for _, tip := range []string{
-			"Enter 发送，Shift+Enter 换行；输入框为空时按 ↑ 回看上一条提问。",
-			"HTML 代码块点「运行」，在默认浏览器中打开预览。",
-			"主题、字体、排版与朗读都在设置里，改完即时生效。",
+			T("Enter 发送，Shift+Enter 换行；输入框为空时按 ↑ 回看上一条提问。"),
+			T("HTML 代码块点「运行」，在默认浏览器中打开预览。"),
+			T("主题、字体、排版与朗读都在设置里，改完即时生效。"),
 		} {
 			ui.Row(c).AlignItems(ui.Start).Gap(8).Children(func() {
 				ui.Box(c).Size(4, 4).Radius(2).Background(p.accent.Alpha(0.75)).Margin(6, 0, 0, 0)

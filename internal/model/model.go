@@ -560,6 +560,7 @@ type Settings struct {
 	MemoryEnabled           bool      `json:"memory_enabled"`                      // inject and store long-term memories
 	MemoryAuto              bool      `json:"memory_auto"`                         // extract new memories from what the user types
 	SendAnim                string    `json:"send_anim,omitempty"`                 // send-message animation style id
+	Language                string    `json:"language,omitempty"`                  // interface language: "" zh, "en" English
 }
 
 // Typography defaults and bounds for the reading-style settings.

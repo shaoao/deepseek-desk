@@ -226,7 +226,7 @@ func (a *App) loadMermaidHarness(web *mygo.WebView) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("渲染引擎加载失败")
+	return errf("渲染引擎加载失败")
 }
 
 func (r *rendererRuntime) mermaidWorker() {
@@ -279,7 +279,7 @@ func (a *App) runMermaidJobSafely(job rendererJob) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("[mermaid] recovered panic: %v\n%s", r, debug.Stack())
-			a.rendererSetStatus(job.key, rendererErr, "图表渲染出错，可点「让模型修复」重试")
+			a.rendererSetStatus(job.key, rendererErr, T("图表渲染出错，可点「让模型修复」重试"))
 		}
 	}()
 	a.processMermaidJob(job)
@@ -312,7 +312,7 @@ func (a *App) maybeRecycleMermaidWeb() {
 func (a *App) processMermaidJob(job rendererJob) {
 	web, err := a.ensureMermaidWeb()
 	if err != nil {
-		a.rendererSetStatus(job.key, rendererErr, "无法创建离线渲染引擎："+err.Error())
+		a.rendererSetStatus(job.key, rendererErr, T("无法创建离线渲染引擎：")+err.Error())
 		return
 	}
 	if err := a.loadMermaidHarness(web); err != nil {
@@ -324,7 +324,7 @@ func (a *App) processMermaidJob(job rendererJob) {
 	res, err := web.Page().EvalContext(ctx, js)
 	cancel()
 	if err != nil {
-		a.rendererSetStatus(job.key, rendererErr, "渲染超时或失败，可点「让模型修复」重试")
+		a.rendererSetStatus(job.key, rendererErr, T("渲染超时或失败，可点「让模型修复」重试"))
 		return
 	}
 	raw := fmt.Sprint(res)
@@ -333,13 +333,13 @@ func (a *App) processMermaidJob(job rendererJob) {
 	}
 	var out mermaidAPIResult
 	if err := json.Unmarshal([]byte(raw), &out); err != nil {
-		a.rendererSetStatus(job.key, rendererErr, "渲染结果无法解析")
+		a.rendererSetStatus(job.key, rendererErr, T("渲染结果无法解析"))
 		return
 	}
 	if !out.OK {
 		msg := strings.TrimSpace(out.Err)
 		if msg == "" {
-			msg = "Mermaid 语法有误"
+			msg = T("Mermaid 语法有误")
 		}
 		a.rendererSetStatus(job.key, rendererErr, truncateText(msg, 180))
 		return
@@ -443,10 +443,10 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 			card.Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 					ui.Icon(c, iconAlert).Size(15, 15).TextColor(p.warn)
-					ui.Text(c, "这张图更适合在交互视图中查看").FontSize(12.5).LineHeight(1.5).TextColor(p.muted)
+					ui.Text(c, T("这张图更适合在交互视图中查看")).FontSize(12.5).LineHeight(1.5).TextColor(p.muted)
 				})
 				ui.Row(c).Gap(8).Children(func() {
-					softButton(c, p, "交互查看", true, func() {
+					softButton(c, p, T("交互查看"), true, func() {
 						a.mermaidOpenWebView(e.key, e.source, dark)
 					})
 				})
@@ -624,7 +624,7 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 					ui.Icon(c, icon).Size(14, 14).TextColor(tbFg)
 				})
 			}
-			toolBtn("out", iconZoomOut, "缩小", false, func() {
+			toolBtn("out", iconZoomOut, T("缩小"), false, func() {
 				old := st.zoom
 				st.zoom = clampFloat(st.zoom/1.25, 0.5, 6)
 				if st.zoom < 1.02 {
@@ -634,15 +634,15 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 					a.redraw()
 				}
 			})
-			toolBtn("in", iconZoomIn, "放大", false, func() {
+			toolBtn("in", iconZoomIn, T("放大"), false, func() {
 				st.zoom = clampFloat(st.zoom*1.25, 0.5, 6)
 				a.redraw()
 			})
-			toolBtn("download", iconDownload, "下载", st.mermMenu, func() {
+			toolBtn("download", iconDownload, T("下载"), st.mermMenu, func() {
 				st.mermMenu = !st.mermMenu
 				a.redraw()
 			})
-			toolBtn("full", iconExpand, "全屏查看（双击）", false, func() {
+			toolBtn("full", iconExpand, T("全屏查看（双击）"), false, func() {
 				a.openMermaidLightbox(e.key, e.source, dark, im.bitmap)
 			})
 		})
@@ -652,9 +652,9 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 				Border(1, tbBorder).Shadow(0, 14, 34, 0, ui.RGBA(0, 0, 0, 0.36)).Gap(1)
 			menu.Children(func() {
 				items := []struct{ key, label, format string }{
-					{"svg", "下载 SVG", "svg"},
-					{"png", "下载 PNG", "png"},
-					{"code", "下载代码", "code"},
+					{"svg", T("下载 SVG"), "svg"},
+					{"png", T("下载 PNG"), "png"},
+					{"code", T("下载代码"), "code"},
 				}
 				for _, it := range items {
 					it := it
@@ -673,9 +673,9 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 						default:
 							ts := time.Now().Format("20060102-150405")
 							if saved, err := saveRendererFile("deepmac-mermaid-"+ts+".mmd", []byte(e.source)); err == nil {
-								a.showToast("已导出到下载文件夹：" + saved)
+								a.showToast(T("已导出到下载文件夹：") + saved)
 							} else {
-								a.showToast("导出失败")
+								a.showToast(T("导出失败"))
 							}
 						}
 						a.redraw()
@@ -711,12 +711,12 @@ func (a *App) mermaidZoomButton(c *ui.Context, p palette, label, tip string, onC
 func (a *App) mermaidOpenWebView(key, source string, dark bool) {
 	r := a.rend
 	if a.win == nil || a.win.IsDestroyed() {
-		a.showToast("窗口不可用")
+		a.showToast(T("窗口不可用"))
 		return
 	}
 	web, err := a.ensureMermaidWeb()
 	if err != nil {
-		a.showToast("无法创建 WebView")
+		a.showToast(T("无法创建 WebView"))
 		return
 	}
 	page := `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:">` +
@@ -726,7 +726,7 @@ func (a *App) mermaidOpenWebView(key, source string, dark bool) {
 	r.jobMu.Lock()
 	r.mermViewOpen = true
 	r.mermHarnessLoaded = false
-	r.mermViewTitle = "Mermaid 交互查看"
+	r.mermViewTitle = T("Mermaid 交互查看")
 	r.jobMu.Unlock()
 	a.redraw()
 }
@@ -774,10 +774,10 @@ func (a *App) rendererMermaidViewOverlay(c *ui.Context, p palette) {
 			Border(1, p.borderStrong).Radius(16).Clip().Children(func() {
 			ui.Row(c).FillWidth().Height(44).AlignItems(ui.Center).Padding(0, 12, 0, 12).Gap(8).Children(func() {
 				ui.Icon(c, rendererKindIcon(rendererKindMermaid)).Size(15, 15).TextColor(p.accent)
-				ui.Text(c, "Mermaid 交互查看").FontSize(13).FontWeight(620).TextColor(p.text)
-				ui.Text(c, "离线沙盒 · 无网络").FontSize(11).TextColor(p.faint)
+				ui.Text(c, T("Mermaid 交互查看")).FontSize(13).FontWeight(620).TextColor(p.text)
+				ui.Text(c, T("离线沙盒 · 无网络")).FontSize(11).TextColor(p.faint)
 				ui.Spacer(c)
-				softButton(c, p, "关闭", false, func() { a.mermaidCloseWebView() })
+				softButton(c, p, T("关闭"), false, func() { a.mermaidCloseWebView() })
 			})
 			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 			if web != nil && !web.IsDestroyed() {

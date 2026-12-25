@@ -60,42 +60,42 @@ func weatherUpdatedLabel(source, rawTime string) string {
 	}
 	switch {
 	case source != "" && updated != "":
-		return "数据来源 " + source + " · 更新于 " + updated
+		return T("数据来源 ") + source + T(" · 更新于 ") + updated
 	case source != "":
-		return "数据来源 " + source
+		return T("数据来源 ") + source
 	case updated != "":
-		return "更新于 " + updated
+		return T("更新于 ") + updated
 	default:
-		return "数据来自本次回答"
+		return T("数据来自本次回答")
 	}
 }
 
 func weatherText(code int) string {
 	switch {
 	case code == 0:
-		return "晴"
+		return T("晴")
 	case code == 1:
-		return "大部晴朗"
+		return T("大部晴朗")
 	case code == 2:
-		return "多云"
+		return T("多云")
 	case code == 3:
-		return "阴"
+		return T("阴")
 	case code == 45 || code == 48:
-		return "雾"
+		return T("雾")
 	case code >= 51 && code <= 57:
-		return "毛毛雨"
+		return T("毛毛雨")
 	case code >= 61 && code <= 67:
-		return "雨"
+		return T("雨")
 	case code >= 71 && code <= 77:
-		return "雪"
+		return T("雪")
 	case code >= 80 && code <= 82:
-		return "阵雨"
+		return T("阵雨")
 	case code == 85 || code == 86:
-		return "阵雪"
+		return T("阵雪")
 	case code >= 95:
-		return "雷暴"
+		return T("雷暴")
 	}
-	return "天气"
+	return T("天气")
 }
 
 func weatherUnitSymbol(unit string) string {
@@ -121,9 +121,9 @@ func weatherWeekday(date string) string {
 	}
 	now := time.Now()
 	if t.Year() == now.Year() && t.YearDay() == now.YearDay() {
-		return "今天"
+		return T("今天")
 	}
-	names := [...]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+	names := [...]string{T("周日"), T("周一"), T("周二"), T("周三"), T("周四"), T("周五"), T("周六")}
 	return names[int(t.Weekday())]
 }
 
@@ -168,7 +168,7 @@ func (a *App) renderCardWeather(c *ui.Context, p palette, st *rendererUIState, e
 				}
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 					ui.Text(c, weatherText(cur.Code)).FontSize(13).FontWeight(560).TextColor(p.text)
-					ui.Text(c, "· 体感 "+weatherTemp(cur.Apparent)).FontSize(12).TextColor(p.muted)
+					ui.Text(c, T("· 体感 ")+weatherTemp(cur.Apparent)).FontSize(12).TextColor(p.muted)
 				})
 			})
 			ui.Box(c).Size(86, 86).Draw(func(pt *ui.Painter, r ui.Rect) {
@@ -183,11 +183,11 @@ func (a *App) renderCardWeather(c *ui.Context, p palette, st *rendererUIState, e
 
 		// Quiet metric rail.
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Height(42).Children(func() {
-			weatherMetric(c, p, "湿度", fmt.Sprintf("%d%%", cur.Humidity))
+			weatherMetric(c, p, T("湿度"), fmt.Sprintf("%d%%", cur.Humidity))
 			weatherRailDivider(c, p)
-			weatherMetric(c, p, "风速", fmt.Sprintf("%s %s", formatWeatherNum(cur.Wind), weatherWindUnit(unit)))
+			weatherMetric(c, p, T("风速"), fmt.Sprintf("%s %s", formatWeatherNum(cur.Wind), weatherWindUnit(unit)))
 			weatherRailDivider(c, p)
-			weatherMetric(c, p, "体感", weatherTemp(cur.Apparent))
+			weatherMetric(c, p, T("体感"), weatherTemp(cur.Apparent))
 		})
 
 		if len(days) > 0 {

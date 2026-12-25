@@ -178,7 +178,7 @@ func (a *App) closeVerify(done bool) {
 	a.lmu.Unlock()
 	if done {
 		a.svc.ClearVerify()
-		a.showToast("验证已完成，可以重新发送刚才的消息")
+		a.showToast(T("验证已完成，可以重新发送刚才的消息"))
 	}
 	// The verification pane needed the full DeepSeek app. Once the user is
 	// back in native chat, swap the hidden page back to the tiny shell so its
@@ -217,27 +217,27 @@ func (a *App) verifyPane(c *ui.Context, p palette, _ service.Snapshot) {
 			Padding(0, 12, 0, 78).Gap(8).Children(func() {
 			ui.Icon(c, iconAlert).Size(15, 15).TextColor(p.warn)
 			ui.Column(c).Gap(1).Children(func() {
-				ui.Text(c, "安全验证").FontSize(13).FontWeight(600).TextColor(p.text)
-				ui.Text(c, "服务端拒绝了上一条请求，需要完成安全验证").FontSize(11).TextColor(p.muted)
+				ui.Text(c, T("安全验证")).FontSize(13).FontWeight(600).TextColor(p.text)
+				ui.Text(c, T("服务端拒绝了上一条请求，需要完成安全验证")).FontSize(11).TextColor(p.muted)
 			})
 			ui.Spacer(c)
-			iconButton(c, p, iconGlobe, 28, "在浏览器中打开验证页", func() {
+			iconButton(c, p, iconGlobe, 28, T("在浏览器中打开验证页"), func() {
 				c.OpenURL("https://chat.deepseek.com/")
 			})
-			iconButton(c, p, iconRetry, 28, "重新加载验证页", func() {
+			iconButton(c, p, iconRetry, 28, T("重新加载验证页"), func() {
 				a.reloadVerifyPage()
 			})
-			softButton(c, p, "返回聊天", false, func() {
+			softButton(c, p, T("返回聊天"), false, func() {
 				a.closeVerify(false)
 			})
-			softButton(c, p, "我已完成验证", true, func() {
+			softButton(c, p, T("我已完成验证"), true, func() {
 				a.closeVerify(true)
 			})
 		})
 
 		ui.Row(c).FillWidth().Padding(10, 16, 10, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, iconInfo).Size(14, 14).TextColor(p.muted)
-			ui.Text(c, "请在下方页面按提示完成安全验证（滑块、点选或人机校验）。验证通过后会自动返回对话，重新发送刚才的消息即可；也可手动点击「我已完成验证」或「返回聊天」。若页面无法显示，可点击右上角地球图标在浏览器中打开验证。").
+			ui.Text(c, T("请在下方页面按提示完成安全验证（滑块、点选或人机校验）。验证通过后会自动返回对话，重新发送刚才的消息即可；也可手动点击「我已完成验证」或「返回聊天」。若页面无法显示，可点击右上角地球图标在浏览器中打开验证。")).
 				FontSize(12).LineHeight(1.5).TextColor(p.muted).Grow(1)
 		})
 
@@ -248,8 +248,8 @@ func (a *App) verifyPane(c *ui.Context, p palette, _ service.Snapshot) {
 					breathingDot(c, p, 5, 5, 150*time.Millisecond, p.muted)
 					breathingDot(c, p, 5, 5, 300*time.Millisecond, p.muted)
 				})
-				ui.Text(c, "正在打开验证页面…").FontSize(13).TextColor(p.muted)
-				ui.Text(c, "若长时间没有显示，请点击右上角重新加载，或稍后重试。").FontSize(11.5).TextColor(p.faint)
+				ui.Text(c, T("正在打开验证页面…")).FontSize(13).TextColor(p.muted)
+				ui.Text(c, T("若长时间没有显示，请点击右上角重新加载，或稍后重试。")).FontSize(11.5).TextColor(p.faint)
 			})
 			return
 		}

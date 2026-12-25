@@ -12,14 +12,14 @@ import (
 // borderless style of the memory page: soft panels, icon rows and actions that
 // fade in on hover.
 func (a *App) settingsShortcuts(c *ui.Context, p palette, snap service.Snapshot) {
-	a.settingsItem(c, p, "快捷指令", func() {
+	a.settingsItem(c, p, T("快捷指令"), func() {
 		gap := float32(16)
 		if a.settingsSearching() {
 			gap = 10
 		}
 		ui.Column(c).Gap(gap).Children(func() {
 			if !a.settingsSearching() {
-				ui.Text(c, "输入框指令").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
+				ui.Text(c, T("输入框指令")).FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
 			}
 			intro := ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(11).Radius(16)
 			if !a.settingsSearching() {
@@ -31,25 +31,25 @@ func (a *App) settingsShortcuts(c *ui.Context, p palette, snap service.Snapshot)
 					ui.Icon(c, iconSliders).Size(15, 15).TextColor(p.accent)
 				})
 				ui.Column(c).Grow(1).Gap(4).Children(func() {
-					ui.Text(c, "在输入框中输入 / 即可打开指令面板，选中后以标签形式加入输入框，发送时自动附带对应内容。").
+					ui.Text(c, T("在输入框中输入 / 即可打开指令面板，选中后以标签形式加入输入框，发送时自动附带对应内容。")).
 						FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
-					ui.Text(c, "指令只保存在本机，可随时新增、修改或删除；触发名不区分大小写。").
+					ui.Text(c, T("指令只保存在本机，可随时新增、修改或删除；触发名不区分大小写。")).
 						FontSize(11.5).LineHeight(1.55).TextColor(p.faint)
 				})
 			})
 
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				if !a.settingsSearching() {
-					ui.Text(c, "我的指令").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
+					ui.Text(c, T("我的指令")).FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
 					if n := len(snap.Shortcuts); n > 0 {
 						ui.Text(c, strconvItoa(n)).FontSize(11).FontWeight(560).TextColor(p.muted).
 							Background(p.surfaceHov).Padding(1, 6).Radius(8)
 					}
 				} else {
-					ui.Text(c, "快捷指令").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
+					ui.Text(c, T("快捷指令")).FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
 				}
 				ui.Spacer(c)
-				a.memoryQuietButton(c, p, "sc-add", "添加指令", iconPlus, false, func() {
+				a.memoryQuietButton(c, p, "sc-add", T("添加指令"), iconPlus, false, func() {
 					a.openShortcutEditor(nil)
 				})
 			})
@@ -69,8 +69,8 @@ func (a *App) settingsShortcuts(c *ui.Context, p palette, snap service.Snapshot)
 						tile.Children(func() {
 							ui.Icon(c, iconSliders).Size(18, 18).TextColor(p.faint)
 						})
-						ui.Text(c, "还没有指令").FontSize(13).FontWeight(550).TextColor(p.text)
-						ui.Text(c, "点击上方「添加指令」，或恢复默认指令。").
+						ui.Text(c, T("还没有指令")).FontSize(13).FontWeight(550).TextColor(p.text)
+						ui.Text(c, T("点击上方「添加指令」，或恢复默认指令。")).
 							FontSize(11.5).TextColor(p.muted)
 					})
 					return
@@ -82,13 +82,13 @@ func (a *App) settingsShortcuts(c *ui.Context, p palette, snap service.Snapshot)
 			})
 
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				softButton(c, p, "恢复默认指令", false, func() {
+				softButton(c, p, T("恢复默认指令"), false, func() {
 					a.svc.ResetShortcuts()
-					a.showToast("已恢复默认指令")
+					a.showToast(T("已恢复默认指令"))
 					a.redraw()
 				})
 				ui.Spacer(c)
-				ui.Text(c, "选中后以图标标签加入输入框，可继续补充文字").FontSize(10.5).TextColor(p.faint)
+				ui.Text(c, T("选中后以图标标签加入输入框，可继续补充文字")).FontSize(10.5).TextColor(p.faint)
 			})
 		})
 	})
@@ -114,28 +114,28 @@ func (a *App) shortcutRow(c *ui.Context, p palette, sc model.Shortcut) {
 			})
 			ui.Column(c).Grow(1).Gap(3).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
-					ui.Text(c, sc.Title).FontSize(13.5).FontWeight(560).TextColor(p.text).
+					ui.Text(c, T(sc.Title)).FontSize(13.5).FontWeight(560).TextColor(p.text).
 						MaxLines(1).Shrink(1)
 					ui.Text(c, "/"+sc.Name).Font(cardCodeFont(p)).FontSize(11).
 						FontWeight(540).TextColor(p.accent).MaxLines(1)
 				})
 				if body := firstLine(sc.Body); body != "" {
-					ui.Text(c, body).FontSize(11.5).LineHeight(1.5).TextColor(p.muted).MaxLines(1)
+					ui.Text(c, T(body)).FontSize(11.5).LineHeight(1.5).TextColor(p.muted).MaxLines(1)
 				}
 			})
 			if confirming {
 				ui.Row(c).AlignItems(ui.Center).Gap(5).Shrink(0).Children(func() {
-					softButton(c, p, "确认删除", true, func() {
+					softButton(c, p, T("确认删除"), true, func() {
 						a.shortcutDel = ""
 						if a.svc.DeleteShortcut(sc.Name) {
 							if a.shortcutOrig == sc.Name {
 								a.shortcutEditOpen = false
 							}
-							a.showToast("已删除指令")
+							a.showToast(T("已删除指令"))
 						}
 						a.redraw()
 					})
-					softButton(c, p, "取消", false, func() {
+					softButton(c, p, T("取消"), false, func() {
 						a.shortcutDel = ""
 						a.redraw()
 					})
@@ -149,10 +149,10 @@ func (a *App) shortcutRow(c *ui.Context, p palette, sc model.Shortcut) {
 				t := acts.AnimateTo("sc-acts", showT, motionHover)
 				acts.Opacity(t).IgnoreInput(t < 0.5)
 				acts.Children(func() {
-					iconButton(c, p, iconPencil, 26, "编辑指令", func() {
+					iconButton(c, p, iconPencil, 26, T("编辑指令"), func() {
 						a.openShortcutEditor(&sc)
 					})
-					iconButton(c, p, iconTrash, 26, "删除指令", func() {
+					iconButton(c, p, iconTrash, 26, T("删除指令"), func() {
 						a.shortcutDel = sc.Name
 						a.redraw()
 					})
@@ -185,10 +185,10 @@ func (a *App) openShortcutEditor(sc *model.Shortcut) {
 
 // shortcutEditor renders the add/edit form as a borderless soft panel.
 func (a *App) shortcutEditor(c *ui.Context, p palette) {
-	title := "添加指令"
+	title := T("添加指令")
 	icon := iconPlus
 	if a.shortcutOrig != "" {
-		title = "编辑指令"
+		title = T("编辑指令")
 		icon = iconPencil
 	}
 	ui.Column(c).Key("sc-editor").FillWidth().Background(p.sidebarSolid).Radius(18).
@@ -199,12 +199,12 @@ func (a *App) shortcutEditor(c *ui.Context, p palette) {
 		})
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Column(c).Gap(4).Children(func() {
-				ui.Text(c, "触发名").FontSize(10.5).TextColor(p.muted)
+				ui.Text(c, T("触发名")).FontSize(10.5).TextColor(p.muted)
 				ui.Row(c).AlignItems(ui.Center).Gap(5).Height(32).Padding(0, 9).Radius(10).
 					Background(p.surface).Children(func() {
 					ui.Text(c, "/").Font(cardCodeFont(p)).FontSize(13).TextColor(p.faint)
 					inp := ui.TextInputBase(c.Key("sc-name"), &a.shortcutName).Grow(1).Height(30).
-						FontSize(12.5).TextColor(p.text).Placeholder("如 translate").
+						FontSize(12.5).TextColor(p.text).Placeholder(T("如 translate")).
 						PlaceholderColor(p.faint).Background(ui.Transparent).Border(0, p.border).Padding(0, 0)
 					if a.shortcutFocus {
 						inp.AutoFocus()
@@ -213,17 +213,17 @@ func (a *App) shortcutEditor(c *ui.Context, p palette) {
 				})
 			})
 			ui.Column(c).Gap(4).Children(func() {
-				ui.Text(c, "显示名称").FontSize(10.5).TextColor(p.muted)
+				ui.Text(c, T("显示名称")).FontSize(10.5).TextColor(p.muted)
 				ui.TextInputBase(c.Key("sc-title"), &a.shortcutTitle).Width(150).Height(32).
-					FontSize(12.5).TextColor(p.text).Placeholder("如 翻译").PlaceholderColor(p.faint).
+					FontSize(12.5).TextColor(p.text).Placeholder(T("如 翻译")).PlaceholderColor(p.faint).
 					Background(p.surface).Border(0, p.border).Radius(10).Padding(0, 10)
 			})
 		})
 		ui.Column(c).Gap(4).Children(func() {
-			ui.Text(c, "指令内容（选中后插入输入框，可继续补充）").FontSize(10.5).TextColor(p.muted)
+			ui.Text(c, T("指令内容（选中后插入输入框，可继续补充）")).FontSize(10.5).TextColor(p.muted)
 			ui.TextArea(c.Key("sc-body"), &a.shortcutBody).FillWidth().Lines(3, 8).FontSize(12.5).
 				Background(p.surface).Border(0, p.border).Radius(10).Padding(8, 10).
-				Placeholder("例如：请把下面的内容翻译成中文，保持原意，只输出译文：")
+				Placeholder(T("例如：请把下面的内容翻译成中文，保持原意，只输出译文："))
 		})
 		if a.shortcutErr != "" {
 			ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
@@ -232,7 +232,7 @@ func (a *App) shortcutEditor(c *ui.Context, p palette) {
 			})
 		}
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			softButton(c, p, "保存", true, func() {
+			softButton(c, p, T("保存"), true, func() {
 				_, err := a.svc.SaveShortcut(a.shortcutOrig, a.shortcutName, a.shortcutTitle, a.shortcutBody)
 				if err != nil {
 					a.shortcutErr = err.Error()
@@ -241,16 +241,16 @@ func (a *App) shortcutEditor(c *ui.Context, p palette) {
 				}
 				a.shortcutEditOpen = false
 				a.shortcutErr = ""
-				a.showToast("已保存指令")
+				a.showToast(T("已保存指令"))
 				a.redraw()
 			})
-			softButton(c, p, "取消", false, func() {
+			softButton(c, p, T("取消"), false, func() {
 				a.shortcutEditOpen = false
 				a.shortcutErr = ""
 				a.redraw()
 			})
 			ui.Spacer(c)
-			ui.Text(c, "触发名 1–24 个字符，不能包含空格").FontSize(10.5).TextColor(p.faint)
+			ui.Text(c, T("触发名 1–24 个字符，不能包含空格")).FontSize(10.5).TextColor(p.faint)
 		})
 	})
 }

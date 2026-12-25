@@ -36,6 +36,11 @@ func nearestIdx(v float64, list []float64) int {
 var widthPresets = []float64{720, 780, 920}
 
 func (a *App) syncSettingsIndices(s model.Settings) {
+	if s.Language == "en" {
+		a.settingsLang = 1
+	} else {
+		a.settingsLang = 0
+	}
 	a.settingsLineIdx = nearestIdx(s.LineHeight, linePresets)
 	a.settingsSpaceIdx = nearestIdx(s.LetterSpacing, spacePresets)
 	a.settingsSpeedIdx = nearestIdx(s.ReadSpeed, speedPresets)
@@ -112,10 +117,10 @@ var settingsTabs = []settingsTabDef{
 func (a *App) settingsTabLabel() string {
 	for _, t := range settingsTabs {
 		if t.id == a.settingsTab {
-			return t.label
+			return T(t.label)
 		}
 	}
-	return "设置"
+	return T("设置")
 }
 
 // settingsPanelRect returns the fixed centered panel rectangle for the current
@@ -222,6 +227,7 @@ var settingsSearchIndex = []settingsSearchItem{
 	{"account", "账号与登录", "账号 登录 退出 账户 个人 手机号 头像 account login"},
 	{"account", "用量与额度", "用量 额度 次数 剩余 账单 消耗 套餐 usage quota"},
 	{"account", "退出登录", "退出登录 登出 清除缓存 注销 logout signout"},
+	{"appearance", "界面语言", "界面 语言 中文 English 英文 language interface chinese"},
 	{"appearance", "主题模式", "深色 浅色 暗色 夜间 跟随系统 外观 dark light theme mode"},
 	{"appearance", "主题色", "主题色 强调色 颜色 蓝色 紫色 绿色 橙色 accent color"},
 	{"appearance", "字体大小", "字体 字号 大小 文字大小 font size text"},
@@ -262,11 +268,11 @@ func settingsSearchMatch(query string) []settingsSearchItem {
 	}
 	var exact, partial []settingsSearchItem
 	for _, it := range settingsSearchIndex {
-		title := strings.ToLower(it.Title)
-		blob := strings.ToLower(it.Title + " " + it.Keywords)
+		title := strings.ToLower(T(it.Title))
+		blob := strings.ToLower(it.Title + " " + T(it.Title) + " " + it.Keywords)
 		for _, t := range settingsTabs {
 			if t.id == it.Tab {
-				blob += " " + strings.ToLower(t.label)
+				blob += " " + strings.ToLower(t.label+" "+T(t.label))
 			}
 		}
 		if title == q || strings.HasPrefix(title, q) {
@@ -287,7 +293,7 @@ func (a *App) settingsHit(title string) bool {
 		return true
 	}
 	for _, it := range settingsSearchMatch(a.settingsQuery) {
-		if it.Title == title {
+		if it.Title == title || T(it.Title) == title {
 			return true
 		}
 	}
@@ -358,7 +364,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 		}
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(4, 10, 10, 10).Children(func() {
 			ui.Icon(c, iconGear).Size(15, 15).TextColor(p.muted)
-			ui.Text(c, "设置").FontSize(14.5).FontWeight(620).TextColor(p.text)
+			ui.Text(c, T("设置")).FontSize(14.5).FontWeight(620).TextColor(p.text)
 		})
 
 		// Apple-style search field above 账号管理, flush with the category rows.
@@ -368,8 +374,8 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 		searchWrap.Children(func() {
 			ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.faint).Shrink(0)
 			inp := ui.TextInputBase(c.Key("settings-search-input"), &a.settingsQuery).Grow(1).Height(26).
-				FontSize(12.5).TextColor(p.text).Placeholder("搜索设置").PlaceholderColor(p.faint).
-				CaretWidth(1.5).CaretColor(p.accent).Label("搜索设置")
+				FontSize(12.5).TextColor(p.text).Placeholder(T("搜索设置")).PlaceholderColor(p.faint).
+				CaretWidth(1.5).CaretColor(p.accent).Label(T("搜索设置"))
 			if strings.TrimSpace(a.settingsQuery) != "" || a.settingsSearchFocus {
 				inp.Focus(ui.FocusOptions{PreventScroll: true})
 			}
@@ -387,7 +393,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 			})
 			if strings.TrimSpace(a.settingsQuery) != "" {
 				clearBtn := ui.Box(c).Size(18, 18).Radius(9).Center().Shrink(0).
-					Cursor(ui.CursorPointer).Label("清空搜索").Tooltip("清空").OnClick(func() {
+					Cursor(ui.CursorPointer).Label(T("清空搜索")).Tooltip(T("清空")).OnClick(func() {
 					a.settingsQuery = ""
 					a.settingsSearchFocus = true
 					a.redraw()
@@ -407,7 +413,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 			active := !a.settingsSearching() && a.settingsTab == tab.id
 			row := ui.Row(c).Key("settings-tab:"+tab.id).Height(36).FillWidth().
 				AlignItems(ui.Center).Gap(10).Padding(0, 10).Radius(9).
-				Cursor(ui.CursorPointer).Label(tab.label).OnClick(func() {
+				Cursor(ui.CursorPointer).Label(T(tab.label)).OnClick(func() {
 				a.selectSettingsTab(tab.id, "", false)
 			})
 			bgT := ui.Transparent
@@ -422,7 +428,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 					fg = p.accent
 				}
 				ui.Icon(c, tab.icon).Size(16, 16).TextColor(fg)
-				ui.Text(c, tab.label).FontSize(13).TextColor(fg).Grow(1)
+				ui.Text(c, T(tab.label)).FontSize(13).TextColor(fg).Grow(1)
 			})
 			if active {
 				a.settingsPrev = row.Bounds()
@@ -445,12 +451,12 @@ func (a *App) settingsMain(c *ui.Context, p palette, snap service.Snapshot) {
 	q := strings.TrimSpace(a.settingsQuery)
 	title := a.settingsTabLabel()
 	if q != "" {
-		title = "搜索设置"
+		title = T("搜索设置")
 	}
 	ui.Column(c).Key("settings-main").Grow(1).FillHeight().Children(func() {
 		ui.Row(c).FillWidth().Padding(20, 20, 12, 20).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, title).FontSize(17).FontWeight(640).TextColor(p.text).Grow(1)
-			iconButton(c, p, iconX, 28, "关闭设置", func() { a.closeSettings() })
+			iconButton(c, p, iconX, 28, T("关闭设置"), func() { a.closeSettings() })
 		})
 		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 		ui.Scroll(c).Key("settings-main-scroll").FillWidth().Grow(1).
@@ -476,8 +482,8 @@ func (a *App) settingsSearchResults(c *ui.Context, p palette, snap service.Snaps
 	results := settingsSearchMatch(a.settingsQuery)
 	if len(results) == 0 {
 		ui.Column(c).FillWidth().Center().Gap(5).Padding(60, 20).Children(func() {
-			ui.Text(c, "无匹配设置").FontSize(13.5).FontWeight(560).TextColor(p.muted)
-			ui.Text(c, "试试其他关键词").FontSize(11.5).TextColor(p.faint)
+			ui.Text(c, T("无匹配设置")).FontSize(13.5).FontWeight(560).TextColor(p.muted)
+			ui.Text(c, T("试试其他关键词")).FontSize(11.5).TextColor(p.faint)
 		})
 		return
 	}
@@ -495,8 +501,8 @@ func (a *App) settingsSearchResults(c *ui.Context, p palette, snap service.Snaps
 			ui.Column(c).Key("settings-hit-section:" + tab.id).FillWidth().Gap(9).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Padding(0, 2).Children(func() {
 					ui.Icon(c, tab.icon).Size(14, 14).TextColor(p.accent)
-					ui.Text(c, tab.label).FontSize(12.5).FontWeight(600).TextColor(p.muted)
-					ui.Text(c, strconv.Itoa(count)+" 项").FontSize(11).TextColor(p.faint)
+					ui.Text(c, T(tab.label)).FontSize(12.5).FontWeight(600).TextColor(p.muted)
+					ui.Text(c, strconv.Itoa(count)+T(" 项")).FontSize(11).TextColor(p.faint)
 				})
 				a.settingsBodyTab(c, p, snap, tab.id)
 			})
@@ -512,51 +518,51 @@ func (a *App) settingsBodyTab(c *ui.Context, p palette, snap service.Snapshot, t
 	s := snap.Settings
 	switch tabID {
 	case "chat":
-		a.settingsItem(c, p, "回答语气", func() { a.settingsTonePicker(c, p, s) })
-		a.toggleRow(c, p, "内容渲染器", "开启后将 mermaid / chart / card 代码块直接渲染为图表与交互卡片；html 代码块不受此开关影响，始终显示代码并可在点击「运行」后于默认浏览器打开预览（可联网、可交互）。",
+		a.settingsItem(c, p, T("回答语气"), func() { a.settingsTonePicker(c, p, s) })
+		a.toggleRow(c, p, T("内容渲染器"), T("开启后将 mermaid / chart / card 代码块直接渲染为图表与交互卡片；html 代码块不受此开关影响，始终显示代码并可在点击「运行」后于默认浏览器打开预览（可联网、可交互）。"),
 			s.ContentRenderers, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) {
 					st.ContentRenderers = v
 					st.DisableRendererPrompt = false
 				})
 			})
-		a.settingsItem(c, p, "渲染器演示", func() {
+		a.settingsItem(c, p, T("渲染器演示"), func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
 				ui.Column(c).Grow(1).Gap(3).Children(func() {
-					ui.Text(c, "渲染器演示").FontSize(13.5).FontWeight(500).TextColor(p.text)
-					ui.Text(c, "离线展示全部类型与异常、流式占位状态，不消耗对话请求").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+					ui.Text(c, T("渲染器演示")).FontSize(13.5).FontWeight(500).TextColor(p.text)
+					ui.Text(c, T("离线展示全部类型与异常、流式占位状态，不消耗对话请求")).FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 				})
-				softButton(c, p, "打开演示", false, func() {
+				softButton(c, p, T("打开演示"), false, func() {
 					a.closeSettings()
 					a.openRendererDemo()
 				})
 			})
 		})
 		a.settingsDivider(c, p)
-		a.toggleRow(c, p, "流式时展开思考过程", "深度思考的回复在生成中自动展开思考内容",
+		a.toggleRow(c, p, T("流式时展开思考过程"), T("深度思考的回复在生成中自动展开思考内容"),
 			s.ShowThink, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) { st.ShowThink = v })
 			})
-		a.toggleRow(c, p, "回答结束后自动折叠思考", "默认关闭：回答完成时保留思考内容展开，避免答案区跳动；开启后才在回答结束时自动折叠",
+		a.toggleRow(c, p, T("回答结束后自动折叠思考"), T("默认关闭：回答完成时保留思考内容展开，避免答案区跳动；开启后才在回答结束时自动折叠"),
 			s.AutoCollapseThink, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) { st.AutoCollapseThink = v })
 			})
-		a.toggleRow(c, p, "默认开启深度思考", "新消息默认打开输入框下方的“深度思考”",
+		a.toggleRow(c, p, T("默认开启深度思考"), T("新消息默认打开输入框下方的“深度思考”"),
 			s.Thinking, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) { st.Thinking = v })
 			})
-		a.toggleRow(c, p, "默认开启联网搜索", "新消息默认打开“联网搜索”",
+		a.toggleRow(c, p, T("默认开启联网搜索"), T("新消息默认打开“联网搜索”"),
 			s.Search, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) { st.Search = v })
 			})
-		a.toggleRow(c, p, "显示生成统计", "在回答下方显示输出速度、Token 用量与用时，数字变化带平滑动画",
+		a.toggleRow(c, p, T("显示生成统计"), T("在回答下方显示输出速度、Token 用量与用时，数字变化带平滑动画"),
 			s.ShowStats, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) { st.ShowStats = v })
 			})
-		a.settingsItem(c, p, "发送动画", func() {
+		a.settingsItem(c, p, T("发送动画"), func() {
 			a.settingsSendAnimPicker(c, p)
 		})
-		a.toggleRow(c, p, "重新生成时保留对比", "重新生成回答时保留旧回答，可在「新回答 / 旧回答 / 并排」之间一眼对比",
+		a.toggleRow(c, p, T("重新生成时保留对比"), T("重新生成回答时保留旧回答，可在「新回答 / 旧回答 / 并排」之间一眼对比"),
 			s.KeepRegenCompare, func(v bool) {
 				a.svc.PatchSettings(func(st *model.Settings) { st.KeepRegenCompare = v })
 			})
@@ -578,13 +584,33 @@ func (a *App) settingsBodyTab(c *ui.Context, p palette, snap service.Snapshot, t
 }
 
 func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
-	a.settingsItem(c, p, "主题模式", func() {
+	a.settingsItem(c, p, T("界面语言"), func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
 			ui.Column(c).Grow(1).Gap(2).Children(func() {
-				ui.Text(c, "主题模式").FontSize(13.5).FontWeight(500).TextColor(p.text)
-				ui.Text(c, "跟随系统随 macOS 外观自动切换").FontSize(11.5).LineHeight(1.4).TextColor(p.muted)
+				ui.Text(c, T("界面语言")).FontSize(13.5).FontWeight(500).TextColor(p.text)
+				ui.Text(c, T("仅切换界面文字与菜单，不影响对话内容与功能")).FontSize(11.5).LineHeight(1.4).TextColor(p.muted)
 			})
-			seg := ui.Segmented(c, &a.settingsTheme, "跟随系统", "浅色", "深色")
+			seg := ui.Segmented(c, &a.settingsLang, T("中文"), "English")
+			if seg.Changed() {
+				en := a.settingsLang == 1
+				a.svc.PatchSettings(func(st *model.Settings) {
+					if en {
+						st.Language = "en"
+					} else {
+						st.Language = ""
+					}
+				})
+				a.applyUILanguage(a.svc.Settings())
+			}
+		})
+	})
+	a.settingsItem(c, p, T("主题模式"), func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+			ui.Column(c).Grow(1).Gap(2).Children(func() {
+				ui.Text(c, T("主题模式")).FontSize(13.5).FontWeight(500).TextColor(p.text)
+				ui.Text(c, T("跟随系统随 macOS 外观自动切换")).FontSize(11.5).LineHeight(1.4).TextColor(p.muted)
+			})
+			seg := ui.Segmented(c, &a.settingsTheme, T("跟随系统"), T("浅色"), T("深色"))
 			if seg.Changed() {
 				mode := model.ThemeSystem
 				switch a.settingsTheme {
@@ -597,11 +623,11 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 			}
 		})
 	})
-	a.settingsItem(c, p, "主题色", func() { a.settingsAccentPicker(c, p, s) })
+	a.settingsItem(c, p, T("主题色"), func() { a.settingsAccentPicker(c, p, s) })
 	a.settingsDivider(c, p)
 
 	// Fonts: label + family/weight selectors + a live preview line, no card box.
-	a.settingsItem(c, p, "字体样式", func() {
+	a.settingsItem(c, p, T("字体样式"), func() {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			a.settingsFontRow(c, p, s, false)
 			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
@@ -613,41 +639,41 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 	// Reading typography merged from the former 阅读样式 tab.
 	ui.Column(c).FillWidth().Gap(7).Children(func() {
 		if !a.settingsSearching() {
-			ui.Text(c, "阅读排版").FontSize(11.5).FontWeight(600).TextColor(p.faint)
+			ui.Text(c, T("阅读排版")).FontSize(11.5).FontWeight(600).TextColor(p.faint)
 		}
-		a.settingsItem(c, p, "字体大小", func() {
+		a.settingsItem(c, p, T("字体大小"), func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-				ui.Text(c, "字体大小").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
+				ui.Text(c, T("字体大小")).FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
 				cur := float64(int(math.Round(s.FontSize)))
 				a.settingsStepper(c, p, "font-size", int(cur), 12, 22, func(v int) {
 					a.svc.PatchSettings(func(st *model.Settings) { st.FontSize = float64(v) })
 				})
 			})
 		})
-		a.settingsItem(c, p, "行间距", func() {
+		a.settingsItem(c, p, T("行间距"), func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-				ui.Text(c, "行间距").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
-				seg := ui.Segmented(c, &a.settingsLineIdx, "紧凑", "标准", "宽松")
+				ui.Text(c, T("行间距")).FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
+				seg := ui.Segmented(c, &a.settingsLineIdx, T("紧凑"), T("标准"), T("宽松"))
 				if seg.Changed() {
 					v := linePresets[a.settingsLineIdx]
 					a.svc.PatchSettings(func(st *model.Settings) { st.LineHeight = v })
 				}
 			})
 		})
-		a.settingsItem(c, p, "字间距", func() {
+		a.settingsItem(c, p, T("字间距"), func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-				ui.Text(c, "字间距").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
-				seg := ui.Segmented(c, &a.settingsSpaceIdx, "标准", "微宽", "宽松")
+				ui.Text(c, T("字间距")).FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
+				seg := ui.Segmented(c, &a.settingsSpaceIdx, T("标准"), T("微宽"), T("宽松"))
 				if seg.Changed() {
 					v := spacePresets[a.settingsSpaceIdx]
 					a.svc.PatchSettings(func(st *model.Settings) { st.LetterSpacing = v })
 				}
 			})
 		})
-		a.settingsItem(c, p, "内容宽度", func() {
+		a.settingsItem(c, p, T("内容宽度"), func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-				ui.Text(c, "内容宽度").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
-				seg := ui.Segmented(c, &a.settingsWidthIdx, "标准", "默认", "宽屏")
+				ui.Text(c, T("内容宽度")).FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
+				seg := ui.Segmented(c, &a.settingsWidthIdx, T("标准"), T("默认"), T("宽屏"))
 				if seg.Changed() {
 					v := widthPresets[a.settingsWidthIdx]
 					a.svc.PatchSettings(func(st *model.Settings) { st.ContentWidth = v })
@@ -657,9 +683,9 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 		})
 		if !a.settingsSearching() {
 			ui.Row(c).AlignItems(ui.Center).Padding(2, 0, 0, 0).Children(func() {
-				ui.Text(c, "调整正文、思考过程与输入框的排版，改动即时生效").FontSize(11.5).TextColor(p.faint).Grow(1)
+				ui.Text(c, T("调整正文、思考过程与输入框的排版，改动即时生效")).FontSize(11.5).TextColor(p.faint).Grow(1)
 				btn := ui.Row(c).Height(26).Padding(0, 10).Radius(8).
-					Cursor(ui.CursorPointer).Label("恢复默认排版").OnClick(func() {
+					Cursor(ui.CursorPointer).Label(T("恢复默认排版")).OnClick(func() {
 					a.svc.PatchSettings(func(st *model.Settings) {
 						st.FontSize = model.DefaultFontSize
 						st.LineHeight = model.DefaultLineHeight
@@ -671,7 +697,7 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 				bg := btn.AnimateColor("reset-type-bg", pick(btn.Hovered(), p.surfaceHov, ui.Transparent), motionHover)
 				btn.Background(bg)
 				btn.Children(func() {
-					ui.Text(c, "恢复默认").FontSize(12).TextColor(p.muted)
+					ui.Text(c, T("恢复默认")).FontSize(12).TextColor(p.muted)
 				})
 			})
 		}
@@ -684,13 +710,13 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 func (a *App) settingsSendAnimPicker(c *ui.Context, p palette) {
 	labels := make([]string, len(sendAnimStyles))
 	for i, st := range sendAnimStyles {
-		labels[i] = st.Name
+		labels[i] = T(st.Name)
 	}
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
 			ui.Column(c).Grow(1).Gap(3).Children(func() {
-				ui.Text(c, "发送动画").FontSize(13.5).FontWeight(500).TextColor(p.text)
-				ui.Text(c, "每次发出消息时新气泡的入场动画，可选默认、五种连贯动画或随机").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+				ui.Text(c, T("发送动画")).FontSize(13.5).FontWeight(500).TextColor(p.text)
+				ui.Text(c, T("每次发出消息时新气泡的入场动画，可选默认、五种连贯动画或随机")).FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 			})
 		})
 		seg := ui.Segmented(c, &a.settingsSendAnimIdx, labels...)
@@ -709,7 +735,7 @@ func (a *App) settingsSendAnimPicker(c *ui.Context, p palette) {
 		if a.settingsSendAnimIdx >= 0 && a.settingsSendAnimIdx < len(sendAnimStyles) {
 			cur = sendAnimStyles[a.settingsSendAnimIdx]
 		}
-		ui.Text(c, cur.Desc).FontSize(11.5).LineHeight(1.5).TextColor(p.muted).FillWidth()
+		ui.Text(c, T(cur.Desc)).FontSize(11.5).LineHeight(1.5).TextColor(p.muted).FillWidth()
 	})
 }
 
@@ -753,21 +779,21 @@ func (a *App) stepButton(c *ui.Context, p palette, key, label string, enabled bo
 }
 
 func (a *App) settingsVoice(c *ui.Context, p palette, s model.Settings) {
-	a.settingsItem(c, p, "朗读音色", func() {
+	a.settingsItem(c, p, T("朗读音色"), func() {
 		ui.Row(c).AlignItems(ui.Start).Gap(12).Children(func() {
 			ui.Column(c).Grow(1).Gap(3).Children(func() {
-				ui.Text(c, "朗读音色").FontSize(13.5).FontWeight(500).TextColor(p.text)
-				ui.Text(c, "选择消息下方朗读按钮使用的 DeepSeek 服务端语音风格").
+				ui.Text(c, T("朗读音色")).FontSize(13.5).FontWeight(500).TextColor(p.text)
+				ui.Text(c, T("选择消息下方朗读按钮使用的 DeepSeek 服务端语音风格")).
 					FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 			})
 			a.voicePicker(c, p)
 		})
 	})
-	a.settingsItem(c, p, "朗读倍速", func() {
+	a.settingsItem(c, p, T("朗读倍速"), func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
 			ui.Column(c).Grow(1).Gap(3).Children(func() {
-				ui.Text(c, "朗读倍速").FontSize(13.5).FontWeight(500).TextColor(p.text)
-				ui.Text(c, "朗读时保持音调不变的播放速度").FontSize(11.5).TextColor(p.muted)
+				ui.Text(c, T("朗读倍速")).FontSize(13.5).FontWeight(500).TextColor(p.text)
+				ui.Text(c, T("朗读时保持音调不变的播放速度")).FontSize(11.5).TextColor(p.muted)
 			})
 			seg := ui.Segmented(c, &a.settingsSpeedIdx, "0.75x", "1x", "1.25x", "1.5x", "2x")
 			if seg.Changed() {
@@ -784,12 +810,12 @@ func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
 	user := snap.User
 	name := strings.TrimSpace(user.Name)
 	if name == "" {
-		name = "DeepSeek 账号"
+		name = T("DeepSeek 账号")
 	}
 	statusLabel, statusDot := statusInfo(snap)
 	ui.Column(c).Gap(12).Padding(0, 2).Children(func() {
 		// Account identity card: avatar, name, id, connection state.
-		a.settingsItem(c, p, "账号与登录", func() {
+		a.settingsItem(c, p, T("账号与登录"), func() {
 			card := ui.Column(c).FillWidth().Radius(14).Gap(10)
 			if !a.settingsSearching() {
 				card.Background(p.bg).Border(1, p.border).Padding(14, 16)
@@ -816,33 +842,33 @@ func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
 				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 				idText := strings.TrimSpace(user.ID)
 				if idText == "" {
-					idText = "登录后显示"
+					idText = T("登录后显示")
 				}
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Text(c, "账号 ID").FontSize(12).TextColor(p.muted).Width(64)
+					ui.Text(c, T("账号 ID")).FontSize(12).TextColor(p.muted).Width(64)
 					ui.Text(c, idText).FontSize(12.5).FontWeight(500).TextColor(p.text).
 						Selectable().Grow(1)
 					if strings.TrimSpace(user.ID) != "" {
-						iconButton(c, p, iconCopy, 26, "复制账号 ID", func() {
+						iconButton(c, p, iconCopy, 26, T("复制账号 ID"), func() {
 							c.WriteClipboard(user.ID)
-							a.showToast("账号 ID 已复制")
+							a.showToast(T("账号 ID 已复制"))
 						})
 					}
 				})
 			})
 		})
 
-		a.settingsItem(c, p, "用量与额度", func() {
+		a.settingsItem(c, p, T("用量与额度"), func() {
 			ui.Column(c).FillWidth().Gap(6).Children(func() {
-				ui.Text(c, "今日消耗").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
+				ui.Text(c, T("今日消耗")).FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
 				a.renderUsageLedger(c, p)
 			})
 		})
 
-		a.settingsItem(c, p, "退出登录", func() {
-			label := "退出登录并清除本地缓存"
+		a.settingsItem(c, p, T("退出登录"), func() {
+			label := T("退出登录并清除本地缓存")
 			if a.confirmLogout {
-				label = "再次点击确认退出登录并清除缓存"
+				label = T("再次点击确认退出登录并清除缓存")
 			}
 			btn := ui.Row(c).Height(36).FillWidth().Radius(10).Center().
 				Border(1, p.border).Cursor(ui.CursorPointer).Label(label).OnClick(func() {
@@ -863,7 +889,7 @@ func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
 			})
 		})
 		if !a.settingsSearching() {
-			ui.Text(c, "DeepMac "+Version+" · 登录凭证保存在系统 WebKit 会话中；Keychain 默认不创建任何项，本地缓存只含会话标题、消息与设置。").
+			ui.Text(c, "DeepMac "+Version+T(" · 登录凭证保存在系统 WebKit 会话中；Keychain 默认不创建任何项，本地缓存只含会话标题、消息与设置。")).
 				FontSize(11).LineHeight(1.6).TextColor(p.faint)
 		}
 	})
@@ -874,7 +900,7 @@ func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
 func (a *App) settingsData(c *ui.Context, p palette, snap service.Snapshot) {
 	ui.Column(c).Gap(12).Children(func() {
 		if !a.settingsSearching() {
-			ui.Text(c, "隐私与分享").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
+			ui.Text(c, T("隐私与分享")).FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
 		}
 		group := ui.Column(c).FillWidth().Radius(14)
 		if !a.settingsSearching() {
@@ -882,22 +908,22 @@ func (a *App) settingsData(c *ui.Context, p palette, snap service.Snapshot) {
 		}
 		group.Children(func() {
 			// 1) 数据用于优化体验：真实读取/更新账号设置，等待时显示呼吸点。
-			a.settingsItem(c, p, "数据用于优化体验", func() {
+			a.settingsItem(c, p, T("数据用于优化体验"), func() {
 				pad := float32(13)
 				if a.settingsSearching() {
 					pad = 0
 				}
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(pad, 16).Children(func() {
 					ui.Column(c).Grow(1).Gap(3).Children(func() {
-						ui.Text(c, "数据用于优化体验").FontSize(13.5).FontWeight(500).TextColor(p.text)
-						ui.Text(c, "允许我们将你的对话内容用于优化 DeepSeek 的使用体验。我们保障你的数据隐私安全。").
+						ui.Text(c, T("数据用于优化体验")).FontSize(13.5).FontWeight(500).TextColor(p.text)
+						ui.Text(c, T("允许我们将你的对话内容用于优化 DeepSeek 的使用体验。我们保障你的数据隐私安全。")).
 							FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 					})
 					switch {
 					case a.dataOptLoading || a.dataOptBusy:
 						settingsBusyDots(c, p)
 					case a.dataOptErr && !a.dataOptLoaded:
-						dataPillButton(c, p, "data-opt-retry", "重试", nil, false, func() { a.loadDataOptimization() })
+						dataPillButton(c, p, "data-opt-retry", T("重试"), nil, false, func() { a.loadDataOptimization() })
 					default:
 						toggleSwitch(c, p, "toggle:data-opt", a.dataOptValue, false, func() {
 							a.toggleDataOptimization(!a.dataOptValue)
@@ -907,24 +933,24 @@ func (a *App) settingsData(c *ui.Context, p palette, snap service.Snapshot) {
 			})
 			a.settingsDivider(c, p)
 			// 2) 我共享的链接
-			a.settingsItem(c, p, "我共享的链接", func() {
-				a.dataActionRow(c, p, "我共享的链接", "查看并管理你通过账号分享的公开链接。", "管理", func() {
+			a.settingsItem(c, p, T("我共享的链接"), func() {
+				a.dataActionRow(c, p, T("我共享的链接"), T("查看并管理你通过账号分享的公开链接。"), T("管理"), func() {
 					a.openSharedLinks()
 				})
 			})
 			a.settingsDivider(c, p)
 			// 3) 导出所有历史对话
-			a.settingsItem(c, p, "导出所有历史对话", func() { a.exportHistoryRow(c, p) })
+			a.settingsItem(c, p, T("导出所有历史对话"), func() { a.exportHistoryRow(c, p) })
 		})
 
 		if !a.settingsSearching() {
-			ui.Text(c, "本地数据").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
+			ui.Text(c, T("本地数据")).FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
 		}
 		cachedSessions := len(snap.Sessions)
 		if cachedSessions > 0 {
 			cachedSessions-- // the draft row is not a cached conversation
 		}
-		a.settingsItem(c, p, "本地缓存", func() {
+		a.settingsItem(c, p, T("本地缓存"), func() {
 			box := ui.Column(c).FillWidth().Radius(14).Gap(8)
 			if !a.settingsSearching() {
 				box.Background(p.surface).Border(1, p.border).Padding(13, 16)
@@ -932,18 +958,18 @@ func (a *App) settingsData(c *ui.Context, p palette, snap service.Snapshot) {
 			box.Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 					ui.Icon(c, iconUsage).Size(14, 14).TextColor(p.accent)
-					ui.Text(c, "本地缓存").FontSize(12.5).FontWeight(620).TextColor(p.text).Grow(1)
-					ui.Text(c, "仅存本机").FontSize(10).TextColor(p.faint)
+					ui.Text(c, T("本地缓存")).FontSize(12.5).FontWeight(620).TextColor(p.text).Grow(1)
+					ui.Text(c, T("仅存本机")).FontSize(10).TextColor(p.faint)
 				})
 				ui.Row(c).FillWidth().Gap(8).Children(func() {
-					a.cacheStat(c, p, strconvItoa(cachedSessions), "对话")
-					a.cacheStat(c, p, strconvItoa(len(snap.Messages)), "消息")
-					a.cacheStat(c, p, "已同步", "设置")
+					a.cacheStat(c, p, strconvItoa(cachedSessions), T("对话数"))
+					a.cacheStat(c, p, strconvItoa(len(snap.Messages)), T("消息"))
+					a.cacheStat(c, p, T("已同步"), T("设置"))
 				})
 			})
 		})
 		if !a.settingsSearching() {
-			ui.Text(c, "生成速度、Token 用量与用时在本机保留 7 天，到期后自动清除；重启应用仍可查看未过期数据。").
+			ui.Text(c, T("生成速度、Token 用量与用时在本机保留 7 天，到期后自动清除；重启应用仍可查看未过期数据。")).
 				FontSize(11).LineHeight(1.5).TextColor(p.faint)
 		}
 	})
@@ -1012,20 +1038,20 @@ func (a *App) exportHistoryRow(c *ui.Context, p palette) {
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).
 		Padding(a.settingsRowPadding(13, 0), 16).Children(func() {
 		ui.Column(c).Grow(1).Gap(3).Children(func() {
-			ui.Text(c, "导出所有历史对话").FontSize(13.5).FontWeight(500).TextColor(p.text)
+			ui.Text(c, T("导出所有历史对话")).FontSize(13.5).FontWeight(500).TextColor(p.text)
 			switch {
 			case info.Status == "FINISHED":
-				ui.Text(c, "历史对话于 "+formatExportTime(info.ExportAt)+" 导出，将于 "+
-					formatExportTime(info.ExpireAt)+" 过期。").
+				ui.Text(c, T("历史对话于 ")+formatExportTime(info.ExportAt)+T(" 导出，将于 ")+
+					formatExportTime(info.ExpireAt)+T(" 过期。")).
 					FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 				ui.Row(c).AlignItems(ui.Center).Children(func() {
-					link := ui.Text(c, "重新导出").FontSize(11.5).TextColor(p.accent).
-						Cursor(ui.CursorPointer).Label("重新导出").OnClick(func() { a.requestExport() })
+					link := ui.Text(c, T("重新导出")).FontSize(11.5).TextColor(p.accent).
+						Cursor(ui.CursorPointer).Label(T("重新导出")).OnClick(func() { a.requestExport() })
 					_ = link
-					ui.Text(c, " 将更新下载链接。").FontSize(11.5).TextColor(p.muted)
+					ui.Text(c, T(" 将更新下载链接。")).FontSize(11.5).TextColor(p.muted)
 				})
 			default:
-				ui.Text(c, "导出内容中将包含你的账号信息和所有历史对话。导出可能需要一段时间，下载链接的有效期为 7 天。").
+				ui.Text(c, T("导出内容中将包含你的账号信息和所有历史对话。导出可能需要一段时间，下载链接的有效期为 7 天。")).
 					FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 			}
 		})
@@ -1033,15 +1059,15 @@ func (a *App) exportHistoryRow(c *ui.Context, p palette) {
 		case a.exportLoading || a.exportBusy:
 			settingsBusyDots(c, p)
 		case a.exportErr && !a.exportLoaded:
-			dataPillButton(c, p, "export-retry", "重试", nil, false, func() { a.loadExportStatus(false) })
+			dataPillButton(c, p, "export-retry", T("重试"), nil, false, func() { a.loadExportStatus(false) })
 		case info.Status == "FINISHED":
-			dataPillButton(c, p, "export-download", "下载", iconArrowDown, false, func() {
+			dataPillButton(c, p, "export-download", T("下载"), iconArrowDown, false, func() {
 				a.downloadExport(info.DownloadURL, info.LegacyURL)
 			})
 		case info.Status == "PENDING":
-			dataPillButton(c, p, "export-pending", "导出中…", nil, true, nil)
+			dataPillButton(c, p, "export-pending", T("导出中…"), nil, true, nil)
 		default:
-			dataPillButton(c, p, "export-start", "导出", nil, false, func() { a.requestExport() })
+			dataPillButton(c, p, "export-start", T("导出"), nil, false, func() { a.requestExport() })
 		}
 	})
 }
@@ -1140,7 +1166,7 @@ func (a *App) toggleDataOptimization(next bool) {
 		win.Update(func() {
 			a.dataOptBusy = false
 			if err != nil {
-				a.showToast("操作失败，请稍后重试")
+				a.showToast(T("操作失败，请稍后重试"))
 				a.redraw()
 				return
 			}
@@ -1235,11 +1261,11 @@ func (a *App) requestExport() {
 			a.exportBusy = false
 			switch {
 			case err != nil:
-				a.showToast("导出失败，请稍候重试。")
+				a.showToast(T("导出失败，请稍候重试。"))
 			case code == 1:
-				a.showToast("导出过于频繁，请稍后重试。")
+				a.showToast(T("导出过于频繁，请稍后重试。"))
 			case code != 0:
-				a.showToast("导出失败，请稍候重试。")
+				a.showToast(T("导出失败，请稍候重试。"))
 			default:
 				a.exportInfo = transport.ExportInfo{Status: "PENDING"}
 				a.exportLoaded = true
@@ -1257,7 +1283,7 @@ func (a *App) requestExport() {
 // the full export first and the legacy archive a second later.
 func (a *App) downloadExport(url, legacy string) {
 	if strings.TrimSpace(url) == "" {
-		a.showToast("导出失败，请稍候重试。")
+		a.showToast(T("导出失败，请稍候重试。"))
 		return
 	}
 	a.svcs.OpenURL(url)
@@ -1387,7 +1413,7 @@ func (a *App) deleteSharedLink(id string) {
 			// 0 OK, 1 not found (already gone), 2 multiple deleted — all mean
 			// the link no longer exists on the server.
 			if err != nil || (code != 0 && code != 1 && code != 2) {
-				a.showToast("删除失败，请重试")
+				a.showToast(T("删除失败，请重试"))
 				a.redraw()
 				return
 			}
@@ -1401,7 +1427,7 @@ func (a *App) deleteSharedLink(id string) {
 			if a.store != nil {
 				_ = a.store.DeleteSharedLink(id)
 			}
-			a.showToast("删除成功")
+			a.showToast(T("删除成功"))
 		})
 	}()
 }
@@ -1426,15 +1452,15 @@ func (a *App) sharedLinksPage(c *ui.Context, p palette) {
 	page.Children(func() {
 		ui.Row(c).FillWidth().Padding(14, 16, 12, 16).AlignItems(ui.Center).Gap(10).Children(func() {
 			back := ui.Box(c).Key("shares-back").Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
-				Label("返回数据管理").OnClick(func() { a.closeSharedLinks() })
+				Label(T("返回数据管理")).OnClick(func() { a.closeSharedLinks() })
 			back.Children(func() {
 				ui.Icon(c, iconChevron).Size(15, 15).TextColor(p.muted).Rotate(180)
 			})
-			ui.Text(c, "我共享的链接").FontSize(15).FontWeight(640).TextColor(p.text).Grow(1)
+			ui.Text(c, T("我共享的链接")).FontSize(15).FontWeight(640).TextColor(p.text).Grow(1)
 			if len(a.shares) > 0 {
 				ui.Text(c, strconvItoa(len(a.shares))).FontSize(11.5).TextColor(p.faint)
 			}
-			iconButton(c, p, iconX, 28, "关闭设置", func() {
+			iconButton(c, p, iconX, 28, T("关闭设置"), func() {
 				a.closeSharedLinks()
 				a.closeSettings()
 			})
@@ -1445,9 +1471,9 @@ func (a *App) sharedLinksPage(c *ui.Context, p palette) {
 			ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
 				ui.Icon(c, iconAlert).Size(26, 26).TextColor(p.faint)
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-					ui.Text(c, "加载失败，你可以").FontSize(12.5).TextColor(p.muted)
-					ui.Text(c, "重试加载").FontSize(12.5).TextColor(p.accent).Cursor(ui.CursorPointer).
-						Label("重试加载").OnClick(func() { a.fetchSharedLinks() })
+					ui.Text(c, T("加载失败，你可以")).FontSize(12.5).TextColor(p.muted)
+					ui.Text(c, T("重试加载")).FontSize(12.5).TextColor(p.accent).Cursor(ui.CursorPointer).
+						Label(T("重试加载")).OnClick(func() { a.fetchSharedLinks() })
 				})
 			})
 		case a.sharesLoading && len(a.shares) == 0:
@@ -1457,7 +1483,7 @@ func (a *App) sharedLinksPage(c *ui.Context, p palette) {
 		case a.sharesLoaded && len(a.shares) == 0:
 			ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
 				ui.Icon(c, iconShare).Size(26, 26).TextColor(p.faint)
-				ui.Text(c, "暂无共享的链接").FontSize(13).TextColor(p.muted)
+				ui.Text(c, T("暂无共享的链接")).FontSize(13).TextColor(p.muted)
 			})
 		default:
 			ui.Scroll(c).Key("shares-scroll").FillWidth().Grow(1).TrackScroll(&a.shareListScroll).Children(func() {
@@ -1485,27 +1511,27 @@ func (a *App) sharedLinkRow(c *ui.Context, p palette, item transport.ShareLinkIt
 		ui.Icon(c, iconShare).Size(16, 16).TextColor(p.muted)
 		title := strings.TrimSpace(item.Hint)
 		if title == "" {
-			title = "共享的对话"
+			title = T("共享的对话")
 		}
 		col := ui.Column(c).Grow(1).Gap(3).Clip().Cursor(ui.CursorPointer).
-			Label("打开分享链接：" + title).OnClick(func() { a.svcs.OpenURL(link) })
+			Label(T("打开分享链接：") + title).OnClick(func() { a.svcs.OpenURL(link) })
 		col.Children(func() {
 			tc := p.text
 			if col.Hovered() {
 				tc = p.accent
 			}
 			ui.Text(c, title).FontSize(13).FontWeight(540).TextColor(tc).MaxLines(1)
-			when := "共享于 " + time.Unix(int64(item.CreatedAt), 0).Format("2006年01月02日")
+			when := T("共享于 ") + time.Unix(int64(item.CreatedAt), 0).Format(T("2006年01月02日"))
 			ui.Text(c, when).FontSize(11).TextColor(p.faint)
 		})
 		if deleting {
 			settingsBusyDots(c, p)
 		} else {
-			iconButton(c, p, iconCopy, 26, "复制链接", func() {
+			iconButton(c, p, iconCopy, 26, T("复制链接"), func() {
 				c.WriteClipboard(link)
-				a.showToast("分享链接已复制")
+				a.showToast(T("分享链接已复制"))
 			})
-			iconButton(c, p, iconTrash, 26, "删除", func() {
+			iconButton(c, p, iconTrash, 26, T("删除"), func() {
 				a.shareConfirm = item.ShareID
 				a.redraw()
 			})
@@ -1532,22 +1558,22 @@ func (a *App) shareDeleteConfirmOverlay(c *ui.Context, p palette) {
 			Shadow(0, 24, 64, 0, shadowColor(p, 0.45))
 		card.OnClick(func() {})
 		card.Children(func() {
-			ui.Text(c, "确认删除吗？").FontSize(16).FontWeight(640).TextColor(p.text)
-			ui.Text(c, "删除链接后，任何人无法通过该链接访问你分享的对话。").
+			ui.Text(c, T("确认删除吗？")).FontSize(16).FontWeight(640).TextColor(p.text)
+			ui.Text(c, T("删除链接后，任何人无法通过该链接访问你分享的对话。")).
 				FontSize(12.5).LineHeight(1.6).TextColor(p.muted)
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Spacer(c)
-				pillGhostButton(c, p, "取消", func() {
+				pillGhostButton(c, p, T("取消"), func() {
 					a.shareConfirm = ""
 					a.redraw()
 				})
 				id := a.shareConfirm
 				btn := ui.Row(c).Height(32).Padding(0, 15).Radius(16).Center().
-					Cursor(ui.CursorPointer).Label("删除").OnClick(func() { a.deleteSharedLink(id) })
+					Cursor(ui.CursorPointer).Label(T("删除")).OnClick(func() { a.deleteSharedLink(id) })
 				bg := btn.AnimateColor("share-del-confirm", p.danger, motionHover)
 				btn.Background(bg)
 				btn.Children(func() {
-					ui.Text(c, "删除").FontSize(12.5).FontWeight(600).TextColor(ui.Hex("#ffffff"))
+					ui.Text(c, T("删除")).FontSize(12.5).FontWeight(600).TextColor(ui.Hex("#ffffff"))
 				})
 			})
 		})
@@ -1627,7 +1653,7 @@ func (a *App) logoutAndClear() {
 			a.redraw()
 		}()
 	}
-	a.svc.ReportAuth(model.AuthUnauthenticated, "已退出登录")
+	a.svc.ReportAuth(model.AuthUnauthenticated, T("已退出登录"))
 	a.redraw()
 }
 
@@ -1637,13 +1663,13 @@ func (a *App) logoutAndClear() {
 func (a *App) voicePicker(c *ui.Context, p palette) {
 	ui.Column(c).AlignItems(ui.End).Gap(6).Children(func() {
 		sel := a.selectedVoice()
-		name := sel.Name
+		name := T(sel.Name)
 		if name == "" {
-			name = "默认"
+			name = T("默认")
 		}
 		btn := ui.Row(c).Key("voice-btn").Height(32).Padding(0, 12).Radius(9).
 			Border(1, p.border).Gap(7).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Label("朗读音色：" + name).
+			Cursor(ui.CursorPointer).Label(T("朗读音色：") + name).
 			OnClick(func() {
 				a.voiceMenuOpen = !a.voiceMenuOpen
 				if a.voiceMenuOpen {
@@ -1729,7 +1755,7 @@ func (a *App) voiceMenuOverlay(c *ui.Context, p palette) {
 			active := v.ID == sel.ID
 			row := ui.Row(c).Key("voice-opt:"+v.ID).Height(34).FillWidth().
 				AlignItems(ui.Center).Gap(8).Padding(0, 9).Radius(8).
-				Cursor(ui.CursorPointer).Label(v.Name).
+				Cursor(ui.CursorPointer).Label(T(v.Name)).
 				OnClick(func() { a.selectVoice(v) })
 			h := row.Hovered()
 			bgT := ui.Transparent
@@ -1739,7 +1765,7 @@ func (a *App) voiceMenuOverlay(c *ui.Context, p palette) {
 			bg := row.AnimateColor("vopt-bg", bgT, motionHover)
 			row.Background(bg)
 			row.Children(func() {
-				label := v.Name
+				label := T(v.Name)
 				if label == "" {
 					label = v.ID
 				}
@@ -1757,29 +1783,29 @@ func (a *App) settingsRendererPromptEditor(c *ui.Context, p palette) {
 		Padding(12, 14).Gap(8).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Column(c).Grow(1).Gap(2).Children(func() {
-				ui.Text(c, "渲染器提示词（可编辑）").FontSize(13).FontWeight(580).TextColor(p.text)
+				ui.Text(c, T("渲染器提示词（可编辑）")).FontSize(13).FontWeight(580).TextColor(p.text)
 				ui.Text(c, a.rendererPromptFile()).FontSize(10.5).TextColor(p.faint).MaxLines(1)
 			})
 		})
 		ui.TextArea(c, &a.promptDraft).FillWidth().Height(170).FontSize(11.5).
 			Background(p.codeBg).Border(1, p.border).Radius(8).Padding(8, 10)
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			softButton(c, p, "保存提示词", true, func() {
+			softButton(c, p, T("保存提示词"), true, func() {
 				if err := a.saveRendererPromptDraft(a.promptDraft); err != nil {
-					a.showToast("保存失败，请检查数据目录权限")
+					a.showToast(T("保存失败，请检查数据目录权限"))
 				} else {
-					a.showToast("提示词已保存，下一条消息生效")
+					a.showToast(T("提示词已保存，下一条消息生效"))
 				}
 				a.redraw()
 			})
-			softButton(c, p, "恢复默认", false, func() {
+			softButton(c, p, T("恢复默认"), false, func() {
 				a.promptDraft = model.DefaultRendererPrompt
 				_ = a.saveRendererPromptDraft(a.promptDraft)
-				a.showToast("已恢复默认提示词")
+				a.showToast(T("已恢复默认提示词"))
 				a.redraw()
 			})
 			ui.Spacer(c)
-			ui.Text(c, "关闭本页后保存；下一条消息生效").FontSize(10.5).TextColor(p.faint)
+			ui.Text(c, T("关闭本页后保存；下一条消息生效")).FontSize(10.5).TextColor(p.faint)
 		})
 	})
 }

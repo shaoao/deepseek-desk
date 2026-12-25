@@ -144,14 +144,14 @@ func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m m
 		// Copy
 		copied := a.copiedID == m.ID && m.ID != ""
 		a.actionButton(c, p, actionOpts{
-			key: "act-copy", icon: pickIcon(copied, iconCheck, iconCopy), active: copied, tip: pickText(copied, "已复制", "复制"),
+			key: "act-copy", icon: pickIcon(copied, iconCheck, iconCopy), active: copied, tip: pickText(copied, T("已复制"), T("复制")),
 			onClick: func() { a.copyMessage(m) },
 		})
 
 		// Regenerate
 		canRegen := m.ID != "" && !isLocalMessage(m.ID) && !m.BanRegenerate && !snap.Streaming
 		a.actionButton(c, p, actionOpts{
-			key: "act-regen", icon: iconRetry, tip: "重新生成", disabled: !canRegen,
+			key: "act-regen", icon: iconRetry, tip: T("重新生成"), disabled: !canRegen,
 			onClick: func() {
 				if a.svc.Regenerate(snap.CurrentID, m.ID) {
 					a.afterMessageChanged()
@@ -170,13 +170,13 @@ func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m m
 		likeBusy := hasPending && pending == model.FeedbackLike
 		dislikeBusy := hasPending && pending == model.FeedbackDislike
 		a.actionButton(c, p, actionOpts{
-			key: "act-like", icon: iconThumbUp, activeIcon: iconThumbUpFill, tip: "喜欢",
+			key: "act-like", icon: iconThumbUp, activeIcon: iconThumbUpFill, tip: T("喜欢"),
 			active: m.Feedback == model.FeedbackLike, accent: true,
 			disabled: !canFb, busy: likeBusy,
 			onClick: func() { a.toggleFeedback(snap.CurrentID, m, model.FeedbackLike) },
 		})
 		a.actionButton(c, p, actionOpts{
-			key: "act-dislike", icon: iconThumbDown, activeIcon: iconThumbDownFill, tip: "不喜欢",
+			key: "act-dislike", icon: iconThumbDown, activeIcon: iconThumbDownFill, tip: T("不喜欢"),
 			active: m.Feedback == model.FeedbackDislike, accent: true,
 			disabled: !canFb, busy: dislikeBusy,
 			onClick: func() { a.toggleFeedback(snap.CurrentID, m, model.FeedbackDislike) },
@@ -185,7 +185,7 @@ func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m m
 		// Read aloud: equalizer bars replace the speaker while speaking.
 		speaking := a.isSpeaking(m.ID)
 		a.actionButton(c, p, actionOpts{
-			key: "act-read", icon: iconVolume, tip: pickText(speaking, "停止朗读", "朗读"),
+			key: "act-read", icon: iconVolume, tip: pickText(speaking, T("停止朗读"), T("朗读")),
 			active: speaking, bars: speaking,
 			disabled: m.Status == model.StatusStream,
 			onClick:  func() { a.toggleRead(snap.CurrentID, m) },
@@ -195,7 +195,7 @@ func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m m
 		a.actionButton(c, p, actionOpts{
 			key: "act-share", icon: pickIcon(a.shareCopied == m.ID && m.ID != "", iconCheck, iconShare),
 			active:   a.shareCopied == m.ID && m.ID != "",
-			tip:      pickText(a.shareCopied == m.ID && m.ID != "", "链接已复制", "分享"),
+			tip:      pickText(a.shareCopied == m.ID && m.ID != "", T("链接已复制"), T("分享")),
 			disabled: m.ID == "" || isLocalMessage(m.ID),
 			busy:     a.shareBusy == m.ID,
 			onClick:  func() { a.startShare(snap.CurrentID, m) },
@@ -203,7 +203,7 @@ func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m m
 
 		// Usage / cost breakdown
 		a.actionButton(c, p, actionOpts{
-			key: "act-usage", icon: iconUsage, tip: "本轮消耗额度",
+			key: "act-usage", icon: iconUsage, tip: T("本轮消耗额度"),
 			active:  a.usageOpenID == m.ID,
 			onClick: func() { a.toggleUsage(m) },
 		})
@@ -212,8 +212,8 @@ func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m m
 		if n := webCount(m); n > 0 {
 			ui.Box(c).Width(6)
 			chip := ui.Row(c).Key("act-web").Height(26).Padding(0, 9).Radius(8).Gap(5).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(fmt.Sprintf("显示 %d 个网页", n)).
-				Tooltip("查看引用的网页来源").OnClick(func() { a.openMsgSearchPanel(m) })
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(fmt.Sprintf(T("显示 %d 个网页"), n)).
+				Tooltip(T("查看引用的网页来源")).OnClick(func() { a.openMsgSearchPanel(m) })
 			hovered, pressed := chip.Hovered(), chip.Pressed()
 			bgT := ui.Transparent
 			fgT := p.muted
@@ -227,7 +227,7 @@ func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m m
 			chip.Background(bg).Scale(sc, sc)
 			chip.Children(func() {
 				ui.Icon(c, iconGlobe).Size(13, 13).TextColor(fg)
-				ui.Text(c, fmt.Sprintf("%d 个网页", n)).FontSize(12).FontWeight(520).TextColor(fg)
+				ui.Text(c, fmt.Sprintf(T("%d 个网页"), n)).FontSize(12).FontWeight(520).TextColor(fg)
 			})
 		}
 	})
@@ -311,12 +311,12 @@ func (a *App) startShare(sessionID string, m model.Message) {
 		win.Update(func() {
 			a.shareBusy = ""
 			if err != nil {
-				a.showToast("分享失败：" + shortErr(err))
+				a.showToast(T("分享失败：") + shortErr(err))
 			} else {
 				link := "https://chat.deepseek.com/share/" + id
 				mygo.Clipboard.WriteText(link)
 				a.shareCopied = msgID
-				a.showToast("分享链接已复制到剪贴板")
+				a.showToast(T("分享链接已复制到剪贴板"))
 				time.AfterFunc(1800*time.Millisecond, func() {
 					if w := a.win; w != nil && !w.IsDestroyed() {
 						w.Update(func() {
@@ -334,27 +334,27 @@ func (a *App) startShare(sessionID string, m model.Message) {
 func shortErr(err error) string {
 	switch transport.KindOf(err) {
 	case transport.ErrAuth:
-		return "登录状态已失效"
+		return T("登录状态已失效")
 	case transport.ErrNetwork:
-		return "网络连接失败"
+		return T("网络连接失败")
 	case transport.ErrTimeout:
-		return "请求超时"
+		return T("请求超时")
 	case transport.ErrRateLimit:
-		return "请求过于频繁"
+		return T("请求过于频繁")
 	case transport.ErrServer:
-		return "服务暂时不可用"
+		return T("服务暂时不可用")
 	case transport.ErrProtocol:
 		if te, ok := err.(*transport.Error); ok {
 			if strings.HasPrefix(te.Detail, "file rejected") {
-				return "文件未能解析或未通过审核"
+				return T("文件未能解析或未通过审核")
 			}
 			if te.Code > 0 {
-				return fmt.Sprintf("请求被拒绝（%d）", te.Code)
+				return fmt.Sprintf(T("请求被拒绝（%d）"), te.Code)
 			}
 		}
-		return "请求被拒绝"
+		return T("请求被拒绝")
 	default:
-		return "请稍后重试"
+		return T("请稍后重试")
 	}
 }
 
@@ -514,9 +514,9 @@ func usageTotal(u *model.UsageBreakdown) string {
 		cur := c.Currency
 		switch strings.ToUpper(cur) {
 		case "CNY", "RMB":
-			cur = "元"
+			cur = T("元")
 		case "USD":
-			cur = "美元"
+			cur = T("美元")
 		}
 		v := strings.TrimSpace(c.Value)
 		if v == "" {
@@ -573,7 +573,7 @@ func (a *App) usageOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 			}
 			u := usageBreakdownFor(m, snap)
 			total := usageTotal(u)
-			title := "本轮消耗额度"
+			title := T("本轮消耗额度")
 			if u != nil && strings.TrimSpace(u.Title) != "" {
 				title = u.Title
 			}
@@ -583,7 +583,7 @@ func (a *App) usageOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 				if total != "" {
 					ui.Text(c, total).FontSize(20).FontWeight(670).TextColor(p.text)
 				}
-				iconButton(c, p, iconX, 28, "关闭用量", func() { a.closeUsage() })
+				iconButton(c, p, iconX, 28, T("关闭用量"), func() { a.closeUsage() })
 			})
 			desc := ""
 			if u != nil {
@@ -597,7 +597,7 @@ func (a *App) usageOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 					}
 					ui.Spacer(c)
 					if totalTokens > 0 {
-						ui.Text(c, "共 "+formatUsageThousands(totalTokens)+".00 tokens").
+						ui.Text(c, T("共 ")+formatUsageThousands(totalTokens)+".00 tokens").
 							FontSize(11.5).FontWeight(500).TextColor(p.muted)
 					}
 				})
@@ -758,15 +758,15 @@ func localUsageBreakdown(m model.Message, snap service.Snapshot) *model.UsageBre
 		when = time.UnixMilli(m.CreatedAt)
 	}
 	inPrice, outPrice := 2.0, 8.0
-	period := "标准时段"
+	period := T("标准时段")
 	if isOffPeakTime(when) {
 		inPrice, outPrice = 1.0, 4.0
-		period = "空闲时段"
+		period = T("空闲时段")
 	}
 	u := &model.UsageBreakdown{
-		Title:       "本轮消耗额度",
-		Description: "按「" + period + "」价格计算",
-		Badges:      []model.UsageBadge{{Text: "本地估算", Style: "secondary"}},
+		Title:       T("本轮消耗额度"),
+		Description: T("按「") + period + T("」价格计算"),
+		Badges:      []model.UsageBadge{{Text: T("本地估算"), Style: "secondary"}},
 	}
 	total := 0.0
 	addSection := func(title string, tokens int64, price float64) {
@@ -778,16 +778,16 @@ func localUsageBreakdown(m model.Message, snap service.Snapshot) *model.UsageBre
 		u.Sections = append(u.Sections, model.UsageSection{
 			Title: title,
 			Items: []model.UsageItem{{
-				UnitPrice: fmt.Sprintf("%s 元 / 百万 tokens", strconv.FormatFloat(price, 'f', 0, 64)),
+				UnitPrice: fmt.Sprintf(T("%s 元 / 百万 tokens"), strconv.FormatFloat(price, 'f', 0, 64)),
 				Quantity:  formatUsageThousands(tokens) + " tokens",
-				Cost:      formatUsageMoney(cost) + " 元",
+				Cost:      formatUsageMoney(cost) + T(" 元"),
 			}},
 		})
 	}
-	addSection("输入 缓存未命中", inTokens, inPrice)
-	addSection("输出", outTokens, outPrice)
-	u.Cost = []model.UsageCost{{Value: formatUsageMoney(total), Currency: "元"}}
-	u.Footer = &model.UsageFooter{Text: "本地按 Token 用量估算，实际以 DeepSeek 官方账单为准"}
+	addSection(T("输入 缓存未命中"), inTokens, inPrice)
+	addSection(T("输出"), outTokens, outPrice)
+	u.Cost = []model.UsageCost{{Value: formatUsageMoney(total), Currency: T("元")}}
+	u.Footer = &model.UsageFooter{Text: T("本地按 Token 用量估算，实际以 DeepSeek 官方账单为准")}
 	return u
 }
 
@@ -799,13 +799,13 @@ func (a *App) usageBody(c *ui.Context, p palette, m model.Message, snap service.
 				for i := 0; i < 3; i++ {
 					breathingDot(c, p, 4, 4, time.Duration(i)*150*time.Millisecond, p.muted)
 				}
-				ui.Text(c, "正在统计本轮用量…").FontSize(12.5).TextColor(p.muted)
+				ui.Text(c, T("正在统计本轮用量…")).FontSize(12.5).TextColor(p.muted)
 			})
 		} else {
 			ui.Column(c).FillWidth().Background(p.bg).Border(1, p.border).Radius(14).
 				Padding(14, 16).Gap(4).Children(func() {
-				ui.Text(c, "暂无用量数据").FontSize(13).FontWeight(540).TextColor(p.text)
-				ui.Text(c, "该消息没有可用的 token 用量或费用明细。").
+				ui.Text(c, T("暂无用量数据")).FontSize(13).FontWeight(540).TextColor(p.text)
+				ui.Text(c, T("该消息没有可用的 token 用量或费用明细。")).
 					FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
 			})
 		}
@@ -841,9 +841,9 @@ func (a *App) usageBody(c *ui.Context, p palette, m model.Message, snap service.
 						ui.Text(c, it.Subtitle).FontSize(11.5).TextColor(p.muted)
 					}
 					ui.Row(c).AlignItems(ui.Start).Gap(12).Padding(0, 0, 2, 0).Children(func() {
-						usageMetric(c, p, "单价", withTwoDecimals(it.UnitPrice))
-						usageMetric(c, p, "用量", withTwoDecimals(it.Quantity))
-						usageMetric(c, p, "金额", it.Cost)
+						usageMetric(c, p, T("单价"), withTwoDecimals(it.UnitPrice))
+						usageMetric(c, p, T("用量"), withTwoDecimals(it.Quantity))
+						usageMetric(c, p, T("金额"), it.Cost)
 					})
 					for _, n := range it.Notices {
 						usageNoticeRow(c, p, n)

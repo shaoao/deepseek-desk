@@ -86,12 +86,12 @@ func (a *App) loginPane(c *ui.Context, p palette, snap service.Snapshot) {
 		ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(p.hairline).
 			Padding(0, 10, 0, 78).Gap(8).Children(func() {
-			ui.Text(c, "登录 DeepSeek").FontSize(12.5).FontWeight(540).TextColor(p.muted)
+			ui.Text(c, T("登录 DeepSeek")).FontSize(12.5).FontWeight(540).TextColor(p.muted)
 			ui.Spacer(c)
-			iconButton(c, p, iconRetry, 28, "重新加载登录页", func() {
+			iconButton(c, p, iconRetry, 28, T("重新加载登录页"), func() {
 				a.reloadLoginPage()
 			})
-			softButton(c, p, "稍后进入", false, func() {
+			softButton(c, p, T("稍后进入"), false, func() {
 				a.skipLogin()
 			})
 		})
@@ -103,7 +103,7 @@ func (a *App) loginPane(c *ui.Context, p palette, snap service.Snapshot) {
 					breathingDot(c, p, 5, 5, 150*time.Millisecond, p.muted)
 					breathingDot(c, p, 5, 5, 300*time.Millisecond, p.muted)
 				})
-				ui.Text(c, "正在打开 DeepSeek 登录页…").FontSize(13).TextColor(p.muted)
+				ui.Text(c, T("正在打开 DeepSeek 登录页…")).FontSize(13).TextColor(p.muted)
 			})
 			return
 		}
@@ -149,7 +149,7 @@ func (a *App) ensureBridgeViewLocked() {
 	})
 	if err != nil {
 		a.logf("bridge web view: %v", err)
-		a.svc.SetNotice("error", "无法创建内嵌登录页，请重启应用后重试。")
+		a.svc.SetNotice("error", T("无法创建内嵌登录页，请重启应用后重试。"))
 		a.redraw()
 		return
 	}
@@ -615,7 +615,7 @@ func (a *App) onAuthSuccess(web *mygo.WebView, gen int, user model.User) {
 }
 
 func (a *App) onAuthRejected(web *mygo.WebView, gen int) {
-	a.svc.ReportAuth(model.AuthUnauthenticated, "服务端返回未登录")
+	a.svc.ReportAuth(model.AuthUnauthenticated, T("服务端返回未登录"))
 	a.lmu.Lock()
 	a.bridgeSilentReauth = false
 	if a.watcherGen == gen {
@@ -632,7 +632,7 @@ func (a *App) onAuthRejected(web *mygo.WebView, gen int) {
 }
 
 func (a *App) onAuthNetwork(gen int) {
-	a.svc.ReportAuth(model.AuthOffline, "登录校验未完成：网络或风控限制")
+	a.svc.ReportAuth(model.AuthOffline, T("登录校验未完成：网络或风控限制"))
 	a.redraw()
 }
 
@@ -815,8 +815,8 @@ func (a *App) onLoginWindowGone(web *mygo.WebView, gen int) {
 
 	a.bridge.Detach()
 	a.svc.SetAttached(false)
-	a.svc.ReportAuth(model.AuthOffline, "登录/连接页面已关闭")
-	a.svc.SetNotice("warn", "登录/连接页面已关闭。点击“登录”可重新打开并恢复连接。")
+	a.svc.ReportAuth(model.AuthOffline, T("登录/连接页面已关闭"))
+	a.svc.SetNotice("warn", T("登录/连接页面已关闭。点击“登录”可重新打开并恢复连接。"))
 	a.diag("window", "embedded bridge view destroyed")
 	a.redraw()
 }

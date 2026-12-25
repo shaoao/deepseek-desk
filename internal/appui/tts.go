@@ -138,9 +138,9 @@ func (a *App) toggleRead(sessionID string, m model.Message) {
 	a.stopRead()
 	if m.ID == "" || isLocalMessage(m.ID) {
 		if m.Status == model.StatusStream {
-			a.showToast("回答生成完成后可朗读")
+			a.showToast(T("回答生成完成后可朗读"))
 		} else {
-			a.showToast("该消息暂不支持朗读")
+			a.showToast(T("该消息暂不支持朗读"))
 		}
 		return
 	}
@@ -344,21 +344,21 @@ func readErrorText(err error) string {
 	if errors.As(err, &te) && te.Op == "tts" && te.Code != 0 {
 		switch te.Code {
 		case 4:
-			return "今日朗读次数已达上限，请稍后再试"
+			return T("今日朗读次数已达上限，请稍后再试")
 		case 5:
-			return "操作过于频繁，请稍后再试"
+			return T("操作过于频繁，请稍后再试")
 		case 6, 12:
-			return "该内容暂不支持朗读"
+			return T("该内容暂不支持朗读")
 		case 7:
-			return "当前语言暂不支持朗读，可尝试切换音色"
+			return T("当前语言暂不支持朗读，可尝试切换音色")
 		case 8:
-			return "该音色不支持当前语言，请切换音色"
+			return T("该音色不支持当前语言，请切换音色")
 		case 11:
-			return "当前账号无法使用朗读功能"
+			return T("当前账号无法使用朗读功能")
 		}
-		return "朗读失败，请稍后再试"
+		return T("朗读失败，请稍后再试")
 	}
-	return "朗读失败：" + shortErr(err)
+	return T("朗读失败：") + shortErr(err)
 }
 
 // pcmStreamDecoder adapts the server's s16le mono 24 kHz PCM stream to the

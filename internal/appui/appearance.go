@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"deepmac/internal/i18n"
 	"deepmac/internal/model"
 
 	"github.com/egoist/mygo/ui"
@@ -39,13 +40,13 @@ func uiColorHex(c ui.Color) string {
 func accentLabel(v string) string {
 	for _, d := range accentDefs {
 		if d.ID == v {
-			return d.Label
+			return T(d.Label)
 		}
 	}
 	if hex, ok := model.NormalizeAccentHex(v); ok {
 		return hex
 	}
-	return "主题色"
+	return T("主题色")
 }
 
 func (a *App) ensureFonts() {
@@ -133,8 +134,8 @@ func quickAccents(s model.Settings) []string {
 func (a *App) settingsAccentPicker(c *ui.Context, p palette, s model.Settings) {
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(0, 2).Children(func() {
 		ui.Column(c).Grow(1).Gap(3).Children(func() {
-			ui.Text(c, "主题色").FontSize(13.5).FontWeight(500).TextColor(p.text)
-			ui.Text(c, "点亮按钮、选中项与搜索高亮，支持自定义色值").FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+			ui.Text(c, T("主题色")).FontSize(13.5).FontWeight(500).TextColor(p.text)
+			ui.Text(c, T("点亮按钮、选中项与搜索高亮，支持自定义色值")).FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 		})
 		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
 			active := s.Accent
@@ -146,7 +147,7 @@ func (a *App) settingsAccentPicker(c *ui.Context, p palette, s model.Settings) {
 				col := accentFor(id, p.dark)
 				on := active == id
 				wrap := ui.Box(c).Key("quick-accent:"+id).Size(28, 28).Radius(14).Center().
-					Cursor(ui.CursorPointer).Label("主题色：" + accentLabel(id)).
+					Cursor(ui.CursorPointer).Label(T("主题色：") + accentLabel(id)).
 					OnClick(func() { a.applyAccent(id) })
 				ringT := float32(0)
 				if on {
@@ -177,7 +178,7 @@ func (a *App) settingsAccentPicker(c *ui.Context, p palette, s model.Settings) {
 			open := a.accentPopOpen
 			var add ui.Element
 			add = ui.Box(c).Key("accent-open").Size(28, 28).Radius(14).Center().
-				Cursor(ui.CursorPointer).Label("更多主题色").OnClick(func() {
+				Cursor(ui.CursorPointer).Label(T("更多主题色")).OnClick(func() {
 				a.accentPopOpen = !a.accentPopOpen
 				a.accentHexErr = false
 				if a.accentPopOpen {
@@ -266,7 +267,7 @@ func (a *App) accentPickerOverlay(c *ui.Context, p palette, s model.Settings) {
 	}
 	pop.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, "选择主题色").FontSize(12.5).FontWeight(620).TextColor(p.text).Grow(1)
+			ui.Text(c, T("选择主题色")).FontSize(12.5).FontWeight(620).TextColor(p.text).Grow(1)
 			ui.Text(c, accentLabel(active)).FontSize(11).TextColor(p.faint)
 		})
 		// 13 × 5 grid.
@@ -317,15 +318,15 @@ func (a *App) accentPickerOverlay(c *ui.Context, p palette, s model.Settings) {
 				return false
 			})
 			if a.accentHexErr {
-				ui.Text(c, "格式应为 #RRGGBB").FontSize(10.5).TextColor(p.danger).Grow(1)
+				ui.Text(c, T("格式应为 #RRGGBB")).FontSize(10.5).TextColor(p.danger).Grow(1)
 			} else {
-				ui.Text(c, "支持十六进制色值").FontSize(10.5).TextColor(p.faint).Grow(1)
+				ui.Text(c, T("支持十六进制色值")).FontSize(10.5).TextColor(p.faint).Grow(1)
 			}
 			apply := ui.Row(c).Height(30).Padding(0, 14).Radius(8).AlignItems(ui.Center).
-				Cursor(ui.CursorPointer).Label("应用主题色").Background(p.accent).
+				Cursor(ui.CursorPointer).Label(T("应用主题色")).Background(p.accent).
 				OnClick(func() { a.applyAccentHexInput() })
 			apply.Children(func() {
-				ui.Text(c, "应用").FontSize(12).FontWeight(600).TextColor(p.accentInk)
+				ui.Text(c, T("应用")).FontSize(12).FontWeight(600).TextColor(p.accentInk)
 			})
 		})
 	})
@@ -371,42 +372,46 @@ func (a *App) fontSelectButton(c *ui.Context, p palette, key, menu, label, value
 }
 
 func weightLabel(v int) string {
+	if v == 0 {
+		return T("默认")
+	}
 	for _, o := range uiWeightOptions {
 		if o.Value == v {
-			return o.Label
+			return T(o.Label)
 		}
 	}
-	if v == 0 {
-		return "系统默认"
-	}
-	return fmt.Sprintf("字重 %d", v)
+	return fmt.Sprintf(T("字重 %d"), v)
 }
 
 // settingsFontRow lays out one card: label, family + weight selects, and a
 // live preview in the chosen face.
 func (a *App) settingsFontRow(c *ui.Context, p palette, s model.Settings, code bool) {
 	a.ensureFonts()
-	title := "界面字体"
+	title := T("界面字体")
 	family := s.FontFamily
 	weight := s.FontWeight
 	famMenu, wMenu := "ui", "ui-weight"
 	famKey, wKey := "font-ui", "font-ui-w"
 	if code {
-		title = "代码字体"
+		title = T("代码字体")
 		family = s.CodeFont
 		weight = s.CodeWeight
 		famMenu, wMenu = "code", "code-weight"
 		famKey, wKey = "font-code", "font-code-w"
 	}
-	famLabel := "系统默认"
+	famLabel := T("系统默认")
 	if family != "" {
 		famLabel = family
 	}
 	card := ui.Column(c).FillWidth().Padding(2, 0).Gap(7)
 	card.Children(func() {
+		titleW, weightW := float32(84), float32(124)
+		if i18n.English() {
+			titleW, weightW = 92, 142
+		}
 		ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-			ui.Text(c, title).FontSize(13).FontWeight(560).TextColor(p.text).Width(84)
-			a.fontSelectButton(c, p, famKey, famMenu, title+"字体", famLabel, 0, true, func(r ui.Rect) {
+			ui.Text(c, title).FontSize(13).FontWeight(560).TextColor(p.text).Width(titleW)
+			a.fontSelectButton(c, p, famKey, famMenu, title+T("字体"), famLabel, 0, true, func(r ui.Rect) {
 				if a.fontMenuOpen == famMenu {
 					a.fontMenuOpen = ""
 				} else {
@@ -418,7 +423,7 @@ func (a *App) settingsFontRow(c *ui.Context, p palette, s model.Settings, code b
 					a.accentPopOpen = false
 				}
 			})
-			a.fontSelectButton(c, p, wKey, wMenu, title+"字重", "字重 · "+weightLabel(weight), 124, false, func(r ui.Rect) {
+			a.fontSelectButton(c, p, wKey, wMenu, title+T("字重"), T("字重 · ")+weightLabel(weight), weightW, false, func(r ui.Rect) {
 				if a.fontMenuOpen == wMenu {
 					a.fontMenuOpen = ""
 				} else {
@@ -428,7 +433,7 @@ func (a *App) settingsFontRow(c *ui.Context, p palette, s model.Settings, code b
 				}
 			})
 		})
-		previewText := "你好，DeepMac · 敏捷的狐狸跳过懒狗 0123456789"
+		previewText := T("你好，DeepMac · 敏捷的狐狸跳过懒狗 0123456789")
 		if code {
 			previewText = `func main() { fmt.Println("Hello, DeepMac") }`
 		}
@@ -516,7 +521,7 @@ func (a *App) fontMenuOverlay(c *ui.Context, p palette, s model.Settings) {
 				opt := opt
 				active := cur == opt.Value
 				row := ui.Row(c).Key("wopt:"+opt.Label).Height(32).FillWidth().AlignItems(ui.Center).Gap(8).
-					Padding(0, 9).Radius(8).Cursor(ui.CursorPointer).Label(opt.Label).
+					Padding(0, 9).Radius(8).Cursor(ui.CursorPointer).Label(T(opt.Label)).
 					OnClick(func() {
 						a.svc.PatchSettings(func(st *model.Settings) {
 							if code {
@@ -535,7 +540,7 @@ func (a *App) fontMenuOverlay(c *ui.Context, p palette, s model.Settings) {
 				}
 				row.Background(row.AnimateColor("wbg", bgT, motionHover))
 				row.Children(func() {
-					wtxt := ui.Text(c, opt.Label).FontSize(12).TextColor(pickColor(active, p.accent, p.text)).Grow(1)
+					wtxt := ui.Text(c, T(opt.Label)).FontSize(12).TextColor(pickColor(active, p.accent, p.text)).Grow(1)
 					if opt.Value != 0 {
 						wtxt.FontWeight(opt.Value)
 					}
@@ -552,7 +557,7 @@ func (a *App) fontMenuOverlay(c *ui.Context, p palette, s model.Settings) {
 		searchWrap.Children(func() {
 			ui.Icon(c, iconSearch).Size(12, 12).TextColor(p.faint)
 			inp := ui.TextInputBase(c.Key("font-search"), &a.fontQuery).Grow(1).Height(24).
-				FontSize(12).TextColor(p.text).Placeholder("搜索字体名称").PlaceholderColor(p.faint)
+				FontSize(12).TextColor(p.text).Placeholder(T("搜索字体名称")).PlaceholderColor(p.faint)
 			if a.fontFocus && open {
 				inp.AutoFocus()
 				a.fontFocus = false
@@ -603,9 +608,9 @@ func (a *App) fontMenuOverlay(c *ui.Context, p palette, s model.Settings) {
 					label := o.name
 					if label == "" {
 						if code {
-							label = "系统等宽"
+							label = T("系统等宽")
 						} else {
-							label = "系统默认"
+							label = T("系统默认")
 						}
 					}
 					row := ui.Row(c).Key("fopt:"+o.name).Height(30).FillWidth().AlignItems(ui.Center).Gap(8).
@@ -639,7 +644,7 @@ func (a *App) fontMenuOverlay(c *ui.Context, p palette, s model.Settings) {
 					})
 				}
 				if len(opts) <= 1 && q != "" {
-					ui.Text(c, "没有匹配的字体").FontSize(11.5).TextColor(p.faint).Padding(8, 8, 8, 8)
+					ui.Text(c, T("没有匹配的字体")).FontSize(11.5).TextColor(p.faint).Padding(8, 8, 8, 8)
 				}
 			})
 		})
@@ -660,6 +665,9 @@ func (a *App) resetUpdatesSheet() {
 // set as a bold headline with the detail underneath, the way Apple's release
 // notes read: short title first, one quiet explanatory sentence second. Lines
 // without a short "：" prefix stay as a single paragraph.
+// releaseLabel keeps the release notes sheet in Chinese regardless of UI language.
+func releaseLabel(zh string) string { return zh }
+
 func releaseItemHead(item string) (head, body string) {
 	item = strings.TrimSpace(item)
 	if i := strings.Index(item, "："); i > 0 {
@@ -727,23 +735,23 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 				ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(12).Padding(26, 28, 14, 28).Children(func() {
 					ui.Column(c).Grow(1).Gap(5).Children(func() {
 						ui.Row(c).AlignItems(ui.Center).Gap(9).Children(func() {
-							ui.Text(c, "更新日志").FontSize(25).FontWeight(720).LetterSpacing(-0.5).TextColor(p.text)
+							ui.Text(c, releaseLabel("更新日志")).FontSize(25).FontWeight(720).LetterSpacing(-0.5).TextColor(p.text)
 							ui.Row(c).Height(22).Padding(0, 9).Radius(11).Background(p.accent.Alpha(0.12)).
 								AlignItems(ui.Center).Children(func() {
 								ui.Text(c, "v"+Version).FontSize(11).FontWeight(650).TextColor(p.accent)
 							})
 						})
-						ui.Text(c, "DeepMac 的每一次改进，都按时间收在这里").
+						ui.Text(c, releaseLabel("DeepMac 的每一次改进，都按时间收在这里")).
 							FontSize(12.5).LineHeight(1.45).TextColor(p.muted)
 					})
-					iconButton(c, p, iconX, 30, "关闭更新内容", func() {
+					iconButton(c, p, iconX, 30, releaseLabel("关闭更新内容"), func() {
 						a.updatesOpen = false
 						a.redraw()
 					})
 				})
 				// Range control + version count.
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(0, 28, 16, 28).Children(func() {
-					seg := ui.Segmented(c, &a.updatesRangeIdx, "全部版本", "最近 5 版", "最近 3 版")
+					seg := ui.Segmented(c, &a.updatesRangeIdx, releaseLabel("全部版本"), releaseLabel("最近 5 版"), releaseLabel("最近 3 版"))
 					if seg.Changed() {
 						a.updatesRange = []string{"all", "5", "3"}[a.updatesRangeIdx]
 						a.updatesShown = updatesPageVersions
@@ -752,7 +760,7 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 						a.redraw()
 					}
 					ui.Box(c).Grow(1)
-					ui.Text(c, fmt.Sprintf("共 %d 个版本", len(filteredReleaseNotes(a.updatesRange)))).
+					ui.Text(c, fmt.Sprintf(releaseLabel("共 %d 个版本"), len(filteredReleaseNotes(a.updatesRange)))).
 						FontSize(11.5).FontWeight(500).TextColor(p.faint)
 				})
 				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
@@ -784,7 +792,7 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 									if latest {
 										ui.Row(c).Height(20).Padding(0, 8).Radius(10).
 											Background(p.accent).AlignItems(ui.Center).Children(func() {
-											ui.Text(c, "当前版本").FontSize(10.5).FontWeight(620).
+											ui.Text(c, releaseLabel("当前版本")).FontSize(10.5).FontWeight(620).
 												TextColor(p.accentInk).MaxLines(1)
 										})
 									}
@@ -825,9 +833,9 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 								})
 								if len(rel.Items) > preview {
 									remaining := len(rel.Items) - preview
-									toggleLabel := fmt.Sprintf("展开其余 %d 条更新", remaining)
+									toggleLabel := fmt.Sprintf(releaseLabel("展开其余 %d 条更新"), remaining)
 									if expanded {
-										toggleLabel = "收起更新内容"
+										toggleLabel = releaseLabel("收起更新内容")
 									}
 									toggle := ui.Row(c).Key("rel-more:"+rel.Version).Width(160).Height(28).
 										Padding(0, 10).Radius(14).Margin(2, 0, 0, 0).
@@ -862,14 +870,14 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 						if a.updatesShown < len(allNotes) {
 							more := ui.Row(c).Key("updates-more").Height(32).Padding(0, 16).
 								Radius(16).Background(p.surfaceHov).Center().
-								Cursor(ui.CursorPointer).Label("加载更多版本").
+								Cursor(ui.CursorPointer).Label(releaseLabel("加载更多版本")).
 								OnClick(func() {
 									a.updatesShown = min(a.updatesShown+updatesPageVersions, len(allNotes))
 									a.redraw()
 								})
 							more.Margin(16, 0, 0, 0)
 							more.Children(func() {
-								ui.Text(c, fmt.Sprintf("加载更多版本 · 还有 %d 个", len(allNotes)-a.updatesShown)).
+								ui.Text(c, fmt.Sprintf(releaseLabel("加载更多版本 · 还有 %d 个"), len(allNotes)-a.updatesShown)).
 									FontSize(12).FontWeight(550).TextColor(p.muted)
 							})
 							nearBottom := a.updatesScroll.MaxY > 0 &&
@@ -880,7 +888,7 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 							}
 						} else if len(allNotes) > updatesPageVersions {
 							ui.Row(c).FillWidth().Height(30).Center().Margin(10, 0, 0, 0).Children(func() {
-								ui.Text(c, fmt.Sprintf("已显示全部 %d 个版本", len(allNotes))).
+								ui.Text(c, fmt.Sprintf(releaseLabel("已显示全部 %d 个版本"), len(allNotes))).
 									FontSize(11.5).TextColor(p.faint)
 							})
 						}

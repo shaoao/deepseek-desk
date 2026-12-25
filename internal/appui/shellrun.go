@@ -189,10 +189,10 @@ func startShellRun(app *App, key, code string) {
 				if run.Output != "" && !strings.HasSuffix(run.Output, "\n") {
 					run.Output += "\n"
 				}
-				run.Output += "…（已停止）"
+				run.Output += T("…（已停止）")
 			case ctx.Err() == context.DeadlineExceeded:
 				run.TimedOut = true
-				run.Output += "\n…（运行超时 120 秒，已终止）"
+				run.Output += T("\n…（运行超时 120 秒，已终止）")
 				run.Err = true
 			case err != nil && strings.TrimSpace(run.Output) == "":
 				run.Output = err.Error()
@@ -224,17 +224,17 @@ func (a *App) shellRunFinished(key string, r shellRun) {
 	dur := formatShellDur(r.Dur)
 	switch {
 	case r.Stopped:
-		a.showToast("已停止运行")
+		a.showToast(T("已停止运行"))
 	case r.TimedOut:
-		a.showToast("运行超时（" + dur + "），已终止")
+		a.showToast(T("运行超时（") + dur + T("），已终止"))
 	case r.Err || r.Exit != 0:
 		if r.Exit > 0 {
-			a.showToast("运行失败 · 退出码 " + strconvItoa(r.Exit) + " · " + dur)
+			a.showToast(T("运行失败 · 退出码 ") + strconvItoa(r.Exit) + " · " + dur)
 		} else {
-			a.showToast("运行失败 · " + dur)
+			a.showToast(T("运行失败 · ") + dur)
 		}
 	default:
-		a.showToast("运行成功 · " + dur)
+		a.showToast(T("运行成功 · ") + dur)
 	}
 }
 
@@ -310,7 +310,7 @@ func (w *shellWriter) Write(p []byte) (int, error) {
 			if keep > 0 {
 				run.Output += strings.ToValidUTF8(text[:keep], "")
 			}
-			run.Output += "\n…（输出过长，已截断）"
+			run.Output += T("\n…（输出过长，已截断）")
 			run.Truncated = true
 		} else {
 			run.Output += text
@@ -348,20 +348,20 @@ func shellRunButton(c *ui.Context, p palette, key, code string, open bool) {
 			confirming = true
 		}
 	}
-	label, icon := "运行", iconPlay
+	label, icon := T("运行"), iconPlay
 	if running {
-		label, icon = "停止", iconStop
+		label, icon = T("停止"), iconStop
 	} else if confirming {
-		label = "确认运行"
+		label = T("确认运行")
 	}
 	btn := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).
 		Disabled(open).Label(label)
-	tip := "在本机终端运行并显示输出"
+	tip := T("在本机终端运行并显示输出")
 	if running {
-		tip = "停止运行"
+		tip = T("停止运行")
 	} else if confirming {
-		tip = "再次点击确认，将在本机以 zsh 执行"
+		tip = T("再次点击确认，将在本机以 zsh 执行")
 	}
 	btn.Tooltip(tip)
 	fg := p.muted
@@ -402,7 +402,7 @@ func shellRunPanel(c *ui.Context, p palette, key string) {
 		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
 			if snap.Running {
 				breathingDot(c, p, 6, 6, 0, p.accent)
-				ui.Text(c, "运行中…").FontSize(11.5).FontWeight(540).TextColor(p.muted)
+				ui.Text(c, T("运行中…")).FontSize(11.5).FontWeight(540).TextColor(p.muted)
 			} else {
 				status, color := shellStatusText(snap, p)
 				ui.Icon(c, shellStatusIcon(snap)).Size(12, 12).TextColor(color)
@@ -414,20 +414,20 @@ func shellRunPanel(c *ui.Context, p palette, key string) {
 			ui.Spacer(c)
 			if strings.TrimSpace(snap.Output) != "" {
 				cp := ui.Row(c).Height(24).Padding(0, 7).Radius(6).Gap(4).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("复制输出")
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(T("复制输出"))
 				cp.Background(cp.AnimateColor("shell-copy-bg", copyHoverColor(cp.Hovered(), p), motionHover))
 				cp.Children(func() {
 					ui.Icon(c, iconCopy).Size(12, 12).TextColor(p.muted)
-					ui.Text(c, "复制输出").FontSize(11).FontWeight(500).TextColor(p.muted)
+					ui.Text(c, T("复制输出")).FontSize(11).FontWeight(500).TextColor(p.muted)
 				})
 				if cp.Clicked() {
 					c.WriteClipboard(snap.Output)
 					if current != nil {
-						current.showToast("已复制终端输出")
+						current.showToast(T("已复制终端输出"))
 					}
 				}
 			}
-			cl := ui.Row(c).Height(24).Width(24).Radius(6).Center().Cursor(ui.CursorPointer).Label("关闭终端输出")
+			cl := ui.Row(c).Height(24).Width(24).Radius(6).Center().Cursor(ui.CursorPointer).Label(T("关闭终端输出"))
 			cl.Background(cl.AnimateColor("shell-close-bg", copyHoverColor(cl.Hovered(), p), motionHover))
 			cl.Children(func() {
 				ui.Icon(c, iconX).Size(12, 12).TextColor(p.muted)
@@ -442,13 +442,13 @@ func shellRunPanel(c *ui.Context, p palette, key string) {
 		out := strings.TrimRight(snap.Output, "\n")
 		if out == "" {
 			if snap.Running {
-				ui.Text(c, "等待输出…").Font(cardCodeFont(p)).FontSize(11.5).TextColor(p.faint)
+				ui.Text(c, T("等待输出…")).Font(cardCodeFont(p)).FontSize(11.5).TextColor(p.faint)
 			}
 			return
 		}
 		display := out
 		if r := []rune(out); len(r) > shellShowRunes {
-			display = "…（仅显示末尾 " + strconvItoa(shellShowRunes) + " 字）\n" + string(r[len(r)-shellShowRunes:])
+			display = T("…（仅显示末尾 ") + strconvItoa(shellShowRunes) + T(" 字）\n") + string(r[len(r)-shellShowRunes:])
 		}
 		ui.Text(c, display).Font(cardCodeFont(p)).FontSize(11.5).LineHeight(1.5).
 			TextColor(p.text).FillWidth()
@@ -459,16 +459,16 @@ func shellRunPanel(c *ui.Context, p palette, key string) {
 func shellStatusText(s shellRun, p palette) (string, ui.Color) {
 	switch {
 	case s.Stopped:
-		return "已停止", p.muted
+		return T("已停止"), p.muted
 	case s.TimedOut:
-		return "运行超时", p.danger
+		return T("运行超时"), p.danger
 	case s.Err || s.Exit != 0:
 		if s.Exit > 0 {
-			return "运行失败 · 退出码 " + strconvItoa(s.Exit), p.danger
+			return T("运行失败 · 退出码 ") + strconvItoa(s.Exit), p.danger
 		}
-		return "运行失败", p.danger
+		return T("运行失败"), p.danger
 	default:
-		return "运行成功", p.ok
+		return T("运行成功"), p.ok
 	}
 }
 
@@ -629,7 +629,7 @@ func shellLineCopyButton(c *ui.Context, p palette, key, line string, visible boo
 		showT = 1
 	}
 	btn := ui.Box(c).Key("shcopy:"+key).Size(22, 22).Radius(6).Center().
-		Cursor(ui.CursorPointer).Label("复制这一行").Tooltip("复制这一行")
+		Cursor(ui.CursorPointer).Label(T("复制这一行")).Tooltip(T("复制这一行"))
 	t := btn.AnimateTo("show", showT, motionHover)
 	pop := btn.AnimateTo("copy-pop", pickF(copied, 1, 1.08), ui.Animation{
 		Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0.3},
@@ -671,17 +671,17 @@ func shellLineRunButton(c *ui.Context, p palette, key, line string, open, visibl
 		if run, ok := shellRunFor(key); ok && !run.Finished.IsZero() &&
 			c.Now().Sub(run.Finished) < shellFeedbackWindow && !run.Stopped {
 			if run.TimedOut || run.Err || run.Exit != 0 {
-				doneLabel, doneIcon = "失败", iconAlert
+				doneLabel, doneIcon = T("失败"), iconAlert
 			} else {
-				doneLabel, doneIcon, doneOK = "成功", iconCheck, true
+				doneLabel, doneIcon, doneOK = T("成功"), iconCheck, true
 			}
 		}
 	}
-	label, icon := "运行", iconPlay
+	label, icon := T("运行"), iconPlay
 	if running {
-		label, icon = "停止", iconStop
+		label, icon = T("停止"), iconStop
 	} else if confirming {
-		label = "确认"
+		label = T("确认")
 	} else if doneLabel != "" {
 		label, icon = doneLabel, doneIcon
 	}
@@ -691,7 +691,7 @@ func shellLineRunButton(c *ui.Context, p palette, key, line string, open, visibl
 	}
 	btn := ui.Row(c).Key("shrun:"+key).Height(22).Padding(0, 6).Radius(6).Gap(3).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label).
-		Tooltip("运行这一行命令").
+		Tooltip(T("运行这一行命令")).
 		Disabled(open)
 	t := btn.AnimateTo("show", showT, motionHover)
 	fg := p.muted

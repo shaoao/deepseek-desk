@@ -33,23 +33,23 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 		// ---- switches -----------------------------------------------------
 		ui.Column(c).Gap(6).Children(func() {
 			if !a.settingsSearching() {
-				ui.Text(c, "记忆").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
+				ui.Text(c, T("记忆")).FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
 			}
 			box := ui.Column(c).FillWidth().Radius(16).Gap(14)
 			if !a.settingsSearching() {
 				box.Background(p.sidebarSolid).Padding(15, 16, 15, 16)
 			}
 			box.Children(func() {
-				a.toggleRow(c, p, "启用长期记忆",
-					"发送消息时自动带入已记住的偏好与背景。回答末尾会附一段隐藏的记忆更新协议，由当前回答模型顺带判断记下、更新或忘掉哪些内容；界面与复制内容中不会显示。",
+				a.toggleRow(c, p, T("启用长期记忆"),
+					T("发送消息时自动带入已记住的偏好与背景。回答末尾会附一段隐藏的记忆更新协议，由当前回答模型顺带判断记下、更新或忘掉哪些内容；界面与复制内容中不会显示。"),
 					s.MemoryEnabled, func(v bool) {
 						a.svc.PatchSettings(func(st *model.Settings) { st.MemoryEnabled = v })
 					})
-				a.settingsItem(c, p, "自动整理记忆", func() {
+				a.settingsItem(c, p, T("自动整理记忆"), func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(12).Opacity(pickF(s.MemoryEnabled, 1, 0.42)).Children(func() {
 						ui.Column(c).Grow(1).Gap(3).Children(func() {
-							ui.Text(c, "自动整理记忆").FontSize(13.5).FontWeight(500).TextColor(p.text)
-							ui.Text(c, "开启后，每次回答都由模型顺带提炼值得长期记住的信息并写入记忆库：不新增请求、不新建服务端会话、不上传额外内容；关闭后只响应你明确提出的记住或忘掉请求。").
+							ui.Text(c, T("自动整理记忆")).FontSize(13.5).FontWeight(500).TextColor(p.text)
+							ui.Text(c, T("开启后，每次回答都由模型顺带提炼值得长期记住的信息并写入记忆库：不新增请求、不新建服务端会话、不上传额外内容；关闭后只响应你明确提出的记住或忘掉请求。")).
 								FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 						})
 						toggleSwitch(c, p, "toggle:自动整理记忆", s.MemoryAuto, !s.MemoryEnabled, func() {
@@ -61,16 +61,16 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 		})
 
 		// ---- memory library ------------------------------------------------
-		a.settingsItem(c, p, "记忆库管理", func() {
+		a.settingsItem(c, p, T("记忆库管理"), func() {
 			ui.Column(c).Gap(6).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(0, 2).Children(func() {
-					ui.Text(c, "记忆库").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
+					ui.Text(c, T("记忆库")).FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
 					if n := len(snap.Memories); n > 0 {
 						ui.Text(c, strconvItoa(n)).FontSize(11).FontWeight(560).TextColor(p.muted).
 							Background(p.surfaceHov).Padding(1, 6).Radius(8)
 					}
 					ui.Spacer(c)
-					a.memoryQuietButton(c, p, "mem-add", "添加记忆", iconPlus, false, func() {
+					a.memoryQuietButton(c, p, "mem-add", T("添加记忆"), iconPlus, false, func() {
 						a.memNewOpen = true
 						a.memNewText = ""
 						a.memErr = ""
@@ -82,16 +82,16 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 				})
 
 				if a.memNewOpen {
-					a.memoryEditor(c, p, "mem-new", "新记忆", &a.memNewText, "例如：回答尽量简洁，先给结论", func() {
+					a.memoryEditor(c, p, "mem-new", T("新记忆"), &a.memNewText, T("例如：回答尽量简洁，先给结论"), func() {
 						if _, ok := a.svc.AddMemory(a.memNewText); !ok {
-							a.memErr = "内容太短、过长，或与已有记忆重复"
+							a.memErr = T("内容太短、过长，或与已有记忆重复")
 							a.redraw()
 							return
 						}
 						a.memNewOpen = false
 						a.memNewText = ""
 						a.memErr = ""
-						a.showToast("已添加记忆")
+						a.showToast(T("已添加记忆"))
 						a.redraw()
 					}, func() {
 						a.memNewOpen = false
@@ -125,11 +125,11 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 				memList.Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 						ui.Icon(c, iconMemory).Size(12, 12).TextColor(p.faint)
-						ui.Text(c, "全部记忆保存在本机 · 自动整理的新内容会追加到这里").FontSize(10.5).TextColor(p.faint)
+						ui.Text(c, T("全部记忆保存在本机 · 自动整理的新内容会追加到这里")).FontSize(10.5).TextColor(p.faint)
 						ui.Spacer(c)
-						label, icon := "编辑", iconPencil
+						label, icon := T("编辑"), iconPencil
 						if a.memListEdit {
-							label, icon = "完成", iconCheck
+							label, icon = T("完成"), iconCheck
 						}
 						a.memoryQuietButton(c, p, "mem-edit-toggle", label, icon, false, func() {
 							a.memListEdit = !a.memListEdit
@@ -148,16 +148,16 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 							}
 						}
 						if found {
-							a.memoryEditor(c, p, "mem-edit:"+editing.ID, "编辑记忆", &a.memEditText, "", func() {
+							a.memoryEditor(c, p, "mem-edit:"+editing.ID, T("编辑记忆"), &a.memEditText, "", func() {
 								if !a.svc.UpdateMemory(editing.ID, a.memEditText) {
-									a.memErr = "内容太短、过长，或与已有记忆重复"
+									a.memErr = T("内容太短、过长，或与已有记忆重复")
 									a.redraw()
 									return
 								}
 								a.memEditID = ""
 								a.memEditText = ""
 								a.memErr = ""
-								a.showToast("记忆已更新")
+								a.showToast(T("记忆已更新"))
 								a.redraw()
 							}, func() {
 								a.memEditID = ""
@@ -168,7 +168,7 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 					}
 					switch {
 					case len(plain) == 0:
-						ui.Text(c, "记忆只展示纯文字内容，包含代码或复杂格式的条目已自动隐藏。").
+						ui.Text(c, T("记忆只展示纯文字内容，包含代码或复杂格式的条目已自动隐藏。")).
 							FontSize(12).LineHeight(1.7).TextColor(p.faint)
 					case a.memListEdit:
 						ui.Column(c).Gap(2).Children(func() {
@@ -176,7 +176,7 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 								i, m := i, m
 								text := service.MemoryDisplayText(m.Content)
 								if text == "" {
-									text = "（已隐藏的复杂内容）"
+									text = T("（已隐藏的复杂内容）")
 								}
 								a.memoryEditRow(c, p, i, m, text)
 							}
@@ -194,25 +194,25 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 		// ---- backup & restore ----------------------------------------------
 		ui.Column(c).Gap(6).Children(func() {
 			if !a.settingsSearching() {
-				ui.Text(c, "备份与恢复").FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
+				ui.Text(c, T("备份与恢复")).FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint).Padding(0, 2)
 			}
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
-				a.settingsItem(c, p, "导出记忆库", func() {
-					a.memoryActionRow(c, p, "导出记忆库", "把全部记忆保存为 JSON 文件到“下载”文件夹，便于备份或迁移。", "导出", func() {
+				a.settingsItem(c, p, T("导出记忆库"), func() {
+					a.memoryActionRow(c, p, T("导出记忆库"), T("把全部记忆保存为 JSON 文件到“下载”文件夹，便于备份或迁移。"), T("导出"), func() {
 						a.exportMemories()
 					})
 				})
-				a.settingsItem(c, p, "导入记忆库", func() {
-					a.memoryActionRow(c, p, "导入记忆库", "从 JSON 备份恢复记忆，自动跳过重复内容。", "导入", func() {
+				a.settingsItem(c, p, T("导入记忆库"), func() {
+					a.memoryActionRow(c, p, T("导入记忆库"), T("从 JSON 备份恢复记忆，自动跳过重复内容。"), T("导入"), func() {
 						a.importMemories()
 					})
 				})
-				a.settingsItem(c, p, "清空全部记忆", func() {
-					label := "清空"
+				a.settingsItem(c, p, T("清空全部记忆"), func() {
+					label := T("清空")
 					if a.memConfirmClear {
-						label = "确认清空"
+						label = T("确认清空")
 					}
-					a.memoryActionRow(c, p, "清空全部记忆", "删除本机保存的所有记忆，不可撤销；建议先导出备份。", label, func() {
+					a.memoryActionRow(c, p, T("清空全部记忆"), T("删除本机保存的所有记忆，不可撤销；建议先导出备份。"), label, func() {
 						if !a.memConfirmClear {
 							a.memConfirmClear = true
 							a.redraw()
@@ -220,7 +220,7 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 						}
 						a.memConfirmClear = false
 						a.svc.ClearMemories()
-						a.showToast("已清空全部记忆")
+						a.showToast(T("已清空全部记忆"))
 						a.redraw()
 					})
 				})
@@ -230,7 +230,7 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 		if !a.settingsSearching() {
 			ui.Row(c).AlignItems(ui.Start).Gap(7).Padding(0, 2).Children(func() {
 				ui.Icon(c, iconInfo).Size(12, 12).TextColor(p.faint).Margin(1, 0, 0, 0)
-				ui.Text(c, "记忆只保存在本机数据库中，不会上传到服务器；发送消息时作为隐藏指令附带，可在任意一条消息中继续生效。").
+				ui.Text(c, T("记忆只保存在本机数据库中，不会上传到服务器；发送消息时作为隐藏指令附带，可在任意一条消息中继续生效。")).
 					FontSize(11).LineHeight(1.5).TextColor(p.faint).Grow(1)
 			})
 		}
@@ -269,8 +269,8 @@ func (a *App) memoryEmptyState(c *ui.Context, p palette) {
 		tile.Children(func() {
 			ui.Icon(c, iconMemory).Size(19, 19).TextColor(p.faint)
 		})
-		ui.Text(c, "还没有记忆").FontSize(13).FontWeight(550).TextColor(p.text)
-		ui.Text(c, "在对话里自然聊到你的偏好、背景或工作习惯，DeepSeek 会自动整理成记忆；也可以点击「添加记忆」手动记录。").
+		ui.Text(c, T("还没有记忆")).FontSize(13).FontWeight(550).TextColor(p.text)
+		ui.Text(c, T("在对话里自然聊到你的偏好、背景或工作习惯，DeepSeek 会自动整理成记忆；也可以点击「添加记忆」手动记录。")).
 			FontSize(11.5).LineHeight(1.55).TextColor(p.muted).AlignSelf(ui.Center).MaxWidthPercent(80)
 	})
 }
@@ -289,7 +289,7 @@ func (a *App) memoryEditRow(c *ui.Context, p palette, idx int, m model.Memory, t
 	row.Children(func() {
 		ui.Text(c, strconvItoa(idx+1)).FontSize(11).FontWeight(540).TextColor(p.faint).Width(18).Shrink(0)
 		ui.Text(c, text).FontSize(12.5).LineHeight(1.6).TextColor(p.text).Grow(1).MaxLines(2).Selectable()
-		iconButton(c, p, iconPencil, 24, "编辑记忆", func() {
+		iconButton(c, p, iconPencil, 24, T("编辑记忆"), func() {
 			a.memEditID = m.ID
 			a.memEditText = m.Content
 			a.memEditFocus = true
@@ -297,12 +297,12 @@ func (a *App) memoryEditRow(c *ui.Context, p palette, idx int, m model.Memory, t
 			a.memNewOpen = false
 			a.redraw()
 		})
-		iconButton(c, p, iconTrash, 24, "删除记忆", func() {
+		iconButton(c, p, iconTrash, 24, T("删除记忆"), func() {
 			if a.svc.DeleteMemory(m.ID) {
 				if a.memEditID == m.ID {
 					a.memEditID = ""
 				}
-				a.showToast("已删除记忆")
+				a.showToast(T("已删除记忆"))
 				a.redraw()
 			}
 		})
@@ -328,10 +328,10 @@ func (a *App) memoryEditor(c *ui.Context, p palette, key, title string, text *st
 			ui.Text(c, a.memErr).FontSize(11.5).TextColor(p.danger)
 		}
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			softButton(c, p, "保存", true, onSave)
-			softButton(c, p, "取消", false, onCancel)
+			softButton(c, p, T("保存"), true, onSave)
+			softButton(c, p, T("取消"), false, onCancel)
 			ui.Spacer(c)
-			ui.Text(c, "2–300 字 · 仅保存在本机").FontSize(10.5).TextColor(p.faint)
+			ui.Text(c, T("2–300 字 · 仅保存在本机")).FontSize(10.5).TextColor(p.faint)
 		})
 	})
 }
@@ -352,7 +352,7 @@ func (a *App) memoryActionRow(c *ui.Context, p palette, title, desc, action stri
 			ui.Text(c, title).FontSize(13).FontWeight(520).TextColor(p.text)
 			ui.Text(c, desc).FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 		})
-		danger := strings.Contains(action, "清空")
+		danger := strings.Contains(action, T("清空"))
 		a.memoryQuietButton(c, p, "mem-act:"+action, action, nil, danger, onClick)
 	})
 }
@@ -378,7 +378,7 @@ func (a *App) exportMemories() {
 		err = os.MkdirAll(dir, 0o755)
 	}
 	if err != nil {
-		a.showToast("导出失败：无法访问下载文件夹")
+		a.showToast(T("导出失败：无法访问下载文件夹"))
 		return
 	}
 	payload := memoryExportFile{
@@ -389,7 +389,7 @@ func (a *App) exportMemories() {
 	}
 	raw, err := json.MarshalIndent(payload, "", "  ")
 	if err != nil {
-		a.showToast("导出失败")
+		a.showToast(T("导出失败"))
 		return
 	}
 	base := "deepmac-memories-" + time.Now().Format("20060102-150405")
@@ -401,10 +401,10 @@ func (a *App) exportMemories() {
 		name = base + "-" + strconvItoa(i) + ".json"
 	}
 	if err := os.WriteFile(filepath.Join(dir, name), raw, 0o644); err != nil {
-		a.showToast("导出失败：无法写入文件")
+		a.showToast(T("导出失败：无法写入文件"))
 		return
 	}
-	a.showToast("已导出 " + strconvItoa(len(list)) + " 条记忆到下载文件夹")
+	a.showToast(T("已导出 ") + strconvItoa(len(list)) + T(" 条记忆到下载文件夹"))
 }
 
 // importMemories merges memories from a JSON backup chosen by the user.
@@ -413,13 +413,13 @@ func (a *App) importMemories() {
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 			Parent:      win,
-			Title:       "选择记忆库备份",
-			ButtonLabel: "导入",
-			Message:     "选择由 DeepMac 导出的记忆库 JSON 文件",
+			Title:       T("选择记忆库备份"),
+			ButtonLabel: T("导入"),
+			Message:     T("选择由 DeepMac 导出的记忆库 JSON 文件"),
 			Multiple:    false,
 			Filters: []mygo.FileFilter{
-				{Name: "记忆库备份", Extensions: []string{"json"}},
-				{Name: "所有文件", Extensions: []string{"*"}},
+				{Name: T("记忆库备份"), Extensions: []string{"json"}},
+				{Name: T("所有文件"), Extensions: []string{"*"}},
 			},
 		})
 		if err != nil || len(paths) == 0 {
@@ -427,7 +427,7 @@ func (a *App) importMemories() {
 		}
 		data, err := os.ReadFile(paths[0])
 		if err != nil || len(data) > 4<<20 {
-			a.showToastOnUI("导入失败：无法读取文件或文件过大")
+			a.showToastOnUI(T("导入失败：无法读取文件或文件过大"))
 			return
 		}
 		var payload memoryExportFile
@@ -436,7 +436,7 @@ func (a *App) importMemories() {
 			imported = payload.Memories
 		} else {
 			if err := json.Unmarshal(data, &imported); err != nil || len(imported) == 0 {
-				a.showToastOnUI("导入失败：文件格式不正确")
+				a.showToastOnUI(T("导入失败：文件格式不正确"))
 				return
 			}
 		}
@@ -450,6 +450,6 @@ func (a *App) importMemories() {
 		if added < 0 {
 			added = 0
 		}
-		a.showToastOnUI("已导入 " + strconvItoa(added) + " 条记忆")
+		a.showToastOnUI(T("已导入 ") + strconvItoa(added) + T(" 条记忆"))
 	}()
 }

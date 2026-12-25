@@ -18,33 +18,33 @@ func answerIssueText(m model.Message) string {
 	}
 	switch strings.ToLower(strings.TrimSpace(m.FinishReason)) {
 	case "length", "max_tokens", "max_output_tokens", "token_limit":
-		return "回答达到长度上限，内容还没有写完。"
+		return T("回答达到长度上限，内容还没有写完。")
 	case "insufficient_system_resource", "server_busy", "busy", "overloaded":
-		return "服务器繁忙，本次回答被中断，内容可能不完整。"
+		return T("服务器繁忙，本次回答被中断，内容可能不完整。")
 	case "interrupted", "cancelled", "canceled", "aborted":
-		return "生成被中断，内容可能不完整。"
+		return T("生成被中断，内容可能不完整。")
 	case "content_filter", "sensitive", "safety":
-		return "内容被安全策略过滤，未能完整生成。"
+		return T("内容被安全策略过滤，未能完整生成。")
 	case "timeout":
-		return "生成超时，内容可能不完整。"
+		return T("生成超时，内容可能不完整。")
 	case "network":
-		return "网络异常，回答被中断。"
+		return T("网络异常，回答被中断。")
 	}
 	switch m.Status {
 	case model.StatusError:
 		if s := strings.TrimSpace(m.Error); s != "" {
 			return s
 		}
-		return "回答生成失败，请重试。"
+		return T("回答生成失败，请重试。")
 	case model.StatusStopped:
-		return "已停止生成。"
+		return T("已停止生成。")
 	case model.StatusTimeout:
-		return "生成超时，内容可能不完整。"
+		return T("生成超时，内容可能不完整。")
 	case model.StatusFiltered:
-		return "内容被安全策略过滤。"
+		return T("内容被安全策略过滤。")
 	}
 	if model.AnswerLooksTruncated(model.VisibleAssistantText(m.Text(), false)) {
-		return "回答似乎没有写完，内容可能不完整。"
+		return T("回答似乎没有写完，内容可能不完整。")
 	}
 	return ""
 }
@@ -76,13 +76,13 @@ func (a *App) renderAnswerIssue(c *ui.Context, p palette, snap service.Snapshot,
 		ui.Icon(c, iconAlert).Size(16, 16).TextColor(accent)
 		ui.Text(c, text).FontSize(12.5).LineHeight(1.5).TextColor(p.text).Grow(1).Selectable()
 		if canAct && hasBody {
-			a.issueActionButton(c, p, "issue-continue", "继续生成", "从被中断处继续生成", func() {
+			a.issueActionButton(c, p, "issue-continue", T("继续生成"), T("从被中断处继续生成"), func() {
 				if a.svc.ContinueGeneration(snap.CurrentID, m.ID) {
 					a.afterMessageChanged()
 				}
 			})
 		} else if canAct && m.Status == model.StatusError {
-			a.issueActionButton(c, p, "issue-retry", "重新生成", "重新生成这条回答", func() {
+			a.issueActionButton(c, p, "issue-retry", T("重新生成"), T("重新生成这条回答"), func() {
 				if a.svc.Regenerate(snap.CurrentID, m.ID) {
 					a.afterMessageChanged()
 				}

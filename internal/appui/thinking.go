@@ -58,24 +58,24 @@ func searchLabel(f model.Fragment) string {
 	c := strings.TrimSpace(f.Content)
 	if c != "" {
 		if m := reFoundPages.FindStringSubmatch(c); len(m) == 2 {
-			return "搜索到 " + m[1] + " 个网页"
+			return T("搜索到 ") + m[1] + T(" 个网页")
 		}
 		return c
 	}
 	if n := len(f.Results); n > 0 {
-		return fmt.Sprintf("搜索到 %d 个网页", n)
+		return fmt.Sprintf(T("搜索到 %d 个网页"), n)
 	}
 	if strings.EqualFold(f.Status, "WIP") {
-		return "正在搜索…"
+		return T("正在搜索…")
 	}
-	return "已搜索网页"
+	return T("已搜索网页")
 }
 
 func openPagesLabel(n int, wip bool) string {
 	if wip && n == 0 {
-		return "正在浏览页面…"
+		return T("正在浏览页面…")
 	}
-	return fmt.Sprintf("浏览 %d 个页面", n)
+	return fmt.Sprintf(T("浏览 %d 个页面"), n)
 }
 
 // siteMonogram returns a single-character badge for a search result's site.
@@ -91,7 +91,7 @@ func siteMonogram(r model.SearchResult) string {
 			return strings.ToUpper(string(rn))
 		}
 	}
-	return "网"
+	return T("网")
 }
 
 // safeExternalURL accepts only http(s) links from search results.
@@ -148,22 +148,22 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 			open = false
 		}
 	}
-	label := "已思考"
+	label := T("已思考")
 	if liveThinking && seconds == 0 {
-		label = "思考过程"
+		label = T("思考过程")
 	} else if seconds > 0 {
 		sec := int(math.Round(seconds))
 		if sec < 1 {
 			sec = 1
 		}
-		label = fmt.Sprintf("已思考（用时 %d 秒）", sec)
+		label = fmt.Sprintf(T("已思考（用时 %d 秒）"), sec)
 	}
 
 	ls := float32(a.svc.Settings().LetterSpacing)
 	ui.Column(c).Gap(7).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 			hdr := ui.Row(c).Gap(6).AlignItems(ui.Center).Cursor(ui.CursorPointer).
-				Label("思考过程：" + label).OnClick(func() {
+				Label(T("思考过程：") + label).OnClick(func() {
 				a.thinkOpen[id] = !open
 				a.redraw()
 			})
@@ -185,7 +185,7 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 			copied := a.copiedID == m.ID && m.ID != ""
 			a.actionButton(c, p, actionOpts{
 				key: fmt.Sprintf("acopy-%d", rowKey), icon: pickIcon(copied, iconCheck, iconCopy),
-				active: copied, tip: pickText(copied, "已复制", "复制回答"),
+				active: copied, tip: pickText(copied, T("已复制"), T("复制回答")),
 				onClick: func() { a.copyMessage(m) },
 			})
 		})
@@ -297,14 +297,14 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 								if mdTruncated {
 									more := ui.Row(c).Key(fmt.Sprintf("think-more-%s-%d", id, fi)).
 										Cursor(ui.CursorPointer).Gap(5).AlignItems(ui.Center).
-										Label("展开全部思考").OnClick(func() {
+										Label(T("展开全部思考")).OnClick(func() {
 										a.thinkAll[m.ID] = true
 										a.redraw()
 									})
 									more.Children(func() {
-										ui.Text(c, "… 前面还有更早的思考").
+										ui.Text(c, T("… 前面还有更早的思考")).
 											FontSize(12).TextColor(p.faint)
-										ui.Text(c, "展开全部").FontSize(12).TextColor(p.accent)
+										ui.Text(c, T("展开全部")).FontSize(12).TextColor(p.accent)
 									})
 								}
 								// Markdown view renders reasoning incrementally
@@ -366,7 +366,7 @@ func (a *App) renderSearchStep(c *ui.Context, p palette, m model.Message, f mode
 	row := ui.Row(c).Gap(7).AlignItems(ui.Center).Padding(2, 0).Radius(8)
 	if len(f.Results) > 0 {
 		items := append([]model.SearchResult(nil), f.Results...)
-		row.Cursor(ui.CursorPointer).Label(label + "，点击查看搜索结果").
+		row.Cursor(ui.CursorPointer).Label(label + T("，点击查看搜索结果")).
 			OnClick(func() { a.openFragSearchPanel(m, items) })
 		row.Background(row.AnimateColor("srch-bg", pick(hoveredRow(row), p.surfaceHov, ui.Transparent), motionHover))
 	}
@@ -414,7 +414,7 @@ func (a *App) renderOpenPages(c *ui.Context, p palette, m model.Message, n int, 
 		hdr := ui.Row(c).Gap(7).AlignItems(ui.Center).Padding(2, 0).Radius(8)
 		if len(pages) > 0 {
 			items := append([]model.SearchResult(nil), pages...)
-			hdr.Cursor(ui.CursorPointer).Label("浏览的页面，点击查看搜索结果").
+			hdr.Cursor(ui.CursorPointer).Label(T("浏览的页面，点击查看搜索结果")).
 				OnClick(func() { a.openFragSearchPanel(m, items) })
 			hdr.Background(hdr.AnimateColor("op-bg", pick(hoveredRow(hdr), p.surfaceHov, ui.Transparent), motionHover))
 		}
@@ -433,7 +433,7 @@ func (a *App) renderOpenPages(c *ui.Context, p palette, m model.Message, n int, 
 				link := safeExternalURL(r.URL)
 				row := ui.Row(c).AlignItems(ui.Center).Gap(4).Clip()
 				if link != "" {
-					row.Cursor(ui.CursorPointer).Label("打开：" + r.Title).OnClick(func() {
+					row.Cursor(ui.CursorPointer).Label(T("打开：") + r.Title).OnClick(func() {
 						c.OpenURL(link)
 					})
 				}

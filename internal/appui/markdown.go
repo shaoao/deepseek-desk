@@ -390,11 +390,11 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).
 				Disabled(b.Open)
 			copyBtn.Background(copyBtn.AnimateColor("code-copy-bg", copyHoverColor(copyBtn.Hovered(), p), motionHover))
-			copyBtn.Label("复制代码")
+			copyBtn.Label(T("复制代码"))
 			copyBtn.Children(func() {
-				icon, label := iconCopy, "复制"
+				icon, label := iconCopy, T("复制")
 				if copied {
-					icon, label = iconCheck, "已复制"
+					icon, label = iconCheck, T("已复制")
 				}
 				ui.Icon(c, icon).Size(13, 13).TextColor(p.muted)
 				ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.muted)
@@ -407,19 +407,19 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 
 			dl := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).
-				Disabled(b.Open).Label("下载代码").Tooltip("下载到「下载」文件夹")
+				Disabled(b.Open).Label(T("下载代码")).Tooltip(T("下载到「下载」文件夹"))
 			dl.Background(dl.AnimateColor("code-dl-bg", copyHoverColor(dl.Hovered(), p), motionHover))
 			dl.Children(func() {
 				ui.Icon(c, iconDownload).Size(13, 13).TextColor(p.muted)
-				ui.Text(c, "下载").FontSize(11.5).FontWeight(500).TextColor(p.muted)
+				ui.Text(c, T("下载")).FontSize(11.5).FontWeight(500).TextColor(p.muted)
 			})
 			if dl.Clicked() && !b.Open {
 				if name, err := saveCodeToDownloads(code, b.Language); err == nil {
 					if current != nil {
-						current.showToast("已保存到下载文件夹：" + name)
+						current.showToast(T("已保存到下载文件夹：") + name)
 					}
 				} else if current != nil {
-					current.showToast("下载失败，请检查「下载」文件夹权限")
+					current.showToast(T("下载失败，请检查「下载」文件夹权限"))
 				}
 			}
 
@@ -427,17 +427,17 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 				ui.Box(c).Width(1).Height(14).Background(p.border).Margin(2, 3)
 				run := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).
-					Disabled(b.Open).Label("运行 HTML")
+					Disabled(b.Open).Label(T("运行 HTML"))
 				run.Background(run.AnimateColor("code-run-bg", copyHoverColor(run.Hovered(), p), motionHover))
 				run.Children(func() {
 					ui.Icon(c, iconPlay).Size(12, 12).TextColor(p.muted)
-					ui.Text(c, "运行").FontSize(11.5).FontWeight(500).TextColor(p.muted)
+					ui.Text(c, T("运行")).FontSize(11.5).FontWeight(500).TextColor(p.muted)
 				})
 				if run.Clicked() && !b.Open && current != nil {
 					if openHTMLPreview(code) {
-						current.showToast("已在默认浏览器中打开预览")
+						current.showToast(T("已在默认浏览器中打开预览"))
 					} else {
-						current.showToast("打开失败，请检查临时目录权限")
+						current.showToast(T("打开失败，请检查临时目录权限"))
 					}
 				}
 			}
@@ -453,7 +453,7 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 			_, expanded := codeExpanded.Load(key)
 			if expanded {
 				b.Body(c)
-				codeToggleRow(c, p, key, "收起长代码", true)
+				codeToggleRow(c, p, key, T("收起长代码"), true)
 			} else {
 				preview := make([]string, 0, codePreviewLines)
 				for i := 0; i < codePreviewLines && i < len(lines); i++ {
@@ -470,7 +470,7 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 							LineHeight(1.42).TextColor(p.text).NoWrap()
 					})
 				})
-				codeToggleRow(c, p, key, fmt.Sprintf("展开全部 · 共 %d 行", len(lines)), false)
+				codeToggleRow(c, p, key, fmt.Sprintf(T("展开全部 · 共 %d 行"), len(lines)), false)
 			}
 		} else {
 			b.Body(c)

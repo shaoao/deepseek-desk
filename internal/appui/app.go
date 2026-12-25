@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"deepmac/internal/i18n"
 	"deepmac/internal/model"
 	"deepmac/internal/service"
 	"deepmac/internal/store"
@@ -21,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.45"
+const Version = "0.6.46"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -128,6 +129,7 @@ type App struct {
 	sidebarMoving   bool    // sidebar is mid-slide: use a flat fill instead of live glass blur
 	toneSel         string  // live dropdown value for Settings → 回答语气
 	settingsTheme   int     // 0 system, 1 light, 2 dark
+	settingsLang    int     // 0 中文, 1 English
 	accentID        string  // current theme accent id (also read by markdown paint callbacks)
 
 	// Settings → Appearance popovers, local font catalogue and About updates.
@@ -198,8 +200,9 @@ type App struct {
 	deleteBatch     []string // multi-select delete confirmation targets
 
 	// Sidebar multi-select mode.
-	selectMode bool
-	selectIDs  map[string]bool
+	selectMode     bool
+	selectIDs      map[string]bool
+	selectExitPend bool // re-snap the selection pill once the exit settles
 
 	// Full-text conversation search modal.
 	searchOpen     bool
@@ -570,6 +573,7 @@ func (a *App) Start() {
 			}
 		})
 	})
+	i18n.SetEnglish(a.svc.Settings().Language == "en")
 	a.setupMenu()
 	a.wireFileDrop(win)
 	win.Focus()
@@ -631,20 +635,30 @@ func (a *App) redraw() {
 
 func (a *App) setupMenu() {
 	menu := mygo.NewMenu([]*mygo.MenuItem{
-		{Role: mygo.RoleAppMenu},
-		{Label: "文件", Submenu: []*mygo.MenuItem{
-			{Label: "新建对话", Accelerator: "CmdOrCtrl+N", Click: func(*mygo.MenuItem, *mygo.Window) {
+		{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{
+			{Role: mygo.RoleAbout, Label: T("关于 DeepMac")},
+			mygo.Separator(),
+			{Role: mygo.RoleServices, Label: T("服务")},
+			mygo.Separator(),
+			{Role: mygo.RoleHide, Label: T("隐藏 DeepMac")},
+			{Role: mygo.RoleHideOthers, Label: T("隐藏其他")},
+			{Role: mygo.RoleUnhide, Label: T("全部显示")},
+			mygo.Separator(),
+			{Role: mygo.RoleQuit, Label: T("退出 DeepMac")},
+		}},
+		{Label: T("文件"), Submenu: []*mygo.MenuItem{
+			{Label: T("新建对话"), Accelerator: "CmdOrCtrl+N", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.svc.NewChat()
 				a.resetInputFocus()
 			}},
-			{Label: "搜索对话…", Accelerator: "CmdOrCtrl+K", Click: func(*mygo.MenuItem, *mygo.Window) {
+			{Label: T("搜索对话…"), Accelerator: "CmdOrCtrl+K", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.openSearch()
 			}},
-			{Label: "刷新", Accelerator: "CmdOrCtrl+R", Click: func(*mygo.MenuItem, *mygo.Window) {
+			{Label: T("刷新"), Accelerator: "CmdOrCtrl+R", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.svc.SyncNow()
 			}},
 			mygo.Separator(),
-			{Label: "设置…", Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) {
+			{Label: T("设置…"), Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) {
 				if a.settingsOpen {
 					a.closeSettings()
 				} else {
@@ -652,20 +666,38 @@ func (a *App) setupMenu() {
 				}
 			}},
 			mygo.Separator(),
-			{Role: mygo.RoleClose},
+			{Role: mygo.RoleClose, Label: T("关闭窗口")},
 		}},
-		{Role: mygo.RoleEditMenu},
-		{Label: "视图", Submenu: []*mygo.MenuItem{
-			{Label: "切换侧边栏", Accelerator: "CmdOrCtrl+\\", Click: func(*mygo.MenuItem, *mygo.Window) {
+		{Label: T("编辑"), Submenu: []*mygo.MenuItem{
+			{Role: mygo.RoleUndo, Label: T("撤销")},
+			{Role: mygo.RoleRedo, Label: T("重做")},
+			mygo.Separator(),
+			{Role: mygo.RoleCut, Label: T("剪切")},
+			{Role: mygo.RoleCopy, Label: T("拷贝")},
+			{Role: mygo.RolePaste, Label: T("粘贴")},
+			{Role: mygo.RolePasteAndMatchStyle, Label: T("粘贴并匹配样式")},
+			{Role: mygo.RoleDelete, Label: T("删除")},
+			{Role: mygo.RoleSelectAll, Label: T("全选")},
+			mygo.Separator(),
+			{Role: mygo.RoleStartSpeaking, Label: T("开始朗读")},
+			{Role: mygo.RoleStopSpeaking, Label: T("停止朗读（菜单）")},
+		}},
+		{Label: T("视图"), Submenu: []*mygo.MenuItem{
+			{Label: T("切换侧边栏"), Accelerator: "CmdOrCtrl+\\", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.toggleSidebar()
 			}},
-			{Label: "刷新会话列表", Accelerator: "CmdOrCtrl+Shift+R", Click: func(*mygo.MenuItem, *mygo.Window) {
+			{Label: T("刷新会话列表"), Accelerator: "CmdOrCtrl+Shift+R", Click: func(*mygo.MenuItem, *mygo.Window) {
 				a.svc.SyncNow()
 			}},
 			mygo.Separator(),
-			{Role: mygo.RoleToggleFullScreen},
+			{Role: mygo.RoleToggleFullScreen, Label: T("进入全屏幕")},
 		}},
-		{Role: mygo.RoleWindowMenu},
+		{Label: T("窗口"), Submenu: []*mygo.MenuItem{
+			{Role: mygo.RoleMinimize, Label: T("最小化")},
+			{Role: mygo.RoleZoom, Label: T("缩放")},
+			mygo.Separator(),
+			{Role: mygo.RoleFront, Label: T("前置全部窗口")},
+		}},
 	})
 	mygo.App.SetMenu(menu)
 }
@@ -707,7 +739,7 @@ func (a *App) submit(text string) bool {
 	chipPrompt := a.composerChipPrompt()
 	atts, ok := a.readyAttachments()
 	if !ok {
-		a.showToast("附件仍在上传或上传失败，请稍候再发送")
+		a.showToast(T("附件仍在上传或上传失败，请稍候再发送"))
 		return false
 	}
 	if visible == "" && chipPrompt == "" && len(atts) == 0 {
@@ -717,7 +749,7 @@ func (a *App) submit(text string) bool {
 	// the request; wait for it to finish first.
 	for _, ref := range a.mentionRefs {
 		if strings.TrimSpace(ref.Text) == "" {
-			a.showToast("引用会话仍在读取中，请稍候再发送")
+			a.showToast(T("引用会话仍在读取中，请稍候再发送"))
 			return false
 		}
 	}
@@ -812,6 +844,19 @@ func (a *App) Shutdown() {
 	if a.store != nil {
 		_ = a.store.Close()
 	}
+}
+
+// OverrideLanguageDev switches the persisted interface language (dev preview flag).
+func (a *App) OverrideLanguageDev(lang string) {
+	a.svc.PatchSettings(func(s *model.Settings) {
+		if lang == "en" {
+			s.Language = "en"
+		} else {
+			s.Language = ""
+		}
+	})
+	a.applyUILanguage(a.svc.Settings())
+	a.redraw()
 }
 
 // OverrideThemeDev switches the persisted appearance (dev preview flag).
@@ -973,7 +1018,7 @@ func (a *App) ComposerPanelDev(kind string) {
 				Name: sc.Name, Title: sc.Title, Body: sc.Body, Icon: shortcutIcon(sc),
 			})
 		}
-		a.queueComposerEdit(0, 0, "帮我看看这段代码")
+		a.queueComposerEdit(0, 0, T("帮我看看这段代码"))
 	case "tags":
 		if scs := a.svc.Shortcuts(); len(scs) > 0 {
 			sc := scs[0]
@@ -981,8 +1026,8 @@ func (a *App) ComposerPanelDev(kind string) {
 				Name: sc.Name, Title: sc.Title, Body: sc.Body, Icon: shortcutIcon(sc),
 			})
 		}
-		title := "示例会话"
-		text := "这是一段被引用的会话内容"
+		title := T("示例会话")
+		text := T("这是一段被引用的会话内容")
 		for _, s := range a.svc.Snapshot().Sessions {
 			if !s.Draft && s.ID != "" {
 				title = s.DisplayTitle()
@@ -993,7 +1038,7 @@ func (a *App) ComposerPanelDev(kind string) {
 			}
 		}
 		a.mentionRefs = append(a.mentionRefs, model.RefSession{Title: title, Text: text})
-		a.queueComposerEdit(0, 0, "结合引用的会话帮我梳理一下")
+		a.queueComposerEdit(0, 0, T("结合引用的会话帮我梳理一下"))
 	}
 }
 
@@ -1054,7 +1099,7 @@ func (a *App) StartDemoStream() bool {
 // StartIssueDemo appends a sample unfinished answer so the problem banner and
 // 继续生成 button can be previewed offline (dev preview).
 func (a *App) StartIssueDemo() bool {
-	return a.svc.DemoIncomplete(demoIncompleteAnswer, "服务器繁忙，请稍后再试，本次回答被中断。", "insufficient_system_resource")
+	return a.svc.DemoIncomplete(demoIncompleteAnswer, T("服务器繁忙，请稍后再试，本次回答被中断。"), "insufficient_system_resource")
 }
 
 const demoIncompleteAnswer = "下面是一段逐帧动画的核心代码：\n\n```js\nfor (let i = 0; i < cols; i++) {\n  const fade = 1 - i / cols;\n  fireCol[i3 + 2] = Math.max(0, 0"

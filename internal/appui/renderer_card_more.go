@@ -34,9 +34,9 @@ func (a *App) renderCardPoll(c *ui.Context, p palette, st *rendererUIState, spec
 		}
 		total += counts[i]
 	}
-	meta := "点击选项投票"
+	meta := T("点击选项投票")
 	if total > 0 {
-		meta = strconvItoa(total) + " 票"
+		meta = strconvItoa(total) + T(" 票")
 	}
 	cardTitleRow(c, p, spec.Title, meta)
 	if spec.Question != "" {
@@ -84,7 +84,7 @@ func (a *App) renderCardPoll(c *ui.Context, p palette, st *rendererUIState, spec
 					if total > 0 {
 						ui.Text(c, fmt.Sprintf("%d%%", int(math.Round(float64(frac)*100)))).
 							FontSize(12).FontWeight(560).TextColor(p.muted)
-						ui.Text(c, strconvItoa(counts[i])+" 票").FontSize(11).TextColor(p.faint)
+						ui.Text(c, strconvItoa(counts[i])+T(" 票")).FontSize(11).TextColor(p.faint)
 					}
 				})
 			})
@@ -111,9 +111,9 @@ func (a *App) renderCardRating(c *ui.Context, p palette, st *rendererUIState, sp
 			scored++
 		}
 	}
-	meta := fmt.Sprintf("%d 项评分", len(spec.Ratings))
+	meta := fmt.Sprintf(T("%d 项评分"), len(spec.Ratings))
 	if scored > 0 {
-		meta = fmt.Sprintf("平均 %.1f", avg/float64(len(spec.Ratings)))
+		meta = fmt.Sprintf(T("平均 %.1f"), avg/float64(len(spec.Ratings)))
 	}
 	cardTitleRow(c, p, spec.Title, meta)
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
@@ -148,7 +148,7 @@ func (a *App) renderCardRating(c *ui.Context, p palette, st *rendererUIState, sp
 						filled := float64(s) < sc
 						star := ui.Box(c).Key("star:"+strconvItoa(i)+":"+strconvItoa(s)).
 							Size(22, 22).Radius(6).Center().Cursor(ui.CursorPointer).
-							Label(it.Name + " 评分").Tooltip(strconvItoa(s+1) + " 星").OnClick(func() {
+							Label(it.Name + T(" 评分")).Tooltip(strconvItoa(s+1) + T(" 星")).OnClick(func() {
 							if sc == float64(s+1) {
 								delete(st.vals, "rate:"+strconvItoa(i))
 							} else {
@@ -185,7 +185,7 @@ func (a *App) renderCardRating(c *ui.Context, p palette, st *rendererUIState, sp
 // ring nodes, time chips and title + detail on the right. The newest node
 // (first event) carries a soft accent halo so the eye lands on it first.
 func (a *App) renderCardTimeline(c *ui.Context, p palette, spec *cardSpec) {
-	cardTitleRow(c, p, spec.Title, strconvItoa(len(spec.Events))+" 个节点")
+	cardTitleRow(c, p, spec.Title, strconvItoa(len(spec.Events))+T(" 个节点"))
 	n := len(spec.Events)
 	if n == 0 {
 		return
@@ -277,8 +277,8 @@ func (a *App) renderCardProsCons(c *ui.Context, p palette, spec *cardSpec) {
 				}
 			})
 		}
-		col("优点", spec.Pros, iconCheck, p.ok, p.ok)
-		col("缺点", spec.Cons, iconX, p.danger, p.danger)
+		col(T("优点"), spec.Pros, iconCheck, p.ok, p.ok)
+		col(T("缺点"), spec.Cons, iconX, p.danger, p.danger)
 	})
 }
 
@@ -290,7 +290,7 @@ func (a *App) renderCardFaq(c *ui.Context, p palette, st *rendererUIState, spec 
 	if st.faqOpen == nil {
 		st.faqOpen = map[int]bool{}
 	}
-	cardTitleRow(c, p, spec.Title, strconvItoa(len(spec.Faq))+" 个问题")
+	cardTitleRow(c, p, spec.Title, strconvItoa(len(spec.Faq))+T(" 个问题"))
 	ui.Column(c).FillWidth().Gap(2).Children(func() {
 		for i, it := range spec.Faq {
 			i, it := i, it
@@ -359,7 +359,7 @@ func (a *App) renderCardBudget(c *ui.Context, p palette, spec *cardSpec) {
 			maxAbs = v
 		}
 	}
-	cardTitleRow(c, p, spec.Title, "合计 "+cardMoney(total, spec.Unit))
+	cardTitleRow(c, p, spec.Title, T("合计 ")+cardMoney(total, spec.Unit))
 	ui.Column(c).FillWidth().Gap(9).Children(func() {
 		for i, it := range spec.Budget {
 			i, it := i, it

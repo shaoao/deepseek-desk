@@ -83,11 +83,11 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 			c.After(8 * time.Millisecond)
 		}
 	}
-	meta := "点击开始"
+	meta := T("点击开始")
 	if st.wheelSpin {
-		meta = "转动中"
+		meta = T("转动中")
 	} else if st.wheelDone {
-		meta = "点击重转"
+		meta = T("点击重转")
 	}
 	cardTitleRow(c, p, spec.Title, meta)
 
@@ -122,7 +122,7 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 	ui.Column(c).FillWidth().Center().Children(func() {
 		const wheelSize float32 = 252
 		stack := ui.Column(c).Key("wheel-stack").Width(wheelSize).Height(wheelSize).
-			Cursor(ui.CursorPointer).Label("转盘，点击开始抽签").OnClick(spin)
+			Cursor(ui.CursorPointer).Label(T("转盘，点击开始抽签")).OnClick(spin)
 		stack.Children(func() {
 			canvas := ui.Box(c).Key("wheel-canvas").Absolute().Left(0).Top(0).Right(0).Bottom(0)
 			canvas.Draw(func(pt *ui.Painter, r ui.Rect) {
@@ -199,7 +199,7 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 			hub.Children(func() {
 				if st.wheelSpin {
 					ui.Column(c).AlignItems(ui.Center).Gap(3).Children(func() {
-						ui.Text(c, "抽签中").FontSize(12).FontWeight(600).TextColor(p.muted).TextAlign(ui.Center)
+						ui.Text(c, T("抽签中")).FontSize(12).FontWeight(600).TextColor(p.muted).TextAlign(ui.Center)
 						ui.Row(c).Gap(3).Children(func() {
 							for dot := 0; dot < 3; dot++ {
 								// A quiet three-dot pulse tied to the spin clock;
@@ -213,13 +213,13 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 					})
 				} else if st.wheelDone && st.wheelIndex >= 0 && st.wheelIndex < n {
 					ui.Column(c).AlignItems(ui.Center).Gap(2).Children(func() {
-						ui.Text(c, "已抽中").FontSize(10.5).FontWeight(560).LetterSpacing(0.5).
+						ui.Text(c, T("已抽中")).FontSize(10.5).FontWeight(560).LetterSpacing(0.5).
 							TextColor(p.faint).TextAlign(ui.Center)
 						ui.Text(c, spec.Options[st.wheelIndex]).FontSize(14).FontWeight(660).LineHeight(1.28).
 							TextColor(p.text).TextAlign(ui.Center).MaxLines(2).Selectable()
 					})
 				} else {
-					ui.Text(c, "抽签").FontSize(14).FontWeight(650).TextColor(p.text).TextAlign(ui.Center)
+					ui.Text(c, T("抽签")).FontSize(14).FontWeight(650).TextColor(p.text).TextAlign(ui.Center)
 				}
 			})
 		})
@@ -247,13 +247,13 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 		slot.Children(func() {
 			if revealed {
 				ui.Icon(c, iconSpark).Size(12, 12).TextColor(p.accent)
-				ui.Text(c, "抽中「"+result+"」").FontSize(13.5).FontWeight(620).
+				ui.Text(c, T("抽中「")+result+"」").FontSize(13.5).FontWeight(620).
 					TextColor(p.accent).MaxLines(1)
 			} else {
 				ui.Icon(c, iconSpark).Size(12, 12).TextColor(p.faint.Alpha(0.7))
-				label := "结果将在这里揭晓"
+				label := T("结果将在这里揭晓")
 				if st.wheelSpin {
-					label = "正在抽取结果…"
+					label = T("正在抽取结果…")
 				}
 				ui.Text(c, label).FontSize(12.5).FontWeight(520).
 					TextColor(p.faint).MaxLines(1)
@@ -286,12 +286,12 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 	})
 
 	ui.Row(c).FillWidth().Justify(ui.Center).Children(func() {
-		label := "开始抽签"
+		label := T("开始抽签")
 		if st.wheelDone {
-			label = "再抽一次"
+			label = T("再抽一次")
 		}
 		if st.wheelSpin {
-			label = "转动中…"
+			label = T("转动中…")
 		}
 		if st.wheelSpin {
 			ui.Row(c).Height(34).Padding(0, 18).Radius(17).Background(p.surfaceHov).
@@ -327,9 +327,9 @@ func formatThousandsInt(v int64) string {
 
 func cardAmountUnit(totalYuan float64, unit string) string {
 	if unit == "元" {
-		return formatThousandsInt(int64(math.Round(totalYuan))) + " 元"
+		return formatThousandsInt(int64(math.Round(totalYuan))) + T(" 元")
 	}
-	return fmt.Sprintf("%.2f 万元", totalYuan/10000)
+	return fmt.Sprintf(T("%.2f 万元"), totalYuan/10000)
 }
 
 func cardMortgageSlider(c *ui.Context, p palette, key string, value *float64, lo, hi, step float64, label string, onChange func()) bool {
@@ -416,11 +416,11 @@ func (a *App) renderCardMortgage(c *ui.Context, p palette, st *rendererUIState, 
 		ui.Text(c, spec.Title).FontSize(16).FontWeight(630).LetterSpacing(-0.25).TextColor(p.text).Grow(1).MaxLines(1)
 		seg := ui.Row(c).Height(26).Padding(2, 2, 2, 2).Radius(9).Background(p.surfaceHov).AlignItems(ui.Center).Gap(1)
 		seg.Children(func() {
-			for _, u := range []string{"万元", "元"} {
+			for _, u := range []string{T("万元"), T("元")} {
 				u := u
 				active := st.mode == u
 				btn := ui.Row(c).Key("mtg-unit:"+u).Height(22).Padding(0, 9).Radius(7).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label("金额单位 " + u).OnClick(func() {
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(T("金额单位 ") + u).OnClick(func() {
 					st.mode = u
 					a.cardStateSave(st.cardHash, st)
 					a.redraw()
@@ -444,20 +444,20 @@ func (a *App) renderCardMortgage(c *ui.Context, p palette, st *rendererUIState, 
 	ui.Column(c).FillWidth().Radius(16).Background(p.surfaceHov).Padding(16, 18, 16, 18).Gap(3).
 		Border(1, p.hairline).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-			ui.Text(c, "每月月供").FontSize(11.5).FontWeight(540).TextColor(p.muted).Grow(1)
-			ui.Text(c, "等额本息").FontSize(11).TextColor(p.faint)
+			ui.Text(c, T("每月月供")).FontSize(11.5).FontWeight(540).TextColor(p.muted).Grow(1)
+			ui.Text(c, T("等额本息")).FontSize(11).TextColor(p.faint)
 		})
 		ui.Row(c).AlignItems(ui.Baseline).Gap(5).Children(func() {
 			ui.Text(c, "¥").FontSize(20).FontWeight(600).TextColor(p.accent)
 			ui.Text(c, formatThousandsInt(int64(math.Round(monthly)))).FontSize(36).FontWeight(680).
 				LetterSpacing(-1).LineHeight(1.1).TextColor(p.text)
-			ui.Text(c, "/ 月").FontSize(12).FontWeight(540).TextColor(p.muted)
+			ui.Text(c, T("/ 月")).FontSize(12).FontWeight(540).TextColor(p.muted)
 		})
 		ui.Box(c).Height(1).FillWidth().Background(p.hairline).Margin(8, 0, 8, 0)
 		ui.Row(c).FillWidth().Gap(12).Children(func() {
 			for _, m := range []struct{ k, v string }{
-				{"总利息", cardAmountUnit(interest, st.mode)},
-				{"还款总额", cardAmountUnit(total, st.mode)},
+				{T("总利息"), cardAmountUnit(interest, st.mode)},
+				{T("还款总额"), cardAmountUnit(total, st.mode)},
 			} {
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
 					ui.Text(c, m.k).FontSize(11).TextColor(p.faint)
@@ -467,22 +467,22 @@ func (a *App) renderCardMortgage(c *ui.Context, p palette, st *rendererUIState, 
 		})
 	})
 
-	loanText := fmt.Sprintf("%.0f 万元", loan)
+	loanText := fmt.Sprintf(T("%.0f 万元"), loan)
 	if st.mode == "元" {
-		loanText = formatThousandsInt(int64(math.Round(loanYuan))) + " 元"
+		loanText = formatThousandsInt(int64(math.Round(loanYuan))) + T(" 元")
 	}
 	loanVal := st.vals["loan"]
-	a.mortgageSliderRow(c, p, "贷款金额", loanText, "mtg-loan", &loanVal, 10, 1000, 1, func() {
+	a.mortgageSliderRow(c, p, T("贷款金额"), loanText, "mtg-loan", &loanVal, 10, 1000, 1, func() {
 		st.vals["loan"] = math.Round(loanVal)
 		a.cardStateSave(st.cardHash, st)
 	})
 	yearsVal := st.vals["years"]
-	a.mortgageSliderRow(c, p, "贷款年限", fmt.Sprintf("%.0f 年 · %d 期", years, n), "mtg-years", &yearsVal, 1, 40, 1, func() {
+	a.mortgageSliderRow(c, p, T("贷款年限"), fmt.Sprintf(T("%.0f 年 · %d 期"), years, n), "mtg-years", &yearsVal, 1, 40, 1, func() {
 		st.vals["years"] = math.Round(yearsVal)
 		a.cardStateSave(st.cardHash, st)
 	})
 	rateVal := st.vals["rate"]
-	a.mortgageSliderRow(c, p, "年利率", fmt.Sprintf("%.2f%%", rate), "mtg-rate", &rateVal, 0.5, 10, 0.05, func() {
+	a.mortgageSliderRow(c, p, T("年利率"), fmt.Sprintf("%.2f%%", rate), "mtg-rate", &rateVal, 0.5, 10, 0.05, func() {
 		st.vals["rate"] = math.Round(rateVal*100) / 100
 		a.cardStateSave(st.cardHash, st)
 	})
@@ -510,7 +510,7 @@ func (a *App) renderCardWord(c *ui.Context, p palette, st *rendererUIState, spec
 		FillWidth().MinHeight(float32(ifElseInt(expanded, 230, 188))).Radius(18).
 		Border(1, pickColor(revealed, p.accent.Alpha(0.24), p.hairline)).
 		Background(p.surfaceHov).Padding(20, 22, 20, 22).Center().Gap(8).
-		Cursor(ui.CursorPointer).Label("翻转单词卡片").OnClick(func() {
+		Cursor(ui.CursorPointer).Label(T("翻转单词卡片")).OnClick(func() {
 		st.flashFlip[idx] = !st.flashFlip[idx]
 		a.cardStateSave(st.cardHash, st)
 		a.redraw()
@@ -565,13 +565,13 @@ func (a *App) renderCardWord(c *ui.Context, p palette, st *rendererUIState, spec
 			ui.Row(c).Height(26).Padding(0, 11).Radius(13).Background(p.surface).
 				Border(1, p.hairline).AlignItems(ui.Center).Gap(5).Margin(4, 0, 0, 0).Children(func() {
 				ui.Icon(c, iconSpark).Size(11, 11).TextColor(p.accent)
-				ui.Text(c, "点击卡片查看释义").FontSize(11.5).TextColor(p.muted)
+				ui.Text(c, T("点击卡片查看释义")).FontSize(11.5).TextColor(p.muted)
 			})
 		}
 	})
 
 	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-		cardCircleButton(c, p, iconChevron, "上一个单词", 180, idx > 0, func() {
+		cardCircleButton(c, p, iconChevron, T("上一个单词"), 180, idx > 0, func() {
 			if st.flashIndex > 0 {
 				wasRevealed := st.flashFlip[st.flashIndex]
 				st.flashIndex--
@@ -581,9 +581,9 @@ func (a *App) renderCardWord(c *ui.Context, p palette, st *rendererUIState, spec
 			}
 		})
 		ui.Spacer(c)
-		label := "显示释义"
+		label := T("显示释义")
 		if revealed {
-			label = "隐藏释义"
+			label = T("隐藏释义")
 		}
 		softButton(c, p, label, false, func() {
 			st.flashFlip[idx] = !st.flashFlip[idx]
@@ -591,7 +591,7 @@ func (a *App) renderCardWord(c *ui.Context, p palette, st *rendererUIState, spec
 			a.redraw()
 		})
 		ui.Spacer(c)
-		cardCircleButton(c, p, iconChevron, "下一个单词", 0, idx < len(words)-1, func() {
+		cardCircleButton(c, p, iconChevron, T("下一个单词"), 0, idx < len(words)-1, func() {
 			if st.flashIndex < len(words)-1 {
 				wasRevealed := st.flashFlip[st.flashIndex]
 				st.flashIndex++
@@ -677,7 +677,7 @@ func (a *App) renderCardTutorial(c *ui.Context, p palette, st *rendererUIState, 
 	})
 	if done > 0 {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-			softButton(c, p, "重置进度", false, func() {
+			softButton(c, p, T("重置进度"), false, func() {
 				st.checks = map[int]bool{}
 				a.cardStateSave(st.cardHash, st)
 				a.redraw()
@@ -687,7 +687,7 @@ func (a *App) renderCardTutorial(c *ui.Context, p palette, st *rendererUIState, 
 				ui.Row(c).Height(26).Padding(0, 10).Radius(13).Background(p.ok.Alpha(0.12)).
 					AlignItems(ui.Center).Gap(5).Children(func() {
 					ui.Icon(c, iconCheck).Size(11, 11).TextColor(p.ok)
-					ui.Text(c, "全部完成").FontSize(12).FontWeight(580).TextColor(p.ok)
+					ui.Text(c, T("全部完成")).FontSize(12).FontWeight(580).TextColor(p.ok)
 				})
 			}
 		})

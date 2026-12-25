@@ -599,7 +599,7 @@ func siteDisplayName(r model.SearchResult) string {
 	if h := r.Host(); h != "" {
 		return h
 	}
-	return "网页"
+	return T("网页")
 }
 
 func formatResultDate(r model.SearchResult) string {
@@ -725,8 +725,8 @@ func (a *App) searchPanel(c *ui.Context, p palette) {
 		col.Children(func() {
 			// Header
 			ui.Row(c).Height(46).FillWidth().AlignItems(ui.Center).Padding(0, 14, 0, 16).Children(func() {
-				ui.Text(c, "搜索结果").FontSize(14).FontWeight(620).TextColor(p.text).Grow(1)
-				iconButton(c, p, iconX, 28, "关闭搜索结果", func() { a.closeSearchPanel() })
+				ui.Text(c, T("搜索结果")).FontSize(14).FontWeight(620).TextColor(p.text).Grow(1)
+				iconButton(c, p, iconX, 28, T("关闭搜索结果"), func() { a.closeSearchPanel() })
 			})
 			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 			// Results
@@ -756,7 +756,7 @@ func (a *App) panelRow(c *ui.Context, p palette, idx int, r model.SearchResult) 
 			Position:  true,
 		}).
 		FillWidth().Padding(11, 12, 10, 12).Radius(12).
-		Gap(6).Cursor(ui.CursorPointer).Label("打开：" + r.Title).OnClick(func() {
+		Gap(6).Cursor(ui.CursorPointer).Label(T("打开：") + r.Title).OnClick(func() {
 		if u := safeExternalURL(r.URL); u != "" {
 			c.OpenURL(u)
 		}
@@ -804,7 +804,7 @@ func siteInitials(name string) string {
 			return strings.ToUpper(string(r))
 		}
 	}
-	return "网"
+	return T("网")
 }
 
 var _ = url.Parse

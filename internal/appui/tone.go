@@ -11,18 +11,18 @@ import (
 // writes through a pointer; a stack local would lose the click on rebuild.
 func (a *App) settingsTonePicker(c *ui.Context, p palette, s model.Settings) {
 	ui.Row(c).FillWidth().Height(36).AlignItems(ui.Center).Gap(12).Children(func() {
-		ui.Text(c, "回答语气").FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
+		ui.Text(c, T("回答语气")).FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
 		sel := ui.SelectBase(c.Key("tone-select"), &a.toneSel)
 		sel.Trigger.Width(132).Height(30).Padding(0, 11).Radius(9).
 			Border(1, p.border).Cursor(ui.CursorPointer).
-			Label("回答语气：" + model.ToneOptionByID(a.toneSel).Name)
+			Label(T("回答语气：") + model.ToneOptionByID(a.toneSel).Name)
 		bgT := p.surface
 		if sel.Open() || sel.Trigger.Hovered() || sel.Trigger.Focused() {
 			bgT = p.surfaceHov
 		}
 		sel.Trigger.Background(sel.Trigger.AnimateColor("tone-select-bg", bgT, motionHover))
 		sel.Trigger.Children(func() {
-			ui.Text(c, model.ToneOptionByID(a.toneSel).Name).FontSize(12.5).FontWeight(540).
+			ui.Text(c, T(model.ToneOptionByID(a.toneSel).Name)).FontSize(12.5).FontWeight(540).
 				LineHeight(1).TextColor(p.text).MaxLines(1).Grow(1)
 			ui.Icon(c, iconChevronD).Size(12, 12).TextColor(p.faint)
 		})
@@ -44,7 +44,7 @@ func (a *App) settingsTonePicker(c *ui.Context, p palette, s model.Settings) {
 					itBg = p.accent.Alpha(0.12)
 				}
 				it.Background(it.AnimateColor("tone-item-bg", itBg, motionHover)).Children(func() {
-					ui.Text(c, opt.Name).FontSize(12.5).FontWeight(540).
+					ui.Text(c, T(opt.Name)).FontSize(12.5).FontWeight(540).
 						LineHeight(1).TextColor(pickColor(active, p.accent, p.text)).Grow(1)
 					if active {
 						ui.Icon(c, iconCheck).Size(12, 12).TextColor(p.accent)

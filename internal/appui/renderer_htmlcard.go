@@ -143,7 +143,7 @@ func (a *App) setInlineHTMLViewErr(key, msg string) {
 func (a *App) ensureInlineHTMLView(key, doc string, p palette) inlineHTMLSnapshot {
 	r := a.rend
 	if r == nil {
-		return inlineHTMLSnapshot{err: "渲染器不可用"}
+		return inlineHTMLSnapshot{err: T("渲染器不可用")}
 	}
 	docHash := rendererHash("htmlcard", doc)
 	r.inlineMu.Lock()
@@ -187,7 +187,7 @@ func (a *App) ensureInlineHTMLView(key, doc string, p palette) inlineHTMLSnapsho
 func (a *App) createInlineHTMLView(key, doc string, p palette) {
 	win := a.win
 	if win == nil || win.IsDestroyed() {
-		a.setInlineHTMLViewErr(key, "窗口不可用")
+		a.setInlineHTMLViewErr(key, T("窗口不可用"))
 		return
 	}
 	web, err := win.NewWebView(mygo.WebViewOptions{
@@ -201,7 +201,7 @@ func (a *App) createInlineHTMLView(key, doc string, p palette) {
 		ScrollToContainer: true,
 	})
 	if err != nil {
-		a.setInlineHTMLViewErr(key, "无法创建 HTML 组件："+err.Error())
+		a.setInlineHTMLViewErr(key, T("无法创建 HTML 组件：")+err.Error())
 		return
 	}
 	r := a.rend
@@ -239,7 +239,7 @@ func (a *App) createInlineHTMLView(key, doc string, p palette) {
 		a.redraw()
 	})
 	web.Page().OnDidFailLoad(func(e *mygo.LoadError) {
-		a.setInlineHTMLViewErr(key, "HTML 组件加载失败")
+		a.setInlineHTMLViewErr(key, T("HTML 组件加载失败"))
 	})
 	web.Page().LoadHTML(doc, "")
 	a.redraw()

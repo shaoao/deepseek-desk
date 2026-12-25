@@ -203,7 +203,7 @@ func (a *App) startHTMLPreviewWeb(source string) {
 	srv, err := a.ensurePreviewServer(source)
 	if err != nil {
 		r.htmlMu.Lock()
-		r.htmlErr = "无法创建预览服务：" + err.Error()
+		r.htmlErr = T("无法创建预览服务：") + err.Error()
 		r.htmlRunning = false
 		r.htmlHash = ""
 		r.htmlGen++
@@ -245,7 +245,7 @@ func (a *App) startHTMLPreviewWeb(source string) {
 	})
 	if err != nil {
 		r.htmlMu.Lock()
-		r.htmlErr = "无法创建预览：" + err.Error()
+		r.htmlErr = T("无法创建预览：") + err.Error()
 		r.htmlRunning = false
 		r.htmlWeb = nil
 		r.htmlHash = ""
@@ -462,7 +462,7 @@ func (a *App) htmlPreviewPane(c *ui.Context, p palette) {
 						ui.Icon(c, iconAlert).Size(20, 20).TextColor(p.warn)
 						ui.Text(c, errMsg).FontSize(12.5).LineHeight(1.5).TextColor(p.muted).
 							TextAlign(ui.Center).MaxWidth(260)
-						softButton(c, p, "重试", true, func() {
+						softButton(c, p, T("重试"), true, func() {
 							a.startHTMLPreviewWeb(r.previewSource)
 						})
 					})
@@ -549,7 +549,7 @@ func (a *App) htmlPreviewOverlay(c *ui.Context, p palette) {
 
 	// Floating close control over the preview page.
 	closeBtn := ui.Box(c).Key("html-preview-close").Absolute().Right(18).Top(18).Size(28, 28).Radius(14).
-		Center().Cursor(ui.CursorPointer).Label("关闭 HTML 预览（Esc）").Tooltip("关闭预览（Esc）")
+		Center().Cursor(ui.CursorPointer).Label(T("关闭 HTML 预览（Esc）")).Tooltip(T("关闭预览（Esc）"))
 	closeBtn.Material(glass.Blur{Radius: 18})
 	bgT := p.surface.Alpha(0.78)
 	if closeBtn.Hovered() {

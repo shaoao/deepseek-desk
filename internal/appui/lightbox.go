@@ -251,7 +251,7 @@ func (a *App) lightboxOverlay(c *ui.Context, p palette) {
 
 	// Close button in the top-right corner.
 	closeBtn := ui.Box(c).Key("lightbox-close").Absolute().Right(22).Top(22).Size(34, 34).
-		Radius(17).Center().Cursor(ui.CursorPointer).Label("关闭预览").
+		Radius(17).Center().Cursor(ui.CursorPointer).Label(T("关闭预览")).
 		OnClick(func() { a.closeLightbox() })
 	cbgT := ui.RGBA(255, 255, 255, 0.14)
 	if closeBtn.Hovered() {
@@ -272,9 +272,9 @@ func (a *App) lightboxOverlay(c *ui.Context, p palette) {
 				Background(ui.RGBA(32, 32, 36, 0.94)).Border(1, ui.RGBA(255, 255, 255, 0.14)).Gap(1)
 			menu.Children(func() {
 				items := []struct{ key, label, format string }{
-					{"svg", "下载 SVG", "svg"},
-					{"png", "下载 PNG", "png"},
-					{"code", "下载代码", "code"},
+					{"svg", T("下载 SVG"), "svg"},
+					{"png", T("下载 PNG"), "png"},
+					{"code", T("下载代码"), "code"},
 				}
 				for _, it := range items {
 					it := it
@@ -293,9 +293,9 @@ func (a *App) lightboxOverlay(c *ui.Context, p palette) {
 						default:
 							ts := time.Now().Format("20060102-150405")
 							if saved, err := saveRendererFile("deepmac-mermaid-"+ts+".mmd", []byte(a.lightboxMermSrc)); err == nil {
-								a.showToast("已导出到下载文件夹：" + saved)
+								a.showToast(T("已导出到下载文件夹：") + saved)
 							} else {
-								a.showToast("导出失败")
+								a.showToast(T("导出失败"))
 							}
 						}
 						a.redraw()
@@ -310,11 +310,11 @@ func (a *App) lightboxOverlay(c *ui.Context, p palette) {
 		})
 	}
 
-	hint := "拖动平移 · 滚轮或双指缩放 · 双击复位 · Esc 关闭"
+	hint := T("拖动平移 · 滚轮或双指缩放 · 双击复位 · Esc 关闭")
 	if a.lightboxKind == "chart" {
-		hint = "拖动平移 · 滚轮缩放 · 双击复位 · 矢量重绘 · Esc 关闭"
+		hint = T("拖动平移 · 滚轮缩放 · 双击复位 · 矢量重绘 · Esc 关闭")
 	} else {
-		hint += " · 临时预览不保存"
+		hint += T(" · 临时预览不保存")
 	}
 	ui.Box(c).Key("lightbox-hint").Absolute().Left(0).Right(0).Bottom(68).AlignItems(ui.Center).
 		IgnoreInput(true).Opacity(clamp01((t - 0.15) / 0.85)).Children(func() {
@@ -377,7 +377,7 @@ func (a *App) drawChartLightbox(pt *ui.Painter, r ui.Rect, p palette) {
 	// Fixed header: title, unit and legend.
 	pt.Text(panel.X+28, panel.Y+18, spec.Title, 17, p.text)
 	if spec.Unit != "" {
-		pt.Text(panel.X+28, panel.Y+42, "单位 · "+spec.Unit, 11.5, p.faint)
+		pt.Text(panel.X+28, panel.Y+42, T("单位 · ")+spec.Unit, 11.5, p.faint)
 	}
 	colors := chartPalette(p.dark)
 	if len(spec.Series) > 1 || spec.Type == "pie" {
@@ -434,24 +434,24 @@ func (a *App) lightboxToolbar(c *ui.Context, t float32) {
 					ui.Text(c, label).FontSize(13).FontWeight(560).TextColor(white)
 				})
 			}
-			btn("out", "−", "缩小（-）", 30, func() { a.lightboxZoomBy(0.8) })
+			btn("out", "−", T("缩小（-）"), 30, func() { a.lightboxZoomBy(0.8) })
 			pct := int(a.lightboxZoom*100 + 0.5)
 			ui.Text(c, strconvItoa(pct)+"%").FontSize(11.5).FontWeight(540).
 				TextColor(ui.RGBA(255, 255, 255, 0.82)).Width(48).Center().AlignSelf(ui.Center)
-			btn("in", "＋", "放大（+）", 30, func() { a.lightboxZoomBy(1.25) })
-			btn("reset", "复位", "复位缩放与位置（0 / 双击）", 48, func() {
+			btn("in", "＋", T("放大（+）"), 30, func() { a.lightboxZoomBy(1.25) })
+			btn("reset", T("复位"), T("复位缩放与位置（0 / 双击）"), 48, func() {
 				a.resetLightboxView()
 				a.redraw()
 			})
 			if a.lightboxKind == "mermaid" && a.lightboxMermSrc != "" {
 				ui.Box(c).Width(1).Height(16).Background(ui.RGBA(255, 255, 255, 0.16)).Margin(2, 0, 2, 0)
-				btn("download", "下载", "下载 SVG / PNG / 源码", 48, func() {
+				btn("download", T("下载"), T("下载 SVG / PNG / 源码"), 48, func() {
 					a.lightboxMenu = !a.lightboxMenu
 					a.redraw()
 				})
 			}
 			ui.Box(c).Width(1).Height(16).Background(ui.RGBA(255, 255, 255, 0.16)).Margin(2, 0, 2, 0)
-			btn("close", "关闭", "关闭预览（Esc）", 44, func() { a.closeLightbox() })
+			btn("close", T("关闭"), T("关闭预览（Esc）"), 44, func() { a.closeLightbox() })
 		})
 	})
 }

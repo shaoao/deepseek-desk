@@ -113,10 +113,16 @@ type App struct {
 	confirmLogout bool
 	focusInput    bool
 	inputKickAt   time.Time // last typing instant; drives the composer spring micro-bounce
-	sidebarAnimW  float32   // sidebar width measured during the last shell build
-	toneSel       string    // live dropdown value for Settings → 回答语气
-	settingsTheme int       // 0 system, 1 light, 2 dark
-	accentID      string    // current theme accent id (also read by markdown paint callbacks)
+	// Freshly sent user bubble: only this row plays the Messages-style
+	// fly-in so session switches and history loads stay calm.
+	sendAnimAt      time.Time
+	sendAnimRow     int
+	sendAnimSession string
+	sendAnimDraft   bool    // send started in a draft chat that may get a server id mid-animation
+	sidebarAnimW    float32 // sidebar width measured during the last shell build
+	toneSel         string  // live dropdown value for Settings → 回答语气
+	settingsTheme   int     // 0 system, 1 light, 2 dark
+	accentID        string  // current theme accent id (also read by markdown paint callbacks)
 
 	// Settings → Appearance popovers, local font catalogue and About updates.
 	accentPopOpen   bool
@@ -657,6 +663,23 @@ func (a *App) resetInputFocus() {
 	a.redraw()
 }
 
+// markSendAnimation records the newest user row so renderUser can give that
+// one bubble the Messages-style send entrance. It is cleared naturally by the
+// short freshness window, so switching conversations or scrolling a row back
+// into view never replays it.
+func (a *App) markSendAnimation(snap service.Snapshot) {
+	for i := len(snap.Messages) - 1; i >= 0; i-- {
+		if snap.Messages[i].Role == model.RoleUser {
+			a.sendAnimAt = time.Now()
+			a.sendAnimRow = i
+			a.sendAnimSession = snap.CurrentID
+			a.sendAnimDraft = snap.CurrentID == ""
+			return
+		}
+	}
+	a.sendAnimAt = time.Time{}
+}
+
 // submit sends text (plus any ready attachments) if allowed and clears the
 // composer draft and attachment queue on success.
 func (a *App) submit(text string) bool {
@@ -696,6 +719,7 @@ func (a *App) submit(text string) bool {
 		}
 	}
 	if a.svc.SendWithAttachments(sendText, atts) {
+		a.markSendAnimation(a.svc.Snapshot())
 		a.mentionRefs = nil
 		a.composerChips = nil
 		a.mentionOpen = false

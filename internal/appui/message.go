@@ -51,15 +51,33 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 	if text == "" && len(files) == 0 {
 		return
 	}
+	// Only the bubble the user just sent plays the Messages-style entrance;
+	// history rows keep the quiet 10pt rise.
+	freshSend := a.sendAnimRow == rowKey && !a.sendAnimAt.IsZero() &&
+		time.Since(a.sendAnimAt) < 1200*time.Millisecond &&
+		(a.sendAnimSession == snap.CurrentID || a.sendAnimDraft)
 	ui.Column(c).Key(fmt.Sprintf("u-%d", rowKey)).FillWidth().AlignItems(ui.End).Gap(2).Children(func() {
-		row := ui.Row(c).Key(fmt.Sprintf("urow-%d", rowKey)).Transition(ui.ElementTransition{
+		rowTransition := ui.ElementTransition{
 			Animation: &motionSend,
 			Enter:     &ui.Motion{Y: 10, Opacity: 0},
 			Position:  true,
-		}).FillWidth().Justify(ui.End)
+		}
+		if freshSend {
+			// The bubble itself carries the rise/scale/fade, anchored at its
+			// lower-right corner so it grows out toward the send button.
+			rowTransition.Enter = nil
+		}
+		row := ui.Row(c).Key(fmt.Sprintf("urow-%d", rowKey)).Transition(rowTransition).
+			FillWidth().Justify(ui.End)
 		row.Children(func() {
-			bubble := ui.Column(c).MaxWidth(560).Background(p.userBubble).Radius(18).
-				Padding(10, 14).Gap(8)
+			bubble := ui.Column(c).Key(fmt.Sprintf("ububble-%d", rowKey)).MaxWidth(560).
+				Background(p.userBubble).Radius(18).Padding(10, 14).Gap(8)
+			if freshSend {
+				bubble.TransformOrigin(1, 1).Transition(ui.ElementTransition{
+					Animation: &motionSendBubble,
+					Enter:     &ui.Motion{Y: 24, X: 10, Scale: 0.84, Opacity: 0},
+				})
+			}
 			bubble.Children(func() {
 				if len(files) > 0 {
 					a.renderFiles(c, p, m)
@@ -71,8 +89,16 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 				}
 			})
 		})
-		// Quiet actions under the user bubble: copy and edit.
-		ui.Row(c).Gap(1).AlignItems(ui.Center).Padding(0, 4, 2, 0).Children(func() {
+		// Quiet actions under the user bubble: copy and edit. Right after a
+		// send they ease in behind the bubble instead of popping in at once.
+		actions := ui.Row(c).Key(fmt.Sprintf("uact-%d", rowKey)).Gap(1).AlignItems(ui.Center).Padding(0, 4, 2, 0)
+		if freshSend {
+			actions.Transition(ui.ElementTransition{
+				Animation: &motionSendActions,
+				Enter:     &ui.Motion{Y: 6, Opacity: 0},
+			})
+		}
+		actions.Children(func() {
 			copied := a.copiedID == m.ID && m.ID != ""
 			a.actionButton(c, p, actionOpts{
 				key: fmt.Sprintf("ucopy-%d", rowKey), icon: pickIcon(copied, iconCheck, iconCopy),

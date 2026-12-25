@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"math"
 	"runtime/debug"
 	"strings"
 	"time"
@@ -1664,13 +1665,48 @@ func (a *App) scrollToEndButton(c *ui.Context, p palette, snap service.Snapshot)
 	btn.Material(glass.Blur{Radius: 20})
 	btn.Opacity(t).Scale(0.86+0.14*t, 0.86+0.14*t).Translate(0, (1-t)*6)
 	btn.Disabled(t < 0.5)
+	streaming := show && snap.Streaming
 	btn.Children(func() {
 		inner := ui.Column(c).Fill().Background(bg).Radius(17).Center()
+		if streaming {
+			inner.Draw(func(pt *ui.Painter, r ui.Rect) {
+				// While the answer is still streaming and the reader has
+				// scrolled away from the bottom, a restrained accent arc
+				// orbits the button until the turn finishes (or they jump
+				// back to the bottom). AnimationFrame redraws only while the
+				// arc is actually painted: no timer or layout work.
+				phase := 0.12
+				if !rendererReduceMotion(c) {
+					pt.AnimationFrame()
+					phase = math.Mod(time.Since(scrollRingClock).Seconds()/1.15, 1)
+					if phase < 0 {
+						phase += 1
+					}
+				}
+				rad := minFloat32(r.W, r.H)/2 - 1.6
+				cx, cy := r.X+r.W/2, r.Y+r.H/2
+				const span = 0.62
+				steps := 28
+				a0 := phase*2*math.Pi - math.Pi/2
+				a1 := a0 + span*2*math.Pi
+				var arc ui.Path
+				arc.MoveTo(cx+float32(math.Cos(a0))*rad, cy+float32(math.Sin(a0))*rad)
+				for i := 1; i <= steps; i++ {
+					a := a0 + (a1-a0)*float64(i)/float64(steps)
+					arc.LineTo(cx+float32(math.Cos(a))*rad, cy+float32(math.Sin(a))*rad)
+				}
+				pt.StrokePath(&arc, 2.0, p.accent)
+			})
+		}
 		inner.Children(func() {
 			ui.Icon(c, iconArrowDown).Size(16, 16).TextColor(p.text)
 		})
 	})
 }
+
+// scrollRingClock anchors the orbiting progress arc on the scroll-to-end
+// button so phase stays smooth across frames and repaints.
+var scrollRingClock = time.Now()
 
 // fmtTime is a tiny helper kept for diagnostics formatting.
 func fmtTime(d time.Duration) string { return fmt.Sprintf("%.1fms", float64(d.Microseconds())/1000) }

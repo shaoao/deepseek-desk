@@ -27,6 +27,38 @@ func renderCardWheelWedge(cx, cy, r, a0, a1 float32) *ui.Path {
 	return p
 }
 
+// wheelSectorBounds returns the start/end angle (degrees) of sector i for a
+// wheel with n options at rotation rot. Screen angles treat -90 as straight
+// up, matching the pointer at the top of the dial. The ±1.1° inset leaves the
+// card surface showing as a separator between sectors; the sector centre is
+// left untouched so the pointer can rest in the middle of a colour.
+func wheelSectorBounds(i, n int, rot float32) (float32, float32) {
+	if n <= 0 {
+		return 0, 0
+	}
+	seg := float32(360) / float32(n)
+	a0 := -90 + float32(i)*seg + rot + 1.1
+	a1 := -90 + float32(i+1)*seg + rot - 1.1
+	return a0, a1
+}
+
+// wheelTargetRotation is the final rotation that puts sector idx's centre
+// directly under the top pointer. It always lands at least six turns ahead of
+// cur and is a half-step offset — never a sector boundary, which is where the
+// previous angle math left the pointer.
+func wheelTargetRotation(idx, n int, cur float64) float64 {
+	if n <= 0 {
+		return cur
+	}
+	seg := 360.0 / float64(n)
+	target := -(float64(idx) + 0.5) * seg
+	turns := 360.0 * 6
+	for target < cur+turns {
+		target += 360
+	}
+	return target
+}
+
 func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spec *cardSpec) {
 	n := len(spec.Options)
 	if n == 0 {
@@ -73,14 +105,8 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 		if n > 1 && st.wheelDone && idx == st.wheelIndex {
 			idx = (st.wheelIndex + 1 + rand.Intn(n-1)) % n
 		}
-		seg := float64(360) / float64(n)
 		cur := float64(st.wheelRot)
-		base := -(float64(idx) + 0.5) * seg
-		target := base
-		turns := 360.0 * 6
-		for target < cur+turns {
-			target += 360
-		}
+		target := wheelTargetRotation(idx, n, cur)
 		st.wheelFrom = float32(cur)
 		st.wheelTo = float32(target)
 		st.wheelRot = float32(target)
@@ -127,10 +153,8 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 					pt.StrokePath(tick, 1.1, p.borderStrong.Alpha(0.55))
 				}
 
-				seg := float32(360) / float32(n)
 				for i := 0; i < n; i++ {
-					a0 := float32(-90+i)*seg + rot + 1.1
-					a1 := float32(-90+i+1)*seg + rot - 1.1
+					a0, a1 := wheelSectorBounds(i, n, rot)
 					col := wheelColors[i%len(wheelColors)]
 					if p.dark {
 						col = col.Alpha(0.92)

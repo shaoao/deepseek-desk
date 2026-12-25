@@ -25,10 +25,15 @@ import (
 // run only while something is moving, and fall back to simple fades when the
 // system asks for reduced motion.
 var (
-	motionHover   = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
-	motionPress   = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
-	motionSend    = ui.Animation{Spring: ui.SpringOptions{Duration: 350 * time.Millisecond, Bounce: 0.15}} // response .35, damping .85
-	motionSidebar = ui.Animation{Spring: ui.SpringOptions{Duration: 400 * time.Millisecond, Bounce: 0.10}} // response .40, damping .90
+	motionHover = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
+	motionPress = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
+	motionSend  = ui.Animation{Spring: ui.SpringOptions{Duration: 340 * time.Millisecond, Bounce: 0.12}} // response .34, damping .88
+	// Apple Messages-style send: the new user bubble grows out of the
+	// composer's lower-right corner with a soft spring overshoot, then its
+	// quiet copy/edit actions settle in just after it lands.
+	motionSendBubble  = ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.20}}
+	motionSendActions = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut, Delay: 150 * time.Millisecond}
+	motionSidebar     = ui.Animation{Spring: ui.SpringOptions{Duration: 400 * time.Millisecond, Bounce: 0.10}} // response .40, damping .90
 	// Composer: focusing lifts the card into place; every keystroke gives it
 	// a tiny spring kick so typing feels physical rather than static.
 	motionInputFocus = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.16}}

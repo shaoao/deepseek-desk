@@ -3,6 +3,10 @@
 ## 2026-12-25 — 引用序号与悬停修复、响应式布局、新 Logo（0.6.43）
 
 **同版本补充（重新打包合并到本次更新日志）：**
+- HTML 组件去内部滚动条并自动贴合高度：`htmlCardDocument` 统一隐藏 WebKit 滚动条（`::-webkit-scrollbar{display:none}` + `scrollbar-width:none`），并注入只通过 `document.title` 回报的尺寸监听脚本（`ResizeObserver` + load/图片加载/延时复测），`OnPageTitleUpdated` 解析 `dmh:` 前缀实时更新 `contentH`；`renderCardHTML` 不再只在内容比模型 `height` 矮时收紧，而是按实测内容高度上下自适应（120–1600px），内容变高、标签切换也能撑开且不裁切；渲染提示词升级 v9，明确禁止 `overflow:auto/scroll`、`max-height` 内部滚动与 `100vh`，要求高度按内容总高预估、宁可略高。
+- 转盘抽奖指针与色块对齐：修复扇区角度表达式 `float32(-90+i)*seg` 的运算优先级错误（实际变成 `(-90+i)*seg`，导致非 8 等分转盘整体错位、指针总落在黑色分隔线上）；抽出 `wheelSectorBounds` 与 `wheelTargetRotation`，`renderCardWheel` 统一使用，指针精确落在所选色块中心；新增 `TestWheelTargetAlwaysCentersSelectedSectorUnderPointer` 覆盖 2–16 个选项与连续多轮抽签。
+- 流式输出时「回到底部」按钮显示主题色环形指示：当回答仍在生成且用户向上滚动离开底部时，按钮内绘制 62% 弧长的主题色圆环，以 1.15 秒/圈匀速旋转，使用 `Painter.AnimationFrame()` 仅在可见时请求重绘（不增加布局与定时器负担），输出结束或回到底部即消失；系统开启减少动态效果时保持静态弧线。
+- 发送消息的苹果短信式动画：仅对刚发送的那条用户气泡播放——以右下角为原点，从 `scale 0.84`、右移 10pt、下移 24pt、透明状态通过 420ms 轻微回弹弹簧（bounce 0.20）升起展开；气泡下的复制/编辑操作延迟 150ms 再淡入上浮，避免突兀出现；历史消息、会话切换与滚动复用不重播，新会话从草稿获得服务端 ID 时动画可平滑延续。
 - 引用角标悬停蓝线真正移除：`ui.Link` 构造返回时 `endBuild` 会立即执行 `afterInput` 回调，指针已悬停时下划线在 `LinkHoverUnderline(false)` 调用之前就已写入样式；`Element.LinkHoverUnderline(false)` 现在除设置 `noLinkHoverUnderline` 外，还会同步清除 `ts.underline/wavy/dotted/solid` 并置 `setUnderline`，后续重建帧同样先加后清，角标 hover 不再出现蓝线；普通链接悬停仍正常显示下划线（已用 headless UI 截图验证 hover 前后）。
 - 侧栏收起/展开动画性能：新增 `App.contentPaneW` 与 `nextContentPaneWidth`（`internal/appui/chat.go`），正文列由 `WidthPercent(100).MaxWidth(listMax)` 改为基于稳定列宽的显式 `Width(colW)`，输入框列同理；侧栏动画期间不再逐帧重排文字（打开时提前预留最终较窄宽度、居中列平滑位移，关闭时保持旧窄列宽、动画结束再一次性恢复），侧栏动画宽度钳制在 `[0, sidebarWidth]` 防止弹簧过冲裁切内容；新增 `TestContentPaneWidthStableDuringSidebarAnimation`。
 - 侧栏隐藏时在展开按钮右侧（Left 110）新增「新对话」图标按钮（`reveal-new-chat`，`iconCompose`），点击直接 `a.newChat()`，与展开按钮共用淡入/悬停反馈。

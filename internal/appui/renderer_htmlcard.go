@@ -85,27 +85,43 @@ func htmlCardDocument(source string, p palette) string {
 		"--dm-bg:transparent;--dm-text:" + text + ";--dm-muted:" + muted + ";--dm-faint:" + faint + ";" +
 		"--dm-border:" + border + ";--dm-surface:" + surface + ";--dm-surface-2:" + surface2 + ";" +
 		"--dm-accent:" + accent + ";}" +
-		"*{box-sizing:border-box}" +
-		"html,body{margin:0;padding:0;background:transparent;}" +
+		"*{box-sizing:border-box;scrollbar-width:none;-ms-overflow-style:none;}" +
+		"*::-webkit-scrollbar,html::-webkit-scrollbar,body::-webkit-scrollbar{width:0!important;height:0!important;display:none!important;}" +
+		"html,body{margin:0;padding:0;background:transparent;scrollbar-width:none;}" +
 		"body{font-family:-apple-system,BlinkMacSystemFont,\"SF Pro Text\",\"PingFang SC\",\"Helvetica Neue\",Arial,sans-serif;" +
 		"color:var(--dm-text);font-size:14px;line-height:1.55;padding:12px 14px 8px;-webkit-font-smoothing:antialiased;overflow-x:hidden;}" +
 		"button,input,select,textarea{font:inherit;color:inherit;}" +
 		"a{color:var(--dm-accent);}"
 	lower := strings.ToLower(body)
 	if strings.Contains(lower, "<html") || strings.Contains(lower, "<!doctype") {
-		// Full document: inject our base styles into its head (or prepend).
+		// Full document: inject our base styles into its head (or prepend) and
+		// the fit reporter right before </body>.
+		out := body
 		if i := strings.Index(lower, "</head>"); i >= 0 {
-			return body[:i] + "<style>" + css + "</style>" + body[i:]
+			out = out[:i] + "<style>" + css + "</style>" + out[i:]
+		} else if i := strings.Index(lower, "<body"); i >= 0 {
+			out = out[:i] + "<style>" + css + "</style>" + out[i:]
+		} else {
+			out = "<style>" + css + "</style>" + out
 		}
-		if i := strings.Index(lower, "<body"); i >= 0 {
-			return body[:i] + "<style>" + css + "</style>" + body[i:]
+		lowerOut := strings.ToLower(out)
+		if j := strings.Index(lowerOut, "</body>"); j >= 0 {
+			out = out[:j] + htmlCardFitScript + out[j:]
+		} else {
+			out += htmlCardFitScript
 		}
-		return "<style>" + css + "</style>" + body
+		return out
 	}
 	return "<!doctype html><html data-theme=\"" + theme + "\"><head><meta charset=\"utf-8\">" +
 		"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
-		"<style>" + css + "</style></head><body>" + body + "</body></html>"
+		"<style>" + css + "</style></head><body>" + body + htmlCardFitScript + "</body></html>"
 }
+
+// htmlCardFitScript reports the document's real content height through the
+// page title (the inline sandbox has no JS bridge). The Go side listens for
+// the dmh: prefix, so cards resize to fit cards whose content changes after
+// load — a tab switch or expandable panel — without any internal scrollbar.
+const htmlCardFitScript = `<script>(function(){if(window.__dmFit)return;window.__dmFit=1;var last=-1;function measure(){var b=document.body;if(!b)return;var h=Math.ceil(Math.max(b.scrollHeight,b.getBoundingClientRect().height));if(h<1||h>2400)return;if(Math.abs(h-last)<1)return;last=h;document.title='dmh:'+h;}function boot(){measure();try{if(window.ResizeObserver){new ResizeObserver(measure).observe(document.body);}}catch(e){}window.addEventListener('resize',measure);window.addEventListener('load',measure);var imgs=document.images;for(var i=0;i<imgs.length;i++){if(!imgs[i].complete){imgs[i].addEventListener('load',measure);}}setTimeout(measure,100);setTimeout(measure,450);}if(document.readyState==='loading'){document.addEventListener('DOMContentLoaded',boot);}else{boot();}})();</script>`
 
 func (a *App) setInlineHTMLViewErr(key, msg string) {
 	r := a.rend
@@ -203,9 +219,19 @@ func (a *App) createInlineHTMLView(key, doc string, p palette) {
 	v.creating = false
 	v.lastFrame = r.frame
 	r.inlineMu.Unlock()
+	web.Page().OnPageTitleUpdated(func(e *mygo.TitleEvent) {
+		if e == nil || !strings.HasPrefix(e.Title, "dmh:") {
+			return
+		}
+		h, err := strconv.ParseFloat(strings.TrimPrefix(e.Title, "dmh:"), 64)
+		if err != nil {
+			return
+		}
+		a.applyInlineHTMLHeight(key, web, h)
+	})
 	web.Page().OnDidFinishLoad(func() {
 		a.measureInlineHTMLHeight(key, web)
-		time.AfterFunc(180*time.Millisecond, func() {
+		time.AfterFunc(450*time.Millisecond, func() {
 			a.measureInlineHTMLHeight(key, web)
 			a.captureInlineHTMLView(key, web)
 		})
@@ -289,9 +315,42 @@ func (a *App) captureInlineHTMLView(key string, web *mygo.WebView) {
 	}()
 }
 
-// measureInlineHTMLHeight reads the rendered document height so a card can
-// tighten its WebView to the actual content instead of leaving a wide blank
-// strip at the bottom when the model overestimates the height field.
+// htmlCardMeasuredMin/Max bound the auto-fitted component body height. The
+// model's height field is only a starting guess: the card follows the real
+// document height both up and down so content is neither clipped behind a
+// scrollbar nor followed by a large blank strip.
+const (
+	htmlCardMeasuredMin float32 = 120
+	htmlCardMeasuredMax float32 = 1600
+)
+
+// applyInlineHTMLHeight stores a measured content height and repaints only
+// when it actually changed, avoiding redundant frames from resize callbacks.
+func (a *App) applyInlineHTMLHeight(key string, web *mygo.WebView, h float64) {
+	if h < 60 || h > 2400 {
+		return
+	}
+	r := a.rend
+	if r == nil {
+		return
+	}
+	changed := false
+	r.inlineMu.Lock()
+	if cur := r.inlineWebs[key]; cur != nil && cur.web == web {
+		if cur.contentH != float32(h) {
+			cur.contentH = float32(h)
+			changed = true
+		}
+	}
+	r.inlineMu.Unlock()
+	if changed {
+		a.redraw()
+	}
+}
+
+// measureInlineHTMLHeight reads the rendered document height as a fallback
+// for the fit reporter; body.scrollHeight reflects the actual content rather
+// than the viewport, so overestimated heights get trimmed too.
 func (a *App) measureInlineHTMLHeight(key string, web *mygo.WebView) {
 	if web == nil || web.IsDestroyed() || web.Page() == nil {
 		return
@@ -300,7 +359,7 @@ func (a *App) measureInlineHTMLHeight(key string, web *mygo.WebView) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		val, err := web.Page().EvalContext(ctx,
-			"Math.ceil(Math.max(document.body.scrollHeight, document.documentElement.scrollHeight))")
+			"Math.ceil(Math.max(document.body.scrollHeight, document.body.getBoundingClientRect().height))")
 		if err != nil || val == nil {
 			return
 		}
@@ -315,19 +374,7 @@ func (a *App) measureInlineHTMLHeight(key string, web *mygo.WebView) {
 		default:
 			return
 		}
-		if h < 60 || h > 1200 {
-			return
-		}
-		r := a.rend
-		if r == nil {
-			return
-		}
-		r.inlineMu.Lock()
-		if cur := r.inlineWebs[key]; cur != nil && cur.web == web {
-			cur.contentH = float32(h)
-		}
-		r.inlineMu.Unlock()
-		a.redraw()
+		a.applyInlineHTMLHeight(key, web, h)
 	}()
 }
 
@@ -401,11 +448,14 @@ func (a *App) renderCardHTML(c *ui.Context, p palette, spec *cardSpec, e *render
 		})
 	}
 	bodyH := float32(spec.Height)
-	if snap.contentH > 0 && snap.contentH < bodyH {
+	if snap.contentH > 0 {
 		bodyH = snap.contentH
-		if bodyH < 120 {
-			bodyH = 120
-		}
+	}
+	if bodyH < htmlCardMeasuredMin {
+		bodyH = htmlCardMeasuredMin
+	}
+	if bodyH > htmlCardMeasuredMax {
+		bodyH = htmlCardMeasuredMax
 	}
 	card.Children(func() {
 		if strings.TrimSpace(spec.Title) != "" {

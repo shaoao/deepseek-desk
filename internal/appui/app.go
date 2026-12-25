@@ -21,7 +21,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.44"
+const Version = "0.6.45"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -195,6 +195,11 @@ type App struct {
 	renameFocus     bool
 	deleteTarget    string
 	deleteTitle     string
+	deleteBatch     []string // multi-select delete confirmation targets
+
+	// Sidebar multi-select mode.
+	selectMode bool
+	selectIDs  map[string]bool
 
 	// Full-text conversation search modal.
 	searchOpen     bool
@@ -1017,6 +1022,15 @@ func (a *App) PlaySendAnimDev(style string) {
 
 func (a *App) SelectSessionDev(id string) {
 	a.svc.SelectSession(id)
+}
+
+// EnterSelectModeDev opens sidebar multi-select before the UI starts (dev preview).
+func (a *App) EnterSelectModeDev(seed string) {
+	a.selectMode = true
+	a.selectIDs = map[string]bool{}
+	if seed != "" {
+		a.selectIDs[seed] = true
+	}
 }
 
 // OpenUsageDev opens the usage modal for the latest assistant message that has

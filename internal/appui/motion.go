@@ -26,8 +26,11 @@ import (
 // system asks for reduced motion.
 var (
 	motionHover = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
-	motionPress = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
-	motionSend  = ui.Animation{Spring: ui.SpringOptions{Duration: 340 * time.Millisecond, Bounce: 0.12}} // response .34, damping .88
+	// Sidebar multi-select: header/brand cross-fade, rows grow their check
+	// circles and the footer swaps to the action bar on one shared clock.
+	motionSelect = ui.Animation{Duration: 240 * time.Millisecond, Ease: ui.EaseOut}
+	motionPress  = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
+	motionSend   = ui.Animation{Spring: ui.SpringOptions{Duration: 340 * time.Millisecond, Bounce: 0.12}} // response .34, damping .88
 	// Apple Messages-style send: the new user bubble grows out of the
 	// composer's lower-right corner with a soft spring overshoot, then its
 	// quiet copy/edit actions settle in just after it lands.

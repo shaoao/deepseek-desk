@@ -566,7 +566,7 @@ func (a *App) htmlPreviewOverlay(c *ui.Context, p palette) {
 // modal owns the screen (settings, search, usage, menus, confirmations).
 func (a *App) previewOverlaySuppressed() bool {
 	return a.settingsOpen || a.searchOpen || a.usageOpenID != "" ||
-		a.menuSession != "" || a.deleteTarget != "" || a.shareConfirm != ""
+		a.menuSession != "" || (a.deleteTarget != "" || len(a.deleteBatch) > 0) || a.shareConfirm != ""
 }
 
 // htmlPreviewOpenDev reports whether the preview panel is open (dev/tests).

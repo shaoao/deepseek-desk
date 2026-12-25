@@ -1,5 +1,15 @@
 # 更新内容
 
+## 2026-12-25 — 头部与气泡精简、侧栏多选与批量操作（0.6.45）
+
+- 回答头部去掉状态胶囊：`internal/appui/message.go` 不再渲染 `renderAssistantStatus`，并删除 `assistantStatusInfo` / `assistantStatusPhase` / `renderAssistantStatus`；无思考过程的回答仍保留右对齐复制按钮行，有思考过程时复制按钮继续位于「已思考（用时 N 秒）」行最右。
+- 用户气泡操作按钮悬浮显示：`renderUser` 将气泡行与复制/编辑操作条包进同一个贴着内容宽度的 `uhover-<rowKey>` 列，以 `wrap.Hovered()` 驱动 `actions.AnimateTo("uhover", target, motionHover)` 淡入淡出；发送动画播放期间仍由 `applySendAnimActions` 接管透明度，历史与普通消息仅悬浮气泡或按钮条时显示，平时只保留占位不产生布局跳动。
+- 侧栏多选：`App` 新增 `selectMode`、`selectIDs`、`deleteBatch`；`chat.go` 新增 `enterSelectMode` / `exitSelectMode` / `toggleSelectID` / `selectedSessionIDs` / `sidebarSelectButton` / `selectActionBar` / `selectActionButton` / `batchPinSessions`。`sidebar` 内用 `inner.AnimateTo("select-mode", …, motionSelect)`（240ms ease-out）作为统一过渡时钟，驱动顶部搜索/收起按钮淡出、品牌栏与「选择对话」标题顺序交叉淡入淡出（品牌/底栏先淡出，标题/操作栏随后淡入，避免文字重叠）、`draft-slot` 高度折叠、行首圆形勾选框宽度与透明度展开、标题色 `AnimateColor(..., motionSelect)` 过渡、底部个人信息与操作栏滑动交叉切换，以及选中胶囊淡出；新对话行与「今天」分组多选入口随同一时钟收起/隐藏。勾选行使用 `accent` 12% 底色，底栏「置顶 / 删除」未选中时禁用弱化，全部选中项均已置顶时置顶按钮自动变为「取消置顶」。
+- 多选批量操作：`batchPinSessions` 退出多选后后台逐条 `SetPinned`（每条 10 秒超时，汇总失败数量并 toast）；「删除」打开 `deleteConfirmOverlay` 的批量模式（`deleteBatch`），二次确认后逐条 `DeleteSession` + `forgetListSession` 并退出多选；`renderer_html.go` / `renderer_htmlcard.go` 的弹层抑制判断同步把 `deleteBatch` 视为模态。
+- 会话菜单新增「多选」项：`overlays.go` 的 `sessionMenuOverlay` 增加 `iconMultiSelect` 入口，点击 `closeSessionMenu()` 后 `enterSelectMode(sess.ID)` 预选当前对话；菜单高度适配 5 项（`top+182` / `wh-188`），`sessionRow` 多选模式下隐藏「...」更多按钮与重命名输入。
+- 图标与动效：`icons.go` 新增 `iconMultiSelect`（双圆点 + 横线）；`motion.go` 新增 `motionSelect = 240ms ease-out`。
+- dev 预览：`main.go` 新增 `-select-mode empty|<sessionID>` 与 `App.EnterSelectModeDev`，方便离屏截图验证多选进入与勾选状态。
+
 ## 2026-12-25 — 引用序号与悬停修复、响应式布局、新 Logo、连贯发送动画与侧栏细节（0.6.44）
 
 **同版本补充（重新打包合并到本次更新日志）：**

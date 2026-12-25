@@ -251,7 +251,7 @@ func (a *App) createInlineHTMLView(key, doc string, p palette) {
 func (a *App) anyModalOpen() bool {
 	return a.searchOpen || a.settingsOpen || a.usageOpenID != "" || a.capOpen ||
 		a.lightboxOpen || a.updatesOpen || a.sharesOpen || a.memNewOpen ||
-		a.shareConfirm != "" || a.deleteTarget != ""
+		a.shareConfirm != "" || (a.deleteTarget != "" || len(a.deleteBatch) > 0)
 }
 
 // retryCaptureInlineHTML retries when WebKit had no pixels yet on the first

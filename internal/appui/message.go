@@ -81,71 +81,86 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 			// the plain one.
 			rowTransition.Enter = nil
 		}
-		row := ui.Row(c).Key(fmt.Sprintf("urow-%d", rowKey)).Transition(rowTransition).
-			FillWidth().Justify(ui.End)
-		row.Children(func() {
-			bubble := ui.Column(c).Key(fmt.Sprintf("ububble-%d", rowKey)).MaxWidth(560).
-				Radius(18).Padding(10, 14).TransformOrigin(1, 1)
-			if animateSend {
-				// The bubble's fill and particles are painted by one Draw pass
-				// per frame; Keyframes drives its transform and text fade on
-				// the same clock. This is deterministic, so every send plays.
-				t0 := a.sendAnimAt
-				dur := sendAnimDuration(style)
-				bubble.Draw(func(pt *ui.Painter, r ui.Rect) {
-					sendAnimBackground(pt, r, p, style, t0, dur)
-				}).DrawOver(func(pt *ui.Painter, r ui.Rect) {
-					sendAnimForeground(pt, r, p, style, t0, dur, text)
-				})
-				applySendAnimBubbleMotion(bubble, style, rowKey)
-			} else {
-				bubble.Background(p.userBubble)
-			}
-			bubble.Children(func() {
-				content := ui.Column(c).Key(fmt.Sprintf("ucontent-%d", rowKey)).FillWidth().Gap(8)
+		// The bubble and its quiet copy/edit strip share one hover area that
+		// hugs the message (right-aligned, content width). The actions stay
+		// hidden until the pointer is over the bubble, keeping the transcript
+		// clean; hovering down onto them keeps them open so clicks never miss.
+		wrap := ui.Column(c).Key(fmt.Sprintf("uhover-%d", rowKey)).AlignItems(ui.End).Gap(2)
+		wrap.Children(func() {
+			row := ui.Row(c).Key(fmt.Sprintf("urow-%d", rowKey)).Transition(rowTransition).
+				Justify(ui.End)
+			row.Children(func() {
+				bubble := ui.Column(c).Key(fmt.Sprintf("ububble-%d", rowKey)).MaxWidth(560).
+					Radius(18).Padding(10, 14).TransformOrigin(1, 1)
 				if animateSend {
-					content.Opacity(sendAnimContentOpacity(content, style, rowKey))
+					// The bubble's fill and particles are painted by one Draw pass
+					// per frame; Keyframes drives its transform and text fade on
+					// the same clock. This is deterministic, so every send plays.
+					t0 := a.sendAnimAt
+					dur := sendAnimDuration(style)
+					bubble.Draw(func(pt *ui.Painter, r ui.Rect) {
+						sendAnimBackground(pt, r, p, style, t0, dur)
+					}).DrawOver(func(pt *ui.Painter, r ui.Rect) {
+						sendAnimForeground(pt, r, p, style, t0, dur, text)
+					})
+					applySendAnimBubbleMotion(bubble, style, rowKey)
+				} else {
+					bubble.Background(p.userBubble)
 				}
-				content.Children(func() {
-					if len(files) > 0 {
-						a.renderFiles(c, p, m)
+				bubble.Children(func() {
+					content := ui.Column(c).Key(fmt.Sprintf("ucontent-%d", rowKey)).FillWidth().Gap(8)
+					if animateSend {
+						content.Opacity(sendAnimContentOpacity(content, style, rowKey))
 					}
-					if text != "" {
-						st := snap.Settings
-						ui.Text(c, text).FontSize(float32(st.FontSize)).LineHeight(float32(st.LineHeight)).
-							LetterSpacing(float32(st.LetterSpacing)).TextColor(p.text).Selectable()
-					}
+					content.Children(func() {
+						if len(files) > 0 {
+							a.renderFiles(c, p, m)
+						}
+						if text != "" {
+							st := snap.Settings
+							ui.Text(c, text).FontSize(float32(st.FontSize)).LineHeight(float32(st.LineHeight)).
+								LetterSpacing(float32(st.LetterSpacing)).TextColor(p.text).Selectable()
+						}
+					})
 				})
-			})
-			if animateSend && sendAnimFromComposer(style) {
-				// The window-level overlay draws the flying bubble / beam /
-				// ribbon from the send button to this rect; record the latest
-				// measured box so the overlay tracks layout shifts.
-				if br := bubble.Bounds(); br.W > 2 && br.H > 2 {
-					a.sendBubbleRect = br
+				if animateSend && sendAnimFromComposer(style) {
+					// The window-level overlay draws the flying bubble / beam /
+					// ribbon from the send button to this rect; record the latest
+					// measured box so the overlay tracks layout shifts.
+					if br := bubble.Bounds(); br.W > 2 && br.H > 2 {
+						a.sendBubbleRect = br
+					}
 				}
-			}
-		})
-		// Quiet actions under the user bubble: copy and edit. Right after a
-		// send they ease in behind the bubble instead of popping in at once.
-		actions := ui.Row(c).Key(fmt.Sprintf("uact-%d", rowKey)).Gap(1).AlignItems(ui.Center).Padding(0, 4, 2, 0)
-		if animateSend {
-			applySendAnimActions(actions, style, rowKey)
-		}
-		actions.Children(func() {
-			copied := a.copiedID == m.ID && m.ID != ""
-			a.actionButton(c, p, actionOpts{
-				key: fmt.Sprintf("ucopy-%d", rowKey), icon: pickIcon(copied, iconCheck, iconCopy),
-				active: copied, tip: pickText(copied, "已复制", "复制"),
-				onClick: func() { a.copyMessage(m) },
 			})
-			canEdit := m.ID != "" && !isLocalMessage(m.ID) && !m.BanEdit && !snap.Streaming
-			a.actionButton(c, p, actionOpts{
-				key:      fmt.Sprintf("uedit-%d", rowKey),
-				icon:     iconPencil,
-				tip:      "编辑消息",
-				disabled: !canEdit,
-				onClick:  func() { a.startEdit(m) },
+			// Quiet actions under the user bubble: copy and edit. Only shown
+			// while hovering the bubble / action strip; right after a custom
+			// send animation they still ease in on the animation clock.
+			actions := ui.Row(c).Key(fmt.Sprintf("uact-%d", rowKey)).Gap(1).AlignItems(ui.Center).Padding(0, 4, 2, 0)
+			if animateSend {
+				applySendAnimActions(actions, style, rowKey)
+			} else {
+				hoverTarget := float32(0)
+				if wrap.Hovered() {
+					hoverTarget = 1
+				}
+				show := actions.AnimateTo("uhover", hoverTarget, motionHover)
+				actions.Opacity(show)
+			}
+			actions.Children(func() {
+				copied := a.copiedID == m.ID && m.ID != ""
+				a.actionButton(c, p, actionOpts{
+					key: fmt.Sprintf("ucopy-%d", rowKey), icon: pickIcon(copied, iconCheck, iconCopy),
+					active: copied, tip: pickText(copied, "已复制", "复制"),
+					onClick: func() { a.copyMessage(m) },
+				})
+				canEdit := m.ID != "" && !isLocalMessage(m.ID) && !m.BanEdit && !snap.Streaming
+				a.actionButton(c, p, actionOpts{
+					key:      fmt.Sprintf("uedit-%d", rowKey),
+					icon:     iconPencil,
+					tip:      "编辑消息",
+					disabled: !canEdit,
+					onClick:  func() { a.startEdit(m) },
+				})
 			})
 		})
 	})
@@ -244,23 +259,19 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 	}
 	ui.Row(c).Key(fmt.Sprintf("arow-%d", rowKey)).FillWidth().Justify(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MaxWidth(maxW).Gap(9).Children(func() {
-			// Quiet status row. The assistant avatar is gone, and when there
-			// is a thinking trace the copy action sits on the 已思考 line
-			// instead of floating on a mostly empty row above it.
-			showHeaderCopy := !trace && (hasText || trace)
-			showStatus := assistantStatusPhase(p, m, live, hasText, trace).label != ""
-			if showStatus || showHeaderCopy {
-				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-					a.renderAssistantStatus(c, p, m, live, hasText, trace)
-					if showHeaderCopy {
-						ui.Spacer(c)
-						copied := a.copiedID == m.ID && m.ID != ""
-						a.actionButton(c, p, actionOpts{
-							key: fmt.Sprintf("acopy-%d", rowKey), icon: pickIcon(copied, iconCheck, iconCopy),
-							active: copied, tip: pickText(copied, "已复制", "复制回答"),
-							onClick: func() { a.copyMessage(m) },
-						})
-					}
+			// The status capsule is intentionally omitted for a calmer,
+			// minimal transcript. The copy action stays on the 已思考 line
+			// when there is a trace, and on a slim right-aligned row when the
+			// answer has no thinking block.
+			if !trace && (hasText || trace) {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+					ui.Spacer(c)
+					copied := a.copiedID == m.ID && m.ID != ""
+					a.actionButton(c, p, actionOpts{
+						key: fmt.Sprintf("acopy-%d", rowKey), icon: pickIcon(copied, iconCheck, iconCopy),
+						active: copied, tip: pickText(copied, "已复制", "复制回答"),
+						onClick: func() { a.copyMessage(m) },
+					})
 				})
 			}
 
@@ -511,65 +522,6 @@ func shimmeringStatusText(c *ui.Context, p palette, label string) {
 			ui.Text(c, label).FontSize(11.5).FontWeight(520).LetterSpacing(0.2).
 				LineHeight(1).TextColor(p.text).MaxLines(1)
 		})
-	})
-}
-
-type assistantStatusInfo struct {
-	label string
-	color ui.Color
-	phase string
-}
-
-// assistantStatusPhase decides which phase capsule (if any) belongs in the
-// assistant row. Unfinished answers already show their reason banner and
-// continue/regenerate actions below, so they get no second capsule here.
-func assistantStatusPhase(p palette, m model.Message, live, hasText, trace bool) assistantStatusInfo {
-	switch {
-	case live && hasText:
-		return assistantStatusInfo{"生成正文", p.accent, "write"}
-	case live && trace:
-		return assistantStatusInfo{"思考中", p.accent, "think"}
-	case live:
-		return assistantStatusInfo{"等待", p.muted, "wait"}
-	case m.Status == model.StatusOK:
-		if m.NeedsContinue() {
-			return assistantStatusInfo{}
-		}
-		if hasText || trace {
-			return assistantStatusInfo{"完成", p.muted, "done"}
-		}
-	case m.Status == model.StatusStopped:
-		return assistantStatusInfo{"已停止", p.muted, "stopped"}
-	case m.Status == model.StatusError, m.Status == model.StatusTimeout, m.Status == model.StatusFiltered:
-		return assistantStatusInfo{"出错", p.danger, "error"}
-	}
-	return assistantStatusInfo{}
-}
-
-// renderAssistantStatus shows one unambiguous phase capsule while live, and
-// 完成 / 已停止 / 出错 once the turn settles. It lives inside the fixed-height
-// header row so it can never cover message text or cause layout jumps.
-func (a *App) renderAssistantStatus(c *ui.Context, p palette, m model.Message, live, hasText, trace bool) {
-	st := assistantStatusPhase(p, m, live, hasText, trace)
-	if st.label == "" {
-		return
-	}
-	label, color, phase := st.label, st.color, st.phase
-	pill := ui.Row(c).Key("astatus:"+m.ID).Height(18).Padding(0, 7).Radius(9).
-		Background(p.surfaceHov).AlignItems(ui.Center).Gap(5).MaxLines(1)
-	pill.Children(func() {
-		switch phase {
-		case "wait", "think", "write":
-			breathingDot(c, p, 5, 5, 0, color)
-		case "done":
-			ui.Icon(c, iconCheck).Size(10, 10).TextColor(color)
-		case "stopped":
-			ui.Icon(c, iconStop).Size(8, 8).TextColor(color)
-		default:
-			ui.Icon(c, iconAlert).Size(11, 11).TextColor(color)
-		}
-		ui.Text(c, label).FontSize(10.5).FontWeight(560).LineHeight(1).
-			TextColor(color).MaxLines(1)
 	})
 }
 

@@ -37,6 +37,7 @@ func main() {
 	newChat := flag.Bool("new-chat", false, "open the empty new-chat state at launch (dev preview)")
 	settingsPop := flag.String("settings-pop", "", "appearance popover or updates sheet to open (dev preview)")
 	previewSession := flag.String("preview-session", "", "select this cached session at launch (dev preview)")
+	selectMode := flag.String("select-mode", "", "enter sidebar multi-select at launch (dev preview: empty|session id)")
 	openUsage := flag.Bool("open-usage", false, "open the usage modal for the latest assistant message (dev preview)")
 	openSearch := flag.Bool("open-search", false, "open the search modal with sample results (dev preview)")
 	openPanel := flag.Bool("open-panel", false, "open the web-search results panel (dev preview)")
@@ -98,6 +99,13 @@ func main() {
 	mygo.App.WhenReady(func() {
 		if *previewSession != "" {
 			app.SelectSessionDev(*previewSession)
+		}
+		if *selectMode != "" {
+			seed := *selectMode
+			if seed == "empty" {
+				seed = ""
+			}
+			app.EnterSelectModeDev(seed)
 		}
 		app.Start()
 		if *forceTheme != "" {

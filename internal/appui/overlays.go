@@ -53,8 +53,8 @@ func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot
 	layer.Children(func() {
 		top := a.menuRect.Y + a.menuRect.H + 6
 		if a.win != nil {
-			if _, wh := a.win.Size(); wh > 0 && top+150 > float32(wh) {
-				top = float32(wh) - 156
+			if _, wh := a.win.Size(); wh > 0 && top+182 > float32(wh) {
+				top = float32(wh) - 188
 			}
 		}
 		if top < 8 {
@@ -119,6 +119,11 @@ func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot
 				a.closeSessionMenu()
 				a.shareSession(id)
 			})
+			a.menuRow(c, p, "multi", iconMultiSelect, "多选", false, func() {
+				id := sess.ID
+				a.closeSessionMenu()
+				a.enterSelectMode(id)
+			})
 			a.menuRow(c, p, "delete", iconTrash, "删除", true, func() {
 				a.closeSessionMenu()
 				a.deleteTarget = sess.ID
@@ -177,16 +182,28 @@ func (a *App) shareSession(sessionID string) {
 // ---- delete confirmation ----------------------------------------------------
 
 func (a *App) deleteConfirmOverlay(c *ui.Context, p palette) {
-	if a.deleteTarget == "" {
+	batch := len(a.deleteBatch) > 0
+	if a.deleteTarget == "" && !batch {
 		return
+	}
+	clear := func() {
+		a.deleteTarget = ""
+		a.deleteBatch = nil
+		a.redraw()
+	}
+	title := "删除对话？"
+	body := "将永久删除“" + a.deleteTitle + "”，该对话生成的分享链接也会失效，此操作不可恢复。"
+	confirmLabel := "删除"
+	if batch {
+		n := len(a.deleteBatch)
+		title = fmt.Sprintf("删除 %d 个对话？", n)
+		body = fmt.Sprintf("将永久删除选中的 %d 个对话，相关分享链接也会失效，此操作不可恢复。", n)
+		confirmLabel = fmt.Sprintf("删除 %d 个", n)
 	}
 	layer := ui.Box(c).Key("delete-layer").Absolute().Left(0).Top(0).Right(0).Bottom(0).
 		Modal().Center().Material(glass.Blur{Radius: 26}).
 		Background(ui.RGBA(0, 0, 0, p.scrimA)).
-		OnClick(func() {
-			a.deleteTarget = ""
-			a.redraw()
-		})
+		OnClick(clear)
 	layer.Children(func() {
 		card := ui.Column(c).Key("delete-card").Width(380).MaxWidthPercent(90).
 			Background(p.surface).Border(1, p.borderStrong).Radius(18).
@@ -194,17 +211,26 @@ func (a *App) deleteConfirmOverlay(c *ui.Context, p palette) {
 			Shadow(0, 24, 64, 0, shadowColor(p, 0.45))
 		card.OnClick(func() {})
 		card.Children(func() {
-			ui.Text(c, "删除对话？").FontSize(16).FontWeight(640).TextColor(p.text)
-			ui.Text(c, "将永久删除“"+a.deleteTitle+"”，该对话生成的分享链接也会失效，此操作不可恢复。").
-				FontSize(12.5).LineHeight(1.6).TextColor(p.muted)
+			ui.Text(c, title).FontSize(16).FontWeight(640).TextColor(p.text)
+			ui.Text(c, body).FontSize(12.5).LineHeight(1.6).TextColor(p.muted)
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Spacer(c)
-				pillGhostButton(c, p, "取消", func() {
-					a.deleteTarget = ""
-					a.redraw()
-				})
+				pillGhostButton(c, p, "取消", clear)
 				btn := ui.Row(c).Height(32).Padding(0, 15).Radius(16).Center().
-					Cursor(ui.CursorPointer).Label("删除对话").OnClick(func() {
+					Cursor(ui.CursorPointer).Label(confirmLabel).OnClick(func() {
+					if batch {
+						ids := append([]string(nil), a.deleteBatch...)
+						a.deleteBatch = nil
+						a.deleteTarget = ""
+						a.confirmDelete = ""
+						for _, id := range ids {
+							a.svc.DeleteSession(id)
+							a.forgetListSession(id)
+						}
+						a.exitSelectMode()
+						a.redraw()
+						return
+					}
 					id := a.deleteTarget
 					a.deleteTarget = ""
 					a.confirmDelete = ""
@@ -215,7 +241,7 @@ func (a *App) deleteConfirmOverlay(c *ui.Context, p palette) {
 				bg := btn.AnimateColor("del-confirm-bg", p.danger, motionHover)
 				btn.Background(bg)
 				btn.Children(func() {
-					ui.Text(c, "删除").FontSize(12.5).FontWeight(600).TextColor(ui.Hex("#ffffff"))
+					ui.Text(c, confirmLabel).FontSize(12.5).FontWeight(600).TextColor(ui.Hex("#ffffff"))
 				})
 			})
 		})

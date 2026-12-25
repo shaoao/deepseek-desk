@@ -421,14 +421,18 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 						// The draft row paints its own solid accent fill; hide
 						// the translucent selection pill underneath it so no
 						// tinted edge peeks out around the button.
-						if a.selectExitPend && selT <= 0.02 {
-							// The pill stays out of the way while the list
-							// settles, then lands directly on the active row
-							// instead of springing toward a moving target.
-							a.sessIndSnap = true
+						landing := a.selectExitPend && selT <= 0.02
+						if landing {
+							// The list has settled this frame, but the selected
+							// row's final bounds are only measured below. Keep
+							// the pill hidden for this one frame and snap it to
+							// the freshly measured row next frame; otherwise it
+							// first jumps to the stale (pre-collapse) position
+							// and then animates a second time, which reads as
+							// one bounce after returning from multi-select.
 							a.selectExitPend = false
 						}
-						indVisible := a.sessIndValid && !a.selectMode && selT <= 0.02
+						indVisible := a.sessIndValid && !a.selectMode && selT <= 0.02 && !landing
 						if snap.CurrentID == "" {
 							indVisible = false
 						}
@@ -442,9 +446,16 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 									// Keep the slot mounted for the whole transition so
 									// its row never replays an enter animation on exit;
 									// only its height/opacity animate on the shared clock.
+									slotH, slotA := float32(36*(1-selT)), clamp01(1-selT*1.6)
+									if selT <= 0.02 {
+										// Land exactly at the resting height so rows
+										// settle in one step instead of drifting the
+										// last fraction of a point after the pill snaps.
+										slotH, slotA = 36, 1
+									}
 									slot := ui.Box(c).Key("draft-slot").FillWidth().
-										Height(36 * (1 - selT)).Clip().
-										Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.25)
+										Height(slotH).Clip().
+										Opacity(slotA).IgnoreInput(selT > 0.25)
 									slot.Children(func() {
 										a.sessionRow(c, p, snap, snap.Sessions[i], selT)
 									})
@@ -485,6 +496,11 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 							a.sessIndY = a.sessSelPrev.Y - listPrev.Y
 							a.sessIndH = a.sessSelPrev.H
 							a.sessIndValid = true
+							if landing {
+								// Use the settled row bounds measured this frame
+								// as the snap target for the next one.
+								a.sessIndSnap = true
+							}
 						} else {
 							a.sessIndValid = false
 						}

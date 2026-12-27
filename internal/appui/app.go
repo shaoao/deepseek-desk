@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.52"
+const Version = "0.6.53"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -101,7 +101,6 @@ type App struct {
 	sessIndH      float32
 	sessIndValid  bool
 	sessIndSnap   bool
-	sessListBox   ui.Rect
 	sessSelPrev   ui.Rect
 	settingsIndY  float32
 	settingsIndH  float32
@@ -252,7 +251,6 @@ type App struct {
 	mainWinBounds   mygo.Rectangle
 	miniList        ui.ListState
 	miniListSession string
-	miniInput       string
 	miniFocus       bool
 	miniNotice      string
 

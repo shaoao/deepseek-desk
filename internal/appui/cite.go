@@ -18,7 +18,10 @@ import (
 
 const refDestPrefix = "deepmac-ref:"
 
-var reRefMarker = regexp.MustCompile(`\[reference:(\d+)\]`)
+var (
+	reRefMarker  = regexp.MustCompile(`\[reference:(\d+)\]`)
+	reCiteMarker = regexp.MustCompile(`\[citation:(\d+)\]`)
+)
 
 // refDestFor encodes a citation link destination for message msgID and
 // zero-based reference index n. Binding the message into the destination
@@ -50,6 +53,36 @@ func parseRefDest(dest string) (msgID string, n int, ok bool) {
 	return msgID, v, true
 }
 
+// hasCiteMarker reports whether src contains either the legacy [reference:N]
+// marker or DeepSeek's newer [citation:N] marker.
+func hasCiteMarker(s string) bool {
+	return strings.Contains(s, "[reference:") || strings.Contains(s, "[citation:")
+}
+
+// rewriteCiteMarkers turns [reference:N] (zero-based references slot) and
+// [citation:N] (one-based cite_index) into synthetic in-page citation links.
+func rewriteCiteMarkers(msgID, src string) string {
+	if !hasCiteMarker(src) {
+		return src
+	}
+	tok := base64.RawURLEncoding.EncodeToString([]byte(msgID))
+	src = reRefMarker.ReplaceAllString(src, "[​]("+refDestPrefix+tok+"|$1)")
+	if strings.Contains(src, "[citation:") {
+		src = reCiteMarker.ReplaceAllStringFunc(src, func(m string) string {
+			sub := reCiteMarker.FindStringSubmatch(m)
+			if len(sub) != 2 {
+				return m
+			}
+			n, err := strconv.Atoi(sub[1])
+			if err != nil || n <= 0 {
+				return m
+			}
+			return "[​](" + refDestPrefix + tok + "|" + strconv.Itoa(n-1) + ")"
+		})
+	}
+	return src
+}
+
 // mdSrcEntry caches the citation-rewritten markdown source for one message so
 // streaming only transforms the newly appended suffix instead of rescanning
 // the whole answer every frame.
@@ -63,11 +96,7 @@ type mdSrcEntry struct {
 // chip; hovering the link shows the source card and clicking it opens the
 // search results panel.
 func refMarkdownSource(msgID, src string) string {
-	if !strings.Contains(src, "[reference:") {
-		return src
-	}
-	tok := base64.RawURLEncoding.EncodeToString([]byte(msgID))
-	return reRefMarker.ReplaceAllString(src, "[​]("+refDestPrefix+tok+"|$1)")
+	return rewriteCiteMarkers(msgID, src)
 }
 
 // refSource is the incremental, per-message version of refMarkdownSource.
@@ -82,9 +111,8 @@ func (a *App) refSource(msgID, src string) string {
 		if len(src) > len(e.in) && strings.HasPrefix(src, e.in) {
 			suffix := src[len(e.in):]
 			out := e.out
-			if strings.Contains(suffix, "[reference:") {
-				tok := base64.RawURLEncoding.EncodeToString([]byte(msgID))
-				out += reRefMarker.ReplaceAllString(suffix, "[​]("+refDestPrefix+tok+"|$1)")
+			if hasCiteMarker(suffix) {
+				out += rewriteCiteMarkers(msgID, suffix)
 			} else {
 				out += suffix
 			}
@@ -103,21 +131,31 @@ func (a *App) refSource(msgID, src string) string {
 // hasVisibleText reports whether src has any content other than whitespace
 // and [reference:N] markers, without allocating a stripped copy.
 func hasVisibleText(src string) bool {
-	const marker = "[reference:"
+	markers := [...]string{"[reference:", "[citation:"}
 	for i := 0; i < len(src); {
 		c := src[i]
 		if c == ' ' || c == '\t' || c == '\n' || c == '\r' {
 			i++
 			continue
 		}
-		if c == '[' && strings.HasPrefix(src[i:], marker) {
-			j := i + len(marker)
-			startDigits := j
-			for j < len(src) && src[j] >= '0' && src[j] <= '9' {
-				j++
+		if c == '[' {
+			skipped := false
+			for _, marker := range markers {
+				if !strings.HasPrefix(src[i:], marker) {
+					continue
+				}
+				j := i + len(marker)
+				startDigits := j
+				for j < len(src) && src[j] >= '0' && src[j] <= '9' {
+					j++
+				}
+				if j > startDigits && j < len(src) && src[j] == ']' {
+					i = j + 1
+					skipped = true
+					break
+				}
 			}
-			if j > startDigits && j < len(src) && src[j] == ']' {
-				i = j + 1
+			if skipped {
 				continue
 			}
 		}
@@ -142,21 +180,26 @@ func trimPartialRef(src string) string {
 	}
 	i += start
 	suf := src[i+1:]
-	const word = "reference:"
-	if len(suf) > len(word)+6 {
-		return src
-	}
-	if strings.HasPrefix(word, suf) {
-		return src[:i]
-	}
-	if strings.HasPrefix(suf, word) {
-		rest := suf[len(word):]
-		for _, c := range rest {
-			if c < '0' || c > '9' {
-				return src
+	for _, word := range []string{"reference:", "citation:"} {
+		if len(suf) > len(word)+6 {
+			continue
+		}
+		if strings.HasPrefix(word, suf) {
+			return src[:i]
+		}
+		if strings.HasPrefix(suf, word) {
+			rest := suf[len(word):]
+			ok := true
+			for _, c := range rest {
+				if c < '0' || c > '9' {
+					ok = false
+					break
+				}
+			}
+			if ok {
+				return src[:i]
 			}
 		}
-		return src[:i]
 	}
 	return src
 }
@@ -237,6 +280,22 @@ func resolveRef(m model.Message, n int) (model.SearchResult, bool) {
 			}
 		}
 	}
+	// Newer responses omit references[] and mark results with a one-based
+	// cite_index that matches [citation:N] directly.
+	want := n + 1
+	foundCite := false
+	for _, r := range allSearchResults(m) {
+		if r.CiteIndex == nil || *r.CiteIndex <= 0 {
+			continue
+		}
+		foundCite = true
+		if *r.CiteIndex == want {
+			return r, true
+		}
+	}
+	if foundCite {
+		return model.SearchResult{}, false
+	}
 	// Fallback for older payloads without references: flat result order.
 	all := allSearchResults(m)
 	if n >= 0 && n < len(all) {
@@ -264,15 +323,30 @@ func referenceOrderMap(m model.Message) map[string]int {
 		out[u] = next
 		next++
 	}
+	addResult := func(r model.SearchResult) {
+		if r.URL == "" {
+			return
+		}
+		if r.CiteIndex != nil && *r.CiteIndex > 0 {
+			if _, exists := out[r.URL]; !exists {
+				out[r.URL] = *r.CiteIndex
+			}
+			if *r.CiteIndex >= next {
+				next = *r.CiteIndex + 1
+			}
+			return
+		}
+		add(r.URL)
+	}
 	for _, f := range m.Fragments {
 		switch f.Type {
-		case "TOOL_SEARCH":
+		case "TOOL_SEARCH", "SEARCH":
 			for _, r := range f.Results {
-				add(r.URL)
+				addResult(r)
 			}
 		case "TOOL_OPEN":
 			if f.Result != nil {
-				add(f.Result.URL)
+				addResult(*f.Result)
 			}
 		}
 	}
@@ -318,7 +392,7 @@ type mdRefMapEntry struct {
 func refOrderSignature(m model.Message) string {
 	var b strings.Builder
 	for _, f := range m.Fragments {
-		if f.Type != "TOOL_SEARCH" && f.Type != "TOOL_OPEN" {
+		if f.Type != "TOOL_SEARCH" && f.Type != "TOOL_OPEN" && f.Type != "SEARCH" {
 			continue
 		}
 		b.WriteString(string(f.ID))
@@ -365,6 +439,9 @@ func (a *App) refDisplayNumber(msgID string, n int) int {
 	if !found || r.URL == "" {
 		return n + 1
 	}
+	if r.CiteIndex != nil && *r.CiteIndex > 0 {
+		return *r.CiteIndex
+	}
 	if nums := a.refNumberMap(m); nums != nil {
 		if v, ok := nums[r.URL]; ok {
 			return v
@@ -390,10 +467,11 @@ func webCount(m model.Message) int {
 // stripCitationRefs removes DeepSeek's internal [reference:N] markers from
 // plain text (used for copied/speech text and fallbacks).
 func stripCitationRefs(s string) string {
-	if !strings.Contains(s, "[reference:") {
+	if !hasCiteMarker(s) {
 		return s
 	}
-	return reRefMarker.ReplaceAllString(s, "")
+	s = reRefMarker.ReplaceAllString(s, "")
+	return reCiteMarker.ReplaceAllString(s, "")
 }
 
 // cleanCopyText returns the visible answer as plain text without citation

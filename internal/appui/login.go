@@ -203,7 +203,9 @@ func (a *App) reloadLoginPage() {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			defer cancel()
+			a.bridge.InvalidateHelper()
 			_, _ = p.EvalContext(ctx, "try { location.reload(); } catch (e) {}; 'ok'")
+			time.AfterFunc(250*time.Millisecond, a.bridge.InvalidateHelper)
 			a.redraw()
 		}()
 	}
@@ -251,7 +253,9 @@ func (a *App) navigateToSignIn(web *mygo.WebView) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
+	a.bridge.InvalidateHelper()
 	_, _ = p.EvalContext(ctx, "try { if (!location.pathname.startsWith('/sign_in')) location.assign('https://chat.deepseek.com/sign_in'); } catch (e) {}; 'ok'")
+	time.AfterFunc(250*time.Millisecond, a.bridge.InvalidateHelper)
 }
 
 func (a *App) evalString(ctx context.Context, page *mygo.Page, code string) (string, error) {
@@ -334,6 +338,7 @@ func (a *App) beginBridgeShell(web *mygo.WebView) bool {
 		a.lmu.Unlock()
 		return false
 	}
+	a.bridge.InvalidateHelper()
 	p.LoadHTML(bridgeShellHTML, chatOrigin+"/")
 	a.diag("bridge", "load lightweight bridge shell")
 	return true
@@ -593,6 +598,9 @@ func (a *App) onAuthSuccess(web *mygo.WebView, gen int, user model.User) {
 	// starts issuing requests, so the SPA's React state and timers are freed.
 	if !a.bridgeShellState(web) && a.beginBridgeShell(web) {
 		a.waitBridgeShell(web)
+		// The document was swapped asynchronously; ensure no concurrent probe
+		// marked the old page's helper as ready.
+		a.bridge.InvalidateHelper()
 	}
 	a.lmu.Lock()
 	if a.watcherGen == gen {

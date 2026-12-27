@@ -45,14 +45,12 @@ var (
 	motionInputFocus = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.16}}
 	motionInputKick  = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.36}}
 	motionThink      = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseInOut}
-	// Session switch: a short ease-out fade/rise with no spring tail. Heavy
-	// markdown transcripts settle in a single clean pass instead of being
-	// re-rastered across a long physics curve.
-	motionSession = ui.Animation{Duration: 190 * time.Millisecond, Ease: easeOutQuartUI}
-	// Sliding selection pill in the sidebar and settings lists: a restrained
-	// ease-out glide (composited translate) that lands decisively and never
-	// competes with the row hover colour or the transcript fade.
-	motionIndicator = ui.Animation{Duration: 200 * time.Millisecond, Ease: easeOutQuartUI}
+	// Session switch: the 0.6.48 spring fade/rise, restored because its short
+	// damped tail feels snappier on long transcripts than a long ease curve.
+	motionSession = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.05}}
+	// Sliding selection pill in the sidebar and settings lists: restored to
+	// the 0.6.48 spring (380 ms, bounce 0.10) that users found lag-free.
+	motionIndicator = ui.Animation{Spring: ui.SpringOptions{Duration: 380 * time.Millisecond, Bounce: 0.10}}
 	// Mini reader morph: gentle fade for the compact reader content while the
 	// window frame itself eases down/up.
 	motionMini     = ui.Animation{Duration: 260 * time.Millisecond, Ease: ui.EaseOut}
@@ -94,18 +92,5 @@ var (
 		{At: motionBreath, Value: 0.35, Ease: ui.EaseInOut},
 	}
 )
-
-// easeOutQuart leaves with more speed than cubic and lands softly, which
-// makes the sidebar selection pill feel immediate under the pointer.
-func easeOutQuartUI(t float32) float32 {
-	if t < 0 {
-		t = 0
-	}
-	if t > 1 {
-		t = 1
-	}
-	e := 1 - t
-	return 1 - e*e*e*e
-}
 
 const motionBreath = 1200 * time.Millisecond

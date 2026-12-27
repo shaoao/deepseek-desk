@@ -300,16 +300,16 @@ func sendAnimElapsed(t0 time.Time, dur time.Duration) (float32, bool) {
 // sendAnimBackground paints the bubble's own fill and any behind-bubble glow.
 // The bubble element itself is background-less while its animation is running,
 // giving exact frame-by-frame control over alpha and scale.
-func sendAnimBackground(pt *ui.Painter, r ui.Rect, p palette, style string, t0 time.Time, dur time.Duration) {
+func sendAnimBackground(pt *ui.Painter, r ui.Rect, p palette, style string, t0 time.Time, dur time.Duration, radius float32) {
 	style = normalizeSendAnim(style)
 	t, running := sendAnimElapsed(t0, dur)
 	if !running {
-		pt.Fill(r, p.userBubble, 18)
+		pt.Fill(r, p.userBubble, radius)
 		return
 	}
 	pt.AnimationFrame()
 	cx, cy := r.X+r.W/2, r.Y+r.H/2
-	const rad float32 = 18
+	rad := radius
 
 	switch style {
 	case "lift", "beam", "ribbon":

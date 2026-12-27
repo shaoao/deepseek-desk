@@ -234,30 +234,21 @@ func (a *App) focusMainFromMini() {
 }
 
 func (a *App) submitMini() {
-	text := strings.TrimSpace(a.miniInput)
-	atts, ok := a.readyAttachments()
-	if !ok {
+	text := strings.TrimSpace(a.input)
+	visible := strings.TrimSpace(model.StripToneBlocks(text))
+	if visible == "" && len(a.attachments) == 0 && len(a.composerChips) == 0 {
+		return
+	}
+	if _, ok := a.readyAttachments(); !ok {
 		a.miniNotice = T("附件仍在上传或上传失败，请稍候再发送")
 		a.redraw()
 		return
 	}
-	if text == "" && len(atts) == 0 {
-		return
-	}
-	if !a.svc.SendWithAttachments(text, atts) {
+	if !a.submit(a.input) {
 		a.miniNotice = T("发送失败，请先在主窗口登录并确认连接正常")
 		a.redraw()
 		return
 	}
-	if len(atts) > 0 {
-		for _, att := range a.attachments {
-			if att.Preview != nil && att.FileID != "" {
-				a.previews[att.FileID] = att.Preview
-			}
-		}
-		a.attachments = nil
-	}
-	a.miniInput = ""
 	a.miniNotice = ""
 	a.miniFocus = true
 	a.miniList.FollowEnd = true
@@ -276,6 +267,7 @@ func (a *App) miniView(c *ui.Context) {
 	a.mdCtx = c
 	a.svcs = c.Services()
 	snap := a.svc.Snapshot()
+	a.syncDraftSession(snap.CurrentID)
 	sysDark := c.Theme() != nil && c.Theme().Dark
 	dark := sysDark
 	switch snap.Settings.Theme {
@@ -306,19 +298,25 @@ func (a *App) miniView(c *ui.Context) {
 	}
 	a.miniList.FollowEnd = true
 
-	// Filter to visible turns for a clean reading view.
-	var rows []model.Message
-	for _, m := range snap.Messages {
+	// Filter to visible turns for a clean reading view, keeping each row's
+	// original index so send animations can match the message that was just
+	// sent (markSendAnimation records the snap.Messages index).
+	type miniRow struct {
+		idx int
+		m   model.Message
+	}
+	var rows []miniRow
+	for i, m := range snap.Messages {
 		switch m.Role {
 		case model.RoleUser:
 			if strings.TrimSpace(model.StripToneBlocks(m.Text())) != "" {
-				rows = append(rows, m)
+				rows = append(rows, miniRow{idx: i, m: m})
 			}
 		case model.RoleAssistant:
 			hasAnswer := strings.TrimSpace(model.VisibleAssistantText(m.Text(), m.Status == model.StatusStream)) != ""
 			hasThinking := strings.TrimSpace(model.StripToneBlocks(m.Thinking())) != ""
 			if hasAnswer || hasThinking {
-				rows = append(rows, m)
+				rows = append(rows, miniRow{idx: i, m: m})
 			}
 		}
 	}
@@ -383,15 +381,14 @@ func (a *App) miniView(c *ui.Context) {
 					ui.Icon(c, iconExpand).Size(12, 12).TextColor(p.muted)
 				})
 			})
-			// Subtle streaming/status line.
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(0, 2).Children(func() {
-				if snap.Streaming {
+			// Only a live generation indicator belongs under the title; the
+			// session name is already shown above and must not repeat.
+			if snap.Streaming {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(0, 2).Children(func() {
 					ui.Box(c).Size(5, 5).Radius(2.5).Background(p.accent)
 					ui.Text(c, T("正在生成…")).FontSize(10.5).FontWeight(520).TextColor(p.accent)
-				} else {
-					ui.Text(c, miniSessionTitle(snap)).FontSize(10.5).TextColor(p.faint).MaxLines(1)
-				}
-			})
+				})
+			}
 		})
 		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 		body := ui.Column(c).Key("mini-body").FillWidth().Grow(1).Clip()
@@ -400,16 +397,65 @@ func (a *App) miniView(c *ui.Context) {
 				a.miniEmptyState(c, p, snap)
 			} else {
 				ui.List(c, &a.miniList, len(rows), func(i int) {
-					m := rows[i]
+					r := rows[i]
+					m := r.m
+					rowIdx := r.idx
 					ui.Column(c).Key("mini-row:"+m.ID).WidthPercent(100).
 						Padding(0, 16).Children(func() {
 						if m.Role == model.RoleUser {
-							ui.Row(c).FillWidth().Justify(ui.End).Children(func() {
-								ui.Column(c).MaxWidthPercent(84).Padding(8, 11, 8, 11).
-									Radius(14).Background(p.userBubble).Children(func() {
-									ui.Text(c, model.StripToneBlocks(m.Text())).FontSize(12.5).LineHeight(1.55).
-										TextColor(p.text)
+							style := a.sendAnimKind
+							if style == "" {
+								style = normalizeSendAnim(snap.Settings.SendAnim)
+							}
+							style = normalizeSendAnim(style)
+							if style == randomSendAnimID {
+								style = defaultSendAnimID
+							}
+							freshSend := a.sendAnimRow == rowIdx && !a.sendAnimAt.IsZero() &&
+								time.Since(a.sendAnimAt) < sendAnimFreshWindow &&
+								(a.sendAnimSession == snap.CurrentID || a.sendAnimDraft)
+							plainSend := style == defaultSendAnimID
+							animateSend := freshSend && !plainSend && !rendererReduceMotion(c)
+							rowTransition := ui.ElementTransition{
+								Animation: &motionSend,
+								Enter:     &ui.Motion{Y: 10, Opacity: 0},
+								Position:  true,
+							}
+							if freshSend && (!plainSend || rendererReduceMotion(c)) {
+								rowTransition.Enter = nil
+							}
+							text := model.StripToneBlocks(m.Text())
+							ui.Row(c).Key(fmt.Sprintf("mini-urow:%d", rowIdx)).FillWidth().
+								Justify(ui.End).Transition(rowTransition).Children(func() {
+								bubble := ui.Column(c).Key(fmt.Sprintf("mini-ububble:%d", rowIdx)).
+									MaxWidthPercent(84).Padding(8, 11, 8, 11).
+									Radius(14).TransformOrigin(1, 1)
+								if animateSend {
+									t0 := a.sendAnimAt
+									dur := sendAnimDuration(style)
+									bubble.Draw(func(pt *ui.Painter, r ui.Rect) {
+										sendAnimBackground(pt, r, p, style, t0, dur, 14)
+									}).DrawOver(func(pt *ui.Painter, r ui.Rect) {
+										sendAnimForeground(pt, r, p, style, t0, dur, text)
+									})
+									applySendAnimBubbleMotion(bubble, style, rowIdx)
+								} else {
+									bubble.Background(p.userBubble)
+								}
+								bubble.Children(func() {
+									content := ui.Column(c).Key(fmt.Sprintf("mini-ucontent:%d", rowIdx)).FillWidth()
+									if animateSend {
+										content.Opacity(sendAnimContentOpacity(content, style, rowIdx))
+									}
+									content.Children(func() {
+										ui.Text(c, text).FontSize(12.5).LineHeight(1.55).TextColor(p.text)
+									})
 								})
+								if animateSend && sendAnimFromComposer(style) {
+									if br := bubble.Bounds(); br.W > 2 && br.H > 2 {
+										a.sendBubbleRect = br
+									}
+								}
 							})
 						} else {
 							ui.Column(c).FillWidth().Gap(7).Children(func() {
@@ -461,7 +507,7 @@ func (a *App) miniView(c *ui.Context) {
 			box := ui.Row(c).FillWidth().MinHeight(36).Padding(0, 6, 0, 11).Radius(18).
 				Background(p.surface).Border(1, p.hairline).AlignItems(ui.Center).Gap(6)
 			box.Children(func() {
-				inp := ui.TextInputBase(c.Key("mini-input:"+snap.CurrentID), &a.miniInput).Grow(1).
+				inp := ui.TextInputBase(c.Key("mini-input:"+snap.CurrentID), &a.input).Grow(1).
 					Height(28).FontSize(12.5).TextColor(p.text).
 					Placeholder(T("继续提问…")).PlaceholderColor(p.faint).
 					CaretWidth(1.4).CaretColor(p.accent)
@@ -489,7 +535,7 @@ func (a *App) miniView(c *ui.Context) {
 					}
 					return false
 				})
-				canSend := strings.TrimSpace(a.miniInput) != "" || len(a.attachments) > 0
+				canSend := strings.TrimSpace(a.input) != "" || len(a.attachments) > 0
 				send := ui.Box(c).Key("mini-send").Size(26, 26).Radius(13).Center().Shrink(0).
 					Cursor(ui.CursorPointer).Label(T("发送")).Tooltip(T("发送")).OnClick(func() { a.submitMini() })
 				sendBg := p.surfaceHov
@@ -497,6 +543,7 @@ func (a *App) miniView(c *ui.Context) {
 					sendBg = p.accent
 				}
 				send.Background(send.AnimateColor("mini-send-bg", sendBg, motionHover))
+				a.sendBtnRect = send.Bounds()
 				send.Children(func() {
 					fg := p.faint
 					if canSend {
@@ -506,6 +553,7 @@ func (a *App) miniView(c *ui.Context) {
 				})
 			})
 		})
+		a.sendAnimOverlay(c, p, snap)
 	})
 }
 

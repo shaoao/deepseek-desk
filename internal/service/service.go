@@ -208,6 +208,28 @@ func New(st *store.Store, tr transport.Transport) *Service {
 				}
 				_ = st.ReplaceShortcuts(list)
 				_ = st.SetMeta("shortcuts_seeded", "1")
+				_ = st.SetMeta("shortcuts_defaults_v2", "1")
+			} else if st.GetMeta("shortcuts_defaults_v2") == "" {
+				// Existing installs: merge the new prompt library once, keeping
+				// every existing command and never resurrecting old deletions.
+				byName := make(map[string]bool, len(list))
+				for _, c := range list {
+					byName[c.Name] = true
+				}
+				now := model.NowMillis()
+				added := false
+				for i, d := range model.NewShortcutsV2() {
+					if byName[d.Name] || len(list) >= 100 {
+						continue
+					}
+					d.CreatedAt, d.UpdatedAt = now+int64(i), now
+					list = append(list, d)
+					added = true
+				}
+				if added {
+					_ = st.ReplaceShortcuts(list)
+				}
+				_ = st.SetMeta("shortcuts_defaults_v2", "1")
 			}
 			s.shortcuts = list
 		}

@@ -8,8 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"math/bits"
+	"runtime"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 )
 
 // PowChallenge is the workload-proof challenge DeepSeek's web frontend solves
@@ -85,24 +88,18 @@ func SolvePow(c PowChallenge) (int64, error) {
 	// Fast path: the whole prefix + up to 19 decimal digits fits one rate
 	// block, so each nonce is one absorb and one permutation with no alloc.
 	if len(prefix)+20 <= 136 {
-		var numBuf [24]byte
-		for i := int64(0); i < c.Difficulty; i++ {
-			var block [136]byte
-			copy(block[:], prefix)
-			pos := len(prefix)
-			num := strconv.AppendInt(numBuf[:0], i, 10)
-			copy(block[pos:], num)
-			pos += len(num)
-			block[pos] ^= 0x06
-			block[135] ^= 0x80
-			var s [25]uint64
-			for k := 0; k < 136/8; k++ {
-				s[k] = binary.LittleEndian.Uint64(block[k*8:])
+		workers := runtime.GOMAXPROCS(0)
+		if workers > 8 {
+			workers = 8
+		}
+		if c.Difficulty >= 4096 && workers > 1 {
+			if ans, ok := solvePowParallel(prefix, [4]uint64{t0, t1, t2, t3}, c.Difficulty, workers); ok {
+				return ans, nil
 			}
-			keccakF23(&s)
-			if s[0] == t0 && s[1] == t1 && s[2] == t2 && s[3] == t3 {
-				return i, nil
-			}
+			return 0, errors.New("pow: no solution in difficulty range")
+		}
+		if ans, ok := solvePowRange(prefix, [4]uint64{t0, t1, t2, t3}, 0, c.Difficulty, 1, nil); ok {
+			return ans, nil
 		}
 		return 0, errors.New("pow: no solution in difficulty range")
 	}
@@ -116,6 +113,63 @@ func SolvePow(c PowChallenge) (int64, error) {
 		}
 	}
 	return 0, errors.New("pow: no solution in difficulty range")
+}
+
+// solvePowRange scans start, start+step, ... below difficulty using one
+// reusable 136-byte block, so a nonce costs one absorb and one permutation.
+// stop is checked every 64 candidates when non-nil so sibling workers exit
+// promptly once another worker finds the answer.
+func solvePowRange(prefix string, target [4]uint64, start, difficulty, step int64, stop *atomic.Bool) (int64, bool) {
+	var block [136]byte
+	copy(block[:], prefix)
+	prefixLen := len(prefix)
+	var numBuf [24]byte
+	for i := start; i < difficulty; i += step {
+		if stop != nil && i&63 < step && stop.Load() {
+			return 0, false
+		}
+		num := strconv.AppendInt(numBuf[:0], i, 10)
+		copy(block[prefixLen:], num)
+		end := prefixLen + len(num)
+		clear(block[end:])
+		block[end] ^= 0x06
+		block[135] ^= 0x80
+		var s [25]uint64
+		for k := 0; k < 136/8; k++ {
+			s[k] = binary.LittleEndian.Uint64(block[k*8:])
+		}
+		keccakF23(&s)
+		if s[0] == target[0] && s[1] == target[1] && s[2] == target[2] && s[3] == target[3] {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func solvePowParallel(prefix string, target [4]uint64, difficulty int64, workers int) (int64, bool) {
+	var stopped atomic.Bool
+	results := make(chan int64, 1)
+	var wg sync.WaitGroup
+	for w := 0; w < workers; w++ {
+		if int64(w) >= difficulty {
+			break
+		}
+		wg.Add(1)
+		go func(start int64) {
+			defer wg.Done()
+			if ans, ok := solvePowRange(prefix, target, start, difficulty, int64(workers), &stopped); ok {
+				if stopped.CompareAndSwap(false, true) {
+					results <- ans
+				}
+			}
+		}(int64(w))
+	}
+	go func() {
+		wg.Wait()
+		close(results)
+	}()
+	ans, ok := <-results
+	return ans, ok
 }
 
 // PowHeader builds the X-DS-PoW-Response value for targetPath.

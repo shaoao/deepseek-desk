@@ -47,17 +47,23 @@ const (
 // WebKit page via window.__deepmac (see bridgeHelperJS). Cookies, tokens and
 // browser environment never enter Go.
 type BridgeTransport struct {
-	mu      sync.RWMutex
-	ev      EvalFunc
-	gen     atomic.Int64
-	Metrics BridgeMetrics
-	cookie  string // transient Cookie header for the native TTS WebSocket
-	ttsBase string // test override for the TTS websocket base (empty = chat.deepseek.com)
+	mu        sync.RWMutex
+	ev        EvalFunc
+	gen       atomic.Int64
+	injectMu  sync.Mutex
+	helperGen atomic.Int64
+	Metrics   BridgeMetrics
+	cookie    string // transient Cookie header for the native TTS WebSocket
+	ttsBase   string // test override for the TTS websocket base (empty = chat.deepseek.com)
 }
 
 // NewBridge returns a BridgeTransport with no page attached yet. Call Attach
 // once the login/bridge web view exists.
-func NewBridge() *BridgeTransport { return &BridgeTransport{} }
+func NewBridge() *BridgeTransport {
+	b := &BridgeTransport{}
+	b.helperGen.Store(-1)
+	return b
+}
 
 // Name implements Transport.
 func (b *BridgeTransport) Name() string { return "bridge" }
@@ -144,14 +150,34 @@ func (b *BridgeTransport) evalString(ctx context.Context, op, code string) (stri
 	}
 }
 
-// inject ensures window.__deepmac v5 is installed in the current page. The
-// helper checks its own version first, so a second injection is a cheap "ok".
+// inject ensures window.__deepmac v12 is installed in the current page.
+// Injecting the full helper is tens of kilobytes of JS, so remember which page
+// generation already has it: ordinary calls skip re-sending the helper and go
+// straight to their own expression. Attach/Detach bump gen, and appui calls
+// InvalidateHelper when it replaces or navigates the bridge document.
 func (b *BridgeTransport) inject(ctx context.Context, op string) error {
+	g := b.gen.Load()
+	if b.helperGen.Load() == g {
+		return nil
+	}
+	b.injectMu.Lock()
+	defer b.injectMu.Unlock()
+	g = b.gen.Load()
+	if b.helperGen.Load() == g {
+		return nil
+	}
 	if _, err := b.evalString(ctx, op, "return "+bridgeHelperJS); err != nil {
 		return err
 	}
 	b.Metrics.Injections.Add(1)
+	b.helperGen.Store(g)
 	return nil
+}
+
+// InvalidateHelper marks the page helper as missing after the WebView
+// navigates or reloads its document. The next bridge call re-injects it.
+func (b *BridgeTransport) InvalidateHelper() {
+	b.helperGen.Store(-1)
 }
 
 // jsReply is the common envelope returned by every window.__deepmac call.
@@ -204,6 +230,9 @@ func (b *BridgeTransport) callOnce(ctx context.Context, op, expr string) (jsRepl
 	}
 	raw, err := b.evalString(ctx, op, "return await "+expr)
 	if err != nil {
+		// If the document navigated underneath a cached helper, drop the
+		// cached flag so the next call re-injects instead of staying broken.
+		b.InvalidateHelper()
 		return jsReply{}, err
 	}
 	var r jsReply

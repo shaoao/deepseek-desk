@@ -2,6 +2,7 @@ package appui
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"deepmac/internal/model"
@@ -59,5 +60,41 @@ func TestReferenceNumbersFollowToolResultOrder(t *testing.T) {
 	}
 	if got := referenceOrderMap(m2)[r.URL]; got != 7 {
 		t.Fatalf("search result 7 number = %d, want 7", got)
+	}
+}
+
+func TestCitationMarkersResolveCiteIndex(t *testing.T) {
+	c1, c5, c9 := 1, 5, 9
+	m := model.Message{ID: "m-cite", Role: model.RoleAssistant, Fragments: []model.Fragment{
+		{Type: "SEARCH", Results: []model.SearchResult{
+			{URL: "https://a.example/1", Title: "结果1", CiteIndex: &c1},
+			{URL: "https://a.example/5", Title: "结果5", CiteIndex: &c5},
+			{URL: "https://a.example/9", Title: "结果9", CiteIndex: &c9},
+		}},
+		{Type: model.FragResponse, Content: "九校联盟[citation:5][citation:9]，顶尖梯队[citation:1]。"},
+	}}
+	r, ok := resolveRef(m, 4) // [citation:5] rewrites to zero-based 4
+	if !ok || r.URL != "https://a.example/5" {
+		t.Fatalf("resolveRef(citation:5) = %+v ok=%v", r, ok)
+	}
+	if r, ok := resolveRef(m, 8); !ok || r.URL != "https://a.example/9" {
+		t.Fatalf("resolveRef(citation:9) = %+v ok=%v", r, ok)
+	}
+	nums := referenceOrderMap(m)
+	if nums["https://a.example/5"] != 5 || nums["https://a.example/9"] != 9 {
+		t.Fatalf("citation order map = %v", nums)
+	}
+	src := refMarkdownSource(m.ID, m.Fragments[1].Content)
+	if strings.Contains(src, "[citation:") || !strings.Contains(src, refDestPrefix) {
+		t.Fatalf("citation markers were not rewritten: %q", src)
+	}
+	if got := stripCitationRefs(m.Fragments[1].Content); got != "九校联盟，顶尖梯队。" {
+		t.Fatalf("stripCitationRefs = %q", got)
+	}
+	a := &App{}
+	step1 := a.refSource("m-cite", "开头[citation:5]")
+	step2 := a.refSource("m-cite", "开头[citation:5]，结尾[citation:9]")
+	if strings.Contains(step1, "[citation:") || strings.Contains(step2, "[citation:") {
+		t.Fatalf("incremental citation rewrite failed: %q / %q", step1, step2)
 	}
 }

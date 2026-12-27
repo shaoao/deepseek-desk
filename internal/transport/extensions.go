@@ -207,42 +207,62 @@ func (b *BridgeTransport) UploadFile(ctx context.Context, name, mime string, dat
 	if err != nil {
 		return "", &Error{Kind: ErrPoW, Op: op, Detail: "encode header"}
 	}
-	if err := b.inject(ctx, op); err != nil {
-		return "", err
-	}
-	raw, err := b.evalString(ctx, "upload_begin", "return await window.__deepmac.uploadBegin("+jsStringLit(name)+", "+jsStringLit(mime)+", "+jsStringLit(header)+")")
-	if err != nil {
-		return "", err
-	}
-	id := strings.TrimSpace(raw)
-	if unq, uerr := strconv.Unquote(id); uerr == nil {
-		id = unq
-	}
-	if id == "" {
-		return "", &Error{Kind: ErrProtocol, Op: op, Detail: "missing upload id"}
-	}
-	// 1.5 MiB raw per chunk -> 2 MiB base64 strings.
-	const chunkSize = 1536 * 1024
-	for off := 0; off < len(data); off += chunkSize {
-		if err := ctx.Err(); err != nil {
-			return "", &Error{Kind: ErrCanceled, Op: op}
-		}
-		end := off + chunkSize
-		if end > len(data) {
-			end = len(data)
-		}
-		b64 := base64.StdEncoding.EncodeToString(data[off:end])
-		if _, err := b.evalString(ctx, "upload_chunk", "return window.__deepmac.uploadChunk("+jsStringLit(id)+", "+jsStringLit(b64)+")"); err != nil {
+	// Common screenshots and small documents upload in one page call: fewer
+	// bridge round-trips means the chip finishes almost immediately. Larger
+	// files still use chunked upload so a multi-megabyte base64 literal never
+	// crosses the bridge in one evaluation.
+	const singleUploadMax = 4 * 1024 * 1024
+	var r jsReply
+	if len(data) <= singleUploadMax {
+		if err := b.inject(ctx, op); err != nil {
 			return "", err
 		}
-	}
-	raw, err = b.evalString(ctx, "upload_finish", "return await window.__deepmac.uploadFinish("+jsStringLit(id)+")")
-	if err != nil {
-		return "", err
-	}
-	var r jsReply
-	if raw == "" || json.Unmarshal([]byte(raw), &r) != nil {
-		return "", &Error{Kind: ErrProtocol, Op: op, Detail: "malformed upload reply"}
+		b64 := base64.StdEncoding.EncodeToString(data)
+		raw, err := b.evalString(ctx, "upload_file", "return await window.__deepmac.uploadFile("+
+			jsStringLit(b64)+", "+jsStringLit(name)+", "+jsStringLit(mime)+", "+jsStringLit(header)+")")
+		if err != nil {
+			return "", err
+		}
+		if raw == "" || json.Unmarshal([]byte(raw), &r) != nil {
+			return "", &Error{Kind: ErrProtocol, Op: op, Detail: "malformed upload reply"}
+		}
+	} else {
+		if err := b.inject(ctx, op); err != nil {
+			return "", err
+		}
+		raw, err := b.evalString(ctx, "upload_begin", "return await window.__deepmac.uploadBegin("+jsStringLit(name)+", "+jsStringLit(mime)+", "+jsStringLit(header)+")")
+		if err != nil {
+			return "", err
+		}
+		id := strings.TrimSpace(raw)
+		if unq, uerr := strconv.Unquote(id); uerr == nil {
+			id = unq
+		}
+		if id == "" {
+			return "", &Error{Kind: ErrProtocol, Op: op, Detail: "missing upload id"}
+		}
+		// 1.5 MiB raw per chunk -> 2 MiB base64 strings.
+		const chunkSize = 1536 * 1024
+		for off := 0; off < len(data); off += chunkSize {
+			if err := ctx.Err(); err != nil {
+				return "", &Error{Kind: ErrCanceled, Op: op}
+			}
+			end := off + chunkSize
+			if end > len(data) {
+				end = len(data)
+			}
+			b64 := base64.StdEncoding.EncodeToString(data[off:end])
+			if _, err := b.evalString(ctx, "upload_chunk", "return window.__deepmac.uploadChunk("+jsStringLit(id)+", "+jsStringLit(b64)+")"); err != nil {
+				return "", err
+			}
+		}
+		raw, err = b.evalString(ctx, "upload_finish", "return await window.__deepmac.uploadFinish("+jsStringLit(id)+")")
+		if err != nil {
+			return "", err
+		}
+		if raw == "" || json.Unmarshal([]byte(raw), &r) != nil {
+			return "", &Error{Kind: ErrProtocol, Op: op, Detail: "malformed upload reply"}
+		}
 	}
 	if err := envelopeError(op, r); err != nil {
 		return "", err
@@ -264,8 +284,9 @@ func (b *BridgeTransport) waitFileReady(ctx context.Context, fid string) error {
 	const op = "upload_file"
 	path := "/api/v0/file/fetch_files?file_ids=" + url.QueryEscape(fid)
 	expr := "window.__deepmac.getJSON(" + jsStringLit(path) + ")"
-	ticker := time.NewTicker(350 * time.Millisecond)
-	defer ticker.Stop()
+	// Poll immediately (the upload response often arrives just before the
+	// parser flips to SUCCESS), then ramp up to a calm 320ms cadence.
+	delay := 70 * time.Millisecond
 	for {
 		r, err := b.callAPI(ctx, "fetch_files", expr)
 		if err != nil {
@@ -296,7 +317,13 @@ func (b *BridgeTransport) waitFileReady(ctx context.Context, fid string) error {
 				return &Error{Kind: ErrTimeout, Op: op}
 			}
 			return &Error{Kind: ErrCanceled, Op: op}
-		case <-ticker.C:
+		case <-time.After(delay):
+		}
+		if delay < 320*time.Millisecond {
+			delay += 55 * time.Millisecond
+			if delay > 320*time.Millisecond {
+				delay = 320 * time.Millisecond
+			}
 		}
 	}
 }

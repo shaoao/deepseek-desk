@@ -99,7 +99,7 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 					t0 := a.sendAnimAt
 					dur := sendAnimDuration(style)
 					bubble.Draw(func(pt *ui.Painter, r ui.Rect) {
-						sendAnimBackground(pt, r, p, style, t0, dur)
+						sendAnimBackground(pt, r, p, style, t0, dur, 18)
 					}).DrawOver(func(pt *ui.Painter, r ui.Rect) {
 						sendAnimForeground(pt, r, p, style, t0, dur, text)
 					})

@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.50"
+const Version = "0.6.51"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -242,10 +242,12 @@ type App struct {
 	batchExportScroll ui.ScrollState
 	batchExportStatus string
 
-	// Mini always-on-top reader window.
-	miniWin         *mygo.Window
-	miniOpen        bool
+	// Mini always-on-top reader mode (same window morphs between the full
+	// chat and the compact 420×620 reader).
+	miniMode        bool
 	miniPinned      bool
+	miniMorphGen    atomic.Int64
+	mainWinBounds   mygo.Rectangle
 	miniList        ui.ListState
 	miniListSession string
 	miniInput       string
@@ -630,9 +632,6 @@ func (a *App) Start() {
 			if w := a.win; w != nil && !w.IsDestroyed() {
 				w.Update(func() {})
 			}
-			if m := a.miniWin; m != nil && !m.IsDestroyed() {
-				m.Update(func() {})
-			}
 		})
 	})
 	i18n.SetEnglish(a.svc.Settings().Language == "en")
@@ -696,9 +695,6 @@ func FocusExisting() {
 func (a *App) redraw() {
 	if w := a.win; w != nil && !w.IsDestroyed() {
 		w.Update(func() {})
-	}
-	if m := a.miniWin; m != nil && !m.IsDestroyed() {
-		m.Update(func() {})
 	}
 }
 
@@ -838,10 +834,16 @@ func (a *App) Shutdown() {
 	a.thinkH = map[string]float32{}
 	a.previews = map[string]ui.ImageSource{}
 	a.editPreviews = map[string]ui.ImageSource{}
-	if m := a.miniWin; m != nil && !m.IsDestroyed() {
-		m.Close()
+	if a.miniMode {
+		if w := a.win; w != nil && !w.IsDestroyed() {
+			if a.mainWinBounds.Width > 0 && a.mainWinBounds.Height > 0 {
+				w.SetMinimumSize(780, 560)
+				w.SetBounds(a.mainWinBounds)
+			}
+			w.SetAlwaysOnTop(false)
+		}
+		a.miniMode = false
 	}
-	a.miniWin = nil
 	if a.globalReg != "" {
 		mygo.GlobalShortcut.Unregister(a.globalReg)
 		a.globalReg = ""

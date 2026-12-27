@@ -1,8 +1,6 @@
 package appui
 
 import (
-	"archive/zip"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +41,7 @@ type exportSession struct {
 type exportBundle struct {
 	App        string          `json:"app"`
 	Version    string          `json:"version"`
+	UserName   string          `json:"user_name,omitempty"`
 	ExportedAt string          `json:"exported_at"`
 	Sessions   []exportSession `json:"sessions"`
 }
@@ -79,6 +78,7 @@ func (a *App) buildExportBundle(ids []string) exportBundle {
 	}
 	b := exportBundle{
 		App: "DeepMac", Version: Version,
+		UserName:   strings.TrimSpace(snap.User.Name),
 		ExportedAt: time.Now().Format(time.RFC3339),
 	}
 	seen := map[string]bool{}
@@ -393,57 +393,101 @@ func markdownToHTML(src string) string {
 const exportPDFCSS = `
 @page { size: A4; margin: 0; }
 * { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; }
+html, body { margin: 0; padding: 0; background: #fff; }
 body {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
-  color: #1d1d1f; font-size: 10.5pt; line-height: 1.78;
+  color: #1d1d1f; font-size: 10.3pt; line-height: 1.78;
   -webkit-font-smoothing: antialiased; word-break: break-word;
 }
 .cover {
-  height: 297mm; padding: 30mm 24mm 24mm 24mm; page-break-after: always;
-  background: linear-gradient(155deg, #f5f8ff 0%, #eef2ff 48%, #f7f4ff 100%);
+  position: relative; overflow: hidden;
+  height: 297mm; padding: 24mm 22mm 20mm 22mm; page-break-after: always;
+  background: linear-gradient(158deg, #f7f9ff 0%, #eef2ff 46%, #fbf6ff 100%);
   display: flex; flex-direction: column; justify-content: space-between;
 }
+.cover .orb { position: absolute; border-radius: 50%; pointer-events: none; }
+.cover .orb.a { width: 230px; height: 230px; right: -70px; top: -80px; background: radial-gradient(circle, rgba(104,124,255,.20), rgba(104,124,255,0) 70%); }
+.cover .orb.b { width: 280px; height: 280px; left: -110px; bottom: 30px; background: radial-gradient(circle, rgba(155,120,255,.16), rgba(155,120,255,0) 70%); }
+.cover .brand { display: flex; align-items: center; gap: 11px; position: relative; }
 .cover .mark {
-  width: 54px; height: 54px; border-radius: 15px;
-  background: linear-gradient(145deg, #4d6bfe, #6b5cff);
-  color: #fff; font-size: 24px; font-weight: 700; text-align: center; line-height: 54px;
-  letter-spacing: -1px; box-shadow: 0 10px 24px rgba(77,107,254,.22);
+  width: 42px; height: 42px; border-radius: 12px;
+  background: linear-gradient(145deg, #4d6bfe, #6d5cff);
+  color: #fff; font-size: 20px; font-weight: 720; text-align: center; line-height: 42px;
+  letter-spacing: -0.6px; box-shadow: 0 10px 24px rgba(77,107,254,.24);
 }
-.cover h1 { margin: 26px 0 10px; font-size: 32pt; font-weight: 760; letter-spacing: -1.2px; line-height: 1.18; }
-.cover .sub { margin: 0; color: #6e6e73; font-size: 12.5pt; line-height: 1.7; max-width: 130mm; }
-.cover .meta { display: flex; gap: 30px; border-top: 1px solid rgba(60,60,67,.14); padding-top: 18px; }
-.cover .meta .k { font-size: 8.5pt; color: #86868b; letter-spacing: .4px; text-transform: uppercase; margin-bottom: 3px; }
-.cover .meta .v { font-size: 11pt; font-weight: 600; color: #1d1d1f; }
-.cover .toc { margin-top: 26px; }
-.cover .toc-title { font-size: 9pt; font-weight: 700; color: #86868b; letter-spacing: .5px; text-transform: uppercase; margin-bottom: 10px; }
-.cover .toc-item { display: flex; gap: 10px; font-size: 10.5pt; color: #3a3a3c; padding: 4px 0; }
-.cover .toc-item .n { color: #8e98b8; width: 20px; font-variant-numeric: tabular-nums; }
-.sheet { padding: 20mm 20mm 24mm 20mm; }
-.session { padding-top: 2mm; }
+.cover .brand-name { font-size: 12.5pt; font-weight: 680; letter-spacing: -.1px; color: #1d1d1f; line-height: 1.2; }
+.cover .brand-sub { font-size: 7.6pt; font-weight: 640; letter-spacing: 1.5px; text-transform: uppercase; color: #86868b; margin-top: 2px; }
+.cover .hero { position: relative; margin-top: 24mm; }
+.cover .eyebrow {
+  display: inline-block; padding: 4px 11px; border-radius: 999px;
+  background: rgba(77,107,254,.10); color: #4a5ff0;
+  font-size: 8.4pt; font-weight: 650; letter-spacing: .3px; margin-bottom: 14px;
+}
+.cover h1 { margin: 0 0 12px; font-size: 34pt; font-weight: 760; letter-spacing: -1.5px; line-height: 1.16; color: #151517; max-width: 158mm; }
+.cover .sub { margin: 0; color: #6e6e73; font-size: 12pt; line-height: 1.7; max-width: 132mm; }
+.cover .owner { display: flex; align-items: center; gap: 11px; margin-top: 20px; }
+.cover .owner .avatar {
+  width: 34px; height: 34px; border-radius: 50%; text-align: center; line-height: 34px;
+  background: linear-gradient(145deg, #5a72ff, #8b6cff); color: #fff; font-size: 12.5pt; font-weight: 680;
+  box-shadow: 0 6px 16px rgba(77,107,254,.22);
+}
+.cover .owner .k { font-size: 7.5pt; font-weight: 650; letter-spacing: .7px; text-transform: uppercase; color: #86868b; }
+.cover .owner .v { font-size: 11.5pt; font-weight: 620; color: #1d1d1f; }
+.cover .lower { position: relative; }
+.cover .toc {
+  background: rgba(255,255,255,.74); border: 1px solid rgba(77,107,254,.14);
+  border-radius: 16px; padding: 14px 16px 12px 16px; margin-bottom: 18px;
+  box-shadow: 0 14px 36px rgba(56,72,150,.08);
+}
+.cover .toc-title { font-size: 8pt; font-weight: 700; color: #86868b; letter-spacing: 1.1px; text-transform: uppercase; margin-bottom: 8px; }
+.cover .toc-item { display: flex; align-items: center; gap: 9px; font-size: 10pt; font-weight: 520; color: #303034; padding: 4px 0; }
+.cover .toc-item .n {
+  width: 22px; height: 22px; line-height: 22px; text-align: center; border-radius: 7px;
+  background: rgba(77,107,254,.10); color: #4d5ff0; font-size: 8pt; font-weight: 700;
+  font-variant-numeric: tabular-nums; flex: none;
+}
+.cover .meta { display: flex; gap: 28px; border-top: 1px solid rgba(60,60,67,.14); padding-top: 14px; }
+.cover .meta .k { font-size: 7.6pt; color: #86868b; letter-spacing: .6px; text-transform: uppercase; margin-bottom: 2px; }
+.cover .meta .v { font-size: 10.8pt; font-weight: 620; color: #1d1d1f; }
+
+.sheet { padding: 17mm 17mm 20mm 17mm; }
+.session { padding-top: 1mm; }
 .session + .session { page-break-before: always; }
-.session-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 8mm; padding-bottom: 5mm; border-bottom: 1px solid #e5e5ea; }
-.session-head .bar { width: 4px; min-height: 34px; border-radius: 2px; background: #4d6bfe; margin-top: 4px; }
-.session-head h2 { margin: 0 0 5px; font-size: 20pt; font-weight: 740; letter-spacing: -.5px; line-height: 1.3; color: #1d1d1f; }
-.session-head .meta { color: #86868b; font-size: 9pt; }
-.msg { margin: 0 0 7mm 0; page-break-inside: auto; }
-.msg .role { font-size: 7.8pt; font-weight: 700; letter-spacing: .7px; text-transform: uppercase; color: #86868b; margin-bottom: 4px; }
-.msg.user .body {
-  background: #f5f5f7; border-radius: 11px; padding: 10px 14px;
-  border: 1px solid #ececf0; font-size: 10.5pt; line-height: 1.7;
+.session-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 7mm; padding-bottom: 4.5mm; border-bottom: 1px solid #e7e8ee; }
+.session-head .idx {
+  width: 34px; height: 34px; line-height: 34px; text-align: center; flex: none;
+  border-radius: 10px; background: rgba(77,107,254,.10); color: #4d5ff0;
+  font-size: 11pt; font-weight: 720; font-variant-numeric: tabular-nums; margin-top: 2px;
 }
-.msg.assistant .role { color: #4d6bfe; }
+.session-head h2 { margin: 0 0 4px; font-size: 19pt; font-weight: 740; letter-spacing: -.5px; line-height: 1.3; color: #151517; }
+.session-head .meta { color: #86868b; font-size: 8.8pt; font-weight: 500; }
+.msg { margin: 0 0 6.5mm 0; page-break-inside: auto; }
+.msg .role {
+  display: inline-block; padding: 2px 8px; border-radius: 999px; margin-bottom: 5px;
+  font-size: 7.6pt; font-weight: 700; letter-spacing: .45px; text-transform: uppercase;
+  color: #6e6e73; background: #f2f2f7;
+}
+.msg.user .role { background: rgba(77,107,254,.10); color: #4658e8; }
+.msg.user .body {
+  background: #f7f8fc; border-radius: 12px; padding: 10px 14px;
+  border: 1px solid #e8ebf4; font-size: 10.3pt; line-height: 1.72;
+}
+.msg.assistant .role { background: transparent; color: #4d6bfe; padding-left: 0; }
+.msg.assistant .role::before {
+  content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: #4d6bfe; margin-right: 5px; vertical-align: 1px;
+}
 .md p { margin: 0 0 7px; }
 .md p:last-child { margin-bottom: 0; }
-.md h1, .md h2, .md h3, .md h4 { margin: 14px 0 6px; font-weight: 700; letter-spacing: -.2px; line-height: 1.35; }
+.md h1, .md h2, .md h3, .md h4 { margin: 14px 0 6px; font-weight: 700; letter-spacing: -.2px; line-height: 1.35; color: #1d1d1f; }
 .md h1 { font-size: 15pt; } .md h2 { font-size: 13.5pt; } .md h3 { font-size: 12pt; } .md h4 { font-size: 11pt; }
 .md ul, .md ol { margin: 4px 0 8px; padding-left: 20px; }
 .md li { margin: 2px 0; }
-.md blockquote { margin: 8px 0; padding: 3px 12px; border-left: 3px solid #c7d0ff; color: #515154; background: #f8f9ff; border-radius: 0 6px 6px 0; }
+.md blockquote { margin: 8px 0; padding: 4px 12px; border-left: 3px solid #c7d0ff; color: #515154; background: #f8f9ff; border-radius: 0 7px 7px 0; }
 .md code { font-family: "SF Mono", Menlo, Monaco, monospace; font-size: 9pt; background: #f2f2f7; padding: 1px 4px; border-radius: 4px; color: #2c2c2e; }
-.md pre { margin: 8px 0; padding: 10px 12px; background: #f6f7fa; border: 1px solid #e7e8ef; border-radius: 9px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.md pre { margin: 8px 0; padding: 10px 12px; background: #f6f7fa; border: 1px solid #e7e8ef; border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; page-break-inside: avoid; }
 .md pre code { background: transparent; padding: 0; font-size: 8.6pt; line-height: 1.55; color: #24292f; white-space: pre-wrap; }
-.md table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 9.3pt; }
+.md table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 9.3pt; page-break-inside: avoid; }
 .md th, .md td { border: 1px solid #e5e5ea; padding: 5px 8px; text-align: left; vertical-align: top; }
 .md th { background: #f5f5f7; font-weight: 650; }
 .md hr { border: none; border-top: 1px solid #e5e5ea; margin: 10px 0; }
@@ -452,17 +496,45 @@ body {
 .msg.user .body p { margin: 0 0 4px; } .msg.user .body p:last-child { margin: 0; }
 `
 
+func exportInitial(name string) string {
+	for _, r := range strings.TrimSpace(name) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return strings.ToUpper(string(r))
+		}
+	}
+	return "D"
+}
+
 func buildExportHTML(bundle exportBundle, dark bool) string {
 	var b strings.Builder
 	b.WriteString(`<!doctype html><html><head><meta charset="utf-8"><title>DeepMac Export</title><style>`)
 	b.WriteString(exportPDFCSS)
 	b.WriteString(`</style></head><body>`)
-	// Cover page.
-	b.WriteString(`<section class="cover"><div>`)
-	b.WriteString(`<div class="mark">D</div>`)
-	b.WriteString(`<h1>` + html.EscapeString(T("对话导出")) + `</h1>`)
-	b.WriteString(`<p class="sub">` + html.EscapeString(T("由 DeepMac 导出的对话记录，保留完整的提问与回答，适合存档、阅读与分享。")) + `</p>`)
-	if len(bundle.Sessions) > 0 {
+	// Cover page: brand, hero title (the conversation name for a single chat),
+	// owner badge, table of contents and export metadata.
+	b.WriteString(`<section class="cover"><div class="orb a"></div><div class="orb b"></div>`)
+	b.WriteString(`<div class="brand"><div class="mark">D</div><div>`)
+	b.WriteString(`<div class="brand-name">DeepMac</div>`)
+	b.WriteString(`<div class="brand-sub">` + html.EscapeString(T("对话存档")) + `</div></div></div>`)
+	b.WriteString(`<div class="hero">`)
+	b.WriteString(`<div class="eyebrow">` + html.EscapeString(T("对话导出")) + `</div>`)
+	coverTitle := T("对话导出")
+	coverSub := T("由 DeepMac 导出的对话记录，保留完整的提问与回答，适合存档、阅读与分享。")
+	if len(bundle.Sessions) == 1 {
+		if t := strings.TrimSpace(bundle.Sessions[0].Title); t != "" {
+			coverTitle = t
+		}
+		coverSub = fmt.Sprintf(T("%d 条消息 · 保留完整的提问与回答"), len(bundle.Sessions[0].Messages))
+	}
+	b.WriteString(`<h1>` + html.EscapeString(coverTitle) + `</h1>`)
+	b.WriteString(`<p class="sub">` + html.EscapeString(coverSub) + `</p>`)
+	if name := strings.TrimSpace(bundle.UserName); name != "" {
+		b.WriteString(`<div class="owner"><div class="avatar">` + html.EscapeString(exportInitial(name)) + `</div><div>`)
+		b.WriteString(`<div class="k">` + html.EscapeString(T("导出给")) + `</div>`)
+		b.WriteString(`<div class="v">` + html.EscapeString(name) + `</div></div></div>`)
+	}
+	b.WriteString(`</div><div class="lower">`)
+	if len(bundle.Sessions) > 1 {
 		b.WriteString(`<div class="toc"><div class="toc-title">` + html.EscapeString(T("目录")) + `</div>`)
 		for i, s := range bundle.Sessions {
 			title := s.Title
@@ -473,14 +545,14 @@ func buildExportHTML(bundle exportBundle, dark bool) string {
 		}
 		b.WriteString(`</div>`)
 	}
-	b.WriteString(`</div><div class="meta">`)
+	b.WriteString(`<div class="meta">`)
 	fmt.Fprintf(&b, `<div><div class="k">%s</div><div class="v">v%s</div></div>`, html.EscapeString(T("版本")), html.EscapeString(bundle.Version))
 	fmt.Fprintf(&b, `<div><div class="k">%s</div><div class="v">%d</div></div>`, html.EscapeString(T("对话数量")), len(bundle.Sessions))
 	exported := bundle.ExportedAt
 	if t, err := time.Parse(time.RFC3339, bundle.ExportedAt); err == nil {
 		exported = t.Format("2006-01-02 15:04")
 	}
-	fmt.Fprintf(&b, `<div><div class="k">%s</div><div class="v">%s</div></div></div></section>`, html.EscapeString(T("导出时间")), html.EscapeString(exported))
+	fmt.Fprintf(&b, `<div><div class="k">%s</div><div class="v">%s</div></div></div></div></section>`, html.EscapeString(T("导出时间")), html.EscapeString(exported))
 
 	b.WriteString(`<main class="sheet">`)
 	for si, s := range bundle.Sessions {
@@ -492,7 +564,7 @@ func buildExportHTML(bundle exportBundle, dark bool) string {
 		if strings.TrimSpace(title) == "" {
 			title = T("未命名对话")
 		}
-		b.WriteString(`<div class="session-head"><div class="bar"></div><div>`)
+		fmt.Fprintf(&b, `<div class="session-head"><div class="idx">%02d</div><div>`, si+1)
 		b.WriteString(`<h2>` + html.EscapeString(title) + `</h2>`)
 		metaBits := []string{}
 		if s.UpdatedAt != "" {
@@ -549,46 +621,48 @@ func uniqueExportPath(dir, name string) string {
 }
 
 func exportStamp() string {
-	now := time.Now()
-	return now.Format("20060102-150405")
+	return time.Now().Format("2006-01-02_1504")
 }
 
-// buildMarkdownZip writes an index and one well-formatted Markdown file per conversation.
-func buildMarkdownZip(bundle exportBundle) ([]byte, error) {
-	var buf bytes.Buffer
-	zw := zip.NewWriter(&buf)
-	now := time.Now()
-	var idx strings.Builder
-	idx.WriteString("# " + T("对话导出") + "\n\n")
-	fmt.Fprintf(&idx, "> DeepMac v%s · %s · %s：%d\n\n", Version, now.Format("2006-01-02 15:04"), T("对话数量"), len(bundle.Sessions))
-	idx.WriteString("| # | " + T("对话") + " | " + T("消息") + " | " + T("更新时间") + " |\n|---|---|---:|---|\n")
+// buildMarkdownDocument renders the selected conversations as one clean
+// Markdown file: a single chat directly, several chats with a linked table of
+// contents and page breaks between them.
+func buildMarkdownDocument(bundle exportBundle) string {
+	if len(bundle.Sessions) == 1 {
+		return sessionToMarkdown(bundle.Sessions[0], 1)
+	}
+	var b strings.Builder
+	b.WriteString("# " + T("对话导出") + "\n\n")
+	fmt.Fprintf(&b, "> DeepMac v%s · %s · %s：%d\n\n", Version, displayTime(timeFromISO(bundle.ExportedAt)), T("对话数量"), len(bundle.Sessions))
+	b.WriteString("## " + T("目录") + "\n\n")
 	for i, es := range bundle.Sessions {
 		title := es.Title
 		if strings.TrimSpace(title) == "" {
 			title = T("未命名对话")
 		}
-		name := fmt.Sprintf("%02d-%s.md", i+1, safeExportName(title))
-		md := sessionToMarkdown(es, i)
-		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: now})
-		if err != nil {
-			return nil, err
+		fmt.Fprintf(&b, "%d. [%s](#session-%02d)\n", i+1, title, i+1)
+	}
+	for i, es := range bundle.Sessions {
+		fmt.Fprintf(&b, "\n\n<div id=\"session-%02d\"></div>\n\n", i+1)
+		b.WriteString(sessionToMarkdown(es, i))
+		b.WriteString("\n")
+	}
+	return b.String()
+}
+
+// exportFileBase builds a descriptive, filesystem-safe filename that carries
+// the conversation title (or the batch size) and a readable export time.
+func exportFileBase(bundle exportBundle) string {
+	stamp := exportStamp()
+	if len(bundle.Sessions) == 1 {
+		title := bundle.Sessions[0].Title
+		if strings.TrimSpace(title) == "" {
+			title = T("未命名对话")
 		}
-		if _, err := w.Write([]byte(md)); err != nil {
-			return nil, err
-		}
-		fmt.Fprintf(&idx, "| %02d | %s | %d | %s |\n", i+1, strings.ReplaceAll(title, "|", "\\|"), len(es.Messages), displayTime(timeFromISO(es.UpdatedAt)))
+		return "DeepMac-" + safeExportName(title) + "-" + stamp
 	}
-	w, err := zw.CreateHeader(&zip.FileHeader{Name: "index.md", Method: zip.Deflate, Modified: now})
-	if err != nil {
-		return nil, err
-	}
-	if _, err := w.Write([]byte(idx.String())); err != nil {
-		return nil, err
-	}
-	if err := zw.Close(); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	noun := strings.Join(strings.Fields(T("对话导出")), "-")
+	return fmt.Sprintf("DeepMac-%s-%d-%s", noun, len(bundle.Sessions), stamp)
 }
 
 // htmlToPDF renders an HTML document to PDF through a short-lived hidden
@@ -761,17 +835,13 @@ func (a *App) doExport(ids []string, format string) (string, error) {
 		return "", errors.New(T("没有可导出的对话内容"))
 	}
 	dir := defaultExportDir()
-	base := "DeepMac-Export-" + exportStamp()
+	base := exportFileBase(bundle)
 	var data []byte
 	var ext string
 	switch format {
 	case "md":
-		ext = ".zip"
-		z, err := buildMarkdownZip(bundle)
-		if err != nil {
-			return "", err
-		}
-		data = z
+		ext = ".md"
+		data = []byte(buildMarkdownDocument(bundle))
 	case "json":
 		ext = ".json"
 		j, err := json.MarshalIndent(bundle, "", "  ")
@@ -800,7 +870,7 @@ func (a *App) doExport(ids []string, format string) (string, error) {
 func exportFormatMeta(format string) (title, desc, ext string, icon *ui.SVG) {
 	switch format {
 	case "md":
-		return "Markdown", T("每个对话生成排版清晰的 Markdown 文件，并附带目录，打包为 ZIP"), ".zip", iconPage
+		return "Markdown", T("直接导出排版清晰的 Markdown 文件，可直接用任意编辑器打开"), ".md", iconPage
 	case "json":
 		return "JSON", T("完整结构化数据，包含角色、时间与思考内容，方便备份与二次处理"), ".json", iconCode
 	default:
@@ -823,19 +893,27 @@ func (a *App) exportSheetOverlay(c *ui.Context, p palette, snap service.Snapshot
 		Modal().Center().Material(glass.Blur{Radius: 26}).
 		Background(ui.RGBA(0, 0, 0, p.scrimA)).OnClick(closeSheet)
 	layer.Children(func() {
-		card := ui.Column(c).Key("export-card").Width(540).MaxWidthPercent(92).
-			Background(p.surface).Border(1, p.borderStrong).Radius(22).
+		card := ui.Column(c).Key("export-card").Width(556).MaxWidthPercent(92).
+			Background(p.surface).Border(1, p.borderStrong).Radius(24).
 			Shadow(0, 26, 68, 0, shadowColor(p, 0.45)).Clip()
 		card.OnClick(func() {})
 		card.Children(func() {
 			// Header.
-			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(12).Padding(22, 24, 14, 24).Children(func() {
-				tile := ui.Box(c).Size(34, 34).Radius(10).Center().Background(p.accent.Alpha(0.13)).Shrink(0)
-				tile.Children(func() { ui.Icon(c, iconDownload).Size(16, 16).TextColor(p.accent) })
-				ui.Column(c).Grow(1).Gap(3).Children(func() {
+			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(12).Padding(22, 24, 15, 24).Children(func() {
+				tile := ui.Box(c).Size(36, 36).Radius(11).Center().Background(p.accent.Alpha(0.13)).Shrink(0)
+				tile.Children(func() { ui.Icon(c, iconDownload).Size(17, 17).TextColor(p.accent) })
+				ui.Column(c).Grow(1).Gap(3).Clip().Children(func() {
 					ui.Text(c, T("导出对话")).FontSize(18).FontWeight(680).LetterSpacing(-0.25).TextColor(p.text)
-					ui.Text(c, fmt.Sprintf(T("已选择 %d 个对话，选择导出格式"), len(a.batchExportIDs))).
-						FontSize(12).LineHeight(1.45).TextColor(p.muted)
+					summary := fmt.Sprintf(T("已选择 %d 个对话，选择导出格式"), len(a.batchExportIDs))
+					if len(a.batchExportIDs) == 1 {
+						for _, s := range snap.Sessions {
+							if s.ID == a.batchExportIDs[0] {
+								summary = fmt.Sprintf(T("将导出「%s」，选择导出格式"), chatTitleDisplay(s.DisplayTitle()))
+								break
+							}
+						}
+					}
+					ui.Text(c, summary).FontSize(12).LineHeight(1.45).TextColor(p.muted).MaxLines(1)
 				})
 				if !a.batchExportBusy {
 					iconButton(c, p, iconX, 28, T("关闭导出"), closeSheet)
@@ -867,8 +945,8 @@ func (a *App) exportSheetOverlay(c *ui.Context, p palette, snap service.Snapshot
 				for _, f := range []string{"md", "json", "pdf"} {
 					f := f
 					title, desc, ext, icon := exportFormatMeta(f)
-					row := ui.Row(c).Key("export-opt:"+f).FillWidth().AlignItems(ui.Center).Gap(12).
-						Padding(11, 12, 11, 12).Radius(13).Background(p.sidebarSolid).
+					row := ui.Row(c).Key("export-opt:"+f).FillWidth().AlignItems(ui.Center).Gap(13).
+						Padding(12, 13, 12, 13).Radius(14).Background(p.sidebarSolid).
 						Border(1, p.hairline).Cursor(ui.CursorPointer).
 						Label(T("导出为") + " " + title).OnClick(func() { a.startExport(f) })
 					if row.Hovered() {
@@ -876,13 +954,13 @@ func (a *App) exportSheetOverlay(c *ui.Context, p palette, snap service.Snapshot
 							BorderColor(row.AnimateColor("exp-opt-bd", p.accent.Alpha(0.45), motionHover))
 					}
 					row.Children(func() {
-						it := ui.Box(c).Size(34, 34).Radius(10).Center().Background(p.accent.Alpha(0.10)).Shrink(0)
-						it.Children(func() { ui.Icon(c, icon).Size(16, 16).TextColor(p.accent) })
+						it := ui.Box(c).Size(36, 36).Radius(11).Center().Background(p.accent.Alpha(0.10)).Shrink(0)
+						it.Children(func() { ui.Icon(c, icon).Size(17, 17).TextColor(p.accent) })
 						ui.Column(c).Grow(1).Gap(3).Clip().Children(func() {
 							ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-								ui.Text(c, title).FontSize(13.5).FontWeight(640).TextColor(p.text)
-								ui.Text(c, ext).FontSize(10).FontWeight(560).TextColor(p.faint).
-									Background(p.surfaceHov).Padding(1, 5).Radius(6)
+								ui.Text(c, title).FontSize(13.5).FontWeight(650).TextColor(p.text)
+								ui.Text(c, ext).FontSize(10).FontWeight(600).TextColor(p.accent).
+									Background(p.accent.Alpha(0.10)).Padding(1, 6).Radius(6)
 							})
 							ui.Text(c, desc).FontSize(11).LineHeight(1.42).TextColor(p.muted).MaxLines(2)
 						})
@@ -892,7 +970,7 @@ func (a *App) exportSheetOverlay(c *ui.Context, p palette, snap service.Snapshot
 				}
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(2, 2, 0, 2).Children(func() {
 					ui.Icon(c, iconInfo).Size(11, 11).TextColor(p.faint).Shrink(0)
-					ui.Text(c, T("导出文件会保存到「下载」文件夹，并在访达中定位")).FontSize(10.5).TextColor(p.faint)
+					ui.Text(c, T("文件名包含对话名称与导出时间，保存到「下载」文件夹后自动定位")).FontSize(10.5).TextColor(p.faint)
 				})
 			})
 		})

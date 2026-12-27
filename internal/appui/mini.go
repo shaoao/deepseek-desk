@@ -2,8 +2,10 @@ package appui
 
 import (
 	"log"
+	"math"
 	"runtime/debug"
 	"strings"
+	"time"
 
 	"deepmac/internal/model"
 	"deepmac/internal/service"
@@ -25,68 +27,198 @@ func miniSessionTitle(snap service.Snapshot) string {
 	return T("未命名对话")
 }
 
-// toggleMiniMode opens, focuses or closes the always-on-top mini reader.
+// toggleMiniMode morphs the main window into the always-on-top mini reader
+// and back again.
 func (a *App) toggleMiniMode() {
-	if a.miniOpen {
-		if w := a.miniWin; w != nil && !w.IsDestroyed() {
-			w.Close()
+	mygo.RunOnMain(func() {
+		if a.miniMode {
+			a.restoreMainFromMini()
+		} else {
+			a.enterMiniMode()
 		}
-		return
-	}
-	a.openMiniWindow()
+	})
 }
 
-func (a *App) openMiniWindow() {
-	if a.win == nil || a.win.IsDestroyed() {
+// enterMiniMode saves the current window frame, switches to the compact
+// reader layout, pins the window on top and smoothly shrinks the window into
+// a 420×620 card anchored near the top-right of where the main window sat.
+func (a *App) enterMiniMode() {
+	w := a.win
+	if w == nil || w.IsDestroyed() || a.miniMode {
 		return
 	}
-	if a.miniWin != nil && !a.miniWin.IsDestroyed() {
-		a.miniOpen = true
-		a.miniWin.Show()
-		a.miniWin.Focus()
+	from := w.Bounds()
+	if from.Width < 200 || from.Height < 200 {
 		return
 	}
-	a.miniOpen = true
+	a.mainWinBounds = from
+	target := miniTargetBounds(from)
+	a.closeSessionMenu()
+	a.resetFindState()
+	a.batchExportOpen = false
+	a.lightboxOpen = false
+	a.closeHTMLPreviewPanel()
+	a.miniMode = true
+	a.miniPinned = true
 	a.miniList = ui.ListState{FollowEnd: true}
 	a.miniListSession = ""
 	a.miniNotice = ""
-	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:                T("DeepMac 迷你阅读"),
-		Width:                420,
-		Height:               620,
-		MinWidth:             340,
-		MinHeight:            430,
-		TitleBarStyle:        mygo.TitleBarHidden,
-		TrafficLightPosition: &mygo.Point{X: 12, Y: 12},
-		BackgroundColor:      "light-dark(#ffffff, #0b0b0d)",
-		StateKey:             "deepmac-mini",
-		AlwaysOnTop:          a.miniPinned,
-		Content:              ui.View(a.miniView),
-	})
-	a.miniWin = win
-	win.OnClosed(func() {
-		a.miniWin = nil
-		a.miniOpen = false
+	a.miniFocus = true
+	// A soft fade in the window background while the frame morphs keeps the
+	// content swap from feeling abrupt.
+	w.SetMinimumSize(340, 430)
+	w.SetAlwaysOnTop(true)
+	a.redraw()
+	a.morphWindowBounds(from, target, 300*time.Millisecond, func() {
+		w.SetMinimumSize(340, 430)
+		w.SetAlwaysOnTop(a.miniPinned)
 		a.redraw()
 	})
-	win.Focus()
+}
+
+// restoreMainFromMini grows the reader back into the saved main window frame
+// and restores the full three-pane layout, keeping the window on-screen.
+func (a *App) restoreMainFromMini() {
+	w := a.win
+	if w == nil || w.IsDestroyed() || !a.miniMode {
+		return
+	}
+	from := w.Bounds()
+	target := a.mainWinBounds
+	if target.Width < 780 || target.Height < 560 {
+		target = mygo.Rectangle{X: from.X - 300, Y: from.Y - 80, Width: 1120, Height: 780}
+		if d := mygo.Screen.DisplayMatching(target); d.WorkArea.Width > 0 {
+			wa := d.WorkArea
+			if target.Width > wa.Width {
+				target.Width = wa.Width
+			}
+			if target.Height > wa.Height {
+				target.Height = wa.Height
+			}
+			if target.X < wa.X {
+				target.X = wa.X
+			}
+			if target.Y < wa.Y {
+				target.Y = wa.Y
+			}
+			if target.X+target.Width > wa.X+wa.Width {
+				target.X = wa.X + wa.Width - target.Width
+			}
+			if target.Y+target.Height > wa.Y+wa.Height {
+				target.Y = wa.Y + wa.Height - target.Height
+			}
+		}
+	}
+	a.miniMode = false
+	a.miniPinned = false
+	w.SetAlwaysOnTop(false)
 	a.redraw()
+	a.morphWindowBounds(from, target, 320*time.Millisecond, func() {
+		w.SetMinimumSize(780, 560)
+		w.SetAlwaysOnTop(false)
+		a.redraw()
+	})
 }
 
-// miniCloseMiniWindow closes the mini window from inside its own UI.
+func miniTargetBounds(from mygo.Rectangle) mygo.Rectangle {
+	const mw, mh = 420, 620
+	t := mygo.Rectangle{
+		X:      from.X + from.Width - mw - 28,
+		Y:      from.Y + 44,
+		Width:  mw,
+		Height: mh,
+	}
+	if d := mygo.Screen.DisplayMatching(from); d.WorkArea.Width > 0 {
+		wa := d.WorkArea
+		if t.Width > wa.Width {
+			t.Width = wa.Width
+		}
+		if t.Height > wa.Height {
+			t.Height = wa.Height
+		}
+		if t.X < wa.X {
+			t.X = wa.X
+		}
+		if t.Y < wa.Y {
+			t.Y = wa.Y
+		}
+		if t.X+t.Width > wa.X+wa.Width {
+			t.X = wa.X + wa.Width - t.Width
+		}
+		if t.Y+t.Height > wa.Y+wa.Height {
+			t.Y = wa.Y + wa.Height - t.Height
+		}
+	}
+	return t
+}
+
+// morphWindowBounds animates the window frame with an ease-out cubic curve at
+// ~144 Hz, updating only bounds on the main thread. A generation counter makes
+// a new morph (e.g. restoring mid-shrink) cancel the previous one cleanly.
+func (a *App) morphWindowBounds(from, to mygo.Rectangle, duration time.Duration, done func()) {
+	gen := a.miniMorphGen.Add(1)
+	if duration <= 0 {
+		mygo.RunOnMain(func() {
+			if a.miniMorphGen.Load() != gen {
+				return
+			}
+			if w := a.win; w != nil && !w.IsDestroyed() {
+				w.SetBounds(to)
+			}
+			if done != nil {
+				done()
+			}
+		})
+		return
+	}
+	start := time.Now()
+	go func() {
+		ticker := time.NewTicker(7 * time.Millisecond)
+		defer ticker.Stop()
+		for range ticker.C {
+			t := float64(time.Since(start)) / float64(duration)
+			if t > 1 {
+				t = 1
+			}
+			e := 1 - math.Pow(1-t, 3)
+			r := mygo.Rectangle{
+				X:      from.X + int(math.Round(float64(to.X-from.X)*e)),
+				Y:      from.Y + int(math.Round(float64(to.Y-from.Y)*e)),
+				Width:  from.Width + int(math.Round(float64(to.Width-from.Width)*e)),
+				Height: from.Height + int(math.Round(float64(to.Height-from.Height)*e)),
+			}
+			last := t >= 1
+			mygo.RunOnMain(func() {
+				if a.miniMorphGen.Load() != gen {
+					return
+				}
+				if w := a.win; w != nil && !w.IsDestroyed() {
+					if last {
+						w.SetBounds(to)
+					} else {
+						w.SetBounds(r)
+					}
+				}
+				if last && done != nil {
+					done()
+				}
+			})
+			if last {
+				return
+			}
+		}
+	}()
+}
+
+// closeMiniWindow (Esc inside the reader) restores the full window.
 func (a *App) closeMiniWindow() {
-	if w := a.miniWin; w != nil && !w.IsDestroyed() {
-		w.Close()
-	}
+	a.restoreMainFromMini()
 }
 
-// focusMainFromMini brings the main window forward and closes the mini reader.
+// focusMainFromMini is the expand button: it restores the main window with
+// the same spring-free ease-out morph.
 func (a *App) focusMainFromMini() {
-	a.closeMiniWindow()
-	if w := a.win; w != nil && !w.IsDestroyed() {
-		w.Show()
-		w.Focus()
-	}
+	a.restoreMainFromMini()
 }
 
 func (a *App) submitMini() {
@@ -164,6 +296,13 @@ func (a *App) miniView(c *ui.Context) {
 	}
 
 	root := ui.Column(c).Key("mini-root").Fill().Background(p.bg)
+	if !a.bootPaint {
+		root.Transition(ui.ElementTransition{
+			Animation:    &motionMini,
+			Enter:        &ui.Motion{Opacity: 0},
+			ExitDuration: -1,
+		})
+	}
 	root.Children(func() {
 		// Header: custom drag strip with room for the traffic lights, title,
 		// and three quiet actions on the right.
@@ -175,35 +314,45 @@ func (a *App) miniView(c *ui.Context) {
 				ui.Column(c).Grow(1).Gap(1).Clip().Children(func() {
 					ui.Text(c, miniSessionTitle(snap)).FontSize(13).FontWeight(650).LetterSpacing(-0.15).
 						TextColor(p.text).MaxLines(1)
-					ui.Text(c, T("迷你阅读")+" · "+T("置顶")).FontSize(10).FontWeight(500).
+					subTitle := T("迷你阅读")
+					if a.miniPinned {
+						subTitle += " · " + T("置顶")
+					}
+					ui.Text(c, subTitle).FontSize(10).FontWeight(500).
 						TextColor(p.faint).MaxLines(1)
 				})
 				// Pin toggle: drop shadow-free accent tile when pinned.
-				pin := ui.Box(c).Key("mini-pin").Size(26, 26).Radius(8).Center().
+				pin := ui.Box(c).Key("mini-pin").Size(28, 28).Radius(9).Center().
+					Border(1, p.hairline).
 					Cursor(ui.CursorPointer).Tooltip(pickText(a.miniPinned, T("取消置顶"), T("窗口置顶"))).
 					Label(pickText(a.miniPinned, T("取消置顶"), T("窗口置顶"))).OnClick(func() {
 					a.miniPinned = !a.miniPinned
-					if w := a.miniWin; w != nil && !w.IsDestroyed() {
+					if w := a.win; w != nil && !w.IsDestroyed() {
 						w.SetAlwaysOnTop(a.miniPinned)
 					}
 					a.redraw()
 				})
-				pinBg := p.bg
+				pinBg := p.surface
 				if a.miniPinned {
-					pinBg = p.accent.Alpha(0.16)
+					pinBg = p.accent.Alpha(0.14)
 				} else if pin.Hovered() {
 					pinBg = p.surfaceHov
 				}
 				pin.Background(pin.AnimateColor("mini-pin-bg", pinBg, motionHover))
+				if a.miniPinned {
+					pin.BorderColor(p.accent.Alpha(0.28))
+				} else if pin.Hovered() {
+					pin.BorderColor(p.borderStrong)
+				}
 				pin.Children(func() {
 					ic := iconPin
 					if a.miniPinned {
 						ic = iconPinFill
 					}
-					ui.Icon(c, ic).Size(13, 13).TextColor(pick(a.miniPinned, p.accent, p.muted))
+					ui.Icon(c, ic).Size(14, 14).TextColor(pick(a.miniPinned, p.accent, p.muted))
 				})
-				expand := ui.Box(c).Key("mini-expand").Size(26, 26).Radius(8).Center().
-					Cursor(ui.CursorPointer).Tooltip(T("在主窗口打开")).Label(T("在主窗口打开")).
+				expand := ui.Box(c).Key("mini-expand").Size(28, 28).Radius(9).Center().
+					Cursor(ui.CursorPointer).Tooltip(T("恢复主窗口（Esc）")).Label(T("恢复主窗口（Esc）")).
 					OnClick(func() { a.focusMainFromMini() })
 				if expand.Hovered() {
 					expand.Background(p.surfaceHov)

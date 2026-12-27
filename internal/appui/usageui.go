@@ -82,11 +82,11 @@ func (a *App) renderUsageLedger(c *ui.Context, p palette) {
 
 		// Three-column metric row with hairline dividers.
 		ui.Row(c).FillWidth().AlignItems(ui.Stretch).Children(func() {
-			a.ledgerMetric(c, p, "TOKENS", formatUsageThousands(today.Tokens), T("今日累计"), true)
+			a.ledgerMetric(c, p, "TOKENS", formatUsageThousands(today.Tokens), true)
 			ui.Box(c).Width(1).Background(p.hairline).Margin(6, 0)
-			a.ledgerMetric(c, p, T("金额"), formatLedgerCost(today.CostCNY), T("官方明细 / 估算"), false)
+			a.ledgerMetric(c, p, T("金额"), formatLedgerCost(today.CostCNY), false)
 			ui.Box(c).Width(1).Background(p.hairline).Margin(6, 0)
-			a.ledgerMetric(c, p, T("对话数"), strconvItoa(today.Turns), T("今日轮次"), false)
+			a.ledgerMetric(c, p, T("对话数"), strconvItoa(today.Turns), false)
 		})
 
 		// Seven-day activity strip: a subtle bar for each recent day.
@@ -276,7 +276,7 @@ func (a *App) ledgerBars(c *ui.Context, p palette, todayKey string) []ledgerBar 
 
 // ledgerMetric draws one metric in the summary row: an uppercase label, a
 // large value and a quiet caption. The first column is emphasized.
-func (a *App) ledgerMetric(c *ui.Context, p palette, label, value, sub string, primary bool) {
+func (a *App) ledgerMetric(c *ui.Context, p palette, label, value string, primary bool) {
 	ui.Column(c).Grow(1).Basis(0).Gap(4).Padding(2, 12).Children(func() {
 		ui.Text(c, label).FontSize(10).FontWeight(640).LetterSpacing(0.6).TextColor(p.faint)
 		size := float32(17)
@@ -286,6 +286,5 @@ func (a *App) ledgerMetric(c *ui.Context, p palette, label, value, sub string, p
 			color = p.accent
 		}
 		ui.Text(c, value).FontSize(size).FontWeight(660).TextColor(color).MaxLines(1)
-		ui.Text(c, sub).FontSize(10).TextColor(p.faint)
 	})
 }

@@ -89,6 +89,10 @@ func (a *App) view(c *ui.Context) {
 
 	// A stable stage parent lets the login pane and the native shell animate
 	// out and in as siblings (fade + rise / slight scale) instead of snapping.
+	if a.miniMode {
+		a.miniView(c)
+		return
+	}
 	stage := ui.Column(c).Key("stage").Fill().Background(p.bg)
 	stage.Children(func() {
 		if a.shouldShowLogin(snap) {
@@ -855,7 +859,9 @@ func (a *App) slidingIndicator(c *ui.Context, p palette, key string, top, height
 		h = ind.AnimateTo("ind-h", height, motionIndicator)
 		al = ind.AnimateTo("ind-a", alpha, motionHover)
 	}
-	ind.Top(y).Height(h).Opacity(al)
+	// Move with a composited translate instead of re-laying out Top/Height
+	// every frame; height only changes when the row size itself differs.
+	ind.Top(0).Height(h).Translate(0, y).Opacity(al)
 }
 
 func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s model.Session, selT float32) {
@@ -908,8 +914,14 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 	} else if hovered && !selected {
 		bgTarget = p.hoverRow
 	}
-	bg := row.AnimateColor("row-bg", bgTarget, motionHover)
-	row.Background(bg)
+	// The selected row is painted by the sliding pill behind the list, so its
+	// own fill stays transparent without a second colour tween. That removes
+	// the brief hover-fade underneath the pill when switching conversations.
+	if selected && !s.Draft {
+		row.Background(ui.Transparent)
+	} else {
+		row.Background(row.AnimateColor("row-bg", bgTarget, motionHover))
+	}
 	if s.Draft {
 		ps := row.AnimateTo("draft-press", pressScale(row.Pressed()), motionPress)
 		row.Scale(ps, ps)
@@ -1282,26 +1294,7 @@ func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 	a.contentPaneW = nextContentPaneWidth(winW, a.sidebarAnimW, a.sidebarOpen)
 	a.mainW = a.contentPaneW
 	ui.Column(c).Grow(1).FillHeight().Background(p.bg).Children(func() {
-		// Drag strip of the conversation pane with the current conversation
-		// title centered as a quiet header.
-		ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
-			Justify(ui.Center).Padding(0, 72, 0, 16).Children(func() {
-			title := T("新对话")
-			for _, s := range snap.Sessions {
-				if s.ID == snap.CurrentID && !s.Draft && strings.TrimSpace(s.Title) != "" {
-					title = s.DisplayTitle()
-					break
-				}
-			}
-			titleMax := float32(72)
-			if !a.sidebarOpen {
-				// Keep the centered title clear of the floating reveal button
-				// sitting beside the traffic lights.
-				titleMax = 60
-			}
-			ui.Text(c, title).FontSize(13).FontWeight(560).TextColor(p.text).
-				MaxLines(1).MaxWidthPercent(titleMax)
-		})
+		a.chatHeader(c, p, snap)
 
 		if kind, text, action := a.bannerFor(snap); text != "" {
 			a.banner(c, p, kind, text, action)
@@ -1327,24 +1320,7 @@ func (a *App) mainSized(c *ui.Context, p palette, snap service.Snapshot, width f
 	a.syncListSession(snap.CurrentID)
 	a.pruneMemory(snap)
 	ui.Column(c).Width(width).FillHeight().Background(p.bg).Children(func() {
-		ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
-			Justify(ui.Center).Padding(0, 72, 0, 16).Children(func() {
-			title := T("新对话")
-			for _, s := range snap.Sessions {
-				if s.ID == snap.CurrentID && !s.Draft && strings.TrimSpace(s.Title) != "" {
-					title = s.DisplayTitle()
-					break
-				}
-			}
-			titleMax := float32(72)
-			if !a.sidebarOpen {
-				// Keep the centered title clear of the floating reveal button
-				// sitting beside the traffic lights.
-				titleMax = 60
-			}
-			ui.Text(c, title).FontSize(13).FontWeight(560).TextColor(p.text).
-				MaxLines(1).MaxWidthPercent(titleMax)
-		})
+		a.chatHeader(c, p, snap)
 		if kind, text, action := a.bannerFor(snap); text != "" {
 			a.banner(c, p, kind, text, action)
 		}
@@ -1355,6 +1331,44 @@ func (a *App) mainSized(c *ui.Context, p palette, snap service.Snapshot, width f
 		}
 		a.composer(c, p, snap)
 		a.scrollToEndButton(c, p, snap)
+	})
+}
+
+// chatHeader is the drag strip of the conversation pane: centered title plus
+// a compact button on the right that morphs into the always-on-top mini reader.
+func (a *App) chatHeader(c *ui.Context, p palette, snap service.Snapshot) {
+	ui.Box(c).Key("chat-header").Height(44).FillWidth().DragWindow().Children(func() {
+		title := T("新对话")
+		for _, s := range snap.Sessions {
+			if s.ID == snap.CurrentID && !s.Draft && strings.TrimSpace(s.Title) != "" {
+				title = s.DisplayTitle()
+				break
+			}
+		}
+		titleMax := float32(72)
+		if !a.sidebarOpen {
+			titleMax = 60
+		}
+		ui.Row(c).Fill().AlignItems(ui.Center).Justify(ui.Center).Padding(0, 72, 0, 16).IgnoreInput(true).
+			Children(func() {
+				ui.Text(c, title).FontSize(13).FontWeight(560).TextColor(p.text).
+					MaxLines(1).MaxWidthPercent(titleMax)
+			})
+		btn := ui.Box(c).Key("mini-toggle").Absolute().Right(14).Top(9).Size(26, 26).Radius(8).
+			Center().Cursor(ui.CursorPointer).Label(T("迷你阅读窗（⌘⇧M）")).
+			Tooltip(T("迷你阅读窗（⌘⇧M）")).OnClick(func() { a.enterMiniMode() })
+		bgT := ui.Transparent
+		if btn.Hovered() {
+			bgT = p.surfaceHov
+		}
+		btn.Background(btn.AnimateColor("mini-toggle-bg", bgT, motionHover))
+		btn.Children(func() {
+			fg := p.faint
+			if btn.Hovered() {
+				fg = p.text
+			}
+			ui.Icon(c, iconMini).Size(15, 15).TextColor(fg)
+		})
 	})
 }
 
@@ -1395,7 +1409,7 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 		if !a.bootPaint {
 			viewCol.Transition(ui.ElementTransition{
 				Animation:    &motionSession,
-				Enter:        &ui.Motion{Y: 10, Opacity: 0},
+				Enter:        &ui.Motion{Y: 4, Opacity: 0},
 				ExitDuration: -1,
 			})
 		}

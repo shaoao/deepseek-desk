@@ -1,8 +1,6 @@
 package appui
 
 import (
-	"archive/zip"
-	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -137,28 +135,35 @@ func sampleBundle() exportBundle {
 	}
 }
 
-func TestMarkdownExportAndZip(t *testing.T) {
+func TestMarkdownExportDirectFile(t *testing.T) {
 	b := sampleBundle()
-	md := sessionToMarkdown(b.Sessions[0], 1)
-	for _, want := range []string{"# 导出测试 / Demo", "你好", "第一项", "fmt.Println"} {
+	md := buildMarkdownDocument(b)
+	for _, want := range []string{"# 导出测试 / Demo", "你好", "第一项", "fmt.Println", "更新时间"} {
 		if !strings.Contains(md, want) {
 			t.Fatalf("markdown missing %q:\n%s", want, md)
 		}
 	}
-	zipData, err := buildMarkdownZip(b)
-	if err != nil {
-		t.Fatalf("zip: %v", err)
+	if strings.Contains(md, "PK\x03\x04") {
+		t.Fatal("markdown should be plain text, not a zip archive")
 	}
-	zr, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
-	if err != nil {
-		t.Fatalf("zip reader: %v", err)
+	name := exportFileBase(b)
+	if !strings.HasPrefix(name, "DeepMac-导出测试 Demo-") || strings.ContainsAny(name, "/\\:") {
+		t.Fatalf("unexpected export filename: %q", name)
 	}
-	names := map[string]bool{}
-	for _, f := range zr.File {
-		names[f.Name] = true
+	// Multiple chats merge into one document with a linked table of contents.
+	b2 := sampleBundle()
+	b2.Sessions = append(b2.Sessions, exportSession{
+		ID: "s2", Title: "第二个对话",
+		Messages: []exportMessage{{ID: "m3", Role: "user", Content: "第二段"}},
+	})
+	multi := buildMarkdownDocument(b2)
+	for _, want := range []string{"## 目录", "[导出测试 / Demo](#session-01)", "[第二个对话](#session-02)", `<div id="session-02"></div>`, "第二段"} {
+		if !strings.Contains(multi, want) {
+			t.Fatalf("multi markdown missing %q:\n%s", want, multi)
+		}
 	}
-	if !names["index.md"] || !names["01-导出测试 Demo.md"] {
-		t.Fatalf("unexpected zip entries: %v", names)
+	if multiName := exportFileBase(b2); !strings.Contains(multiName, "-对话导出-2-") {
+		t.Fatalf("unexpected multi filename: %q", multiName)
 	}
 }
 
@@ -171,9 +176,16 @@ func TestMarkdownToHTMLAndExportDocument(t *testing.T) {
 		}
 	}
 	b := sampleBundle()
+	b.UserName = "小奥"
 	doc := buildExportHTML(b, false)
 	if !strings.Contains(doc, "id=\"dm-export-ready\"") || !strings.Contains(doc, "&lt;script&gt;") {
 		t.Fatalf("export doc not safe/ready: %s", doc[:min(len(doc), 400)])
+	}
+	if !strings.Contains(doc, "<h1>导出测试 / Demo</h1>") {
+		t.Fatal("single-chat PDF cover should use the conversation name")
+	}
+	if !strings.Contains(doc, "小奥") || !strings.Contains(doc, `class="avatar"`) {
+		t.Fatal("PDF cover should carry the user name")
 	}
 	if strings.Contains(doc, "<script>alert(1)</script>") {
 		t.Fatal("raw script tag leaked into export HTML")

@@ -53,8 +53,8 @@ func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot
 	layer.Children(func() {
 		top := a.menuRect.Y + a.menuRect.H + 6
 		if a.win != nil {
-			if _, wh := a.win.Size(); wh > 0 && top+182 > float32(wh) {
-				top = float32(wh) - 188
+			if _, wh := a.win.Size(); wh > 0 && top+216 > float32(wh) {
+				top = float32(wh) - 222
 			}
 		}
 		if top < 8 {
@@ -118,6 +118,11 @@ func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot
 				id := sess.ID
 				a.closeSessionMenu()
 				a.shareSession(id)
+			})
+			a.menuRow(c, p, "export", iconDownload, T("导出"), false, func() {
+				id := sess.ID
+				a.closeSessionMenu()
+				a.openExportSheet([]string{id})
 			})
 			a.menuRow(c, p, "multi", iconMultiSelect, T("多选"), false, func() {
 				id := sess.ID

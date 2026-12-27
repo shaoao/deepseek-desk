@@ -54,6 +54,7 @@ func (a *App) openSettings() {
 	a.confirmLogout = false
 	a.closeUsage()
 	a.closeSearchPanel()
+	a.closeFind()
 	set := a.svc.Settings()
 	a.syncSettingsIndices(set)
 	a.toneSel = set.Tone
@@ -111,6 +112,7 @@ var settingsTabs = []settingsTabDef{
 	{"chat", "对话", iconSpark},
 	{"memory", "记忆", iconMemory},
 	{"shortcuts", "指令", iconSliders},
+	{"keys", "快捷键", iconKeyboard},
 	{"voice", "朗读", iconVolume},
 	{"data", "数据管理", iconUsage},
 	{"about", "关于", iconInfo},
@@ -253,6 +255,7 @@ var settingsSearchIndex = []settingsSearchItem{
 	{"memory", "导出记忆库", "记忆 导出 备份 memory export backup"},
 	{"memory", "导入记忆库", "记忆 导入 恢复 memory import restore"},
 	{"memory", "清空全部记忆", "记忆 清空 删除全部 memory clear"},
+	{"keys", "快捷键总览与自定义", "快捷键 键盘 自定义 全局 组合键 录制 shortcut keyboard hotkey global custom"},
 	{"shortcuts", "快捷指令", "快捷指令 指令 斜杠 命令 模板 提示词 slash command prompt shortcut"},
 	{"voice", "朗读音色", "音色 声音 语音 朗读 配音 voice tts sound"},
 	{"voice", "朗读倍速", "倍速 语速 朗读速度 快慢 speed rate"},
@@ -574,6 +577,8 @@ func (a *App) settingsBodyTab(c *ui.Context, p palette, snap service.Snapshot, t
 		a.settingsMemory(c, p, snap)
 	case "shortcuts":
 		a.settingsShortcuts(c, p, snap)
+	case "keys":
+		a.settingsKeys(c, p, snap)
 	case "account":
 		a.settingsAccount(c, p, snap)
 	case "about":

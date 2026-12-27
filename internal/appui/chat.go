@@ -101,6 +101,9 @@ func (a *App) view(c *ui.Context) {
 		}
 		a.appShell(c, p, snap)
 	})
+	a.findOverlay(c, p, snap)
+	a.exportSheetOverlay(c, p, snap)
+	a.shortcutOverviewOverlay(c, p)
 	a.lightboxOverlay(c, p)
 	a.captchaOverlay(c, p)
 }
@@ -715,6 +718,13 @@ func (a *App) selectActionBar(c *ui.Context, p palette, snap service.Snapshot) {
 			return
 		}
 		a.batchPinSessions(append([]string(nil), ids...), !allPinned)
+	})
+	ui.Box(c).Width(1).Height(20).Background(p.hairline).Margin(0, 12, 0, 12)
+	a.selectActionButton(c, p, "sel-export", iconDownload, T("导出"), enabled, false, func() {
+		if !enabled || !a.selectMode {
+			return
+		}
+		a.openExportSheet(append([]string(nil), ids...))
 	})
 	ui.Box(c).Width(1).Height(20).Background(p.hairline).Margin(0, 12, 0, 12)
 	a.selectActionButton(c, p, "sel-del", iconTrash, T("删除"), enabled, true, func() {
@@ -1408,7 +1418,7 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 						colW = a.contentPaneW
 					}
 					ui.Column(c).Width(colW).Padding(0, xpad, 0, xpad).Children(func() {
-						a.renderMessageSafe(c, p, snap, snap.Messages[i], i)
+						a.renderMessageHighlighted(c, p, snap, snap.Messages[i], i)
 					})
 				})
 			}).Grow(1).WidthPercent(100).Padding(6, 0, 22, 0).Gap(28).

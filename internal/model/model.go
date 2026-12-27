@@ -531,36 +531,37 @@ const (
 
 // Settings are non-sensitive local preferences stored in the local cache DB.
 type Settings struct {
-	Theme                   ThemeMode `json:"theme"`
-	Thinking                bool      `json:"thinking"`                      // DeepThink toggle default
-	Search                  bool      `json:"search"`                        // web search toggle default
-	ShowThink               bool      `json:"show_think"`                    // expand thinking blocks while streaming
-	AutoCollapseThink       bool      `json:"auto_collapse_think,omitempty"` // collapse thinking when the answer finishes
-	BridgeDebug             bool      `json:"bridge_debug"`                  // local metadata only (no values)
-	DirectMode              bool      `json:"direct_mode"`                   // experimental, off by default
-	Voice                   string    `json:"voice,omitempty"`               // preferred read-aloud voice id/name
-	FontSize                float64   `json:"font_size,omitempty"`
-	LineHeight              float64   `json:"line_height,omitempty"`
-	LetterSpacing           float64   `json:"letter_spacing,omitempty"`
-	ReadSpeed               float64   `json:"read_speed,omitempty"`
-	ShowStats               bool      `json:"show_stats,omitempty"`                // live token speed / usage stats under answers
-	Accent                  string    `json:"accent,omitempty"`                    // theme accent preset id
-	AccentChosen            bool      `json:"accent_chosen,omitempty"`             // true once the user picked a theme color
-	DisableDataOptimization bool      `json:"disable_data_optimization,omitempty"` // local privacy preference
-	KeepRegenCompare        bool      `json:"keep_regen_compare,omitempty"`        // keep the old answer when regenerating
-	Tone                    string    `json:"tone,omitempty"`                      // composer tone preset id ("" = default, inject nothing)
-	ContentRenderers        bool      `json:"content_renderers,omitempty"`         // render mermaid/chart/html-app/card blocks natively
-	DisableRendererPrompt   bool      `json:"disable_renderer_prompt,omitempty"`   // do not inject the hidden renderer protocol prompt
-	FontFamily              string    `json:"font_family,omitempty"`               // UI / prose font family ("" = system)
-	FontWeight              int       `json:"font_weight,omitempty"`               // prose weight (0 = default 400)
-	CodeFont                string    `json:"code_font,omitempty"`                 // code font family ("" = system mono)
-	CodeWeight              int       `json:"code_weight,omitempty"`               // code weight (0 = default)
-	ContentWidth            float64   `json:"content_width,omitempty"`             // chat content max width in points
-	AccentRecent            []string  `json:"accent_recent,omitempty"`             // recently used accent colors (preset ids or #RRGGBB)
-	MemoryEnabled           bool      `json:"memory_enabled"`                      // inject and store long-term memories
-	MemoryAuto              bool      `json:"memory_auto"`                         // extract new memories from what the user types
-	SendAnim                string    `json:"send_anim,omitempty"`                 // send-message animation style id
-	Language                string    `json:"language,omitempty"`                  // interface language: "" zh, "en" English
+	Theme                   ThemeMode         `json:"theme"`
+	Thinking                bool              `json:"thinking"`                      // DeepThink toggle default
+	Search                  bool              `json:"search"`                        // web search toggle default
+	ShowThink               bool              `json:"show_think"`                    // expand thinking blocks while streaming
+	AutoCollapseThink       bool              `json:"auto_collapse_think,omitempty"` // collapse thinking when the answer finishes
+	BridgeDebug             bool              `json:"bridge_debug"`                  // local metadata only (no values)
+	DirectMode              bool              `json:"direct_mode"`                   // experimental, off by default
+	Voice                   string            `json:"voice,omitempty"`               // preferred read-aloud voice id/name
+	FontSize                float64           `json:"font_size,omitempty"`
+	LineHeight              float64           `json:"line_height,omitempty"`
+	LetterSpacing           float64           `json:"letter_spacing,omitempty"`
+	ReadSpeed               float64           `json:"read_speed,omitempty"`
+	ShowStats               bool              `json:"show_stats,omitempty"`                // live token speed / usage stats under answers
+	Accent                  string            `json:"accent,omitempty"`                    // theme accent preset id
+	AccentChosen            bool              `json:"accent_chosen,omitempty"`             // true once the user picked a theme color
+	DisableDataOptimization bool              `json:"disable_data_optimization,omitempty"` // local privacy preference
+	KeepRegenCompare        bool              `json:"keep_regen_compare,omitempty"`        // keep the old answer when regenerating
+	Tone                    string            `json:"tone,omitempty"`                      // composer tone preset id ("" = default, inject nothing)
+	ContentRenderers        bool              `json:"content_renderers,omitempty"`         // render mermaid/chart/html-app/card blocks natively
+	DisableRendererPrompt   bool              `json:"disable_renderer_prompt,omitempty"`   // do not inject the hidden renderer protocol prompt
+	FontFamily              string            `json:"font_family,omitempty"`               // UI / prose font family ("" = system)
+	FontWeight              int               `json:"font_weight,omitempty"`               // prose weight (0 = default 400)
+	CodeFont                string            `json:"code_font,omitempty"`                 // code font family ("" = system mono)
+	CodeWeight              int               `json:"code_weight,omitempty"`               // code weight (0 = default)
+	ContentWidth            float64           `json:"content_width,omitempty"`             // chat content max width in points
+	AccentRecent            []string          `json:"accent_recent,omitempty"`             // recently used accent colors (preset ids or #RRGGBB)
+	MemoryEnabled           bool              `json:"memory_enabled"`                      // inject and store long-term memories
+	MemoryAuto              bool              `json:"memory_auto"`                         // extract new memories from what the user types
+	SendAnim                string            `json:"send_anim,omitempty"`                 // send-message animation style id
+	Language                string            `json:"language,omitempty"`                  // interface language: "" zh, "en" English
+	Shortcuts               map[string]string `json:"shortcuts,omitempty"`                 // action id -> custom accelerator ("none" disables)
 }
 
 // Typography defaults and bounds for the reading-style settings.

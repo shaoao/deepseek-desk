@@ -749,6 +749,7 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 						a.redraw()
 					})
 				})
+				a.updateModalBanner(c, p)
 				// Range control + version count.
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(0, 28, 16, 28).Children(func() {
 					seg := ui.Segmented(c, &a.updatesRangeIdx, releaseLabel("全部版本"), releaseLabel("最近 5 版"), releaseLabel("最近 3 版"))

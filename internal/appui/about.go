@@ -44,7 +44,7 @@ func (a *App) settingsAbout(c *ui.Context, p palette) {
 					ui.Text(c, T("当前版本 DeepMac ")+Version+T("，查看近期更新内容")).FontSize(11.5).TextColor(p.muted)
 				})
 				btn := ui.Row(c).Height(28).Padding(0, 12).Radius(14).AlignItems(ui.Center).Gap(5).
-					Cursor(ui.CursorPointer).Label(T("查看更新")).OnClick(openUpdates)
+					Cursor(ui.CursorPointer).Label(T("检查更新")).OnClick(func() { a.checkUpdates(true) })
 				bgT := p.accent
 				if btn.Hovered() {
 					bgT = p.accentHover
@@ -52,7 +52,7 @@ func (a *App) settingsAbout(c *ui.Context, p palette) {
 				btn.Background(btn.AnimateColor("upd-search-bg", bgT, motionHover))
 				btn.Children(func() {
 					ui.Icon(c, iconRefresh).Size(11, 11).TextColor(p.accentInk)
-					ui.Text(c, T("查看更新")).FontSize(11.5).FontWeight(600).TextColor(p.accentInk)
+					ui.Text(c, T("检查更新")).FontSize(11.5).FontWeight(600).TextColor(p.accentInk)
 				})
 			})
 		})
@@ -81,22 +81,17 @@ func (a *App) settingsAbout(c *ui.Context, p palette) {
 				Border(1, p.hairline).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, T("版本 ")+Version).FontSize(11.5).FontWeight(560).TextColor(p.muted)
 			})
-			btn := ui.Row(c).Height(28).Padding(0, 12).Radius(14).AlignItems(ui.Center).Gap(5).
-				Cursor(ui.CursorPointer).Label(T("查看更新"))
-			bgT := p.accent
-			if btn.Hovered() {
-				bgT = p.accentHover
-			}
-			btn.Background(btn.AnimateColor("upd-bg", bgT, motionHover))
-			sc := btn.AnimateTo("upd-sc", pressScale(btn.Pressed()), motionPress)
-			btn.Scale(sc, sc)
-			btn.OnClick(openUpdates)
-			btn.Children(func() {
-				ui.Icon(c, iconRefresh).Size(11, 11).TextColor(p.accentInk)
-				ui.Text(c, T("查看更新")).FontSize(11.5).FontWeight(600).TextColor(p.accentInk)
-			})
+			a.checkUpdateButton(c, p)
+			softButton(c, p, T("更新日志"), false, openUpdates)
 		})
 	})
+
+	// Update status ───────────────────────────────────────────────────────
+	if a.updateChecking || a.updateRelease != nil || a.updateErr != "" || a.updateCurrent {
+		ui.Column(c).Key("about-update-status").FillWidth().Transition(*enter(30)).Children(func() {
+			a.updateStatusCard(c, p, openUpdates)
+		})
+	}
 
 	// Capabilities: one grouped card with hairline separators.
 	group := ui.Column(c).Key("about-caps").FillWidth().Background(p.bg).

@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.49"
+const Version = "0.6.50"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -216,6 +216,66 @@ type App struct {
 	searchScroll   ui.ScrollState
 	pendingJumpMsg string
 	flashMsgID     string
+	flashToken     int
+
+	// In-conversation find (⌘F): matches across the current transcript,
+	// clicking a result jumps to and briefly highlights that message.
+	findOpen        bool
+	findQuery       string
+	findLast        string
+	findLastSession string
+	findLastCount   int
+	findFocus       bool
+	findMatches     []chatFindMatch
+	findIdx         int
+	findListHidden  bool
+	findScroll      ui.ScrollState
+	findFlashToken  int
+
+	// Batch export (Markdown / JSON / PDF) sheet.
+	batchExportOpen   bool
+	batchExportIDs    []string
+	batchExportBusy   bool
+	batchExportFormat string
+	batchExportErr    string
+	batchExportPath   string
+	batchExportScroll ui.ScrollState
+	batchExportStatus string
+
+	// Mini always-on-top reader window.
+	miniWin         *mygo.Window
+	miniOpen        bool
+	miniPinned      bool
+	miniList        ui.ListState
+	miniListSession string
+	miniInput       string
+	miniFocus       bool
+	miniNotice      string
+
+	// Settings → 快捷键: recording state, overview sheet and global hotkey.
+	keysEditID             string
+	keysEditFocus          bool
+	keysEditErr            string
+	keysCapture            string
+	keysScroll             ui.ScrollState
+	shortcutOverviewOpen   bool
+	shortcutOverviewScroll ui.ScrollState
+	globalReg              string
+	globalShortcutErr      string
+
+	// Software update check / download.
+	updateChecking         bool
+	updateCheckedAt        time.Time
+	updateRelease          *updateInfo
+	updateErr              string
+	updateCurrent          bool
+	updateDownloading      bool
+	updateDownloaded       string
+	updateDownloadProgress float64
+	updateDownloadErr      string
+	updateGen              int
+	updateCheckInFlight    atomic.Bool
+	updateDownloadInFlight atomic.Bool
 
 	// Message actions & overlays (UI thread).
 	usageOpenID string
@@ -570,12 +630,19 @@ func (a *App) Start() {
 			if w := a.win; w != nil && !w.IsDestroyed() {
 				w.Update(func() {})
 			}
+			if m := a.miniWin; m != nil && !m.IsDestroyed() {
+				m.Update(func() {})
+			}
 		})
 	})
 	i18n.SetEnglish(a.svc.Settings().Language == "en")
-	a.setupMenu()
+	a.miniPinned = true
+	a.applyShortcuts(false)
 	a.wireFileDrop(win)
 	win.Focus()
+	if !a.perfMode {
+		time.AfterFunc(1800*time.Millisecond, func() { a.checkUpdates(false) })
+	}
 
 	if a.perfMode {
 		// Offline frame-time harness: no WebKit, no network, only the cached
@@ -630,75 +697,9 @@ func (a *App) redraw() {
 	if w := a.win; w != nil && !w.IsDestroyed() {
 		w.Update(func() {})
 	}
-}
-
-func (a *App) setupMenu() {
-	menu := mygo.NewMenu([]*mygo.MenuItem{
-		{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{
-			{Role: mygo.RoleAbout, Label: T("关于 DeepMac")},
-			mygo.Separator(),
-			{Role: mygo.RoleServices, Label: T("服务")},
-			mygo.Separator(),
-			{Role: mygo.RoleHide, Label: T("隐藏 DeepMac")},
-			{Role: mygo.RoleHideOthers, Label: T("隐藏其他")},
-			{Role: mygo.RoleUnhide, Label: T("全部显示")},
-			mygo.Separator(),
-			{Role: mygo.RoleQuit, Label: T("退出 DeepMac")},
-		}},
-		{Label: T("文件"), Submenu: []*mygo.MenuItem{
-			{Label: T("新建对话"), Accelerator: "CmdOrCtrl+N", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.svc.NewChat()
-				a.resetInputFocus()
-			}},
-			{Label: T("搜索对话…"), Accelerator: "CmdOrCtrl+K", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.openSearch()
-			}},
-			{Label: T("刷新"), Accelerator: "CmdOrCtrl+R", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.svc.SyncNow()
-			}},
-			mygo.Separator(),
-			{Label: T("设置…"), Accelerator: "CmdOrCtrl+,", Click: func(*mygo.MenuItem, *mygo.Window) {
-				if a.settingsOpen {
-					a.closeSettings()
-				} else {
-					a.openSettings()
-				}
-			}},
-			mygo.Separator(),
-			{Role: mygo.RoleClose, Label: T("关闭窗口")},
-		}},
-		{Label: T("编辑"), Submenu: []*mygo.MenuItem{
-			{Role: mygo.RoleUndo, Label: T("撤销")},
-			{Role: mygo.RoleRedo, Label: T("重做")},
-			mygo.Separator(),
-			{Role: mygo.RoleCut, Label: T("剪切")},
-			{Role: mygo.RoleCopy, Label: T("拷贝")},
-			{Role: mygo.RolePaste, Label: T("粘贴")},
-			{Role: mygo.RolePasteAndMatchStyle, Label: T("粘贴并匹配样式")},
-			{Role: mygo.RoleDelete, Label: T("删除")},
-			{Role: mygo.RoleSelectAll, Label: T("全选")},
-			mygo.Separator(),
-			{Role: mygo.RoleStartSpeaking, Label: T("开始朗读")},
-			{Role: mygo.RoleStopSpeaking, Label: T("停止朗读（菜单）")},
-		}},
-		{Label: T("视图"), Submenu: []*mygo.MenuItem{
-			{Label: T("切换侧边栏"), Accelerator: "CmdOrCtrl+\\", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.toggleSidebar()
-			}},
-			{Label: T("刷新会话列表"), Accelerator: "CmdOrCtrl+Shift+R", Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.svc.SyncNow()
-			}},
-			mygo.Separator(),
-			{Role: mygo.RoleToggleFullScreen, Label: T("进入全屏幕")},
-		}},
-		{Label: T("窗口"), Submenu: []*mygo.MenuItem{
-			{Role: mygo.RoleMinimize, Label: T("最小化")},
-			{Role: mygo.RoleZoom, Label: T("缩放")},
-			mygo.Separator(),
-			{Role: mygo.RoleFront, Label: T("前置全部窗口")},
-		}},
-	})
-	mygo.App.SetMenu(menu)
+	if m := a.miniWin; m != nil && !m.IsDestroyed() {
+		m.Update(func() {})
+	}
 }
 
 // resetInputFocus schedules the composer to take keyboard focus next frame.
@@ -837,6 +838,14 @@ func (a *App) Shutdown() {
 	a.thinkH = map[string]float32{}
 	a.previews = map[string]ui.ImageSource{}
 	a.editPreviews = map[string]ui.ImageSource{}
+	if m := a.miniWin; m != nil && !m.IsDestroyed() {
+		m.Close()
+	}
+	a.miniWin = nil
+	if a.globalReg != "" {
+		mygo.GlobalShortcut.Unregister(a.globalReg)
+		a.globalReg = ""
+	}
 	if web != nil && !web.IsDestroyed() {
 		web.Destroy()
 	}

@@ -251,6 +251,7 @@ func (a *App) deleteConfirmOverlay(c *ui.Context, p palette) {
 // ---- full-text search modal -------------------------------------------------
 
 func (a *App) openSearch() {
+	a.closeFind()
 	a.closeSearchPanel()
 	a.closeUsage()
 	if a.settingsOpen {

@@ -854,6 +854,7 @@ func (a *App) submitEdit(snap service.Snapshot, m model.Message) {
 
 // resetTransient clears per-session overlays when switching conversations.
 func (a *App) resetTransient() {
+	a.resetFindState()
 	a.editID = ""
 	a.editText = ""
 	a.editFocus = false

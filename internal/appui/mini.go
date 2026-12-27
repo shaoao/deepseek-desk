@@ -1,6 +1,7 @@
 package appui
 
 import (
+	"fmt"
 	"log"
 	"math"
 	"runtime/debug"
@@ -69,7 +70,7 @@ func (a *App) enterMiniMode() {
 	w.SetMinimumSize(340, 430)
 	w.SetAlwaysOnTop(true)
 	a.redraw()
-	a.morphWindowBounds(from, target, 300*time.Millisecond, func() {
+	a.morphWindowBounds(from, target, 260*time.Millisecond, func() {
 		w.SetMinimumSize(340, 430)
 		w.SetAlwaysOnTop(a.miniPinned)
 		a.redraw()
@@ -113,7 +114,7 @@ func (a *App) restoreMainFromMini() {
 	a.miniPinned = false
 	w.SetAlwaysOnTop(false)
 	a.redraw()
-	a.morphWindowBounds(from, target, 320*time.Millisecond, func() {
+	a.morphWindowBounds(from, target, 280*time.Millisecond, func() {
 		w.SetMinimumSize(780, 560)
 		w.SetAlwaysOnTop(false)
 		a.redraw()
@@ -152,11 +153,13 @@ func miniTargetBounds(from mygo.Rectangle) mygo.Rectangle {
 	return t
 }
 
-// morphWindowBounds animates the window frame with an ease-out cubic curve at
-// ~144 Hz, updating only bounds on the main thread. A generation counter makes
-// a new morph (e.g. restoring mid-shrink) cancel the previous one cleanly.
+// morphWindowBounds animates the window frame with an ease-out quartic curve
+// on a 120 Hz cadence (8.33 ms). A generation counter lets a newer morph
+// cancel an in-flight one cleanly, and stream-driven redraws are suppressed
+// for the duration so the native resize frames never compete with token bursts.
 func (a *App) morphWindowBounds(from, to mygo.Rectangle, duration time.Duration, done func()) {
 	gen := a.miniMorphGen.Add(1)
+	a.morphing.Store(true)
 	if duration <= 0 {
 		mygo.RunOnMain(func() {
 			if a.miniMorphGen.Load() != gen {
@@ -165,6 +168,7 @@ func (a *App) morphWindowBounds(from, to mygo.Rectangle, duration time.Duration,
 			if w := a.win; w != nil && !w.IsDestroyed() {
 				w.SetBounds(to)
 			}
+			a.morphing.Store(false)
 			if done != nil {
 				done()
 			}
@@ -173,37 +177,45 @@ func (a *App) morphWindowBounds(from, to mygo.Rectangle, duration time.Duration,
 	}
 	start := time.Now()
 	go func() {
-		ticker := time.NewTicker(7 * time.Millisecond)
+		last := from
+		ticker := time.NewTicker(8333 * time.Microsecond)
 		defer ticker.Stop()
 		for range ticker.C {
 			t := float64(time.Since(start)) / float64(duration)
 			if t > 1 {
 				t = 1
 			}
-			e := 1 - math.Pow(1-t, 3)
+			// easeOutQuart: snappy departure, soft landing.
+			e := 1 - math.Pow(1-t, 4)
 			r := mygo.Rectangle{
 				X:      from.X + int(math.Round(float64(to.X-from.X)*e)),
 				Y:      from.Y + int(math.Round(float64(to.Y-from.Y)*e)),
 				Width:  from.Width + int(math.Round(float64(to.Width-from.Width)*e)),
 				Height: from.Height + int(math.Round(float64(to.Height-from.Height)*e)),
 			}
-			last := t >= 1
+			finish := t >= 1
+			if finish {
+				r = to
+			}
+			if r == last && !finish {
+				continue
+			}
+			last = r
 			mygo.RunOnMain(func() {
 				if a.miniMorphGen.Load() != gen {
 					return
 				}
 				if w := a.win; w != nil && !w.IsDestroyed() {
-					if last {
-						w.SetBounds(to)
-					} else {
-						w.SetBounds(r)
+					w.SetBounds(r)
+				}
+				if finish {
+					a.morphing.Store(false)
+					if done != nil {
+						done()
 					}
 				}
-				if last && done != nil {
-					done()
-				}
 			})
-			if last {
+			if finish {
 				return
 			}
 		}
@@ -223,13 +235,27 @@ func (a *App) focusMainFromMini() {
 
 func (a *App) submitMini() {
 	text := strings.TrimSpace(a.miniInput)
-	if text == "" {
+	atts, ok := a.readyAttachments()
+	if !ok {
+		a.miniNotice = T("附件仍在上传或上传失败，请稍候再发送")
+		a.redraw()
 		return
 	}
-	if !a.svc.Send(text) {
+	if text == "" && len(atts) == 0 {
+		return
+	}
+	if !a.svc.SendWithAttachments(text, atts) {
 		a.miniNotice = T("发送失败，请先在主窗口登录并确认连接正常")
 		a.redraw()
 		return
+	}
+	if len(atts) > 0 {
+		for _, att := range a.attachments {
+			if att.Preview != nil && att.FileID != "" {
+				a.previews[att.FileID] = att.Preview
+			}
+		}
+		a.attachments = nil
 	}
 	a.miniInput = ""
 	a.miniNotice = ""
@@ -289,7 +315,9 @@ func (a *App) miniView(c *ui.Context) {
 				rows = append(rows, m)
 			}
 		case model.RoleAssistant:
-			if strings.TrimSpace(model.VisibleAssistantText(m.Text(), m.Status == model.StatusStream)) != "" {
+			hasAnswer := strings.TrimSpace(model.VisibleAssistantText(m.Text(), m.Status == model.StatusStream)) != ""
+			hasThinking := strings.TrimSpace(model.StripToneBlocks(m.Thinking())) != ""
+			if hasAnswer || hasThinking {
 				rows = append(rows, m)
 			}
 		}
@@ -314,12 +342,6 @@ func (a *App) miniView(c *ui.Context) {
 				ui.Column(c).Grow(1).Gap(1).Clip().Children(func() {
 					ui.Text(c, miniSessionTitle(snap)).FontSize(13).FontWeight(650).LetterSpacing(-0.15).
 						TextColor(p.text).MaxLines(1)
-					subTitle := T("迷你阅读")
-					if a.miniPinned {
-						subTitle += " · " + T("置顶")
-					}
-					ui.Text(c, subTitle).FontSize(10).FontWeight(500).
-						TextColor(p.faint).MaxLines(1)
 				})
 				// Pin toggle: drop shadow-free accent tile when pinned.
 				pin := ui.Box(c).Key("mini-pin").Size(28, 28).Radius(9).Center().
@@ -390,20 +412,27 @@ func (a *App) miniView(c *ui.Context) {
 								})
 							})
 						} else {
-							ui.Column(c).FillWidth().Gap(6).Children(func() {
-								ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-									ui.Box(c).Size(5, 5).Radius(2.5).Background(p.accent)
-									ui.Text(c, T("DeepSeek")).FontSize(10.5).FontWeight(620).TextColor(p.muted)
-									if m.Status == model.StatusStream {
-										ui.Text(c, T("生成中")).FontSize(10).TextColor(p.accent)
+							ui.Column(c).FillWidth().Gap(7).Children(func() {
+								live := m.Status == model.StatusStream
+								raw := model.VisibleAssistantText(m.Text(), live)
+								think := strings.TrimSpace(model.StripToneBlocks(m.Thinking()))
+								if think != "" {
+									a.miniThinking(c, p, m, think, strings.TrimSpace(raw) == "", live)
+								}
+								if strings.TrimSpace(raw) != "" {
+									ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+										ui.Box(c).Size(5, 5).Radius(2.5).Background(p.accent)
+										ui.Text(c, T("DeepSeek")).FontSize(10.5).FontWeight(620).TextColor(p.muted)
+										if live {
+											ui.Text(c, T("生成中")).FontSize(10).TextColor(p.accent)
+										}
+									})
+									a.mdRefMsg = m
+									a.mdCtx = c
+									md := markdown.View(c, a.refSource(m.ID, raw), &a.md)
+									if ls := float32(snap.Settings.LetterSpacing); ls != 0 {
+										md.LetterSpacing(ls)
 									}
-								})
-								raw := model.VisibleAssistantText(m.Text(), m.Status == model.StatusStream)
-								a.mdRefMsg = m
-								a.mdCtx = c
-								md := markdown.View(c, a.refSource(m.ID, raw), &a.md)
-								if ls := float32(snap.Settings.LetterSpacing); ls != 0 {
-									md.LetterSpacing(ls)
 								}
 							})
 						}
@@ -420,6 +449,9 @@ func (a *App) miniView(c *ui.Context) {
 		footer := ui.Column(c).Key("mini-foot").FillWidth().Padding(9, 12, 10, 12).Gap(6).
 			Background(p.bg)
 		footer.Children(func() {
+			if len(a.attachments) > 0 {
+				a.miniAttachmentsRow(c, p)
+			}
 			if a.miniNotice != "" {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(0, 2).Children(func() {
 					ui.Icon(c, iconAlert).Size(11, 11).TextColor(p.danger).Shrink(0)
@@ -433,6 +465,15 @@ func (a *App) miniView(c *ui.Context) {
 					Height(28).FontSize(12.5).TextColor(p.text).
 					Placeholder(T("继续提问…")).PlaceholderColor(p.faint).
 					CaretWidth(1.4).CaretColor(p.accent)
+				paste := a.handlePaste(c)
+				inp.OnPaste(func(t string) bool {
+					ok := paste(t)
+					if ok {
+						a.miniFocus = true
+						a.redraw()
+					}
+					return ok
+				})
 				if a.miniFocus {
 					inp.AutoFocus()
 					a.miniFocus = false
@@ -448,7 +489,7 @@ func (a *App) miniView(c *ui.Context) {
 					}
 					return false
 				})
-				canSend := strings.TrimSpace(a.miniInput) != ""
+				canSend := strings.TrimSpace(a.miniInput) != "" || len(a.attachments) > 0
 				send := ui.Box(c).Key("mini-send").Size(26, 26).Radius(13).Center().Shrink(0).
 					Cursor(ui.CursorPointer).Label(T("发送")).Tooltip(T("发送")).OnClick(func() { a.submitMini() })
 				sendBg := p.surfaceHov
@@ -465,6 +506,72 @@ func (a *App) miniView(c *ui.Context) {
 				})
 			})
 		})
+	})
+}
+
+// miniThinking renders the reasoning trace inside the compact reader, with a
+// subtle card and live indicator while the model is still thinking.
+func (a *App) miniThinking(c *ui.Context, p palette, m model.Message, think string, liveNoAnswer, streaming bool) {
+	label := T("思考过程")
+	liveThinking := streaming && liveNoAnswer
+	if !liveThinking {
+		if sec := int(math.Round(traceSeconds(m.Fragments))); sec >= 1 {
+			label = fmt.Sprintf(T("已思考（用时 %d 秒）"), sec)
+		}
+	}
+	box := ui.Column(c).Key("mini-think:"+m.ID).FillWidth().Gap(5).
+		Padding(9, 10, 9, 10).Radius(11).Background(p.sidebarSolid).Border(1, p.hairline)
+	box.Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).Children(func() {
+			ui.Icon(c, iconSpark).Size(12, 12).TextColor(p.muted)
+			ui.Text(c, label).FontSize(10.5).FontWeight(580).TextColor(p.muted).Grow(1)
+			if liveThinking {
+				breathingDot(c, p, 4, 4, 0, p.muted)
+			}
+		})
+		a.mdRefMsg = m
+		a.mdCtx = c
+		md := markdown.View(c, think, &a.mdThink)
+		md.Key("mini-think-md:" + m.ID)
+		if ls := float32(a.svc.Settings().LetterSpacing); ls != 0 {
+			md.LetterSpacing(ls)
+		}
+	})
+}
+
+// miniAttachmentsRow shows pending pasted images/files as tiny 38pt thumbnails
+// just above the mini composer.
+func (a *App) miniAttachmentsRow(c *ui.Context, p palette) {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+		for _, att := range a.attachments {
+			att := att
+			key := "matt:" + att.Key
+			chip := ui.Box(c).Key(key).Size(38, 38).Radius(10).Clip().
+				Background(p.surface).Border(1, pickColor(att.Err != "", p.danger, p.hairline))
+			chip.Children(func() {
+				if att.IsImage && att.Preview != nil {
+					ui.Image(c, att.Preview).Size(38, 38).Fit(ui.Cover)
+				} else {
+					ui.Column(c).Fill().Center().Children(func() {
+						ui.Icon(c, iconPage).Size(15, 15).TextColor(p.muted)
+					})
+				}
+				if att.Uploading {
+					ov := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
+						Background(ui.RGBA(0, 0, 0, 0.34))
+					ov.Children(func() { spinner(c, p, 12) })
+				}
+				if att.Err != "" {
+					ov := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
+						Background(ui.RGBA(0, 0, 0, 0.46))
+					ov.Children(func() { ui.Icon(c, iconAlert).Size(13, 13).TextColor(ui.Hex("#ff7b72")) })
+				}
+				rm := ui.Box(c).Size(16, 16).Radius(8).Center().Absolute().Right(1).Top(1).
+					Cursor(ui.CursorPointer).Label(T("移除附件 ") + att.Name).
+					Background(ui.RGBA(0, 0, 0, 0.62)).OnClick(func() { a.removeAttachment(att.Key) })
+				rm.Children(func() { ui.Icon(c, iconX).Size(8, 8).TextColor(ui.Hex("#ffffff")) })
+			})
+		}
 	})
 }
 

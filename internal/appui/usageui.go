@@ -5,6 +5,7 @@ import (
 	"strings"
 	"time"
 
+	"deepmac/internal/i18n"
 	"deepmac/internal/model"
 
 	"github.com/egoist/mygo/ui"
@@ -111,12 +112,19 @@ func (a *App) renderUsageLedger(c *ui.Context, p palette) {
 		}
 	})
 
-	// Daily history card.
+	// Daily history card: a calm header, then one refined day cell per date.
+	// Each cell pairs a compact calendar tile with the day's totals; expanding
+	// reveals an inset ledger panel with time pills and per-item detail rows.
 	ui.Column(c).FillWidth().Background(p.surface).Border(1, p.border).Radius(14).
-		Padding(12, 16, 10, 16).Gap(4).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, T("每日明细")).FontSize(13).FontWeight(620).TextColor(p.text).Grow(1)
-			ui.Text(c, T("点击展开")).FontSize(10.5).TextColor(p.faint)
+		Padding(10, 12, 12, 12).Gap(2).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Padding(2, 4, 8, 4).Children(func() {
+			tile := ui.Box(c).Size(32, 32).Radius(9).Center().Background(p.accent.Alpha(0.10)).Shrink(0)
+			tile.Children(func() { ui.Icon(c, iconClock).Size(15, 15).TextColor(p.accent) })
+			ui.Column(c).Grow(1).Gap(2).Clip().Children(func() {
+				ui.Text(c, T("每日明细")).FontSize(13.5).FontWeight(650).TextColor(p.text)
+				ui.Text(c, fmt.Sprintf(T("最近 %d 天 · 自动保存在本机"), len(a.usageDays))).
+					FontSize(10.5).TextColor(p.faint).MaxLines(1)
+			})
 		})
 		if len(a.usageDays) == 0 {
 			ui.Column(c).FillWidth().Padding(14, 0, 10, 0).Gap(4).Children(func() {
@@ -126,11 +134,18 @@ func (a *App) renderUsageLedger(c *ui.Context, p palette) {
 			})
 			return
 		}
-		for _, d := range a.usageDays {
+		for i, d := range a.usageDays {
 			d := d
+			if i > 0 {
+				div := ui.Row(c).FillWidth().Height(1).Children(func() {
+					ui.Box(c).Width(48)
+					ui.Box(c).Grow(1).Height(1).Background(p.hairline)
+				})
+				div.Opacity(0.9)
+			}
 			open := a.usageOpenDays[d.Day]
-			row := ui.Column(c).Key("usage-day:"+d.Day).FillWidth().Padding(9, 0, 9, 0).Gap(6).
-				Cursor(ui.CursorPointer).Label(T("展开 ") + d.Day + T(" 消耗明细")).
+			row := ui.Column(c).Key("usage-day:"+d.Day).FillWidth().Padding(9, 8, 9, 8).Gap(7).
+				Radius(12).Cursor(ui.CursorPointer).Label(T("展开 ") + d.Day + T(" 消耗明细")).
 				OnClick(func() {
 					if a.usageOpenDays == nil {
 						a.usageOpenDays = map[string]bool{}
@@ -143,77 +158,166 @@ func (a *App) renderUsageLedger(c *ui.Context, p palette) {
 			if hovered {
 				bgT = p.surfaceHov
 			}
-			row.Background(row.AnimateColor("uday-bg", bgT, motionHover)).Radius(9)
+			row.Background(row.AnimateColor("uday-bg", bgT, motionHover))
 			row.Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(10).Children(func() {
-					ui.Column(c).Grow(1).Gap(2).Children(func() {
-						ui.Text(c, ledgerDayLabel(d.Day)).FontSize(12.5).FontWeight(560).TextColor(p.text)
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(11).Children(func() {
+					a.ledgerDateTile(c, p, d.Day)
+					ui.Column(c).Grow(1).Gap(2).Clip().Children(func() {
+						ui.Text(c, ledgerDayTitle(d.Day)).FontSize(13).FontWeight(620).TextColor(p.text).
+							MaxLines(1)
 						ui.Text(c, fmt.Sprintf(T("%d 轮 · %s tokens"), d.Turns, formatUsageThousands(d.Tokens))).
-							FontSize(10.5).TextColor(p.faint)
+							FontSize(10.5).TextColor(p.faint).MaxLines(1)
 					})
-					ui.Text(c, formatLedgerCost(d.CostCNY)).FontSize(12.5).FontWeight(600).TextColor(p.text)
-					chev := ui.Icon(c, iconChevronD)
-					rotTarget := float32(0)
-					if open {
-						rotTarget = 180
-					}
-					rot := chev.AnimateTo("uday-rot", rotTarget, motionHover)
-					chev.Size(12, 12).TextColor(p.faint).Rotate(rot)
+					ui.Text(c, formatLedgerCost(d.CostCNY)).FontSize(13).FontWeight(650).TextColor(p.text)
+					chevWrap := ui.Box(c).Size(24, 24).Radius(12).Center().Shrink(0).
+						Background(p.surfaceHov)
+					chevWrap.Children(func() {
+						chev := ui.Icon(c, iconChevronD)
+						rotTarget := float32(0)
+						if open {
+							rotTarget = 180
+						}
+						rot := chev.AnimateTo("uday-rot", rotTarget, motionHover)
+						chev.Size(12, 12).TextColor(p.muted).Rotate(rot)
+					})
 				})
 				if !open {
 					return
 				}
-				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-				for _, rec := range d.Records {
-					rec := rec
-					ui.Column(c).FillWidth().Padding(3, 2, 6, 2).Gap(3).Children(func() {
-						ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-							tm := ""
-							if rec.CreatedAt > 0 {
-								tm = time.UnixMilli(rec.CreatedAt).Format("15:04") + " · "
+				// Inset ledger panel, aligned under the row's text column.
+				ui.Row(c).FillWidth().Children(func() {
+					ui.Box(c).Width(48).Shrink(0)
+					panel := ui.Column(c).Grow(1).Background(p.sidebarSolid).Border(1, p.hairline).
+						Radius(10).Padding(4, 10, 6, 10)
+					panel.Children(func() {
+						if len(d.Records) == 0 {
+							ui.Text(c, T("当日暂无调用明细")).FontSize(10.5).TextColor(p.faint).
+								Padding(7, 0, 9, 0)
+							return
+						}
+						for ri, rec := range d.Records {
+							rec := rec
+							if ri > 0 {
+								ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 							}
-							ui.Text(c, tm+rec.Title).FontSize(11.5).FontWeight(500).TextColor(p.muted).
-								Grow(1).MaxLines(1)
-							ui.Text(c, formatUsageThousands(rec.Tokens)+".00 tokens").
-								FontSize(11).TextColor(p.muted)
-							ui.Text(c, formatLedgerCost(rec.CostCNY)).FontSize(11).FontWeight(540).TextColor(p.text)
-						})
-						if len(rec.Details) > 0 {
-							parts := make([]string, 0, len(rec.Details))
-							for _, it := range rec.Details {
-								label := strings.TrimSpace(it.Title)
-								q := strings.TrimSpace(it.Quantity)
-								cost := strings.TrimSpace(it.Cost)
-								seg := ""
-								if label != "" {
-									seg = label
-								}
-								if q != "" {
-									if seg != "" {
-										seg += " "
+							ui.Column(c).FillWidth().Padding(7, 0, 7, 0).Gap(4).Children(func() {
+								ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Children(func() {
+									if rec.CreatedAt > 0 {
+										pill := ui.Box(c).Padding(2, 6, 2, 6).Radius(6).
+											Background(p.accent.Alpha(0.10)).Shrink(0)
+										pill.Children(func() {
+											ui.Text(c, time.UnixMilli(rec.CreatedAt).Format("15:04")).
+												FontSize(9.5).FontWeight(620).TextColor(p.accent)
+										})
 									}
-									seg += withTwoDecimals(q)
-								}
-								if cost != "" {
-									if seg != "" {
-										seg += " · "
+									title := strings.TrimSpace(rec.Title)
+									if title == "" {
+										title = T("未命名对话")
 									}
-									seg += cost
+									ui.Text(c, title).FontSize(11.5).FontWeight(540).TextColor(p.text).
+										Grow(1).MaxLines(1)
+									ui.Text(c, formatUsageThousands(rec.Tokens)+" tokens").
+										FontSize(10.5).TextColor(p.faint).Shrink(0)
+									ui.Text(c, formatLedgerCost(rec.CostCNY)).FontSize(11.5).FontWeight(620).
+										TextColor(p.text).Shrink(0)
+								})
+								if len(rec.Details) == 0 {
+									return
 								}
-								if seg != "" {
-									parts = append(parts, seg)
-								}
-							}
-							if len(parts) > 0 {
-								ui.Text(c, strings.Join(parts, "  |  ")).FontSize(10.5).
-									LineHeight(1.5).TextColor(p.faint)
-							}
+								ui.Column(c).FillWidth().Gap(2).Padding(0, 0, 2, 0).Children(func() {
+									for _, it := range rec.Details {
+										label := strings.TrimSpace(it.Title)
+										q := strings.TrimSpace(it.Quantity)
+										cost := strings.TrimSpace(it.Cost)
+										if label == "" && q == "" && cost == "" {
+											continue
+										}
+										ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+											ui.Text(c, label).FontSize(10.5).TextColor(p.muted).Grow(1).MaxLines(1)
+											if q != "" {
+												ui.Text(c, withTwoDecimals(q)).FontSize(10).TextColor(p.faint).Shrink(0)
+											}
+											if cost != "" {
+												ui.Text(c, cost).FontSize(10.5).FontWeight(540).
+													TextColor(p.muted).Shrink(0)
+											}
+										})
+									}
+								})
+							})
 						}
 					})
-				}
+				})
 			})
 		}
 	})
+}
+
+// ledgerDateTile draws the compact calendar chip on each daily row: weekday
+// on top, big day number below, tinted with the accent for today.
+func (a *App) ledgerDateTile(c *ui.Context, p palette, day string) {
+	t, err := time.ParseInLocation("2006-01-02", day, time.Local)
+	if err != nil {
+		return
+	}
+	now := time.Now()
+	isToday := t.Year() == now.Year() && t.Month() == now.Month() && t.Day() == now.Day()
+	bg := p.sidebarSolid
+	fg := p.text
+	wk := p.faint
+	if isToday {
+		bg = p.accent.Alpha(0.12)
+		fg = p.accent
+		wk = p.accent
+	} else if p.border != (ui.Color{}) {
+		bg = p.surfaceHov
+	}
+	tile := ui.Box(c).Size(40, 40).Radius(11).Center().Shrink(0).Background(bg)
+	if !isToday {
+		tile.Border(1, p.hairline)
+	}
+	tile.Children(func() {
+		ui.Column(c).AlignItems(ui.Center).Gap(0).Children(func() {
+			ui.Text(c, ledgerWeekdayLabel(t.Weekday())).FontSize(8.5).FontWeight(620).TextColor(wk)
+			ui.Text(c, strconvItoa(t.Day())).FontSize(14).FontWeight(680).TextColor(fg).LetterSpacing(-0.2)
+		})
+	})
+}
+
+func ledgerWeekdayLabel(w time.Weekday) string {
+	names := []string{T("周日"), T("周一"), T("周二"), T("周三"), T("周四"), T("周五"), T("周六")}
+	if int(w) >= 0 && int(w) < len(names) {
+		return names[w]
+	}
+	return ""
+}
+
+// ledgerDayTitle gives detailed days a friendlier date heading while keeping
+// 今天/昨天 for the two most recent anchors.
+func ledgerDayTitle(day string) string {
+	t, err := time.ParseInLocation("2006-01-02", day, time.Local)
+	if err != nil {
+		return day
+	}
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	diff := int(today.Sub(t).Hours() / 24)
+	switch diff {
+	case 0:
+		return T("今天")
+	case 1:
+		return T("昨天")
+	}
+	if i18n.English() {
+		if t.Year() == now.Year() {
+			return t.Format("Jan 2")
+		}
+		return t.Format("Jan 2, 2006")
+	}
+	if t.Year() == now.Year() {
+		return fmt.Sprintf("%d月%d日", int(t.Month()), t.Day())
+	}
+	return fmt.Sprintf("%d年%d月%d日", t.Year(), int(t.Month()), t.Day())
 }
 
 func ledgerFullDate(day string) string {

@@ -160,6 +160,9 @@ func (a *App) checkUpdates(manual bool) {
 	if w == nil || w.IsDestroyed() {
 		return
 	}
+	if a.updateApplying {
+		return
+	}
 	if !a.updateCheckInFlight.CompareAndSwap(false, true) {
 		return
 	}
@@ -187,6 +190,10 @@ func (a *App) checkUpdates(manual bool) {
 				a.updateDownloadErr = ""
 				a.updateDownloadProgress = 0
 				if manual {
+					// Show the full release notes right away so the user can
+					// review what changed and then choose 更新并重启.
+					a.updateNotesOpen = true
+					a.updateNotesScroll = ui.ScrollState{}
 					a.showToast(fmt.Sprintf(T("发现新版本 v%s"), info.Version))
 				}
 			} else {
@@ -201,18 +208,44 @@ func (a *App) checkUpdates(manual bool) {
 	}()
 }
 
-// downloadUpdate downloads the release dmg into Downloads, showing progress in
-// the About card. If no dmg asset exists it opens the release page instead.
-func (a *App) downloadUpdate() {
-	if a.updateDownloading {
+// openUpdateNotes opens the release-notes sheet where the user can review
+// the new version before choosing to update and restart.
+func (a *App) openUpdateNotes() {
+	if a.updateRelease == nil {
 		return
 	}
-	w := a.win
-	if w == nil || w.IsDestroyed() {
+	a.updateNotesOpen = true
+	a.updateNotesScroll = ui.ScrollState{}
+	a.redraw()
+}
+
+func (a *App) closeUpdateNotes() {
+	if a.updateApplying {
 		return
 	}
-	if a.updateDownloaded != "" {
-		_ = mygo.Shell.OpenPath(a.updateDownloaded)
+	a.updateNotesOpen = false
+	a.redraw()
+}
+
+// updateStageLabel returns the current progress line for the apply flow.
+func (a *App) updateStageLabel() string {
+	switch a.updateStage {
+	case "download":
+		return T("正在通过加速通道下载更新…")
+	case "install":
+		return T("正在安装更新…")
+	case "restart":
+		return T("即将重启并启用新版本…")
+	default:
+		return T("准备更新…")
+	}
+}
+
+// applyUpdateAndRestart is the one-click update path: download the dmg via a
+// CDN-accelerated link, verify and swap the app bundle, then relaunch after
+// the current process exits so the user lands directly on the new version.
+func (a *App) applyUpdateAndRestart() {
+	if a.updateApplying {
 		return
 	}
 	info := a.updateRelease
@@ -224,68 +257,149 @@ func (a *App) downloadUpdate() {
 		_ = mygo.Shell.OpenExternal(info.URL)
 		return
 	}
+	w := a.win
+	if w == nil || w.IsDestroyed() {
+		return
+	}
 	if !a.updateDownloadInFlight.CompareAndSwap(false, true) {
 		return
 	}
 	w.Update(func() {
+		a.updateApplying = true
 		a.updateDownloading = true
+		a.updateStage = "download"
 		a.updateDownloadErr = ""
 		a.updateDownloadProgress = 0
+		a.updateNotesOpen = true
 		a.redraw()
 	})
 	go func() {
-		path, err := downloadReleaseAsset(info, asset, func(progress float64) {
+		tmpDir, derr := os.MkdirTemp("", "deepmac-update-*")
+		if derr != nil {
+			w.Update(func() {
+				a.updateDownloadInFlight.Store(false)
+				a.updateApplying = false
+				a.updateDownloading = false
+				a.updateStage = ""
+				a.updateDownloadErr = derr.Error()
+				a.redraw()
+			})
+			return
+		}
+		defer os.RemoveAll(tmpDir)
+		path, err := downloadUpdatePackage(info, asset, tmpDir, func(progress float64) {
 			w.Update(func() {
 				a.updateDownloadProgress = progress
 				a.redraw()
 			})
 		})
-		w.Update(func() {
-			a.updateDownloadInFlight.Store(false)
-			a.updateDownloading = false
-			if err != nil {
-				a.updateDownloadErr = err.Error()
+		if err != nil {
+			w.Update(func() {
+				a.updateDownloadInFlight.Store(false)
+				a.updateApplying = false
+				a.updateDownloading = false
+				a.updateStage = ""
 				a.updateDownloadProgress = 0
+				a.updateDownloadErr = err.Error()
 				a.redraw()
-				return
-			}
-			a.updateDownloaded = path
+			})
+			return
+		}
+		w.Update(func() {
 			a.updateDownloadProgress = 1
-			a.showToast(T("更新安装包已下载完成"))
+			a.updateStage = "install"
 			a.redraw()
+		})
+		dest, backup, ierr := installUpdateFromDMG(path)
+		if ierr != nil {
+			w.Update(func() {
+				a.updateDownloadInFlight.Store(false)
+				a.updateApplying = false
+				a.updateDownloading = false
+				a.updateStage = ""
+				a.updateDownloadErr = ierr.Error()
+				a.redraw()
+			})
+			return
+		}
+		w.Update(func() {
+			a.updateStage = "restart"
+			a.updateDownloadErr = ""
+			a.redraw()
+		})
+		if lerr := launchAfterQuit(dest, backup); lerr != nil {
+			w.Update(func() {
+				a.updateDownloadInFlight.Store(false)
+				a.updateApplying = false
+				a.updateDownloading = false
+				a.updateStage = ""
+				a.updateDownloadErr = lerr.Error()
+				a.redraw()
+			})
+			return
+		}
+		// Give the main loop a beat to paint the "即将重启" state, then quit;
+		// the detached helper opens the newly installed bundle as we exit.
+		time.Sleep(360 * time.Millisecond)
+		mygo.RunOnMain(func() {
+			a.updateDownloadInFlight.Store(false)
+			mygo.App.Quit()
 		})
 	}()
 }
 
-func downloadReleaseAsset(info *updateInfo, asset *updateAsset, onProgress func(float64)) (string, error) {
-	req, err := http.NewRequest(http.MethodGet, asset.URL, nil)
+// downloadUpdatePackage downloads the release dmg into dir, trying the
+// CDN-accelerated URLs first and falling back to GitHub direct.
+func downloadUpdatePackage(info *updateInfo, asset *updateAsset, dir string, onProgress func(float64)) (string, error) {
+	name := filepath.Base(strings.TrimSpace(asset.Name))
+	if !strings.HasSuffix(strings.ToLower(name), ".dmg") || name == "." || name == "" || strings.ContainsAny(name, `/\`) {
+		name = fmt.Sprintf("DeepMac-%s-%s.dmg", info.Version, runtime.GOARCH)
+	}
+	finalPath := filepath.Join(dir, name)
+	var lastErr error
+	for _, candidate := range acceleratedUpdateURLs(asset.URL) {
+		_ = os.Remove(finalPath)
+		_ = os.Remove(finalPath + ".part")
+		if onProgress != nil {
+			onProgress(0)
+		}
+		if err := downloadUpdateURL(candidate, finalPath, asset.Size, onProgress); err == nil {
+			return finalPath, nil
+		} else {
+			lastErr = err
+		}
+	}
+	_ = os.Remove(finalPath)
+	_ = os.Remove(finalPath + ".part")
+	if lastErr == nil {
+		lastErr = errors.New(T("下载失败，请检查网络后重试"))
+	}
+	return "", lastErr
+}
+
+func downloadUpdateURL(url, finalPath string, fallbackSize int64, onProgress func(float64)) error {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
-		return "", err
+		return err
 	}
 	req.Header.Set("User-Agent", "DeepMac/"+Version)
 	client := &http.Client{Timeout: 30 * time.Minute}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", errors.New(T("下载失败，请检查网络后重试"))
+		return errors.New(T("下载失败，请检查网络后重试"))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf(T("下载失败（HTTP %d）"), resp.StatusCode)
+		return fmt.Errorf(T("下载失败（HTTP %d）"), resp.StatusCode)
 	}
-	name := filepath.Base(asset.Name)
-	if !strings.HasSuffix(strings.ToLower(name), ".dmg") || name == "." || name == "" {
-		name = fmt.Sprintf("DeepMac-%s-%s.dmg", info.Version, runtime.GOARCH)
-	}
-	dir := defaultExportDir()
-	finalPath := uniqueExportPath(dir, name)
 	tmpPath := finalPath + ".part"
 	f, err := os.Create(tmpPath)
 	if err != nil {
-		return "", err
+		return err
 	}
 	total := resp.ContentLength
 	if total <= 0 {
-		total = asset.Size
+		total = fallbackSize
 	}
 	buf := make([]byte, 64*1024)
 	var done int64
@@ -296,7 +410,7 @@ func downloadReleaseAsset(info *updateInfo, asset *updateAsset, onProgress func(
 			if _, werr := f.Write(buf[:n]); werr != nil {
 				f.Close()
 				os.Remove(tmpPath)
-				return "", werr
+				return werr
 			}
 			done += int64(n)
 			if time.Since(last) > 140*time.Millisecond {
@@ -319,26 +433,37 @@ func downloadReleaseAsset(info *updateInfo, asset *updateAsset, onProgress func(
 		if rerr != nil {
 			f.Close()
 			os.Remove(tmpPath)
-			return "", errors.New(T("下载中断，请稍后重试"))
+			return errors.New(T("下载中断，请稍后重试"))
 		}
 	}
 	if err := f.Close(); err != nil {
 		os.Remove(tmpPath)
-		return "", err
+		return err
+	}
+	if total > 0 && done < total {
+		os.Remove(tmpPath)
+		return errors.New(T("下载不完整，请重试"))
 	}
 	if err := os.Rename(tmpPath, finalPath); err != nil {
 		os.Remove(tmpPath)
-		return "", err
+		return err
 	}
-	return finalPath, nil
+	if onProgress != nil {
+		onProgress(1)
+	}
+	return nil
 }
 
-// checkUpdateButton renders the compact 检查更新 / 更新日志 button pair used in
+// checkUpdateButton renders the compact 检查更新 / 查看更新 button pair used in
 // the About hero.
 func (a *App) checkUpdateButton(c *ui.Context, p palette) {
 	btn := ui.Row(c).Height(28).Padding(0, 12).Radius(14).AlignItems(ui.Center).Gap(5).
 		Cursor(ui.CursorPointer).Label(T("检查更新")).OnClick(func() {
-		if !a.updateChecking {
+		if a.updateRelease != nil {
+			a.openUpdateNotes()
+			return
+		}
+		if !a.updateChecking && !a.updateApplying {
 			a.checkUpdates(true)
 		}
 	})
@@ -358,14 +483,40 @@ func (a *App) checkUpdateButton(c *ui.Context, p palette) {
 		ui.Icon(c, iconRefresh).Size(11, 11).TextColor(p.accentInk)
 		label := T("检查更新")
 		if a.updateRelease != nil {
-			label = T("下载更新")
+			label = T("查看更新")
 		}
 		ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(p.accentInk)
 	})
 }
 
+// updateProgressBlock draws the shared download/install progress row.
+func (a *App) updateProgressBlock(c *ui.Context, p palette) {
+	if !a.updateApplying {
+		return
+	}
+	ui.Column(c).FillWidth().Gap(5).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+			if a.updateStage == "install" || a.updateStage == "restart" {
+				spinner(c, p, 11)
+			}
+			ui.Text(c, a.updateStageLabel()).FontSize(11.5).TextColor(p.muted).Grow(1)
+			if a.updateStage == "download" && a.updateDownloadProgress > 0 {
+				ui.Text(c, fmt.Sprintf("%d%%", int(clamp01(float32(a.updateDownloadProgress))*100))).
+					FontSize(11).FontWeight(620).TextColor(p.accent)
+			}
+		})
+		if a.updateStage == "download" {
+			prog := clamp01(float32(a.updateDownloadProgress))
+			track := ui.Box(c).FillWidth().Height(4).Radius(2).Background(p.accent.Alpha(0.15))
+			track.Children(func() {
+				ui.Box(c).Height(4).Radius(2).Background(p.accent).WidthPercent(prog * 100)
+			})
+		}
+	})
+}
+
 // updateStatusCard is the calm update panel under the About hero: idle /
-// checking / up-to-date / error / new-version with progress and actions.
+// checking / up-to-date / error / new-version with review + one-click update.
 func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
 	if a.updateChecking {
 		card := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Padding(10, 13, 10, 13).
@@ -392,87 +543,43 @@ func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
 					}
 					ui.Text(c, sub).FontSize(10.5).TextColor(p.muted).MaxLines(1)
 				})
-				var actionLabel string
-				switch {
-				case a.updateDownloading:
-					actionLabel = T("下载中…")
-				case a.updateDownloaded != "":
-					actionLabel = T("打开安装包")
-				default:
-					actionLabel = T("下载更新")
+				if !a.updateApplying {
+					softButton(c, p, T("查看更新内容"), false, func() { a.openUpdateNotes() })
 				}
-				btn := ui.Row(c).Height(28).Padding(0, 12).Radius(14).AlignItems(ui.Center).Gap(5).
-					Cursor(ui.CursorPointer).Label(actionLabel).OnClick(func() {
-					if !a.updateDownloading {
-						a.downloadUpdate()
-					}
-				})
-				bgT := p.accent
-				if btn.Hovered() {
-					bgT = p.accentHover
-				}
-				btn.Background(btn.AnimateColor("updcard-act", bgT, motionHover))
-				btn.Children(func() {
-					if a.updateDownloading {
-						spinner(c, p, 11)
-					} else if a.updateDownloaded != "" {
-						ui.Icon(c, iconCheck).Size(11, 11).TextColor(p.accentInk)
-					} else {
-						ui.Icon(c, iconDownload).Size(11, 11).TextColor(p.accentInk)
-					}
-					ui.Text(c, actionLabel).FontSize(11.5).FontWeight(600).TextColor(p.accentInk)
-				})
 			})
-			if a.updateDownloading {
-				prog := clamp01(float32(a.updateDownloadProgress))
-				if a.updateDownloadProgress <= 0 {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-						spinner(c, p, 11)
-						ui.Text(c, T("正在下载安装包…")).FontSize(11).TextColor(p.muted)
-					})
-				} else {
-					wWrap := ui.Column(c).FillWidth().Gap(4).Children(func() {
-						ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
-							ui.Text(c, T("正在下载安装包")).FontSize(11).TextColor(p.muted).Grow(1)
-							ui.Text(c, fmt.Sprintf("%d%%", int(prog*100))).FontSize(11).FontWeight(600).TextColor(p.accent)
-						})
-						track := ui.Box(c).FillWidth().Height(4).Radius(2).Background(p.accent.Alpha(0.15))
-						track.Children(func() {
-							fill := ui.Box(c).Height(4).Radius(2).Background(p.accent).WidthPercent(prog * 100)
-							_ = fill
-						})
-					})
-					_ = wWrap
+			if a.updateApplying {
+				a.updateProgressBlock(c, p)
+			} else {
+				if info.Body != "" {
+					notes := cleanReleaseExcerpt(info.Body, 3)
+					if notes != "" {
+						ui.Text(c, notes).FontSize(11.5).LineHeight(1.55).TextColor(p.muted).MaxLines(4)
+					}
 				}
-			}
-			if a.updateDownloaded != "" {
+				if a.updateDownloadErr != "" {
+					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+						ui.Icon(c, iconAlert).Size(11, 11).TextColor(p.danger).Shrink(0)
+						ui.Text(c, a.updateDownloadErr).FontSize(11).LineHeight(1.35).TextColor(p.danger).Grow(1)
+					})
+				}
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Icon(c, iconCheck).Size(12, 12).TextColor(p.ok).Shrink(0)
-					ui.Text(c, filepath.Base(a.updateDownloaded)).FontSize(11).FontWeight(540).TextColor(p.ok).Grow(1).MaxLines(1)
-					softButton(c, p, T("在访达中显示"), false, func() { mygo.Shell.ShowItemInFolder(a.updateDownloaded) })
+					updBtn := ui.Row(c).Height(30).Padding(0, 14).Radius(15).AlignItems(ui.Center).Gap(6).
+						Cursor(ui.CursorPointer).Label(T("更新并重启")).OnClick(func() { a.applyUpdateAndRestart() })
+					bgT := p.accent
+					if updBtn.Hovered() {
+						bgT = p.accentHover
+					}
+					updBtn.Background(updBtn.AnimateColor("updcard-act", bgT, motionHover))
+					updBtn.Children(func() {
+						ui.Icon(c, iconDownload).Size(11, 11).TextColor(p.accentInk)
+						ui.Text(c, T("更新并重启")).FontSize(11.5).FontWeight(620).TextColor(p.accentInk)
+					})
+					ui.Spacer(c)
+					ghost := ui.Text(c, T("查看更新日志")).FontSize(11).TextColor(p.muted).
+						Cursor(ui.CursorPointer).OnClick(openUpdates)
+					_ = ghost
 				})
 			}
-			if a.updateDownloadErr != "" {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-					ui.Icon(c, iconAlert).Size(11, 11).TextColor(p.danger).Shrink(0)
-					ui.Text(c, a.updateDownloadErr).FontSize(11).LineHeight(1.35).TextColor(p.danger).Grow(1)
-				})
-			}
-			if info.Body != "" && a.updateDownloaded == "" {
-				notes := cleanReleaseExcerpt(info.Body, 3)
-				if notes != "" {
-					ui.Text(c, notes).FontSize(11.5).LineHeight(1.55).TextColor(p.muted).MaxLines(4)
-				}
-			}
-			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
-				link := ui.Text(c, T("查看完整更新内容")).FontSize(11).FontWeight(540).TextColor(p.accent).
-					Cursor(ui.CursorPointer).OnClick(func() { _ = mygo.Shell.OpenExternal(info.URL) })
-				_ = link
-				ui.Spacer(c)
-				ghost := ui.Text(c, T("查看更新日志")).FontSize(11).TextColor(p.muted).
-					Cursor(ui.CursorPointer).OnClick(openUpdates)
-				_ = ghost
-			})
 		})
 		return
 	}
@@ -550,12 +657,167 @@ func (a *App) updateModalBanner(c *ui.Context, p palette) {
 			ui.Text(c, fmt.Sprintf(T("发现新版本 v%s"), info.Version)).FontSize(12.5).FontWeight(620).TextColor(p.text).MaxLines(1)
 			ui.Text(c, T("当前版本 v")+Version+T("，可下载最新安装包")).FontSize(10.5).TextColor(p.muted).MaxLines(1)
 		})
-		softButton(c, p, T("下载更新"), true, func() {
-			if !a.updateDownloading {
-				a.downloadUpdate()
-			}
+		softButton(c, p, T("查看更新"), true, func() {
+			a.openUpdateNotes()
 		})
 	})
 }
 
 var _ = model.Settings{}
+
+// updateNotesOverlay is the review-before-update sheet: full release notes
+// rendered as calm native typography, with one primary action that downloads
+// through the CDN mirror, installs the bundle and relaunches into it.
+func (a *App) updateNotesOverlay(c *ui.Context, p palette) {
+	if !a.updateNotesOpen || a.updateRelease == nil {
+		return
+	}
+	info := a.updateRelease
+	shadowA := float32(0.22)
+	if p.dark {
+		shadowA = 0.55
+	}
+	layer := ui.Box(c).Key("update-notes-layer").Absolute().Left(0).Top(0).Right(0).Bottom(0)
+	layer.Modal().Center().Background(ui.RGBA(0, 0, 0, p.scrimA)).
+		OnClick(func() { a.closeUpdateNotes() })
+	layer.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape {
+			a.closeUpdateNotes()
+			return true
+		}
+		return false
+	})
+	layer.Children(func() {
+		panel := ui.Column(c).Key("update-notes-panel").Width(560).MaxWidthPercent(92).
+			MaxHeightPercent(86).Background(p.surface).Border(1, p.borderStrong).Radius(24).
+			Shadow(0, 28, 72, 0, ui.RGBA(0, 0, 0, shadowA)).Clip()
+		panel.OnClick(func() {})
+		panel.Children(func() {
+			// Hero header.
+			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(12).Padding(22, 22, 12, 22).Children(func() {
+				tile := ui.Box(c).Size(38, 38).Radius(11).Center().Background(p.accent).Shrink(0)
+				tile.Children(func() { ui.Icon(c, iconSpark).Size(19, 19).TextColor(p.accentInk) })
+				ui.Column(c).Grow(1).Gap(3).Clip().Children(func() {
+					ui.Text(c, fmt.Sprintf(T("发现新版本 v%s"), info.Version)).
+						FontSize(18).FontWeight(700).LetterSpacing(-0.3).TextColor(p.text).MaxLines(1)
+					sub := T("当前版本 v") + Version
+					if !info.PublishedAt.IsZero() {
+						sub += " · " + info.PublishedAt.Local().Format("2006-01-02") + " " + T("发布")
+					}
+					ui.Text(c, sub).FontSize(11).TextColor(p.muted).MaxLines(1)
+				})
+				if !a.updateApplying {
+					iconButton(c, p, iconX, 28, T("稍后"), func() { a.closeUpdateNotes() })
+				}
+			})
+			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+
+			// Release notes body, scrolling lazily only when opened.
+			ui.Column(c).FillWidth().Grow(1).Padding(14, 22, 8, 22).Children(func() {
+				ui.Scroll(c).Key("update-notes-scroll").FillWidth().Grow(1).
+					TrackScroll(&a.updateNotesScroll).Children(func() {
+					ui.Column(c).FillWidth().Gap(7).Padding(0, 4, 12, 4).Children(func() {
+						lines := releaseBodyLines(info.Body)
+						if len(lines) == 0 {
+							ui.Text(c, T("此版本未附详细更新说明。")).
+								FontSize(12).LineHeight(1.6).TextColor(p.muted)
+						}
+						for _, ln := range lines {
+							switch ln.kind {
+							case "heading":
+								ui.Text(c, ln.text).FontSize(12.5).FontWeight(680).TextColor(p.text).
+									Padding(8, 0, 2, 0)
+							case "bullet":
+								ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(9).Children(func() {
+									ui.Box(c).Size(5, 5).Radius(2.5).Background(p.accent).Margin(6, 0, 0, 0)
+									ui.Text(c, ln.text).FontSize(12).LineHeight(1.62).TextColor(p.muted).Grow(1)
+								})
+							default:
+								ui.Text(c, ln.text).FontSize(12).LineHeight(1.62).TextColor(p.muted)
+							}
+						}
+					})
+				})
+			})
+			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+
+			// Footer: progress / error and actions.
+			ui.Column(c).FillWidth().Padding(12, 22, 18, 22).Gap(9).Children(func() {
+				if a.updateApplying {
+					a.updateProgressBlock(c, p)
+				}
+				if a.updateDownloadErr != "" && !a.updateApplying {
+					ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(7).Padding(8, 10, 8, 10).Radius(10).
+						Background(p.danger.Alpha(0.08)).Children(func() {
+						ui.Icon(c, iconAlert).Size(12, 12).TextColor(p.danger).Shrink(0)
+						ui.Text(c, a.updateDownloadErr).FontSize(11).LineHeight(1.4).TextColor(p.danger).Grow(1)
+					})
+				}
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, T("更新完成后会自动重启并直接进入新版本")).FontSize(10.5).
+						TextColor(p.faint).Grow(1).MaxLines(2)
+					if !a.updateApplying {
+						softButton(c, p, T("稍后"), false, func() { a.closeUpdateNotes() })
+						btn := ui.Row(c).Height(32).Padding(0, 15).Radius(16).AlignItems(ui.Center).Gap(6).
+							Cursor(ui.CursorPointer).Label(T("更新并重启")).OnClick(func() { a.applyUpdateAndRestart() })
+						bgT := p.accent
+						if btn.Hovered() {
+							bgT = p.accentHover
+						}
+						btn.Background(btn.AnimateColor("updnotes-go", bgT, motionHover))
+						btn.Children(func() {
+							ui.Icon(c, iconDownload).Size(12, 12).TextColor(p.accentInk)
+							ui.Text(c, T("更新并重启")).FontSize(12).FontWeight(620).TextColor(p.accentInk)
+						})
+					} else {
+						ui.Text(c, a.updateStageLabel()).FontSize(11.5).FontWeight(560).
+							TextColor(p.accent).Shrink(0)
+					}
+				})
+			})
+		})
+	})
+}
+
+type releaseLine struct {
+	kind string
+	text string
+}
+
+// releaseBodyLines parses a GitHub release body into simple heading/bullet/
+// paragraph lines for native rendering (light markdown cleanup only).
+func releaseBodyLines(body string) []releaseLine {
+	raw := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
+	out := make([]releaseLine, 0, len(raw))
+	clean := func(s string) string {
+		s = strings.ReplaceAll(s, "**", "")
+		s = strings.ReplaceAll(s, "__", "")
+		s = strings.ReplaceAll(s, "`", "")
+		return strings.TrimSpace(s)
+	}
+	for _, ln := range raw {
+		t := strings.TrimSpace(ln)
+		if t == "" || t == "---" || t == "***" {
+			continue
+		}
+		if strings.HasPrefix(t, "#") {
+			txt := clean(strings.TrimLeft(t, "#"))
+			if txt != "" {
+				out = append(out, releaseLine{kind: "heading", text: txt})
+			}
+			continue
+		}
+		if strings.HasPrefix(t, "- ") || strings.HasPrefix(t, "* ") {
+			txt := clean(t[2:])
+			if txt != "" {
+				out = append(out, releaseLine{kind: "bullet", text: txt})
+			}
+			continue
+		}
+		txt := clean(t)
+		if txt != "" {
+			out = append(out, releaseLine{kind: "text", text: txt})
+		}
+	}
+	return out
+}

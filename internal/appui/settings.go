@@ -215,6 +215,7 @@ func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 		a.accentPickerOverlay(c, p, snap.Settings)
 		a.fontMenuOverlay(c, p, snap.Settings)
 		a.updatesModalOverlay(c, p)
+		a.updateNotesOverlay(c, p)
 	})
 }
 

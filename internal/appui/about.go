@@ -44,7 +44,13 @@ func (a *App) settingsAbout(c *ui.Context, p palette) {
 					ui.Text(c, T("当前版本 DeepMac ")+Version+T("，查看近期更新内容")).FontSize(11.5).TextColor(p.muted)
 				})
 				btn := ui.Row(c).Height(28).Padding(0, 12).Radius(14).AlignItems(ui.Center).Gap(5).
-					Cursor(ui.CursorPointer).Label(T("检查更新")).OnClick(func() { a.checkUpdates(true) })
+					Cursor(ui.CursorPointer).Label(T("检查更新")).OnClick(func() {
+					if a.updateRelease != nil {
+						a.openUpdateNotes()
+					} else {
+						a.checkUpdates(true)
+					}
+				})
 				bgT := p.accent
 				if btn.Hovered() {
 					bgT = p.accentHover

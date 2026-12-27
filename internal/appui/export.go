@@ -515,10 +515,9 @@ func buildExportHTML(bundle exportBundle, dark bool) string {
 	b.WriteString(`<section class="cover"><div class="orb a"></div><div class="orb b"></div>`)
 	b.WriteString(`<div class="brand"><div class="mark">D</div><div>`)
 	b.WriteString(`<div class="brand-name">DeepMac</div>`)
-	b.WriteString(`<div class="brand-sub">` + html.EscapeString(T("对话存档")) + `</div></div></div>`)
+	b.WriteString(`<div class="brand-sub">CONVERSATION ARCHIVE</div></div></div>`)
 	b.WriteString(`<div class="hero">`)
-	b.WriteString(`<div class="eyebrow">` + html.EscapeString(T("对话导出")) + `</div>`)
-	coverTitle := T("对话导出")
+	coverTitle := T("对话存档")
 	coverSub := T("由 DeepMac 导出的对话记录，保留完整的提问与回答，适合存档、阅读与分享。")
 	if len(bundle.Sessions) == 1 {
 		if t := strings.TrimSpace(bundle.Sessions[0].Title); t != "" {

@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.51"
+const Version = "0.6.52"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -101,6 +101,7 @@ type App struct {
 	sessIndH      float32
 	sessIndValid  bool
 	sessIndSnap   bool
+	sessListBox   ui.Rect
 	sessSelPrev   ui.Rect
 	settingsIndY  float32
 	settingsIndH  float32
@@ -247,6 +248,7 @@ type App struct {
 	miniMode        bool
 	miniPinned      bool
 	miniMorphGen    atomic.Int64
+	morphing        atomic.Bool
 	mainWinBounds   mygo.Rectangle
 	miniList        ui.ListState
 	miniListSession string
@@ -271,6 +273,10 @@ type App struct {
 	updateRelease          *updateInfo
 	updateErr              string
 	updateCurrent          bool
+	updateApplying         bool
+	updateStage            string
+	updateNotesOpen        bool
+	updateNotesScroll      ui.ScrollState
 	updateDownloading      bool
 	updateDownloaded       string
 	updateDownloadProgress float64
@@ -622,6 +628,12 @@ func (a *App) Start() {
 	a.win = win
 	current = a
 	a.svc.SetOnChange(func() {
+		// While the window is morphing into/out of the mini reader, the
+		// native resize already drives a frame at display refresh rate; skip
+		// stream-driven rebuilds so token bursts never collide with it.
+		if a.morphing.Load() {
+			return
+		}
 		// Coalesce token bursts into at most one view rebuild per ~6 ms so
 		// fast streams never queue redundant frames on the main thread.
 		if a.redrawPending.Swap(true) {
@@ -629,6 +641,9 @@ func (a *App) Start() {
 		}
 		time.AfterFunc(6*time.Millisecond, func() {
 			a.redrawPending.Store(false)
+			if a.morphing.Load() {
+				return
+			}
 			if w := a.win; w != nil && !w.IsDestroyed() {
 				w.Update(func() {})
 			}

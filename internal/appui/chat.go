@@ -422,8 +422,11 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 						// bottom, left) so a selected row's highlight has
 						// equal breathing room on both sides; the 10pt on
 						// the right also clears the 5pt overlay scrollbar.
-						listCol := ui.Column(c).Key("sess-list-col").Gap(1).Padding(0, 10, 12, 10)
+						listCol := ui.Column(c).Key("sess-list-col").Padding(0, 10, 12, 10)
 						listPrev := listCol.Bounds()
+						if listPrev.H > 0 {
+							a.sessListBox = listPrev
+						}
 						a.sessSelPrev = ui.Rect{}
 						// The draft row paints its own solid accent fill; hide
 						// the translucent selection pill underneath it so no
@@ -442,44 +445,52 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 							a.slidingIndicator(c, p, "sess-indicator",
 								a.sessIndY, a.sessIndH, indVisible, a.sessIndSnap, exitTracking, 10, 10)
 							a.sessIndSnap = false
-							for i := range snap.Sessions {
-								if snap.Sessions[i].Draft {
-									// The 新对话 button folds away in selection mode.
-									// Keep the slot mounted for the whole transition so
-									// its row never replays an enter animation on exit;
-									// only its height/opacity animate on the shared clock.
-									slot := ui.Box(c).Key("draft-slot").FillWidth().
-										Height(36 * (1 - selT)).Clip().
-										Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.25)
-									slot.Children(func() {
-										a.sessionRow(c, p, snap, snap.Sessions[i], selT)
+							// Keep the row stack in its own cached layer: gliding the
+							// selection pill then only moves one cheap rounded rect
+							// while the text rows stay a pre-rasterized GPU bitmap,
+							// so switching sessions stays locked to the pointer at
+							// 120 Hz instead of re-rastering every title each frame.
+							rowsLayer := ui.Column(c).Key("sess-rows-layer").FillWidth().Gap(1).Cache()
+							rowsLayer.Children(func() {
+								for i := range snap.Sessions {
+									if snap.Sessions[i].Draft {
+										// The 新对话 button folds away in selection mode.
+										// Keep the slot mounted for the whole transition so
+										// its row never replays an enter animation on exit;
+										// only its height/opacity animate on the shared clock.
+										slot := ui.Box(c).Key("draft-slot").FillWidth().
+											Height(36 * (1 - selT)).Clip().
+											Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.25)
+										slot.Children(func() {
+											a.sessionRow(c, p, snap, snap.Sessions[i], selT)
+										})
+									}
+								}
+								for _, g := range groupSessions(snap.Sessions, time.Now()) {
+									ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).
+										Padding(10, 4, 3, 8).Children(func() {
+										if g.Pinned {
+											ui.Icon(c, iconPin).Size(10, 10).TextColor(p.accent)
+										}
+										ui.Text(c, sessionGroupDisplay(g.Label)).FontSize(11).FontWeight(600).LetterSpacing(0.4).
+											TextColor(p.faint)
+										if g.Label == "今天" {
+											ui.Spacer(c)
+											a.sidebarSelectButton(c, p, clamp01(1-selT*1.6))
+										}
+									})
+									for i := range g.Sessions {
+										a.sessionRow(c, p, snap, g.Sessions[i], selT)
+									}
+								}
+								if snap.LoadingMore {
+									ui.Row(c).Height(26).FillWidth().Center().Gap(5).Children(func() {
+										for i := 0; i < 3; i++ {
+											breathingDot(c, p, 4, 4, time.Duration(i)*150*time.Millisecond, p.faint)
+										}
 									})
 								}
-							}
-							for _, g := range groupSessions(snap.Sessions, time.Now()) {
-								ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).
-									Padding(10, 4, 3, 8).Children(func() {
-									if g.Pinned {
-										ui.Icon(c, iconPin).Size(10, 10).TextColor(p.accent)
-									}
-									ui.Text(c, sessionGroupDisplay(g.Label)).FontSize(11).FontWeight(600).LetterSpacing(0.4).
-										TextColor(p.faint)
-									if g.Label == "今天" {
-										ui.Spacer(c)
-										a.sidebarSelectButton(c, p, clamp01(1-selT*1.6))
-									}
-								})
-								for i := range g.Sessions {
-									a.sessionRow(c, p, snap, g.Sessions[i], selT)
-								}
-							}
-							if snap.LoadingMore {
-								ui.Row(c).Height(26).FillWidth().Center().Gap(5).Children(func() {
-									for i := 0; i < 3; i++ {
-										breathingDot(c, p, 4, 4, time.Duration(i)*150*time.Millisecond, p.faint)
-									}
-								})
-							}
+							})
 						})
 						if a.sessSelPrev.H > 0 && listPrev.H > 0 {
 							if !a.sessIndValid {
@@ -952,8 +963,18 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 				a.resetTransient()
 				a.pendingJumpMsg = ""
 				a.flashMsgID = ""
+				// Anchor the sliding pill immediately from the clicked row's
+				// live bounds; waiting for the next layout pass (plus the
+				// session load) used to add a visible beat of latency, which
+				// made the block feel like it lagged behind the pointer.
+				if b := row.Bounds(); b.H > 0 && a.sessListBox.H > 0 {
+					a.sessIndY = b.Y - a.sessListBox.Y
+					a.sessIndH = b.H
+					a.sessIndValid = true
+				}
 				a.svc.SelectSession(s.ID)
 				a.resetInputFocus()
+				a.redraw()
 			}
 		})
 		main.Children(func() {

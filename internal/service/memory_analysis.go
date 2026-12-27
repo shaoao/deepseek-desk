@@ -426,6 +426,7 @@ func (s *Service) setMemoryNotice(added, updated, deleted int) {
 	s.memUpdated = updated
 	s.memForgotten = deleted
 	s.memRememberedAt = time.Now()
+	s.memNoticeSession = s.current
 	s.memRememberedSeq++
 	seq := s.memRememberedSeq
 	s.mu.Unlock()
@@ -437,6 +438,7 @@ func (s *Service) setMemoryNotice(added, updated, deleted int) {
 			s.memUpdated = 0
 			s.memForgotten = 0
 			s.memRememberedAt = time.Time{}
+			s.memNoticeSession = ""
 			s.mu.Unlock()
 			s.changed()
 			return

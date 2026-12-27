@@ -433,14 +433,11 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 						// frame instead of appearing only after the list has
 						// settled, so returning from multi-select never reads
 						// as a sudden pop or a second bounce.
-						exitTracking := !a.selectMode && selT > 0.001
-						indVisible := a.sessIndValid && !a.selectMode
-						if snap.CurrentID == "" {
-							indVisible = false
-						}
+						indVisible := !a.selectMode && snap.CurrentID != ""
 						listCol.Children(func() {
-							a.slidingIndicator(c, p, "sess-indicator",
-								a.sessIndY, a.sessIndH, indVisible, a.sessIndSnap, exitTracking, 10, 10)
+							if a.sessIndValid {
+								a.sidebarIndicatorDraw(c, p, indVisible)
+							}
 							a.sessIndSnap = false
 							func() {
 								for i := range snap.Sessions {
@@ -484,15 +481,33 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 							}()
 						})
 						if a.sessSelPrev.H > 0 && listPrev.H > 0 {
-							if !a.sessIndValid {
-								// First placement (page open): appear directly
-								// at the selected row instead of springing up
-								// from the top of the list.
-								a.sessIndSnap = true
-							}
-							a.sessIndY = a.sessSelPrev.Y - listPrev.Y
+							oldY, oldValid := a.sessIndY, a.sessIndValid
+							newY := a.sessSelPrev.Y - listPrev.Y
+							a.sessIndY = newY
 							a.sessIndH = a.sessSelPrev.H
 							a.sessIndValid = true
+							now := time.Now()
+							if !oldValid || !a.sessIndInit {
+								a.sessIndCur = newY
+								a.sessIndVel = 0
+								a.sessIndInit = true
+								if indVisible {
+									a.sessIndAlpha = 1
+								} else {
+									a.sessIndAlpha = 0
+								}
+								a.sessIndAt = now
+							} else if newY != oldY {
+								// Draw's spring advances from here in paint-only
+								// frames; resetting the clock keeps the first step
+								// at a frame's length instead of jumping ahead.
+								a.sessIndAt = now
+							}
+							if !oldValid {
+								// The pill mounts next frame (sessIndValid was false
+								// while children were built), with its measured Y.
+								c.After(time.Millisecond)
+							}
 						} else {
 							a.sessIndValid = false
 						}
@@ -834,6 +849,76 @@ func (a *App) brandHeader(c *ui.Context, p palette) {
 // position and height spring toward the measured bounds of the active row,
 // so changing selection glides the block across the list instead of
 // cross-fading each row's background in place.
+// sidebarIndicator paints the sidebar selection pill with a fixed 34pt box
+// anchored at the top of the list content and moves it vertically with
+// AnimatePose. Unlike AnimateTo on Top/Height, a pose spring runs in
+// paint-only frames (Core Animation/WAAPI) without rebuilding the Go view for
+// every frame, so selecting a conversation stays smooth even on long lists.
+// sidebarIndicatorDraw paints the selection pill in a single Draw callback
+// using a spring integrated on the paint clock. It lives in the sidebar's
+// scroll content so it moves and clips with the list, and its motion frames
+// only repaint the window (Painter.AnimationFrame) — never rebuilding the Go
+// view, which is what made the old AnimateTo/pose pill stutter.
+func (a *App) sidebarIndicatorDraw(c *ui.Context, p palette, visible bool) {
+	ind := ui.Box(c).Key("sess-indicator").Absolute().Left(10).Right(10).Top(0).Bottom(0).IgnoreInput(true)
+	ind.Draw(func(pt *ui.Painter, r ui.Rect) {
+		y, alpha, moving := a.stepSidebarIndicator(visible, time.Now())
+		if alpha > 0.002 && r.W > 2 {
+			pt.Fill(ui.Rect{X: r.X, Y: r.Y + y, W: r.W, H: 34}, p.accent.Alpha(0.14*alpha), 9)
+		}
+		if moving {
+			pt.AnimationFrame()
+		}
+	})
+}
+
+func (a *App) stepSidebarIndicator(visible bool, now time.Time) (y, alpha float32, moving bool) {
+	if !a.sessIndInit {
+		a.sessIndCur = a.sessIndY
+		a.sessIndVel = 0
+		a.sessIndInit = true
+		a.sessIndAt = now
+	}
+	dt := float32(now.Sub(a.sessIndAt).Seconds())
+	if dt < 0 {
+		dt = 0
+	}
+	if dt > 0.05 {
+		dt = 0.05
+	}
+	a.sessIndAt = now
+	target := a.sessIndY
+	// Under-damped spring matching the 380 ms / bounce .10 feel.
+	const k, damp = 320.0, 27.0
+	const maxStep = 1.0 / 240.0
+	for rem := dt; rem > 0; {
+		h := rem
+		if h > maxStep {
+			h = maxStep
+		}
+		acc := k*(target-a.sessIndCur) - damp*a.sessIndVel
+		a.sessIndVel += acc * h
+		a.sessIndCur += a.sessIndVel * h
+		rem -= h
+	}
+	if math.Abs(float64(target-a.sessIndCur)) < 0.06 && math.Abs(float64(a.sessIndVel)) < 1.2 {
+		a.sessIndCur = target
+		a.sessIndVel = 0
+	}
+	alphaTarget := float32(0)
+	if visible {
+		alphaTarget = 1
+	}
+	if dt > 0 {
+		a.sessIndAlpha += (alphaTarget - a.sessIndAlpha) * (1 - float32(math.Exp(float64(-dt*16))))
+	}
+	if math.Abs(float64(alphaTarget-a.sessIndAlpha)) < 0.003 {
+		a.sessIndAlpha = alphaTarget
+	}
+	moving = a.sessIndCur != target || a.sessIndVel != 0 || a.sessIndAlpha != alphaTarget
+	return a.sessIndCur, a.sessIndAlpha, moving
+}
+
 func (a *App) slidingIndicator(c *ui.Context, p palette, key string, top, height float32, visible, snap, track bool, insetL, insetR float32) {
 	ind := ui.Box(c).Key(key).Absolute().Left(insetL).Right(insetR).Radius(9).
 		Background(p.accent.Alpha(0.14)).IgnoreInput(true)
@@ -935,7 +1020,7 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 		}
 		// Main click area: icon + title. In selection mode the whole row
 		// toggles the check circle instead of switching conversations.
-		main := ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center).Gap(0).
+		main := ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center).Gap(7).
 			Padding(0, 2, 0, 2).Cursor(ui.CursorPointer)
 		main.OnClick(func() {
 			if a.selectMode && !s.Draft {
@@ -961,19 +1046,13 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 		})
 		main.Children(func() {
 			if s.Draft {
-				// 7pt trailing slot matches the row gap so the title keeps the
-				// exact same inset as before.
-				ui.Box(c).Width(22).Height(16).Children(func() {
-					ui.Icon(c, iconCompose).Size(15, 15).TextColor(fg)
-				})
+				ui.Icon(c, iconCompose).Size(15, 15).TextColor(fg)
 			}
-			if !s.Draft {
-				// The circular checkbox grows out of the row's leading edge and
-				// owns the following 7pt gap inside its own animated width.
-				// Folding the gap with the checkbox (instead of a fixed Row gap
-				// that vanished at the last frame) lets the title glide all the
-				// way back to its resting x-position instead of snapping left.
-				cbWrap := ui.Box(c).Key("cb:" + key).Width(30 * selT).Height(22).
+			if !s.Draft && selT > 0.003 {
+				// Restored 0.6.48 checkbox layout: only mounted while the
+				// selection clock is actually running, so normal frames carry
+				// no hidden checkbox nodes for every row.
+				cbWrap := ui.Box(c).Key("cb:" + key).Width(23 * selT).Height(22).
 					Opacity(clamp01(selT)).Clip().IgnoreInput(selT < 0.6)
 				cbWrap.Children(func() {
 					circleBg := ui.Transparent
@@ -991,37 +1070,34 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 					})
 				})
 			}
-			titleRow := ui.Row(c).Grow(1).FillHeight().AlignItems(ui.Center).Gap(7)
-			titleRow.Children(func() {
-				title := s.DisplayTitle()
-				if s.Draft {
-					title = T("新对话")
-				} else {
-					title = chatTitleDisplay(title)
-				}
-				colTarget := p.text
-				if !selected {
-					colTarget = p.muted
-				}
-				if s.Draft {
-					colTarget = fg
-				}
-				if a.selectMode && !s.Draft {
-					colTarget = p.text
-				}
-				// Keep the title color static during the selection transition:
-				// re-rasterizing every row's glyphs each frame on a color animation
-				// was the other source of exit jank. The checkbox slide, row colors
-				// and footer swap already carry the motion.
-				col := ui.Color(colTarget)
-				ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(col).MaxLines(1).Grow(1)
-				if s.Draft {
-					ui.Text(c, "⌘N").FontSize(11).FontWeight(500).TextColor(col).Opacity(0.55)
-				}
-				if !s.Draft && s.Pinned && selT < 0.4 {
-					ui.Icon(c, iconPin).Size(11, 11).TextColor(p.accent)
-				}
-			})
+			title := s.DisplayTitle()
+			if s.Draft {
+				title = T("新对话")
+			} else {
+				title = chatTitleDisplay(title)
+			}
+			colTarget := p.text
+			if !selected {
+				colTarget = p.muted
+			}
+			if s.Draft {
+				colTarget = fg
+			}
+			if a.selectMode && !s.Draft {
+				colTarget = p.text
+			}
+			// Keep the title color static during the selection transition:
+			// re-rasterizing every row's glyphs each frame on a color animation
+			// was the other source of exit jank. The checkbox slide, row colors
+			// and footer swap already carry the motion.
+			col := ui.Color(colTarget)
+			ui.Text(c, title).FontSize(13).FontWeight(500).TextColor(col).MaxLines(1).Grow(1)
+			if s.Draft {
+				ui.Text(c, "⌘N").FontSize(11).FontWeight(500).TextColor(col).Opacity(0.55)
+			}
+			if !s.Draft && s.Pinned && selT < 0.4 {
+				ui.Icon(c, iconPin).Size(11, 11).TextColor(p.accent)
+			}
 		})
 		if !s.Draft && !a.selectMode && (selected || hovered || a.menuSession == s.ID) {
 			a.sessionMoreButton(c, p, s)
@@ -1409,12 +1485,23 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 	wrap := ui.Box(c).Key("transcript-wrap").Grow(1).FillWidth().Clip()
 	wrap.Children(func() {
 		viewCol := ui.Column(c).Key("view:" + snap.CurrentID).Fill().AlignItems(ui.Center)
-		if !a.bootPaint {
-			viewCol.Transition(ui.ElementTransition{
-				Animation:    &motionSession,
-				Enter:        &ui.Motion{Y: 4, Opacity: 0},
-				ExitDuration: -1,
-			})
+		if a.bootPaint {
+			a.transcriptPoseID = snap.CurrentID
+			a.transcriptPoseArmed = false
+		}
+		if !a.bootPaint && snap.CurrentID != a.transcriptPoseID {
+			// First build of a switched transcript: place it at the enter
+			// offset/fade and ask for one more build. That second build
+			// retargets the pose home and the spring then runs in paint-only
+			// frames, so switching never rebuilds the whole transcript (or the
+			// sidebar behind it) on every animation frame.
+			a.transcriptPoseID = snap.CurrentID
+			a.transcriptPoseArmed = true
+			viewCol.AnimatePose(ui.Pose{Y: 4, Fade: 1}, ui.Animation{Duration: 320 * time.Millisecond, Ease: ui.EaseOut})
+			c.Invalidate()
+		} else if a.transcriptPoseArmed && !a.bootPaint {
+			a.transcriptPoseArmed = false
+			viewCol.AnimatePose(ui.Pose{}, ui.Animation{Duration: 320 * time.Millisecond, Ease: ui.EaseOut})
 		}
 		viewCol.Children(func() {
 			listMax := a.contentColumnMax(snap)
@@ -1881,8 +1968,7 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 										return true
 									}
 								case ui.KeyEscape:
-									a.mentionOpen, a.slashOpen = false, false
-									a.redraw()
+									a.closeComposerTriggerPanel()
 									return true
 								}
 							}

@@ -207,42 +207,43 @@ func (b *BridgeTransport) UploadFile(ctx context.Context, name, mime string, dat
 	if err != nil {
 		return "", &Error{Kind: ErrPoW, Op: op, Detail: "encode header"}
 	}
-	// Common screenshots and small documents upload in one page call: fewer
-	// bridge round-trips means the chip finishes almost immediately. Larger
-	// files still use chunked upload so a multi-megabyte base64 literal never
-	// crosses the bridge in one evaluation.
-	const singleUploadMax = 4 * 1024 * 1024
+	// One page call is fastest for small files, but WebKit's bridge has a
+	// practical payload ceiling: the old chunked path deliberately stayed at
+	// or below 1.5 MiB raw -> 2 MiB base64 per evaluation. Keep the single
+	// call under the same proven envelope; larger screenshots fall back to
+	// chunked upload instead of failing with a red thumbnail.
+	const singleUploadMax = 1536 * 1024
+	const chunkSize = 1536 * 1024
 	var r jsReply
+	var raw string
 	if len(data) <= singleUploadMax {
-		if err := b.inject(ctx, op); err != nil {
-			return "", err
-		}
 		b64 := base64.StdEncoding.EncodeToString(data)
-		raw, err := b.evalString(ctx, "upload_file", "return await window.__deepmac.uploadFile("+
+		raw, err = b.evalUpload(ctx, "upload_file", "return await window.__deepmac.uploadFile("+
 			jsStringLit(b64)+", "+jsStringLit(name)+", "+jsStringLit(mime)+", "+jsStringLit(header)+")")
 		if err != nil {
-			return "", err
+			// A failed bridge eval on one giant literal (or a stale cached
+			// helper) must not surface as a broken attachment: navigate the
+			// smaller, proven chunked path instead.
+			if KindOf(err) != ErrNetwork && KindOf(err) != ErrProtocol && KindOf(err) != ErrTimeout {
+				return "", err
+			}
+			r = jsReply{}
+			raw = ""
 		}
-		if raw == "" || json.Unmarshal([]byte(raw), &r) != nil {
-			return "", &Error{Kind: ErrProtocol, Op: op, Detail: "malformed upload reply"}
-		}
-	} else {
-		if err := b.inject(ctx, op); err != nil {
-			return "", err
-		}
-		raw, err := b.evalString(ctx, "upload_begin", "return await window.__deepmac.uploadBegin("+jsStringLit(name)+", "+jsStringLit(mime)+", "+jsStringLit(header)+")")
+	}
+	if len(data) > singleUploadMax || raw == "" {
+		// upload_begin uses the same stale-helper-safe evaluation.
+		beginRaw, err := b.evalUpload(ctx, "upload_begin", "return await window.__deepmac.uploadBegin("+jsStringLit(name)+", "+jsStringLit(mime)+", "+jsStringLit(header)+")")
 		if err != nil {
 			return "", err
 		}
-		id := strings.TrimSpace(raw)
+		id := strings.TrimSpace(beginRaw)
 		if unq, uerr := strconv.Unquote(id); uerr == nil {
 			id = unq
 		}
 		if id == "" {
 			return "", &Error{Kind: ErrProtocol, Op: op, Detail: "missing upload id"}
 		}
-		// 1.5 MiB raw per chunk -> 2 MiB base64 strings.
-		const chunkSize = 1536 * 1024
 		for off := 0; off < len(data); off += chunkSize {
 			if err := ctx.Err(); err != nil {
 				return "", &Error{Kind: ErrCanceled, Op: op}
@@ -252,17 +253,17 @@ func (b *BridgeTransport) UploadFile(ctx context.Context, name, mime string, dat
 				end = len(data)
 			}
 			b64 := base64.StdEncoding.EncodeToString(data[off:end])
-			if _, err := b.evalString(ctx, "upload_chunk", "return window.__deepmac.uploadChunk("+jsStringLit(id)+", "+jsStringLit(b64)+")"); err != nil {
+			if _, err := b.evalUpload(ctx, "upload_chunk", "return window.__deepmac.uploadChunk("+jsStringLit(id)+", "+jsStringLit(b64)+")"); err != nil {
 				return "", err
 			}
 		}
-		raw, err = b.evalString(ctx, "upload_finish", "return await window.__deepmac.uploadFinish("+jsStringLit(id)+")")
+		raw, err = b.evalUpload(ctx, "upload_finish", "return await window.__deepmac.uploadFinish("+jsStringLit(id)+")")
 		if err != nil {
 			return "", err
 		}
-		if raw == "" || json.Unmarshal([]byte(raw), &r) != nil {
-			return "", &Error{Kind: ErrProtocol, Op: op, Detail: "malformed upload reply"}
-		}
+	}
+	if raw == "" || json.Unmarshal([]byte(raw), &r) != nil {
+		return "", &Error{Kind: ErrProtocol, Op: op, Detail: "malformed upload reply"}
 	}
 	if err := envelopeError(op, r); err != nil {
 		return "", err
@@ -278,6 +279,32 @@ func (b *BridgeTransport) UploadFile(ctx context.Context, name, mime string, dat
 	return "", &Error{Kind: ErrProtocol, Op: op, Detail: "missing file id"}
 }
 
+// evalUpload evaluates an upload helper expression and retries once after a
+// transport-level failure. The bridge helper is cached per page generation;
+// if the document reloaded underneath that cache, the first eval throws and
+// we drop the cache before the retry so the helper is injected again. This
+// never hides a real server/business error (those arrive as a valid reply).
+func (b *BridgeTransport) evalUpload(ctx context.Context, op, expr string) (string, error) {
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := b.inject(ctx, op); err != nil {
+			lastErr = err
+			b.InvalidateHelper()
+			continue
+		}
+		raw, err := b.evalString(ctx, op, expr)
+		if err == nil {
+			return raw, nil
+		}
+		lastErr = err
+		b.InvalidateHelper()
+	}
+	if lastErr == nil {
+		lastErr = &Error{Kind: ErrNetwork, Op: op, Detail: "page evaluation failed"}
+	}
+	return "", lastErr
+}
+
 // waitFileReady polls /api/v0/file/fetch_files until fid reaches SUCCESS or
 // fails parsing. Other states (PENDING, PARSING, WAKING…) keep polling.
 func (b *BridgeTransport) waitFileReady(ctx context.Context, fid string) error {
@@ -285,8 +312,10 @@ func (b *BridgeTransport) waitFileReady(ctx context.Context, fid string) error {
 	path := "/api/v0/file/fetch_files?file_ids=" + url.QueryEscape(fid)
 	expr := "window.__deepmac.getJSON(" + jsStringLit(path) + ")"
 	// Poll immediately (the upload response often arrives just before the
-	// parser flips to SUCCESS), then ramp up to a calm 320ms cadence.
-	delay := 70 * time.Millisecond
+	// parser flips to SUCCESS), then ramp up to a calm 140ms cadence. Keeping
+	// the first few checks tight makes small images feel instant instead of
+	// sitting on a spinner for an extra poll interval.
+	delay := 25 * time.Millisecond
 	for {
 		r, err := b.callAPI(ctx, "fetch_files", expr)
 		if err != nil {
@@ -319,10 +348,10 @@ func (b *BridgeTransport) waitFileReady(ctx context.Context, fid string) error {
 			return &Error{Kind: ErrCanceled, Op: op}
 		case <-time.After(delay):
 		}
-		if delay < 320*time.Millisecond {
-			delay += 55 * time.Millisecond
-			if delay > 320*time.Millisecond {
-				delay = 320 * time.Millisecond
+		if delay < 140*time.Millisecond {
+			delay += 35 * time.Millisecond
+			if delay > 140*time.Millisecond {
+				delay = 140 * time.Millisecond
 			}
 		}
 	}

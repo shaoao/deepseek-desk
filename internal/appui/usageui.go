@@ -16,6 +16,20 @@ func (a *App) loadUsageLedger() {
 		return
 	}
 	if days, err := a.store.LoadUsageDays(60); err == nil {
+		if a.svc != nil {
+			for di := range days {
+				for ri := range days[di].Records {
+					rec := &days[di].Records[ri]
+					if strings.TrimSpace(rec.Prompt) != "" || rec.SessionID == "" {
+						continue
+					}
+					if prompt := a.svc.UsagePromptFor(rec.SessionID, rec.MessageID); prompt != "" {
+						rec.Prompt = prompt
+						_ = a.store.UpdateUsagePrompt(rec.MessageID, prompt)
+					}
+				}
+			}
+		}
 		a.usageDays = days
 	}
 	a.usageLoadedAt = time.Now()
@@ -195,11 +209,14 @@ func (a *App) renderUsageLedger(c *ui.Context, p palette) {
 								ui.Text(c, timeLabel).FontSize(11).TextColor(p.faint).
 									Width(38).Shrink(0)
 							}
-							title := strings.TrimSpace(rec.Title)
-							if title == "" {
-								title = T("未命名对话")
+							label := strings.TrimSpace(rec.Prompt)
+							if label == "" {
+								label = strings.TrimSpace(rec.Title)
 							}
-							ui.Text(c, title).FontSize(12.5).TextColor(p.text).
+							if label == "" {
+								label = T("未命名对话")
+							}
+							ui.Text(c, label).FontSize(12.5).TextColor(p.text).
 								Grow(1).MaxLines(1)
 							ui.Text(c, formatLedgerCost(rec.CostCNY)).FontSize(12.5).
 								FontWeight(560).TextColor(p.text).Shrink(0)

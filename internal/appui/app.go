@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.53"
+const Version = "0.6.54"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -97,24 +97,34 @@ type App struct {
 	// Sliding selection indicators. The bounds measured during a frame feed
 	// the spring target of the next frame, so the highlight glides between
 	// rows instead of cross-fading in place.
-	sessIndY      float32
-	sessIndH      float32
-	sessIndValid  bool
-	sessIndSnap   bool
-	sessSelPrev   ui.Rect
-	settingsIndY  float32
-	settingsIndH  float32
-	settingsValid bool
-	settingsSnap  bool
-	settingsPrev  ui.Rect
-	thinkOpen     map[string]bool
-	thinkAll      map[string]bool
-	thinkH        map[string]float32 // measured natural height of each thinking body
-	copiedID      string
-	confirmDelete string
-	confirmLogout bool
-	focusInput    bool
-	inputKickAt   time.Time // last typing instant; drives the composer spring micro-bounce
+	sessIndY     float32
+	sessIndH     float32
+	sessIndCur   float32
+	sessIndVel   float32
+	sessIndAlpha float32
+	sessIndAt    time.Time
+	sessIndInit  bool
+	sessIndValid bool
+	sessIndSnap  bool
+	sessSelPrev  ui.Rect
+	// Session-switch enter pose tracking: new transcript nodes first show at
+	// the offset/fade start, then the next build animates them home in
+	// paint-only frames via AnimatePose.
+	transcriptPoseID    string
+	transcriptPoseArmed bool
+	settingsIndY        float32
+	settingsIndH        float32
+	settingsValid       bool
+	settingsSnap        bool
+	settingsPrev        ui.Rect
+	thinkOpen           map[string]bool
+	thinkAll            map[string]bool
+	thinkH              map[string]float32 // measured natural height of each thinking body
+	copiedID            string
+	confirmDelete       string
+	confirmLogout       bool
+	focusInput          bool
+	inputKickAt         time.Time // last typing instant; drives the composer spring micro-bounce
 	// Freshly sent user bubble: only this row plays the Messages-style
 	// fly-in so session switches and history loads stay calm.
 	sendAnimAt      time.Time
@@ -355,13 +365,18 @@ type App struct {
 	panelSeq      int // bumped on every open so result rows replay their stagger
 
 	// Composer attachments and inline user-message editing.
-	attachments  []*attachment
-	attachSeq    int
-	editID       string
-	editText     string
-	editFocus    bool
-	previews     map[string]ui.ImageSource
-	editPreviews map[string]ui.ImageSource
+	attachments []*attachment
+	attachSeq   int
+	// pendingSend / pendingMiniSend remember that the user pressed send while
+	// an attachment was still finishing its upload; the send fires as soon as
+	// every attachment is ready instead of showing a blocking toast.
+	pendingSend     bool
+	pendingMiniSend bool
+	editID          string
+	editText        string
+	editFocus       bool
+	previews        map[string]ui.ImageSource
+	editPreviews    map[string]ui.ImageSource
 
 	// Settings → 记忆: library editor state.
 	memNewOpen      bool
@@ -392,6 +407,8 @@ type App struct {
 	slashIdx            int
 	pendingEdit         composerEdit
 	triggerSuppress     string
+	triggerDismiss      bool
+	triggerDismissStart int
 	shortcutEditOpen    bool
 	shortcutOrig        string
 	shortcutName        string
@@ -748,6 +765,13 @@ func (a *App) submit(text string) bool {
 	chipPrompt := a.composerChipPrompt()
 	atts, ok := a.readyAttachments()
 	if !ok {
+		if a.hasUploadingAttachment() {
+			// Finish the upload in the background and send automatically;
+			// a fast send right after pasting an image feels instant.
+			a.pendingSend = true
+			a.pendingMiniSend = false
+			return false
+		}
 		a.showToast(T("附件仍在上传或上传失败，请稍候再发送"))
 		return false
 	}
@@ -1068,6 +1092,9 @@ func (a *App) ComposerPanelDev(kind string) {
 // SelectSessionDev selects a cached session before Start (dev preview flag).
 // PlaySendAnimDev replays a send animation on the newest user bubble for
 // offline visual verification of the five send styles.
+// OpenMiniDev opens the mini reader window for visual previews.
+func (a *App) OpenMiniDev() { a.toggleMiniMode() }
+
 func (a *App) PlaySendAnimDev(style string) {
 	snap := a.svc.Snapshot()
 	for i := len(snap.Messages) - 1; i >= 0; i-- {

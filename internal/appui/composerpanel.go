@@ -82,6 +82,17 @@ func (a *App) syncComposerTriggers(input string, caret int) bool {
 	}
 	if ok {
 		a.triggerSuppress = ""
+		if a.triggerDismiss && start == a.triggerDismissStart {
+			// The user dismissed this trigger (Esc or click outside). Keep it
+			// closed while they keep editing the same token instead of
+			// reopening on the very next frame and swallowing clicks.
+			return false
+		}
+		a.triggerDismiss = false
+		a.triggerDismissStart = -1
+	} else {
+		a.triggerDismiss = false
+		a.triggerDismissStart = -1
 	}
 	changed := false
 	if ok && strings.HasPrefix(tok, "@") {
@@ -147,16 +158,36 @@ func (a *App) mentionItems(snap service.Snapshot, query string) []model.Session 
 	return out
 }
 
-// slashItems lists the / commands matching query: name or title prefix
-// matches first, then substring matches.
+// slashItems lists every / command matching query: name or title prefix
+// matches first, then substring matches. With an empty query the four most
+// recently used commands are pinned at the top, then the rest in saved order.
 func (a *App) slashItems(snap service.Snapshot, query string) []model.Shortcut {
 	q := strings.ToLower(strings.TrimSpace(query))
+	out := make([]model.Shortcut, 0, len(snap.Shortcuts))
+	if q == "" {
+		byName := make(map[string]model.Shortcut, len(snap.Shortcuts))
+		for _, c := range snap.Shortcuts {
+			byName[c.Name] = c
+		}
+		seen := make(map[string]bool, 4)
+		for _, name := range snap.RecentShortcuts {
+			if len(out) >= 4 {
+				break
+			}
+			if c, ok := byName[name]; ok && !seen[c.Name] {
+				out = append(out, c)
+				seen[c.Name] = true
+			}
+		}
+		for _, c := range snap.Shortcuts {
+			if !seen[c.Name] {
+				out = append(out, c)
+			}
+		}
+		return out
+	}
 	var head, tail []model.Shortcut
 	for _, c := range snap.Shortcuts {
-		if q == "" {
-			head = append(head, c)
-			continue
-		}
 		name, title := strings.ToLower(c.Name), strings.ToLower(c.Title)
 		switch {
 		case strings.HasPrefix(name, q) || strings.HasPrefix(title, q):
@@ -165,10 +196,7 @@ func (a *App) slashItems(snap service.Snapshot, query string) []model.Shortcut {
 			tail = append(tail, c)
 		}
 	}
-	out := append(head, tail...)
-	if len(out) > 8 {
-		out = out[:8]
-	}
+	out = append(head, tail...)
 	return out
 }
 
@@ -189,8 +217,17 @@ func clampIdx(i, n int) int {
 // keyboard-highlighted row in view while scrolling long conversation lists.
 const composerTriggerRowH = 38
 
-// closeComposerTriggerPanel dismisses the @ / panel.
+// closeComposerTriggerPanel dismisses the @ / panel. The trigger at the
+// caret is remembered so the next frame's sync does not immediately reopen
+// the panel while the slash/@ text is still in the input.
 func (a *App) closeComposerTriggerPanel() {
+	if a.slashOpen {
+		a.triggerDismiss = true
+		a.triggerDismissStart = a.slashAnchor
+	} else if a.mentionOpen {
+		a.triggerDismiss = true
+		a.triggerDismissStart = a.mentionAnchor
+	}
 	if a.mentionOpen || a.slashOpen {
 		a.mentionOpen, a.slashOpen = false, false
 		a.redraw()
@@ -408,6 +445,8 @@ func (a *App) acceptMention(s model.Session) {
 	title := s.DisplayTitle()
 	a.mentionOpen = false
 	a.triggerSuppress = ""
+	a.triggerDismiss = false
+	a.triggerDismissStart = -1
 	if ref, ok := a.svc.SessionRef(s.ID); ok {
 		ref.Title = title
 		a.upsertMentionRef(ref)
@@ -522,6 +561,11 @@ func shortcutIcon(sc model.Shortcut) *ui.SVG {
 func (a *App) acceptShortcut(sc model.Shortcut) {
 	a.slashOpen = false
 	a.triggerSuppress = ""
+	a.triggerDismiss = false
+	a.triggerDismissStart = -1
+	if a.svc != nil {
+		a.svc.MarkShortcutUsed(sc.Name)
+	}
 	title := strings.TrimSpace(sc.Title)
 	if title == "" {
 		title = sc.Name

@@ -240,6 +240,11 @@ func (a *App) submitMini() {
 		return
 	}
 	if _, ok := a.readyAttachments(); !ok {
+		if a.hasUploadingAttachment() {
+			a.pendingMiniSend = true
+			a.pendingSend = false
+			return
+		}
 		a.miniNotice = T("附件仍在上传或上传失败，请稍候再发送")
 		a.redraw()
 		return
@@ -415,21 +420,22 @@ func (a *App) miniView(c *ui.Context) {
 								time.Since(a.sendAnimAt) < sendAnimFreshWindow &&
 								(a.sendAnimSession == snap.CurrentID || a.sendAnimDraft)
 							plainSend := style == defaultSendAnimID
-							animateSend := freshSend && !plainSend && !rendererReduceMotion(c)
-							rowTransition := ui.ElementTransition{
-								Animation: &motionSend,
-								Enter:     &ui.Motion{Y: 10, Opacity: 0},
-								Position:  true,
-							}
-							if freshSend && (!plainSend || rendererReduceMotion(c)) {
-								rowTransition.Enter = nil
-							}
+							reduce := rendererReduceMotion(c)
+							animateSend := freshSend && !plainSend && !reduce
+							enteredFresh := freshSend && !reduce
 							text := model.StripToneBlocks(m.Text())
 							ui.Row(c).Key(fmt.Sprintf("mini-urow:%d", rowIdx)).FillWidth().
-								Justify(ui.End).Transition(rowTransition).Children(func() {
+								Justify(ui.End).Children(func() {
 								bubble := ui.Column(c).Key(fmt.Sprintf("mini-ububble:%d", rowIdx)).
 									MaxWidthPercent(84).Padding(8, 11, 8, 11).
 									Radius(14).TransformOrigin(1, 1)
+								firstSend := false
+								if enteredFresh {
+									marker := fmt.Sprintf("sa-entered:%d:%d", rowIdx, a.sendAnimAt.UnixNano())
+									entered := ui.Local(bubble, marker, func() bool { return false })
+									firstSend = !*entered
+									*entered = true
+								}
 								if animateSend {
 									t0 := a.sendAnimAt
 									dur := sendAnimDuration(style)
@@ -438,19 +444,23 @@ func (a *App) miniView(c *ui.Context) {
 									}).DrawOver(func(pt *ui.Painter, r ui.Rect) {
 										sendAnimForeground(pt, r, p, style, t0, dur, text)
 									})
-									applySendAnimBubbleMotion(bubble, style, rowIdx)
 								} else {
 									bubble.Background(p.userBubble)
 								}
+								var content ui.Element
 								bubble.Children(func() {
-									content := ui.Column(c).Key(fmt.Sprintf("mini-ucontent:%d", rowIdx)).FillWidth()
-									if animateSend {
-										content.Opacity(sendAnimContentOpacity(content, style, rowIdx))
-									}
+									content = ui.Column(c).Key(fmt.Sprintf("mini-ucontent:%d", rowIdx)).FillWidth()
 									content.Children(func() {
 										ui.Text(c, text).FontSize(12.5).LineHeight(1.55).TextColor(p.text)
 									})
 								})
+								if enteredFresh {
+									if animateSend {
+										applySendAnimPose(bubble, content, ui.Element{}, style, firstSend, c)
+									} else {
+										applySendAnimPose(bubble, ui.Element{}, ui.Element{}, defaultSendAnimID, firstSend, c)
+									}
+								}
 								if animateSend && sendAnimFromComposer(style) {
 									if br := bubble.Bounds(); br.W > 2 && br.H > 2 {
 										a.sendBubbleRect = br

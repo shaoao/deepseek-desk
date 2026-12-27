@@ -22,6 +22,7 @@ type UsageRecord struct {
 	MessageID string        `json:"message_id"`
 	SessionID string        `json:"session_id,omitempty"`
 	Title     string        `json:"title,omitempty"`
+	Prompt    string        `json:"prompt,omitempty"`
 	Day       string        `json:"day"`
 	CreatedAt int64         `json:"created_at"`
 	Tokens    int64         `json:"tokens"`

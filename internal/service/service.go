@@ -6,6 +6,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -31,26 +32,27 @@ type AuthInfo struct {
 
 // Snapshot is an immutable view for one UI frame.
 type Snapshot struct {
-	Sessions     []model.Session
-	CurrentID    string // "" means the untitled local draft
-	Draft        bool
-	Messages     []model.Message
-	Streaming    bool // current session has an active model turn
-	ActiveID     string
-	Auth         AuthInfo
-	Syncing      bool
-	LoadingMore  bool
-	LoadingHist  bool
-	HasMore      bool
-	Notice       string
-	NoticeKind   string // info | warn | error | auth
-	User         model.User
-	Settings     model.Settings
-	Attached     bool
-	TotalTurns   int
-	LastSyncedAt time.Time
-	Memories     []model.Memory
-	Shortcuts    []model.Shortcut
+	Sessions        []model.Session
+	CurrentID       string // "" means the untitled local draft
+	Draft           bool
+	Messages        []model.Message
+	Streaming       bool // current session has an active model turn
+	ActiveID        string
+	Auth            AuthInfo
+	Syncing         bool
+	LoadingMore     bool
+	LoadingHist     bool
+	HasMore         bool
+	Notice          string
+	NoticeKind      string // info | warn | error | auth
+	User            model.User
+	Settings        model.Settings
+	Attached        bool
+	TotalTurns      int
+	LastSyncedAt    time.Time
+	Memories        []model.Memory
+	Shortcuts       []model.Shortcut
+	RecentShortcuts []string
 	// MemoryActivity is what the memory system is doing for the live turn:
 	// "reading" while stored memories are injected into the prompt, "writing"
 	// while the background model is distilling new memories. Empty when idle.
@@ -139,10 +141,11 @@ type Service struct {
 	// if the server sent one; the UI shows the matching captcha widget.
 	verifyChallenge *transport.Challenge
 	// pendingRetry is the failed turn to re-send after the captcha passes.
-	pendingRetry *pendingVerifyRetry
-	localSeq     int
-	memories     []model.Memory
-	shortcuts    []model.Shortcut
+	pendingRetry    *pendingVerifyRetry
+	localSeq        int
+	memories        []model.Memory
+	shortcuts       []model.Shortcut
+	recentShortcuts []string
 
 	// Memory analysis runs in a hidden temporary conversation that never
 	// appears in the session list and is deleted once the analysis finishes.
@@ -154,6 +157,7 @@ type Service struct {
 	memForgotten     int
 	memRememberedAt  time.Time
 	memRememberedSeq int
+	memNoticeSession string
 	hiddenSessions   map[string]bool
 
 	// snapCache keeps the last immutable snapshot; it is rebuilt only after a
@@ -209,29 +213,67 @@ func New(st *store.Store, tr transport.Transport) *Service {
 				_ = st.ReplaceShortcuts(list)
 				_ = st.SetMeta("shortcuts_seeded", "1")
 				_ = st.SetMeta("shortcuts_defaults_v2", "1")
-			} else if st.GetMeta("shortcuts_defaults_v2") == "" {
-				// Existing installs: merge the new prompt library once, keeping
-				// every existing command and never resurrecting old deletions.
-				byName := make(map[string]bool, len(list))
-				for _, c := range list {
-					byName[c.Name] = true
+				_ = st.SetMeta("shortcuts_defaults_v3", "1")
+			} else if st.GetMeta("shortcuts_defaults_v3") == "" {
+				// 0.6.53 briefly shipped self-written V2 prompts; replace that
+				// unedited library with the real top-voted community prompts
+				// fetched from aishort.top. User edits and custom commands are
+				// always preserved, and deleted defaults are never resurrected.
+				oldV2 := map[string]string{}
+				if st.GetMeta("shortcuts_defaults_v2") != "" {
+					for _, c := range model.OldSelfWrittenShortcutsV2() {
+						oldV2[c.Name] = c.Body
+					}
+				}
+				v3 := model.NewShortcutsV3()
+				v3ByName := make(map[string]model.Shortcut, len(v3))
+				for _, c := range v3 {
+					v3ByName[c.Name] = c
 				}
 				now := model.NowMillis()
-				added := false
-				for i, d := range model.NewShortcutsV2() {
-					if byName[d.Name] || len(list) >= 100 {
+				out := make([]model.Shortcut, 0, len(list)+len(v3))
+				have := map[string]bool{}
+				changedList := false
+				for i, c := range list {
+					if body, ok := oldV2[c.Name]; ok && c.Body == body {
+						// Untouched 0.6.53 default: replace in place if a V3
+						// command uses the same trigger, otherwise drop it.
+						if repl, ok := v3ByName[c.Name]; ok {
+							repl.CreatedAt = c.CreatedAt
+							repl.UpdatedAt = now + int64(i)
+							out = append(out, repl)
+							have[c.Name] = true
+							changedList = true
+							continue
+						}
+						changedList = true
+						continue
+					}
+					out = append(out, c)
+					have[c.Name] = true
+				}
+				for i, d := range v3 {
+					if have[d.Name] || len(out) >= 100 {
 						continue
 					}
 					d.CreatedAt, d.UpdatedAt = now+int64(i), now
-					list = append(list, d)
-					added = true
+					out = append(out, d)
+					changedList = true
 				}
-				if added {
-					_ = st.ReplaceShortcuts(list)
+				if changedList {
+					_ = st.ReplaceShortcuts(out)
 				}
+				list = out
+				_ = st.SetMeta("shortcuts_defaults_v3", "1")
 				_ = st.SetMeta("shortcuts_defaults_v2", "1")
 			}
 			s.shortcuts = list
+			if raw := st.GetMeta("shortcuts_recent"); raw != "" {
+				var names []string
+				if json.Unmarshal([]byte(raw), &names) == nil {
+					s.recentShortcuts = names
+				}
+			}
 		}
 	}
 	if len(s.sessions) > 0 {
@@ -423,6 +465,10 @@ func (s *Service) buildSnapshotLocked() Snapshot {
 		snap.Shortcuts = make([]model.Shortcut, len(s.shortcuts))
 		copy(snap.Shortcuts, s.shortcuts)
 	}
+	if len(s.recentShortcuts) > 0 {
+		snap.RecentShortcuts = make([]string, len(s.recentShortcuts))
+		copy(snap.RecentShortcuts, s.recentShortcuts)
+	}
 	if snap.Auth.LoginURL == "" {
 		snap.Auth.LoginURL = "https://chat.deepseek.com/sign_in"
 	}
@@ -446,10 +492,11 @@ func (s *Service) buildSnapshotLocked() Snapshot {
 	} else if s.memAnalyzing {
 		snap.MemoryActivity = "writing"
 	}
-	if s.memRemembered > 0 && time.Since(s.memRememberedAt) < memoryRememberedTTL {
+	noticeHere := s.memNoticeSession == "" || s.memNoticeSession == s.current
+	if s.memRemembered > 0 && noticeHere && time.Since(s.memRememberedAt) < memoryRememberedTTL {
 		snap.MemoryRemembered = s.memRemembered
 	}
-	if (s.memUpdated > 0 || s.memForgotten > 0) && time.Since(s.memRememberedAt) < memoryRememberedTTL {
+	if (s.memUpdated > 0 || s.memForgotten > 0) && noticeHere && time.Since(s.memRememberedAt) < memoryRememberedTTL {
 		snap.MemoryUpdated = s.memUpdated
 		snap.MemoryForgotten = s.memForgotten
 	}
@@ -2081,6 +2128,27 @@ func (s *Service) usageRecordLocked(sessionID string, m *model.Message) *model.U
 	if m == nil || m.Role != model.RoleAssistant {
 		return nil
 	}
+	list := s.msgs[sessionID]
+	var parent *model.Message
+	for i := range list {
+		if list[i].ID == m.ParentID && list[i].Role == model.RoleUser {
+			parent = &list[i]
+			break
+		}
+	}
+	if parent == nil {
+		for i := range list {
+			if list[i].ID == m.ID {
+				for j := i - 1; j >= 0; j-- {
+					if list[j].Role == model.RoleUser {
+						parent = &list[j]
+						break
+					}
+				}
+				break
+			}
+		}
+	}
 	tokens := int64(0)
 	cost := 0.0
 	var details []model.UsageDetail
@@ -2104,27 +2172,6 @@ func (s *Service) usageRecordLocked(sessionID string, m *model.Message) *model.U
 	if tokens <= 0 {
 		// No server breakdown: mirror the native modal's local estimate using
 		// the paired user prompt and the assistant answer.
-		var parent *model.Message
-		list := s.msgs[sessionID]
-		for i := range list {
-			if list[i].ID == m.ParentID && list[i].Role == model.RoleUser {
-				parent = &list[i]
-				break
-			}
-		}
-		if parent == nil {
-			for i := range list {
-				if list[i].ID == m.ID {
-					for j := i - 1; j >= 0; j-- {
-						if list[j].Role == model.RoleUser {
-							parent = &list[j]
-							break
-						}
-					}
-					break
-				}
-			}
-		}
 		inT, outT := model.TurnTokenCounts(m, parent)
 		tokens, cost, details = model.LocalTurnTotals(inT, outT, when)
 		if tokens <= 0 && strings.TrimSpace(m.Text()) == "" && m.Status != model.StatusOK {
@@ -2146,22 +2193,24 @@ func (s *Service) usageRecordLocked(sessionID string, m *model.Message) *model.U
 			break
 		}
 	}
+	prompt := ""
+	if parent != nil {
+		prompt = ledgerPromptText(parent.Text())
+	}
 	if title == "" || title == "新对话" {
 		// Use the parent prompt as a readable label.
-		list := s.msgs[sessionID]
-		for i := range list {
-			if list[i].ID == m.ParentID || (list[i].Role == model.RoleUser && i == indexOfMessage(list, m.ID)-1) {
-				p := strings.TrimSpace(model.StripToneBlocks(list[i].Text()))
-				r := []rune(p)
-				if len(r) > 36 {
-					p = string(r[:36]) + "…"
-				}
-				if p != "" {
-					title = p
-				}
-				break
+		if prompt != "" {
+			r := []rune(prompt)
+			if len(r) > 36 {
+				promptTitle := string(r[:36]) + "…"
+				title = promptTitle
+			} else {
+				title = prompt
 			}
 		}
+	}
+	if prompt == "" && parent != nil {
+		prompt = ledgerPromptText(model.StripToneBlocks(parent.Text()))
 	}
 	if title == "" {
 		title = "对话"
@@ -2170,12 +2219,76 @@ func (s *Service) usageRecordLocked(sessionID string, m *model.Message) *model.U
 		MessageID: m.ID,
 		SessionID: sessionID,
 		Title:     title,
+		Prompt:    prompt,
 		Day:       when.Format("2006-01-02"),
 		CreatedAt: created,
 		Tokens:    tokens,
 		CostCNY:   cost,
 		Details:   details,
 	}
+}
+
+// ledgerPromptText turns a sent user message into a compact one-line label:
+// hidden protocol blocks and /-command template bodies are stripped so the
+// ledger shows what the person actually typed, collapsed to one line and
+// capped so rows stay readable.
+func ledgerPromptText(raw string) string {
+	plain := strings.TrimSpace(model.StripShortcutPromptBlocks(model.StripToneBlocks(raw)))
+	if plain == "" {
+		plain = strings.TrimSpace(model.StripToneBlocks(raw))
+	}
+	if plain == "" {
+		return ""
+	}
+	plain = strings.Join(strings.Fields(plain), " ")
+	r := []rune(plain)
+	if len(r) > 180 {
+		plain = string(r[:180]) + "…"
+	}
+	return plain
+}
+
+// UsagePromptFor resolves the sent user prompt for one assistant message,
+// loading the session from the local store when it is not in memory. Used to
+// backfill the prompt line on ledger rows recorded before 0.6.54.
+func (s *Service) UsagePromptFor(sessionID, messageID string) string {
+	if sessionID == "" || messageID == "" {
+		return ""
+	}
+	s.mu.RLock()
+	list := append([]model.Message(nil), s.msgs[sessionID]...)
+	s.mu.RUnlock()
+	if len(list) == 0 && s.st != nil {
+		if loaded, err := s.st.LoadMessages(sessionID); err == nil {
+			list = loaded
+		}
+	}
+	var parent *model.Message
+	for i := range list {
+		if list[i].ID == messageID {
+			if list[i].ParentID != "" {
+				for j := range list {
+					if list[j].ID == list[i].ParentID && list[j].Role == model.RoleUser {
+						parent = &list[j]
+						break
+					}
+				}
+			}
+			if parent == nil {
+				for j := i - 1; j >= 0; j-- {
+					if list[j].Role == model.RoleUser {
+						parent = &list[j]
+						break
+					}
+				}
+			}
+			break
+		}
+	}
+	if parent == nil {
+		return ""
+	}
+	return ledgerPromptText(parent.Text())
 }
 
 // usageRecordsForListLocked builds ledger records for every assistant turn

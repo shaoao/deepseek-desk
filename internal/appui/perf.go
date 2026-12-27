@@ -298,3 +298,54 @@ func (a *App) RunSidebarPerfDev(outPath string) {
 	log.Printf("[sidebar-perf] %s", string(data))
 	mygo.App.Quit()
 }
+
+// RunSidebarSelectPerfDev measures rebuild frames while switching selected
+// conversations. The pill animation should be pose-only so a switch costs
+// only the initial layout build and one retarget frame.
+func (a *App) RunSidebarSelectPerfDev(outPath string) {
+	time.Sleep(1200 * time.Millisecond)
+	if w := a.win; w != nil && !w.IsDestroyed() {
+		w.Focus()
+		w.Update(func() {})
+	}
+	var ids []string
+	mygo.RunOnMain(func() {
+		for _, s := range a.svc.Snapshot().Sessions {
+			if !s.Draft && s.ID != "" {
+				ids = append(ids, s.ID)
+			}
+		}
+	})
+	if len(ids) < 2 {
+		mygo.App.Quit()
+		return
+	}
+	rec := &perfRecorder{}
+	a.perfRec = rec
+	time.Sleep(600 * time.Millisecond)
+	log.Printf("[select-perf] idle frames=%d", len(rec.intervals[0]))
+	start := len(rec.intervals[0])
+	for i := 0; i < 8; i++ {
+		id := ids[i%len(ids)]
+		mygo.RunOnMain(func() {
+			a.svc.SelectSession(id)
+			a.redraw()
+		})
+		time.Sleep(450 * time.Millisecond)
+	}
+	rec.mu.Lock()
+	n := len(rec.intervals[0]) - start
+	builds := append([]float64(nil), rec.builds[0]...)
+	rec.mu.Unlock()
+	a.perfRec = nil
+	stats := summarize(rec.intervals[0], builds)
+	report := map[string]any{
+		"switches":     8,
+		"build_frames": n,
+		"stats":        stats,
+	}
+	data, _ := json.MarshalIndent(report, "", "  ")
+	_ = os.WriteFile(outPath, data, 0o644)
+	log.Printf("[select-perf] %s", string(data))
+	mygo.App.Quit()
+}

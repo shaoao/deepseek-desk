@@ -154,6 +154,12 @@ func (a *App) addAttachmentBytes(name, mime string, data []byte) {
 				if att.Width == 0 && w > 0 {
 					att.Width, att.Height = w, h
 				}
+				if att.FileID != "" && att.Err == "" {
+					// The upload may finish before the preview decode; keep the
+					// sent-message image lookup in sync so a fast send still
+					// shows the picture instead of a generic file chip.
+					a.previews[att.FileID] = src
+				}
 				a.redraw()
 			})
 		}()
@@ -164,7 +170,19 @@ func (a *App) addAttachmentBytes(name, mime string, data []byte) {
 func (a *App) uploadAttachment(att *attachment) {
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
-	id, err := a.svc.UploadAttachment(ctx, att.Name, att.Mime, att.Data)
+	var id string
+	var err error
+	// One quiet retry absorbs a stale page helper or a transient PoW hiccup
+	// instead of immediately turning the thumbnail into a red error chip.
+	for attempt := 0; attempt < 2; attempt++ {
+		id, err = a.svc.UploadAttachment(ctx, att.Name, att.Mime, att.Data)
+		if err == nil || ctx.Err() != nil {
+			break
+		}
+		if attempt == 0 {
+			time.Sleep(180 * time.Millisecond)
+		}
+	}
 	win := a.win
 	if win == nil || win.IsDestroyed() {
 		return
@@ -176,12 +194,52 @@ func (a *App) uploadAttachment(att *attachment) {
 		} else {
 			att.FileID = id
 			att.Data = nil // free the bytes once the server accepted them
+			if att.Preview != nil {
+				a.previews[id] = att.Preview
+			}
 		}
 		a.redraw()
+		a.flushPendingSend()
 	})
 }
 
+// hasUploadingAttachment reports whether any queued file is still uploading;
+// a failed file is no longer "uploading", so a queued send sees the error
+// instead of waiting forever.
+func (a *App) hasUploadingAttachment() bool {
+	for _, att := range a.attachments {
+		if att.Uploading {
+			return true
+		}
+	}
+	return false
+}
+
+// flushPendingSend runs a send that was requested while attachments were
+// still uploading. It only fires once every attachment is ready; if one
+// failed, the pending send is dropped and the user gets the normal warning.
+func (a *App) flushPendingSend() {
+	if !a.pendingSend && !a.pendingMiniSend {
+		return
+	}
+	if a.hasUploadingAttachment() {
+		return
+	}
+	mini := a.pendingMiniSend
+	a.pendingSend, a.pendingMiniSend = false, false
+	if _, ok := a.readyAttachments(); !ok {
+		a.showToast(T("附件仍在上传或上传失败，请稍候再发送"))
+		return
+	}
+	if mini {
+		a.submitMini()
+	} else {
+		a.submit(a.input)
+	}
+}
+
 func (a *App) removeAttachment(key string) {
+	a.pendingSend, a.pendingMiniSend = false, false
 	out := a.attachments[:0]
 	for _, att := range a.attachments {
 		if att.Key != key {
@@ -549,6 +607,7 @@ func (a *App) clearAttachments() {
 	if len(a.attachments) > 0 {
 		a.attachments = nil
 	}
+	a.pendingSend, a.pendingMiniSend = false, false
 }
 
 // attachButton is the composer's paperclip control with an explanatory
@@ -611,20 +670,19 @@ func (a *App) attachmentChip(c *ui.Context, p palette, att *attachment) {
 				ui.Text(c, att.Name).FontSize(9.5).TextColor(p.muted).MaxLines(1)
 			})
 		}
-		if att.Uploading {
+		// Images already have their local preview on screen, so they stay
+		// clean while the background upload finishes (no scrim, no spinner).
+		// Non-image files get a static, paint-only progress mark; never a
+		// repeating keyframe animation, which would rebuild the whole window
+		// every frame for the length of the upload.
+		if att.Uploading && att.Preview == nil {
 			ov := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
 				Background(ui.RGBA(0, 0, 0, 0.42))
 			ov.Children(func() {
-				// Spinner uses the theme text color; on a dark scrim force white.
-				row := ui.Row(c).Gap(3).AlignItems(ui.Center).Children(func() {
-					for i := 0; i < 3; i++ {
-						dot := ui.Box(c).Size(4, 4).Radius(2).Background(ui.RGBA(255, 255, 255, 0.9))
-						v := dot.Keyframes("breath", breathingFrames, ui.KeyframeOptions{
-							Repeat: ui.RepeatForever, Delay: time.Duration(i) * 150 * time.Millisecond, NonMotion: true,
-						})
-						dot.Opacity(v)
-					}
-				})
+				row := ui.Row(c).Gap(3).AlignItems(ui.Center)
+				for i := 0; i < 3; i++ {
+					ui.Box(c).Size(4, 4).Radius(2).Background(ui.RGBA(255, 255, 255, 0.9)).Opacity(float32(0.65 + 0.1*float32(i)))
+				}
 				_ = row
 			})
 		}

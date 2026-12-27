@@ -281,6 +281,117 @@ func applySendAnimActions(el ui.Element, style string, rowKey int) {
 	el.Opacity(op).Translate(0, ty)
 }
 
+// applySendAnimPose plays a send entrance through AnimatePose so every
+// animation frame is paint-only (Core Animation/WAAPI) instead of rebuilding
+// the whole window view for each Keyframes tick. The first frame places the
+// elements at their start pose and asks for one more build; the second build
+// retargets them home with the spring/ease, after which the engine animates
+// them without calling the Go view again.
+//
+// `first` is true only on the first frame of that send. style "default" must
+// handle its bubble via plain send; pass content == nil then.
+func applySendAnimPose(bubble, content, actions ui.Element, style string, first bool, c *ui.Context) {
+	style = normalizeSendAnim(style)
+	home := ui.Pose{} // Fade 0 = fully opaque in mygo's pose convention
+	hasContent := content != (ui.Element{})
+	hasActions := actions != (ui.Element{})
+	if style == defaultSendAnimID {
+		if bubble == (ui.Element{}) {
+			return
+		}
+		if first {
+			bubble.AnimatePose(ui.Pose{Y: 10, Fade: 1}, motionSend)
+			c.Invalidate()
+		} else {
+			bubble.AnimatePose(home, motionSend)
+		}
+		return
+	}
+	// Bubble pose for styles that move the whole bubble (feather/confetti).
+	var start ui.Pose
+	hasBubblePose := false
+	bubbleAnim := motionSend
+	switch style {
+	case "feather":
+		start = ui.Pose{X: 30, Y: -34, Scale: 0.92, Rotate: 2.6}
+		hasBubblePose = true
+		bubbleAnim = ui.Animation{Spring: ui.SpringOptions{Duration: sendAnimDuration(style), Bounce: 0.18}}
+	case "confetti":
+		start = ui.Pose{X: 16, Y: 22, Scale: 0.72}
+		hasBubblePose = true
+		bubbleAnim = ui.Animation{Spring: ui.SpringOptions{Duration: sendAnimDuration(style), Bounce: 0.28}}
+	}
+	if first {
+		if hasBubblePose {
+			bubble.AnimatePose(start, bubbleAnim)
+		}
+		if hasContent {
+			content.AnimatePose(ui.Pose{Fade: 1}, ui.Animation{Duration: time.Millisecond, Ease: ui.Linear})
+		}
+		if hasActions {
+			actions.AnimatePose(ui.Pose{Y: 6, Fade: 1}, ui.Animation{Duration: time.Millisecond, Ease: ui.Linear})
+		}
+		c.Invalidate()
+		return
+	}
+	if hasBubblePose {
+		bubble.AnimatePose(home, bubbleAnim)
+	}
+	if hasContent {
+		content.AnimatePose(home, ui.Animation{
+			Duration: sendAnimContentFade(style), Ease: ui.EaseOut, Delay: sendAnimContentStart(style),
+		})
+	}
+	if hasActions {
+		actions.AnimatePose(home, ui.Animation{
+			Duration: 220 * time.Millisecond, Ease: ui.EaseOut, Delay: sendAnimActionsStart(style),
+		})
+	}
+}
+
+// sendAnimContentStart is when the real text fades in relative to the send
+// clock. It matches the old Keyframes handoff beats.
+func sendAnimContentStart(style string) time.Duration {
+	d := sendAnimDuration(style)
+	switch normalizeSendAnim(style) {
+	case "lift":
+		return time.Duration(float32(d) * 0.72)
+	case "beam":
+		return time.Duration(float32(d) * 0.64)
+	case "ribbon":
+		return time.Duration(float32(d) * 0.84)
+	case "feather":
+		return time.Duration(float32(d) * 0.22)
+	case "confetti":
+		return time.Duration(float32(d) * 0.14)
+	}
+	return 0
+}
+
+func sendAnimContentFade(style string) time.Duration {
+	d := sendAnimDuration(style)
+	switch normalizeSendAnim(style) {
+	case "lift", "beam":
+		return time.Duration(float32(d) * 0.20)
+	case "ribbon":
+		return time.Duration(float32(d) * 0.14)
+	case "feather":
+		return time.Duration(float32(d) * 0.46)
+	case "confetti":
+		return time.Duration(float32(d) * 0.24)
+	}
+	return 200 * time.Millisecond
+}
+
+func sendAnimActionsStart(style string) time.Duration {
+	d := sendAnimDuration(style)
+	frac := float32(0.17)
+	if sendAnimFromComposer(style) {
+		frac = 0.74
+	}
+	return time.Duration(float32(d) * frac)
+}
+
 // sendAnimElapsed returns normalized progress and whether the animation is
 // still running. t0 is captured at send time.
 func sendAnimElapsed(t0 time.Time, dur time.Duration) (float32, bool) {

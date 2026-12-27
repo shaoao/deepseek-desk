@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -63,6 +64,15 @@ func (s *Service) SaveShortcut(origName, name, title, body string) (model.Shortc
 		out = model.Shortcut{Name: name, Title: title, Body: body, CreatedAt: now, UpdatedAt: now}
 		s.shortcuts = append(s.shortcuts, out)
 	}
+	var recentJSON string
+	if idx >= 0 && name != origName && origName != "" {
+		for i, r := range s.recentShortcuts {
+			if r == origName {
+				s.recentShortcuts[i] = name
+			}
+		}
+		recentJSON = s.recentJSONLocked()
+	}
 	st := s.st
 	s.mu.Unlock()
 	if st != nil {
@@ -70,6 +80,9 @@ func (s *Service) SaveShortcut(origName, name, title, body string) (model.Shortc
 			_ = st.DeleteShortcut(origName)
 		}
 		_ = st.SaveShortcut(out)
+		if recentJSON != "" {
+			_ = st.SetMeta("shortcuts_recent", recentJSON)
+		}
 	}
 	s.changed()
 	return out, nil
@@ -86,6 +99,16 @@ func (s *Service) DeleteShortcut(name string) bool {
 			break
 		}
 	}
+	var recentJSON string
+	if found {
+		for i, r := range s.recentShortcuts {
+			if r == name {
+				s.recentShortcuts = append(s.recentShortcuts[:i], s.recentShortcuts[i+1:]...)
+				recentJSON = s.recentJSONLocked()
+				break
+			}
+		}
+	}
 	st := s.st
 	s.mu.Unlock()
 	if !found {
@@ -93,9 +116,46 @@ func (s *Service) DeleteShortcut(name string) bool {
 	}
 	if st != nil {
 		_ = st.DeleteShortcut(name)
+		if recentJSON != "" {
+			_ = st.SetMeta("shortcuts_recent", recentJSON)
+		}
 	}
 	s.changed()
 	return true
+}
+
+// MarkShortcutUsed records the most recently accepted "/" command. Only the
+// four newest distinct names are kept so the panel can pin them up front.
+func (s *Service) MarkShortcutUsed(name string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return
+	}
+	s.mu.Lock()
+	out := make([]string, 0, 4)
+	out = append(out, name)
+	for _, n := range s.recentShortcuts {
+		if n == name || len(out) >= 4 {
+			continue
+		}
+		out = append(out, n)
+	}
+	s.recentShortcuts = out
+	recentJSON := s.recentJSONLocked()
+	st := s.st
+	s.mu.Unlock()
+	if st != nil {
+		_ = st.SetMeta("shortcuts_recent", recentJSON)
+	}
+	s.changed()
+}
+
+func (s *Service) recentJSONLocked() string {
+	if len(s.recentShortcuts) == 0 {
+		return "[]"
+	}
+	b, _ := json.Marshal(s.recentShortcuts)
+	return string(b)
 }
 
 // ResetShortcuts restores the built-in "/" commands, keeping any user-defined

@@ -77,6 +77,7 @@ func migrate(db *sql.DB) error {
 			message_id TEXT PRIMARY KEY,
 			session_id TEXT NOT NULL DEFAULT '',
 			title TEXT NOT NULL DEFAULT '',
+			prompt TEXT NOT NULL DEFAULT '',
 			day TEXT NOT NULL,
 			created_at INTEGER NOT NULL DEFAULT 0,
 			tokens INTEGER NOT NULL DEFAULT 0,
@@ -122,6 +123,7 @@ func migrate(db *sql.DB) error {
 	// Older caches predate the meta column; add it in place (ignore the
 	// duplicate-column error when it already exists).
 	_, _ = db.Exec(`ALTER TABLE messages ADD COLUMN meta TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`ALTER TABLE usage_ledger ADD COLUMN prompt TEXT NOT NULL DEFAULT ''`)
 	// Generation samples are kept for 7 days; expired rows are removed on
 	// every open so a restart never carries stale statistics forward.
 	_, _ = db.Exec(`DELETE FROM generation_stats WHERE created_at < ?`,
@@ -413,17 +415,18 @@ func (s *Store) UpsertUsageRecord(r model.UsageRecord) error {
 			raw = string(b)
 		}
 	}
-	_, err := s.db.Exec(`INSERT INTO usage_ledger(message_id, session_id, title, day, created_at, tokens, cost_cny, details)
-		VALUES(?,?,?,?,?,?,?,?)
+	_, err := s.db.Exec(`INSERT INTO usage_ledger(message_id, session_id, title, prompt, day, created_at, tokens, cost_cny, details)
+		VALUES(?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(message_id) DO UPDATE SET
 			session_id=excluded.session_id,
 			title=excluded.title,
+			prompt=CASE WHEN excluded.prompt<>'' THEN excluded.prompt ELSE usage_ledger.prompt END,
 			day=excluded.day,
 			created_at=excluded.created_at,
 			tokens=excluded.tokens,
 			cost_cny=excluded.cost_cny,
 			details=excluded.details`,
-		r.MessageID, r.SessionID, r.Title, r.Day, r.CreatedAt, r.Tokens, r.CostCNY, raw)
+		r.MessageID, r.SessionID, r.Title, r.Prompt, r.Day, r.CreatedAt, r.Tokens, r.CostCNY, raw)
 	return err
 }
 
@@ -445,26 +448,38 @@ func (s *Store) EnsureUsageRecord(r model.UsageRecord) error {
 	var oldTokens int64
 	err := s.db.QueryRow(`SELECT details, tokens FROM usage_ledger WHERE message_id = ?`, r.MessageID).Scan(&oldDetails, &oldTokens)
 	if err != nil {
-		_, err = s.db.Exec(`INSERT INTO usage_ledger(message_id, session_id, title, day, created_at, tokens, cost_cny, details)
-			VALUES(?,?,?,?,?,?,?,?)
+		_, err = s.db.Exec(`INSERT INTO usage_ledger(message_id, session_id, title, prompt, day, created_at, tokens, cost_cny, details)
+			VALUES(?,?,?,?,?,?,?,?,?)
 			ON CONFLICT(message_id) DO NOTHING`,
-			r.MessageID, r.SessionID, r.Title, r.Day, r.CreatedAt, r.Tokens, r.CostCNY, raw)
+			r.MessageID, r.SessionID, r.Title, r.Prompt, r.Day, r.CreatedAt, r.Tokens, r.CostCNY, raw)
 		return err
+	}
+	if r.Prompt != "" {
+		_, _ = s.db.Exec(`UPDATE usage_ledger SET prompt=? WHERE message_id=? AND prompt=''`, r.Prompt, r.MessageID)
 	}
 	oldEstimated := strings.Contains(oldDetails, "本地估算") || oldTokens <= 0
 	newEstimated := strings.Contains(raw, "本地估算") || r.Tokens <= 0
 	if oldEstimated && !newEstimated {
-		_, err = s.db.Exec(`UPDATE usage_ledger SET session_id=?, title=?, day=?, created_at=?, tokens=?, cost_cny=?, details=? WHERE message_id=?`,
-			r.SessionID, r.Title, r.Day, r.CreatedAt, r.Tokens, r.CostCNY, raw, r.MessageID)
+		_, err = s.db.Exec(`UPDATE usage_ledger SET session_id=?, title=?, prompt=CASE WHEN ?<>'' THEN ? ELSE prompt END, day=?, created_at=?, tokens=?, cost_cny=?, details=? WHERE message_id=?`,
+			r.SessionID, r.Title, r.Prompt, r.Prompt, r.Day, r.CreatedAt, r.Tokens, r.CostCNY, raw, r.MessageID)
 		return err
 	}
 	return nil
 }
 
+// UpdateUsagePrompt backfills the sent-prompt text on an older ledger row.
+func (s *Store) UpdateUsagePrompt(messageID, prompt string) error {
+	if messageID == "" || prompt == "" {
+		return nil
+	}
+	_, err := s.db.Exec(`UPDATE usage_ledger SET prompt=? WHERE message_id=? AND prompt=''`, prompt, messageID)
+	return err
+}
+
 // LoadUsageDays returns the local usage ledger grouped by day, newest first.
 // limitDays <= 0 loads all recorded days.
 func (s *Store) LoadUsageDays(limitDays int) ([]model.UsageDay, error) {
-	rows, err := s.db.Query(`SELECT message_id, session_id, title, day, created_at, tokens, cost_cny, details
+	rows, err := s.db.Query(`SELECT message_id, session_id, title, prompt, day, created_at, tokens, cost_cny, details
 		FROM usage_ledger ORDER BY day DESC, created_at DESC LIMIT 5000`)
 	if err != nil {
 		return nil, err
@@ -475,7 +490,7 @@ func (s *Store) LoadUsageDays(limitDays int) ([]model.UsageDay, error) {
 	for rows.Next() {
 		var r model.UsageRecord
 		var details string
-		if err := rows.Scan(&r.MessageID, &r.SessionID, &r.Title, &r.Day, &r.CreatedAt, &r.Tokens, &r.CostCNY, &details); err != nil {
+		if err := rows.Scan(&r.MessageID, &r.SessionID, &r.Title, &r.Prompt, &r.Day, &r.CreatedAt, &r.Tokens, &r.CostCNY, &details); err != nil {
 			return nil, err
 		}
 		if details != "" {

@@ -67,35 +67,32 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 		time.Since(a.sendAnimAt) < sendAnimFreshWindow &&
 		(a.sendAnimSession == snap.CurrentID || a.sendAnimDraft)
 	plainSend := style == defaultSendAnimID
-	animateSend := freshSend && !plainSend && !rendererReduceMotion(c)
+	reduce := rendererReduceMotion(c)
+	animateSend := freshSend && !plainSend && !reduce
+	enteredFresh := freshSend && !reduce
 	ui.Column(c).Key(fmt.Sprintf("u-%d", rowKey)).FillWidth().AlignItems(ui.End).Gap(2).Children(func() {
-		rowTransition := ui.ElementTransition{
-			Animation: &motionSend,
-			Enter:     &ui.Motion{Y: 10, Opacity: 0},
-			Position:  true,
-		}
-		if freshSend && (!plainSend || rendererReduceMotion(c)) {
-			// The bubble itself carries the chosen entrance, anchored at its
-			// lower-right corner so it grows out toward the send button.
-			// Reduced motion skips any entrance rather than falling back to
-			// the plain one.
-			rowTransition.Enter = nil
-		}
 		// The bubble and its quiet copy/edit strip share one hover area that
 		// hugs the message (right-aligned, content width). The actions stay
 		// hidden until the pointer is over the bubble, keeping the transcript
 		// clean; hovering down onto them keeps them open so clicks never miss.
 		wrap := ui.Column(c).Key(fmt.Sprintf("uhover-%d", rowKey)).AlignItems(ui.End).Gap(2)
 		wrap.Children(func() {
-			row := ui.Row(c).Key(fmt.Sprintf("urow-%d", rowKey)).Transition(rowTransition).
-				Justify(ui.End)
+			row := ui.Row(c).Key(fmt.Sprintf("urow-%d", rowKey)).Justify(ui.End)
+			var bubble, content, actions ui.Element
+			firstSend := false
 			row.Children(func() {
-				bubble := ui.Column(c).Key(fmt.Sprintf("ububble-%d", rowKey)).MaxWidth(560).
+				bubble = ui.Column(c).Key(fmt.Sprintf("ububble-%d", rowKey)).MaxWidth(560).
 					Radius(18).Padding(10, 14).TransformOrigin(1, 1)
+				if enteredFresh {
+					marker := fmt.Sprintf("sa-entered:%d:%d", rowKey, a.sendAnimAt.UnixNano())
+					entered := ui.Local(bubble, marker, func() bool { return false })
+					firstSend = !*entered
+					*entered = true
+				}
 				if animateSend {
 					// The bubble's fill and particles are painted by one Draw pass
-					// per frame; Keyframes drives its transform and text fade on
-					// the same clock. This is deterministic, so every send plays.
+					// per frame (paint-only). Transform and text fade use pose
+					// springs so no frame rebuilds the full transcript view.
 					t0 := a.sendAnimAt
 					dur := sendAnimDuration(style)
 					bubble.Draw(func(pt *ui.Painter, r ui.Rect) {
@@ -103,15 +100,11 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 					}).DrawOver(func(pt *ui.Painter, r ui.Rect) {
 						sendAnimForeground(pt, r, p, style, t0, dur, text)
 					})
-					applySendAnimBubbleMotion(bubble, style, rowKey)
 				} else {
 					bubble.Background(p.userBubble)
 				}
 				bubble.Children(func() {
-					content := ui.Column(c).Key(fmt.Sprintf("ucontent-%d", rowKey)).FillWidth().Gap(8)
-					if animateSend {
-						content.Opacity(sendAnimContentOpacity(content, style, rowKey))
-					}
+					content = ui.Column(c).Key(fmt.Sprintf("ucontent-%d", rowKey)).FillWidth().Gap(8)
 					content.Children(func() {
 						if len(files) > 0 {
 							a.renderFiles(c, p, m)
@@ -135,16 +128,21 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 			// Quiet actions under the user bubble: copy and edit. Only shown
 			// while hovering the bubble / action strip; right after a custom
 			// send animation they still ease in on the animation clock.
-			actions := ui.Row(c).Key(fmt.Sprintf("uact-%d", rowKey)).Gap(1).AlignItems(ui.Center).Padding(0, 4, 2, 0)
-			if animateSend {
-				applySendAnimActions(actions, style, rowKey)
-			} else {
+			actions = ui.Row(c).Key(fmt.Sprintf("uact-%d", rowKey)).Gap(1).AlignItems(ui.Center).Padding(0, 4, 2, 0)
+			if !animateSend {
 				hoverTarget := float32(0)
 				if wrap.Hovered() {
 					hoverTarget = 1
 				}
 				show := actions.AnimateTo("uhover", hoverTarget, motionHover)
 				actions.Opacity(show)
+			}
+			if enteredFresh {
+				if animateSend {
+					applySendAnimPose(bubble, content, actions, style, firstSend, c)
+				} else {
+					applySendAnimPose(bubble, ui.Element{}, ui.Element{}, defaultSendAnimID, firstSend, c)
+				}
 			}
 			actions.Children(func() {
 				copied := a.copiedID == m.ID && m.ID != ""
@@ -442,11 +440,17 @@ func (a *App) organizingLine(c *ui.Context, p palette, snap service.Snapshot, m 
 	memory := state == "reading" || state == "writing" || state == "remembered"
 	reduce := rendererReduceMotion(c)
 	row := ui.Row(c).Key("org:" + m.ID).AlignItems(ui.Center).Gap(6).Height(22).IgnoreInput(true)
-	if memory && !reduce {
+	if working && !reduce {
+		// Only active memory work breathes; the final "已记住 N 条" notice
+		// stays still. A forever Keyframes here rebuilt the entire window
+		// every frame for the whole notice TTL, stuttering unrelated motion
+		// such as the sidebar selection pill.
 		v := row.Keyframes("org-pulse", breathingFrames, ui.KeyframeOptions{
 			Repeat: ui.RepeatForever, NonMotion: true,
 		})
 		row.Opacity(0.78 + 0.22*v)
+	} else {
+		row.Opacity(0.92)
 	}
 	row.Children(func() {
 		if memory {

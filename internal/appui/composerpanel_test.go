@@ -147,8 +147,56 @@ func TestSlashItems(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		many.Shortcuts = append(many.Shortcuts, model.Shortcut{Name: "cmd" + string(rune('a'+i)), Title: "指令"})
 	}
-	if got := a.slashItems(many, ""); len(got) != 8 {
-		t.Fatalf("slashItems cap = %d, want 8", len(got))
+	if got := a.slashItems(many, ""); len(got) != 12 {
+		t.Fatalf("slashItems(all) = %d, want 12 (no truncation)", len(got))
+	}
+	// The four most recently used commands are pinned first when no query is typed.
+	a2 := &App{}
+	recent := service.Snapshot{
+		Shortcuts:       many.Shortcuts,
+		RecentShortcuts: []string{"cmdj", "cmdb", "cmdj", "missing", "cmdc", "cmdd", "cmde"},
+	}
+	got = a2.slashItems(recent, "")
+	if len(got) != 12 {
+		t.Fatalf("slashItems(recent) len = %d, want 12", len(got))
+	}
+	wantHead := []string{"cmdj", "cmdb", "cmdc", "cmdd"}
+	for i, name := range wantHead {
+		if got[i].Name != name {
+			t.Fatalf("recent pin [%d] = %q, want %q (got %v)", i, got[i].Name, name, got[:6])
+		}
+	}
+	seen := map[string]bool{}
+	for _, c := range got {
+		if seen[c.Name] {
+			t.Fatalf("duplicate shortcut %q in slashItems", c.Name)
+		}
+		seen[c.Name] = true
+	}
+}
+
+func TestComposerTriggerDismissStaysClosed(t *testing.T) {
+	a := &App{}
+	if !a.syncComposerTriggers("/", 1) || !a.slashOpen || a.slashAnchor != 0 {
+		t.Fatal("typing / should open the slash panel")
+	}
+	a.closeComposerTriggerPanel()
+	if a.slashOpen || !a.triggerDismiss || a.triggerDismissStart != 0 {
+		t.Fatalf("dismiss state = slashOpen=%v dismiss=%v start=%d", a.slashOpen, a.triggerDismiss, a.triggerDismissStart)
+	}
+	if a.syncComposerTriggers("/", 1) {
+		t.Fatal("same token must not reopen after dismiss")
+	}
+	if a.syncComposerTriggers("/su", 3) {
+		t.Fatal("editing within the dismissed token must not reopen the panel")
+	}
+	if a.slashOpen {
+		t.Fatal("slash panel reopened after dismiss")
+	}
+	// Clearing the token resets dismiss so a later / opens normally.
+	a.syncComposerTriggers("", 0)
+	if !a.syncComposerTriggers("/x", 2) || !a.slashOpen {
+		t.Fatal("a new / token after clearing should open the panel")
 	}
 }
 

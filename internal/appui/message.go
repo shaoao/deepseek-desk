@@ -62,11 +62,11 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 		style = defaultSendAnimID
 	}
 	// Only the bubble the user just sent plays the chosen send animation;
-	// history rows keep the quiet 10pt rise.
+	// history rows stay still.
 	freshSend := a.sendAnimRow == rowKey && !a.sendAnimAt.IsZero() &&
 		time.Since(a.sendAnimAt) < sendAnimFreshWindow &&
 		(a.sendAnimSession == snap.CurrentID || a.sendAnimDraft)
-	plainSend := style == defaultSendAnimID
+	plainSend := style == noneSendAnimID
 	reduce := rendererReduceMotion(c)
 	animateSend := freshSend && !plainSend && !reduce
 	enteredFresh := freshSend && !reduce
@@ -96,6 +96,12 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 					t0 := a.sendAnimAt
 					dur := sendAnimDuration(style)
 					bubble.Draw(func(pt *ui.Painter, r ui.Rect) {
+						if sendAnimFromComposer(style) && r.W > 2 && r.H > 2 {
+							// Remember the bubble's full laid-out box (a tall bubble
+							// may extend above the scrolled viewport) so the
+							// overlay can land exactly on it.
+							a.sendBubbleRect = r
+						}
 						sendAnimBackground(pt, r, p, style, t0, dur, 18)
 					}).DrawOver(func(pt *ui.Painter, r ui.Rect) {
 						sendAnimForeground(pt, r, p, style, t0, dur, text)
@@ -116,14 +122,6 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 						}
 					})
 				})
-				if animateSend && sendAnimFromComposer(style) {
-					// The window-level overlay draws the flying bubble / beam /
-					// ribbon from the send button to this rect; record the latest
-					// measured box so the overlay tracks layout shifts.
-					if br := bubble.Bounds(); br.W > 2 && br.H > 2 {
-						a.sendBubbleRect = br
-					}
-				}
 			})
 			// Quiet actions under the user bubble: copy and edit. Only shown
 			// while hovering the bubble / action strip; right after a custom
@@ -141,7 +139,7 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 				if animateSend {
 					applySendAnimPose(bubble, content, actions, style, firstSend, c)
 				} else {
-					applySendAnimPose(bubble, ui.Element{}, ui.Element{}, defaultSendAnimID, firstSend, c)
+					applySendAnimPose(bubble, ui.Element{}, ui.Element{}, noneSendAnimID, firstSend, c)
 				}
 			}
 			actions.Children(func() {

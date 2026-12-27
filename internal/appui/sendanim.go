@@ -24,9 +24,9 @@ type sendAnimStyle struct {
 
 var sendAnimStyles = []sendAnimStyle{
 	{
-		ID:   "default",
-		Name: "默认",
-		Desc: "轻轻上浮并淡入的朴素入场，克制安静，不抢注意力",
+		ID:   "none",
+		Name: "无",
+		Desc: "关闭发送动画，消息直接出现，干净利落不打扰阅读",
 	},
 	{
 		ID:   "lift",
@@ -61,7 +61,8 @@ var sendAnimStyles = []sendAnimStyle{
 }
 
 const (
-	defaultSendAnimID = "default"
+	defaultSendAnimID = "lift"
+	noneSendAnimID    = "none"
 	randomSendAnimID  = "random"
 )
 
@@ -69,10 +70,14 @@ const (
 // from (default and random itself are not part of the draw).
 var sendAnimRandomPool = []string{"lift", "beam", "ribbon", "feather", "confetti"}
 
-// normalizeSendAnim maps unknown or empty values to the default style. Old
-// IDs from earlier builds fall back to the default instead of breaking.
+// normalizeSendAnim maps empty or legacy "default" values to the software
+// default (气泡升起). Unknown IDs also fall back to that default; "none" is the
+// explicit no-animation choice.
 func normalizeSendAnim(id string) string {
 	id = strings.TrimSpace(id)
+	if id == "default" {
+		return defaultSendAnimID
+	}
 	for _, s := range sendAnimStyles {
 		if s.ID == id {
 			return id
@@ -109,8 +114,8 @@ func sendAnimStyleByID(id string) sendAnimStyle {
 
 func sendAnimDuration(style string) time.Duration {
 	switch normalizeSendAnim(style) {
-	case "default":
-		return 420 * time.Millisecond
+	case "none":
+		return 240 * time.Millisecond
 	case "lift":
 		return 980 * time.Millisecond
 	case "beam":
@@ -288,23 +293,14 @@ func applySendAnimActions(el ui.Element, style string, rowKey int) {
 // retargets them home with the spring/ease, after which the engine animates
 // them without calling the Go view again.
 //
-// `first` is true only on the first frame of that send. style "default" must
+// `first` is true only on the first frame of that send. style "none" must
 // handle its bubble via plain send; pass content == nil then.
 func applySendAnimPose(bubble, content, actions ui.Element, style string, first bool, c *ui.Context) {
 	style = normalizeSendAnim(style)
 	home := ui.Pose{} // Fade 0 = fully opaque in mygo's pose convention
 	hasContent := content != (ui.Element{})
 	hasActions := actions != (ui.Element{})
-	if style == defaultSendAnimID {
-		if bubble == (ui.Element{}) {
-			return
-		}
-		if first {
-			bubble.AnimatePose(ui.Pose{Y: 10, Fade: 1}, motionSend)
-			c.Invalidate()
-		} else {
-			bubble.AnimatePose(home, motionSend)
-		}
+	if style == noneSendAnimID {
 		return
 	}
 	// Bubble pose for styles that move the whole bubble (feather/confetti).
@@ -577,7 +573,7 @@ func (a *App) sendButtonCenter() (saPoint, bool) {
 // above the whole page, so the trail can visibly leave the composer instead of
 // being clipped at the transcript's bottom edge. It tracks the live bubble
 // rect every frame, so streaming layout shifts stay glued to the bubble.
-func (a *App) sendAnimOverlay(c *ui.Context, p palette, snap service.Snapshot) {
+func (a *App) sendAnimOverlay(c *ui.Context, p palette, snap service.Snapshot, clipTop float32) {
 	if a.sendAnimAt.IsZero() || rendererReduceMotion(c) {
 		return
 	}
@@ -607,8 +603,13 @@ func (a *App) sendAnimOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 	}
 	t0 := a.sendAnimAt
 	ui.Box(c).Key("send-anim-overlay").Absolute().Left(0).Top(0).Right(0).Bottom(0).
-		IgnoreInput(true).Draw(func(pt *ui.Painter, _ ui.Rect) {
-		sendAnimOverlayPaint(pt, r, src, p, style, t0, dur)
+		IgnoreInput(true).Draw(func(pt *ui.Painter, box ui.Rect) {
+		paint := func() { sendAnimOverlayPaint(pt, r, src, p, style, t0, dur) }
+		if clipTop > box.Y {
+			pt.Clip(ui.Rect{X: box.X, Y: clipTop, W: box.W, H: box.Y + box.H - clipTop}, 0, paint)
+			return
+		}
+		paint()
 	})
 }
 

@@ -9,7 +9,13 @@ import (
 
 func TestSendAnimStylesAreCompleteAndUnique(t *testing.T) {
 	if len(sendAnimStyles) != 7 {
-		t.Fatalf("want default + 5 effects + random, got %d", len(sendAnimStyles))
+		t.Fatalf("want none + 5 effects + random, got %d", len(sendAnimStyles))
+	}
+	if sendAnimStyles[0].ID != noneSendAnimID || sendAnimStyles[0].Name != "无" {
+		t.Fatalf("first option should be 无, got %+v", sendAnimStyles[0])
+	}
+	if got := sendAnimIndex(""); sendAnimStyles[got].ID != defaultSendAnimID || defaultSendAnimID != "lift" {
+		t.Fatalf("empty setting should select 气泡升起, got index %d (%s)", got, sendAnimStyles[got].ID)
 	}
 	seen := map[string]bool{}
 	for _, st := range sendAnimStyles {
@@ -21,8 +27,8 @@ func TestSendAnimStylesAreCompleteAndUnique(t *testing.T) {
 		}
 		seen[st.ID] = true
 		minDur := 600 * time.Millisecond
-		if st.ID == defaultSendAnimID {
-			minDur = 300 * time.Millisecond
+		if st.ID == defaultSendAnimID || st.ID == noneSendAnimID {
+			minDur = 200 * time.Millisecond
 		}
 		if sendAnimDuration(st.ID) < minDur {
 			t.Errorf("style %s is too short to read", st.ID)
@@ -39,8 +45,11 @@ func TestSendAnimStylesAreCompleteAndUnique(t *testing.T) {
 			t.Errorf("removed style %q should fall back to %q", oldID, defaultSendAnimID)
 		}
 	}
-	if normalizeSendAnim("confetti") != "confetti" {
+	if normalizeSendAnim("confetti") != "confetti" || normalizeSendAnim(noneSendAnimID) != noneSendAnimID {
 		t.Fatalf("known style not preserved")
+	}
+	if normalizeSendAnim("default") != defaultSendAnimID {
+		t.Fatalf("legacy default should migrate to %q", defaultSendAnimID)
 	}
 	fromComposer := 0
 	for _, st := range sendAnimStyles {
@@ -54,8 +63,8 @@ func TestSendAnimStylesAreCompleteAndUnique(t *testing.T) {
 	if sendAnimFromComposer("feather") || sendAnimFromComposer("confetti") {
 		t.Fatal("feather/confetti should keep their own bubble effects")
 	}
-	if sendAnimFromComposer("default") || sendAnimFromComposer("random") {
-		t.Fatal("default/random should not run the composer overlay")
+	if sendAnimFromComposer(noneSendAnimID) || sendAnimFromComposer("random") {
+		t.Fatal("none/random should not run the composer overlay")
 	}
 	// Random resolves once to one of the five bespoke effects, never to
 	// default or random itself.
@@ -72,8 +81,11 @@ func TestSendAnimStylesAreCompleteAndUnique(t *testing.T) {
 			t.Fatalf("resolveSendAnim(random) = %q, not in pool", got)
 		}
 	}
-	if resolveSendAnim("lift") != "lift" || resolveSendAnim("default") != "default" {
+	if resolveSendAnim("lift") != "lift" || resolveSendAnim(noneSendAnimID) != noneSendAnimID {
 		t.Fatal("non-random styles should pass through untouched")
+	}
+	if resolveSendAnim("default") != defaultSendAnimID {
+		t.Fatal("legacy default should resolve to the software default")
 	}
 	if resolveSendAnim("nope") != defaultSendAnimID {
 		t.Fatal("unknown style should resolve to the plain default")

@@ -427,7 +427,7 @@ func (a *App) renderOpenPages(c *ui.Context, p palette, m model.Message, n int, 
 		if len(pages) == 0 {
 			return
 		}
-		ui.Column(c).Gap(3).Padding(0, 0, 0, 21).Children(func() {
+		ui.Column(c).Gap(3).Children(func() {
 			for _, r := range pages {
 				r := r
 				link := safeExternalURL(r.URL)

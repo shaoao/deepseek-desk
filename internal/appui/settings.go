@@ -724,7 +724,7 @@ func (a *App) settingsSendAnimPicker(c *ui.Context, p palette) {
 		ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
 			ui.Column(c).Grow(1).Gap(3).Children(func() {
 				ui.Text(c, T("发送动画")).FontSize(13.5).FontWeight(500).TextColor(p.text)
-				ui.Text(c, T("每次发出消息时新气泡的入场动画，可选默认、五种连贯动画或随机")).FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+				ui.Text(c, T("每次发出消息时新气泡的入场动画，可选无、五种连贯动画或随机；默认气泡升起")).FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
 			})
 		})
 		if i18n.English() {

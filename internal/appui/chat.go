@@ -287,7 +287,7 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	a.shareDeleteConfirmOverlay(c, p)
 	a.deleteConfirmOverlay(c, p)
 	a.searchOverlay(c, p, snap)
-	a.sendAnimOverlay(c, p, snap)
+	a.sendAnimOverlay(c, p, snap, 0)
 	a.toastLayer(c, p)
 	a.rendererOverlays(c, p)
 	a.rendererMermaidViewOverlay(c, p)

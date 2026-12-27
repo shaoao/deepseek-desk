@@ -311,15 +311,35 @@ func (b *BridgeTransport) waitFileReady(ctx context.Context, fid string) error {
 	const op = "upload_file"
 	path := "/api/v0/file/fetch_files?file_ids=" + url.QueryEscape(fid)
 	expr := "window.__deepmac.getJSON(" + jsStringLit(path) + ")"
-	// Poll immediately (the upload response often arrives just before the
-	// parser flips to SUCCESS), then ramp up to a calm 140ms cadence. Keeping
-	// the first few checks tight makes small images feel instant instead of
-	// sitting on a spinner for an extra poll interval.
-	delay := 25 * time.Millisecond
+	// Poll gently (350ms, ramping to 700ms). The parse state is advisory:
+	// fetch_files can intermittently answer HTTP 200 with a transient
+	// business/protocol error while the file is still being indexed. Those
+	// responses are retried rather than surfacing as a failed attachment;
+	// only auth/verification failures, cancellation/timeout, or a terminal
+	// file state end the wait.
+	delay := 350 * time.Millisecond
 	for {
 		r, err := b.callAPI(ctx, "fetch_files", expr)
 		if err != nil {
-			return err
+			if ctx.Err() != nil {
+				if ctx.Err() == context.DeadlineExceeded {
+					return &Error{Kind: ErrTimeout, Op: op}
+				}
+				return &Error{Kind: ErrCanceled, Op: op}
+			}
+			switch KindOf(err) {
+			case ErrAuth, ErrVerify, ErrCanceled, ErrTimeout:
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				if ctx.Err() == context.DeadlineExceeded {
+					return &Error{Kind: ErrTimeout, Op: op}
+				}
+				return &Error{Kind: ErrCanceled, Op: op}
+			case <-time.After(650 * time.Millisecond):
+			}
+			continue
 		}
 		var data struct {
 			Files []struct {
@@ -348,10 +368,10 @@ func (b *BridgeTransport) waitFileReady(ctx context.Context, fid string) error {
 			return &Error{Kind: ErrCanceled, Op: op}
 		case <-time.After(delay):
 		}
-		if delay < 140*time.Millisecond {
-			delay += 35 * time.Millisecond
-			if delay > 140*time.Millisecond {
-				delay = 140 * time.Millisecond
+		if delay < 700*time.Millisecond {
+			delay += 175 * time.Millisecond
+			if delay > 700*time.Millisecond {
+				delay = 700 * time.Millisecond
 			}
 		}
 	}

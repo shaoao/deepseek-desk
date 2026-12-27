@@ -54,8 +54,10 @@ func (a *App) settingsShortcuts(c *ui.Context, p palette, snap service.Snapshot)
 				})
 			})
 
-			if a.shortcutEditOpen {
-				a.shortcutEditor(c, p)
+			// The add form appears above the list; editing an existing row
+			// expands in place so the form stays where the user clicked.
+			if a.shortcutEditOpen && a.shortcutOrig == "" {
+				a.shortcutEditor(c, p, false)
 			}
 
 			scList := ui.Column(c).Key("sc-list").FillWidth().Radius(18).Gap(2)
@@ -77,6 +79,10 @@ func (a *App) settingsShortcuts(c *ui.Context, p palette, snap service.Snapshot)
 				}
 				for _, sc := range snap.Shortcuts {
 					sc := sc
+					if a.shortcutEditOpen && a.shortcutOrig == sc.Name {
+						a.shortcutEditor(c, p, true)
+						continue
+					}
 					a.shortcutRow(c, p, sc)
 				}
 			})
@@ -184,15 +190,19 @@ func (a *App) openShortcutEditor(sc *model.Shortcut) {
 }
 
 // shortcutEditor renders the add/edit form as a borderless soft panel.
-func (a *App) shortcutEditor(c *ui.Context, p palette) {
+func (a *App) shortcutEditor(c *ui.Context, p palette, inline bool) {
 	title := T("添加指令")
 	icon := iconPlus
 	if a.shortcutOrig != "" {
 		title = T("编辑指令")
 		icon = iconPencil
 	}
-	ui.Column(c).Key("sc-editor").FillWidth().Background(p.sidebarSolid).Radius(18).
-		Padding(14, 16, 14, 16).Gap(10).Children(func() {
+	panel := ui.Column(c).Key("sc-editor").FillWidth().Background(p.sidebarSolid).Radius(18).
+		Padding(14, 16, 14, 16).Gap(10)
+	if inline {
+		panel.Background(p.surface).Radius(12)
+	}
+	panel.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
 			ui.Icon(c, icon).Size(13, 13).TextColor(p.accent)
 			ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(p.text)
@@ -240,12 +250,14 @@ func (a *App) shortcutEditor(c *ui.Context, p palette) {
 					return
 				}
 				a.shortcutEditOpen = false
+				a.shortcutOrig = ""
 				a.shortcutErr = ""
 				a.showToast(T("已保存指令"))
 				a.redraw()
 			})
 			softButton(c, p, T("取消"), false, func() {
 				a.shortcutEditOpen = false
+				a.shortcutOrig = ""
 				a.shortcutErr = ""
 				a.redraw()
 			})

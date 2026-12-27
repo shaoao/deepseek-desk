@@ -12,6 +12,7 @@ import (
 	"deepmac/internal/service"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
 )
@@ -319,8 +320,7 @@ func (a *App) miniView(c *ui.Context) {
 			}
 		case model.RoleAssistant:
 			hasAnswer := strings.TrimSpace(model.VisibleAssistantText(m.Text(), m.Status == model.StatusStream)) != ""
-			hasThinking := strings.TrimSpace(model.StripToneBlocks(m.Thinking())) != ""
-			if hasAnswer || hasThinking {
+			if hasAnswer || hasTrace(m) {
 				rows = append(rows, miniRow{idx: i, m: m})
 			}
 		}
@@ -334,11 +334,15 @@ func (a *App) miniView(c *ui.Context) {
 			ExitDuration: -1,
 		})
 	}
+	var bodyTop float32
 	root.Children(func() {
 		// Header: custom drag strip with room for the traffic lights, title,
 		// and three quiet actions on the right.
+		// The header shares the content surface (no tonal band) and its 30pt
+		// row is centered at y=22 — the same vertical center as the system
+		// traffic lights and the main window chrome.
 		header := ui.Column(c).Key("mini-head").FillWidth().DragWindow().
-			Padding(10, 10, 8, 12).Gap(7).Background(p.sidebarSolid)
+			Padding(7, 10, 6, 12).Gap(7).Background(p.bg)
 		header.Children(func() {
 			ui.Row(c).FillWidth().Height(30).AlignItems(ui.Center).Gap(6).Children(func() {
 				ui.Box(c).Width(64).Shrink(0)
@@ -395,8 +399,8 @@ func (a *App) miniView(c *ui.Context) {
 				})
 			}
 		})
-		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 		body := ui.Column(c).Key("mini-body").FillWidth().Grow(1).Clip()
+		bodyTop = body.Bounds().Y
 		body.Children(func() {
 			if len(rows) == 0 {
 				a.miniEmptyState(c, p, snap)
@@ -419,7 +423,7 @@ func (a *App) miniView(c *ui.Context) {
 							freshSend := a.sendAnimRow == rowIdx && !a.sendAnimAt.IsZero() &&
 								time.Since(a.sendAnimAt) < sendAnimFreshWindow &&
 								(a.sendAnimSession == snap.CurrentID || a.sendAnimDraft)
-							plainSend := style == defaultSendAnimID
+							plainSend := style == noneSendAnimID
 							reduce := rendererReduceMotion(c)
 							animateSend := freshSend && !plainSend && !reduce
 							enteredFresh := freshSend && !reduce
@@ -440,6 +444,12 @@ func (a *App) miniView(c *ui.Context) {
 									t0 := a.sendAnimAt
 									dur := sendAnimDuration(style)
 									bubble.Draw(func(pt *ui.Painter, r ui.Rect) {
+										if sendAnimFromComposer(style) && r.W > 2 && r.H > 2 {
+											// Remember the bubble's full laid-out box (it
+											// may extend above the scrolled viewport)
+											// so the overlay can land exactly on it.
+											a.sendBubbleRect = r
+										}
 										sendAnimBackground(pt, r, p, style, t0, dur, 14)
 									}).DrawOver(func(pt *ui.Painter, r ui.Rect) {
 										sendAnimForeground(pt, r, p, style, t0, dur, text)
@@ -458,12 +468,7 @@ func (a *App) miniView(c *ui.Context) {
 									if animateSend {
 										applySendAnimPose(bubble, content, ui.Element{}, style, firstSend, c)
 									} else {
-										applySendAnimPose(bubble, ui.Element{}, ui.Element{}, defaultSendAnimID, firstSend, c)
-									}
-								}
-								if animateSend && sendAnimFromComposer(style) {
-									if br := bubble.Bounds(); br.W > 2 && br.H > 2 {
-										a.sendBubbleRect = br
+										applySendAnimPose(bubble, ui.Element{}, ui.Element{}, noneSendAnimID, firstSend, c)
 									}
 								}
 							})
@@ -471,11 +476,16 @@ func (a *App) miniView(c *ui.Context) {
 							ui.Column(c).FillWidth().Gap(7).Children(func() {
 								live := m.Status == model.StatusStream
 								raw := model.VisibleAssistantText(m.Text(), live)
-								think := strings.TrimSpace(model.StripToneBlocks(m.Thinking()))
-								if think != "" {
-									a.miniThinking(c, p, m, think, strings.TrimSpace(raw) == "", live)
+								hasAns := strings.TrimSpace(raw) != ""
+								hasTr := hasTrace(m)
+								// The mini reader reuses the main transcript's full
+								// reasoning trace: collapsible header, left rail,
+								// search/open-page steps, memory status and copy
+								// action, without any heavy card background.
+								if hasTr {
+									a.renderTrace(c, p, snap, m, live, hasAns, rowIdx)
 								}
-								if strings.TrimSpace(raw) != "" {
+								if hasAns {
 									ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 										ui.Box(c).Size(5, 5).Radius(2.5).Background(p.accent)
 										ui.Text(c, T("DeepSeek")).FontSize(10.5).FontWeight(620).TextColor(p.muted)
@@ -490,6 +500,9 @@ func (a *App) miniView(c *ui.Context) {
 										md.LetterSpacing(ls)
 									}
 								}
+								if live {
+									a.organizingLine(c, p, snap, m, hasAns, hasTr, true)
+								}
 							})
 						}
 					})
@@ -499,9 +512,32 @@ func (a *App) miniView(c *ui.Context) {
 						Thumb: p.borderStrong, Hover: p.muted, Active: p.muted,
 					}).ScrollbarInsets(6, 0, 6, 0)
 			}
+			// Soft blur fades at both clipped edges: content dissolves into
+			// the window surface instead of cutting off at a hard line.
+			if len(rows) > 0 {
+				top := ui.Box(c).Key("mini-fade-top").Absolute().Left(0).Right(0).Top(0).
+					Height(26).IgnoreInput(true)
+				top.Material(glass.Blur{Radius: 10}).LinearGradient(ui.LinearGradient{
+					Angle: 180,
+					Stops: []ui.GradientStop{
+						{Color: p.bg, At: 0},
+						{Color: p.bg, At: 0.32},
+						{Color: ui.Transparent, At: 1},
+					},
+				})
+				bottom := ui.Box(c).Key("mini-fade-bottom").Absolute().Left(0).Right(0).Bottom(0).
+					Height(28).IgnoreInput(true)
+				bottom.Material(glass.Blur{Radius: 10}).LinearGradient(ui.LinearGradient{
+					Angle: 180,
+					Stops: []ui.GradientStop{
+						{Color: ui.Transparent, At: 0},
+						{Color: p.bg, At: 0.68},
+						{Color: p.bg, At: 1},
+					},
+				})
+			}
 		})
-		// Composer footer.
-		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+		// Composer footer shares the same surface as the transcript.
 		footer := ui.Column(c).Key("mini-foot").FillWidth().Padding(9, 12, 10, 12).Gap(6).
 			Background(p.bg)
 		footer.Children(func() {
@@ -514,86 +550,110 @@ func (a *App) miniView(c *ui.Context) {
 					ui.Text(c, a.miniNotice).FontSize(10.5).LineHeight(1.35).TextColor(p.danger).Grow(1)
 				})
 			}
-			box := ui.Row(c).FillWidth().MinHeight(36).Padding(0, 6, 0, 11).Radius(18).
-				Background(p.surface).Border(1, p.hairline).AlignItems(ui.Center).Gap(6)
-			box.Children(func() {
-				inp := ui.TextInputBase(c.Key("mini-input:"+snap.CurrentID), &a.input).Grow(1).
-					Height(28).FontSize(12.5).TextColor(p.text).
-					Placeholder(T("继续提问…")).PlaceholderColor(p.faint).
-					CaretWidth(1.4).CaretColor(p.accent)
-				paste := a.handlePaste(c)
-				inp.OnPaste(func(t string) bool {
-					ok := paste(t)
-					if ok {
-						a.miniFocus = true
-						a.redraw()
-					}
-					return ok
+			// The mini composer mirrors the main composer's physical input
+			// feel: a focus spring and a gentle keystroke kick that brighten
+			// the tint, border and halo while glyphs stay pixel-crisp.
+			card := ui.Column(c).Key("mini-composer-card").FillWidth().Radius(18).
+				Background(p.surface).Border(1, p.borderStrong)
+			var inputEl ui.Element
+			card.Children(func() {
+				inner := ui.Column(c).Key("mini-composer-inner").FillWidth().Radius(17).
+					Padding(3, 6, 3, 10)
+				inner.Children(func() {
+					row := ui.Row(c).FillWidth().MinHeight(28).AlignItems(ui.Center).Gap(6)
+					row.Children(func() {
+						inp := ui.TextInputBase(c.Key("mini-input:"+snap.CurrentID), &a.input).Grow(1).
+							Height(28).FontSize(12.5).TextColor(p.text).
+							Placeholder(T("继续提问…")).PlaceholderColor(p.faint).
+							CaretWidth(1.4).CaretColor(p.accent)
+						inputEl = inp
+						paste := a.handlePaste(c)
+						inp.OnPaste(func(t string) bool {
+							ok := paste(t)
+							if ok {
+								a.miniFocus = true
+								a.redraw()
+							}
+							return ok
+						})
+						if a.miniFocus {
+							inp.AutoFocus()
+							a.miniFocus = false
+						}
+						inp.OnTextKey(func(k ui.TextKey) bool {
+							if k.Key == ui.KeyEnter && k.Mods == 0 {
+								a.submitMini()
+								return true
+							}
+							if k.Key == ui.KeyEscape {
+								a.closeMiniWindow()
+								return true
+							}
+							a.inputKickAt = time.Now()
+							return false
+						})
+						canSend := strings.TrimSpace(a.input) != "" || len(a.attachments) > 0
+						send := ui.Box(c).Key("mini-send").Size(26, 26).Radius(13).Center().Shrink(0).
+							Cursor(ui.CursorPointer).Label(T("发送")).Tooltip(T("发送")).OnClick(func() { a.submitMini() })
+						sendBg := p.surfaceHov
+						if canSend {
+							sendBg = p.accent
+						}
+						send.Background(send.AnimateColor("mini-send-bg", sendBg, motionHover))
+						a.sendBtnRect = send.Bounds()
+						send.Children(func() {
+							fg := p.faint
+							if canSend {
+								fg = p.accentInk
+							}
+							ui.Icon(c, iconArrowUp).Size(13, 13).TextColor(fg)
+						})
+					})
 				})
-				if a.miniFocus {
-					inp.AutoFocus()
-					a.miniFocus = false
+				tint := p.surface
+				focusT := float32(0)
+				if inputEl != (ui.Element{}) && inputEl.Focused() {
+					focusT = 1
 				}
-				inp.OnTextKey(func(k ui.TextKey) bool {
-					if k.Key == ui.KeyEnter && k.Mods == 0 {
-						a.submitMini()
-						return true
+				fb := card.AnimateTo("mini-focus", focusT, motionInputFocus)
+				kickT := float32(0)
+				if !a.inputKickAt.IsZero() {
+					if age := time.Since(a.inputKickAt); age >= 0 && age < 105*time.Millisecond {
+						kickT = 1
+						c.After(110 * time.Millisecond)
+					} else {
+						a.inputKickAt = time.Time{}
 					}
-					if k.Key == ui.KeyEscape {
-						a.closeMiniWindow()
-						return true
-					}
-					return false
-				})
-				canSend := strings.TrimSpace(a.input) != "" || len(a.attachments) > 0
-				send := ui.Box(c).Key("mini-send").Size(26, 26).Radius(13).Center().Shrink(0).
-					Cursor(ui.CursorPointer).Label(T("发送")).Tooltip(T("发送")).OnClick(func() { a.submitMini() })
-				sendBg := p.surfaceHov
-				if canSend {
-					sendBg = p.accent
 				}
-				send.Background(send.AnimateColor("mini-send-bg", sendBg, motionHover))
-				a.sendBtnRect = send.Bounds()
-				send.Children(func() {
-					fg := p.faint
-					if canSend {
-						fg = p.accentInk
-					}
-					ui.Icon(c, iconArrowUp).Size(13, 13).TextColor(fg)
-				})
+				kb := card.AnimateTo("mini-kick", kickT, motionInputKick)
+				if rendererReduceMotion(c) {
+					fb, kb = focusT, 0
+				}
+				tintCol := tint
+				if fb > 0.001 || kb > 0.001 {
+					tintCol = tint.Mix(p.accent, clamp01(fb*0.045+kb*0.025))
+				}
+				inner.Background(inner.AnimateColor("mini-tint", tintCol, motionInputFocus))
+				borderTarget := p.hairline
+				if card.Hovered() || (inputEl != (ui.Element{}) && inputEl.Focused()) {
+					borderTarget = p.accent.Alpha(clamp01(0.28 + 0.16*fb + 0.10*kb))
+				}
+				card.BorderColor(card.AnimateColor("mini-border", borderTarget, motionInputFocus))
+				ringT := clamp01(fb*0.75 + kb*0.45)
+				if ringT > 0.005 {
+					ring := ui.Box(c).Key("mini-ring").Absolute().Left(0).Top(0).Right(0).Bottom(0).
+						Radius(17).Border(1.5, p.accent.Alpha(0.24*ringT)).IgnoreInput(true)
+					ring.Opacity(ringT)
+				}
 			})
 		})
-		a.sendAnimOverlay(c, p, snap)
-	})
-}
-
-// miniThinking renders the reasoning trace inside the compact reader, with a
-// subtle card and live indicator while the model is still thinking.
-func (a *App) miniThinking(c *ui.Context, p palette, m model.Message, think string, liveNoAnswer, streaming bool) {
-	label := T("思考过程")
-	liveThinking := streaming && liveNoAnswer
-	if !liveThinking {
-		if sec := int(math.Round(traceSeconds(m.Fragments))); sec >= 1 {
-			label = fmt.Sprintf(T("已思考（用时 %d 秒）"), sec)
+		// Keep the flight layer out of the header: a tall scrolled bubble's
+		// landing rect can reach above the viewport, and painting it unclipped
+		// would briefly cover the title bar.
+		if bodyTop <= 0 {
+			bodyTop = 43
 		}
-	}
-	box := ui.Column(c).Key("mini-think:"+m.ID).FillWidth().Gap(5).
-		Padding(9, 10, 9, 10).Radius(11).Background(p.sidebarSolid).Border(1, p.hairline)
-	box.Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(5).Children(func() {
-			ui.Icon(c, iconSpark).Size(12, 12).TextColor(p.muted)
-			ui.Text(c, label).FontSize(10.5).FontWeight(580).TextColor(p.muted).Grow(1)
-			if liveThinking {
-				breathingDot(c, p, 4, 4, 0, p.muted)
-			}
-		})
-		a.mdRefMsg = m
-		a.mdCtx = c
-		md := markdown.View(c, think, &a.mdThink)
-		md.Key("mini-think-md:" + m.ID)
-		if ls := float32(a.svc.Settings().LetterSpacing); ls != 0 {
-			md.LetterSpacing(ls)
-		}
+		a.sendAnimOverlay(c, p, snap, bodyTop)
 	})
 }
 
@@ -614,10 +674,19 @@ func (a *App) miniAttachmentsRow(c *ui.Context, p palette) {
 						ui.Icon(c, iconPage).Size(15, 15).TextColor(p.muted)
 					})
 				}
-				if att.Uploading {
+				// Image previews show instantly with no spinner or dim veil;
+				// only non-image files show three calm static dots while
+				// they upload (no per-frame redraw).
+				if att.Uploading && !(att.IsImage && att.Preview != nil) {
 					ov := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
-						Background(ui.RGBA(0, 0, 0, 0.34))
-					ov.Children(func() { spinner(c, p, 12) })
+						Background(ui.RGBA(0, 0, 0, 0.28))
+					ov.Children(func() {
+						ui.Row(c).AlignItems(ui.Center).Gap(2).Children(func() {
+							for i := 0; i < 3; i++ {
+								ui.Box(c).Size(2.5, 2.5).Radius(1.25).Background(ui.RGBA(255, 255, 255, 0.86))
+							}
+						})
+					})
 				}
 				if att.Err != "" {
 					ov := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().

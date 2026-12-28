@@ -106,6 +106,8 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 					}).DrawOver(func(pt *ui.Painter, r ui.Rect) {
 						sendAnimForeground(pt, r, p, style, t0, dur, text)
 					})
+				} else if p.paper {
+					bubble.Background(p.userBubble).Border(1, p.border).Radius(15)
 				} else {
 					bubble.Background(p.userBubble)
 				}

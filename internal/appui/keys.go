@@ -890,8 +890,11 @@ func (a *App) shortcutOverviewOverlay(c *ui.Context, p palette) {
 		return
 	}
 	layer := ui.Box(c).Key("keys-overview-layer").Absolute().Left(0).Top(0).Right(0).Bottom(0).
-		Modal().Center().Material(glass.Blur{Radius: 28}).
-		Background(ui.RGBA(0, 0, 0, p.scrimA)).
+		Modal().Center()
+	if !p.paper {
+		layer.Material(glass.Blur{Radius: 28})
+	}
+	layer.Background(scrimColorA(p, p.scrimA)).
 		OnClick(func() { a.closeShortcutOverview() })
 	layer.Children(func() {
 		card := ui.Column(c).Key("keys-overview-card").Width(560).MaxWidthPercent(92).

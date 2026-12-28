@@ -535,7 +535,7 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 		Width: boxW + leftGap, Height: boxH, Depth: boxD,
 		Draw: func(p *ui.Painter, r ui.Rect) {
 			dark := p.Theme() != nil && p.Theme().Dark
-			pal := paletteFor(dark)
+			pal := paletteForContext(dark)
 			if current != nil {
 				pal.accent = accentFor(current.accentID, dark)
 				pal.accentInk = accentInkFor(pal.accent)
@@ -658,10 +658,13 @@ func refLinkClick(dest string) {
 
 func palOf(c *ui.Context) palette {
 	dark := c != nil && c.Theme() != nil && c.Theme().Dark
-	return paletteFor(dark)
+	return paletteForContext(dark)
 }
 
 func shadowColor(p palette, a float32) ui.Color {
+	if p.paper {
+		return ui.RGBA(72, 52, 28, a*0.82)
+	}
 	if p.dark {
 		return ui.RGBA(0, 0, 0, a)
 	}

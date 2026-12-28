@@ -552,9 +552,11 @@ func (a *App) usageOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 	if t <= 0.002 {
 		return
 	}
-	layer.Modal().Center().
-		Material(glass.Blur{Radius: 26}).
-		Background(ui.RGBA(0, 0, 0, p.scrimA*t)).
+	layer.Modal().Center()
+	if !p.paper {
+		layer.Material(glass.Blur{Radius: 26})
+	}
+	layer.Background(scrimColorA(p, p.scrimA*t)).
 		OnClick(func() { a.closeUsage() })
 	layer.Children(func() {
 		shadowA := float32(0.5)

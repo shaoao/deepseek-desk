@@ -289,10 +289,19 @@ func (a *App) submitMini() {
 // 120 Hz resize frame stays a tiny layout; once the frame lands, miniView
 // mounts at its final size and its enter transition fades the answer in.
 func (a *App) miniTransitionView(c *ui.Context, p palette, snap service.Snapshot) {
-	root := ui.Column(c).Key("mini-morph").Fill().Background(p.bg)
+	root := ui.Column(c).Key("mini-morph").Fill()
+	if !p.paper {
+		root.Background(p.bg)
+	}
 	root.Children(func() {
+		if p.paper {
+			a.paperBackdrop(c, p)
+		}
 		header := ui.Column(c).FillWidth().DragWindow().
-			Padding(7, 10, 6, 12).Gap(7).Background(p.bg)
+			Padding(7, 10, 6, 12).Gap(7)
+		if !p.paper {
+			header.Background(p.bg)
+		}
 		header.Children(func() {
 			ui.Row(c).FillWidth().Height(30).AlignItems(ui.Center).Gap(6).Children(func() {
 				ui.Box(c).Width(64).Shrink(0)
@@ -313,7 +322,10 @@ func (a *App) miniTransitionView(c *ui.Context, p palette, snap service.Snapshot
 			})
 		})
 		ui.Box(c).Grow(1).FillWidth()
-		footer := ui.Column(c).FillWidth().Padding(9, 12, 10, 12).Background(p.bg)
+		footer := ui.Column(c).FillWidth().Padding(9, 12, 10, 12)
+		if !p.paper {
+			footer.Background(p.bg)
+		}
 		footer.Children(func() {
 			card := ui.Box(c).FillWidth().Height(42).Radius(18).Background(p.surface).Border(1, p.borderStrong)
 			card.Children(func() {
@@ -342,27 +354,9 @@ func (a *App) miniView(c *ui.Context) {
 	snap := a.svc.Snapshot()
 	a.syncDraftSession(snap.CurrentID)
 	sysDark := c.Theme() != nil && c.Theme().Dark
-	dark := sysDark
-	switch snap.Settings.Theme {
-	case model.ThemeDark:
-		dark = true
-	case model.ThemeLight:
-		dark = false
-	}
-	di := 0
-	if dark {
-		di = 1
-	}
-	a.themes[di].Font = snap.Settings.FontFamily
+	p, di := a.activePalette(sysDark, snap.Settings)
 	c.SetTheme(a.themes[di])
-	a.syncMarkdownThemes(dark, snap.Settings)
-	p := a.pals[di]
-	p.uiFont = snap.Settings.FontFamily
-	p.codeFont = snap.Settings.CodeFont
-	p.accent = accentFor(snap.Settings.Accent, dark)
-	p.accentHover = accentHoverFor(snap.Settings.Accent, dark)
-	p.accentInk = accentInkFor(p.accent)
-	p.userBubble = p.accent.Alpha(0.15)
+	a.syncMarkdownThemes(p, snap.Settings)
 
 	if a.miniListSession != snap.CurrentID {
 		a.miniListSession = snap.CurrentID
@@ -394,7 +388,10 @@ func (a *App) miniView(c *ui.Context) {
 		}
 	}
 
-	root := ui.Column(c).Key("mini-root").Fill().Background(p.bg)
+	root := ui.Column(c).Key("mini-root").Fill()
+	if !p.paper {
+		root.Background(p.bg)
+	}
 	if !a.bootPaint {
 		root.Transition(ui.ElementTransition{
 			Animation:    &motionMini,
@@ -404,13 +401,19 @@ func (a *App) miniView(c *ui.Context) {
 	}
 	var bodyTop float32
 	root.Children(func() {
+		if p.paper {
+			a.paperBackdrop(c, p)
+		}
 		// Header: custom drag strip with room for the traffic lights, title,
 		// and three quiet actions on the right.
 		// The header shares the content surface (no tonal band) and its 30pt
 		// row is centered at y=22 — the same vertical center as the system
 		// traffic lights and the main window chrome.
 		header := ui.Column(c).Key("mini-head").FillWidth().DragWindow().
-			Padding(7, 10, 6, 12).Gap(7).Background(p.bg)
+			Padding(7, 10, 6, 12).Gap(7)
+		if !p.paper {
+			header.Background(p.bg)
+		}
 		header.Children(func() {
 			ui.Row(c).FillWidth().Height(30).AlignItems(ui.Center).Gap(6).Children(func() {
 				ui.Box(c).Width(64).Shrink(0)
@@ -510,6 +513,8 @@ func (a *App) miniView(c *ui.Context) {
 									}).DrawOver(func(pt *ui.Painter, r ui.Rect) {
 										sendAnimForeground(pt, r, p, style, t0, dur, text)
 									})
+								} else if p.paper {
+									bubble.Background(p.userBubble).Border(1, p.border).Radius(13)
 								} else {
 									bubble.Background(p.userBubble)
 								}
@@ -590,7 +595,10 @@ func (a *App) miniView(c *ui.Context) {
 			if len(rows) > 0 {
 				top := ui.Box(c).Key("mini-fade-top").Absolute().Left(0).Right(0).Top(0).
 					Height(26).IgnoreInput(true)
-				top.Material(glass.Blur{Radius: 10}).LinearGradient(ui.LinearGradient{
+				if !p.paper {
+					top.Material(glass.Blur{Radius: 10})
+				}
+				top.LinearGradient(ui.LinearGradient{
 					Angle: 180,
 					Stops: []ui.GradientStop{
 						{Color: p.bg, At: 0},
@@ -600,7 +608,10 @@ func (a *App) miniView(c *ui.Context) {
 				})
 				bottom := ui.Box(c).Key("mini-fade-bottom").Absolute().Left(0).Right(0).Bottom(0).
 					Height(28).IgnoreInput(true)
-				bottom.Material(glass.Blur{Radius: 10}).LinearGradient(ui.LinearGradient{
+				if !p.paper {
+					bottom.Material(glass.Blur{Radius: 10})
+				}
+				bottom.LinearGradient(ui.LinearGradient{
 					Angle: 180,
 					Stops: []ui.GradientStop{
 						{Color: ui.Transparent, At: 0},
@@ -611,8 +622,10 @@ func (a *App) miniView(c *ui.Context) {
 			}
 		})
 		// Composer footer shares the same surface as the transcript.
-		footer := ui.Column(c).Key("mini-foot").FillWidth().Padding(9, 12, 10, 12).Gap(6).
-			Background(p.bg)
+		footer := ui.Column(c).Key("mini-foot").FillWidth().Padding(9, 12, 10, 12).Gap(6)
+		if !p.paper {
+			footer.Background(p.bg)
+		}
 		footer.Children(func() {
 			if len(a.attachments) > 0 {
 				a.miniAttachmentsRow(c, p)

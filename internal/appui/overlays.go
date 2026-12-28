@@ -206,9 +206,11 @@ func (a *App) deleteConfirmOverlay(c *ui.Context, p palette) {
 		confirmLabel = fmt.Sprintf(T("删除 %d 个"), n)
 	}
 	layer := ui.Box(c).Key("delete-layer").Absolute().Left(0).Top(0).Right(0).Bottom(0).
-		Modal().Center().Material(glass.Blur{Radius: 26}).
-		Background(ui.RGBA(0, 0, 0, p.scrimA)).
-		OnClick(clear)
+		Modal().Center()
+	if !p.paper {
+		layer.Material(glass.Blur{Radius: 26})
+	}
+	layer.Background(scrimColorA(p, p.scrimA)).OnClick(clear)
 	layer.Children(func() {
 		card := ui.Column(c).Key("delete-card").Width(380).MaxWidthPercent(90).
 			Background(p.surface).Border(1, p.borderStrong).Radius(18).
@@ -443,8 +445,11 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 	if t <= 0.002 {
 		return
 	}
-	layer.Modal().Center().Material(glass.Blur{Radius: 28}).
-		Background(ui.RGBA(0, 0, 0, p.scrimA*t)).
+	layer.Modal().Center()
+	if !p.paper {
+		layer.Material(glass.Blur{Radius: 28})
+	}
+	layer.Background(scrimColorA(p, p.scrimA*t)).
 		OnClick(func() {
 			if a.searchOpen {
 				a.closeSearch()

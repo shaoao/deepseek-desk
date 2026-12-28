@@ -497,10 +497,7 @@ func (a *App) captchaOverlay(c *ui.Context, p palette) {
 
 // OpenCaptchaDev previews the captcha modal with a sample challenge.
 func (a *App) OpenCaptchaDev() {
-	p := a.pals[0]
-	if a.svc.Settings().Theme == "dark" {
-		p = a.pals[1]
-	}
+	p := a.pals[themeIndex(false, a.svc.Settings().Theme)]
 	a.openCaptcha(&transport.Challenge{
 		Provider: "shumei",
 		ID:       "preview-challenge",

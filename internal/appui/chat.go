@@ -60,28 +60,9 @@ func (a *App) view(c *ui.Context) {
 	a.svcs = c.Services()
 	a.bootDataTab()
 	snap := a.svc.Snapshot()
-	dark := sysDark
-	switch snap.Settings.Theme {
-	case model.ThemeDark:
-		dark = true
-	case model.ThemeLight:
-		dark = false
-	}
-	di := 0
-	if dark {
-		di = 1
-	}
-	a.themes[di].Font = snap.Settings.FontFamily
+	p, di := a.activePalette(sysDark, snap.Settings)
 	c.SetTheme(a.themes[di])
-	a.syncMarkdownThemes(dark, snap.Settings)
-	p := a.pals[di]
-	p.uiFont = snap.Settings.FontFamily
-	p.codeFont = snap.Settings.CodeFont
-	a.accentID = snap.Settings.Accent
-	p.accent = accentFor(snap.Settings.Accent, dark)
-	p.accentHover = accentHoverFor(snap.Settings.Accent, dark)
-	p.accentInk = accentInkFor(p.accent)
-	p.userBubble = p.accent.Alpha(0.16)
+	a.syncMarkdownThemes(p, snap.Settings)
 	a.syncAvatar(snap.User)
 	if snap.Auth.Status == model.AuthAuthenticated && !a.shouldShowLogin(snap) && !(a.rend != nil && a.rend.demoOpen) {
 		a.maybeAutoOpenVerify(snap, p)
@@ -97,8 +78,14 @@ func (a *App) view(c *ui.Context) {
 		a.miniView(c)
 		return
 	}
-	stage := ui.Column(c).Key("stage").Fill().Background(p.bg)
+	stage := ui.Column(c).Key("stage").Fill()
+	if !p.paper {
+		stage.Background(p.bg)
+	}
 	stage.Children(func() {
+		if p.paper {
+			a.paperBackdrop(c, p)
+		}
 		if a.shouldShowLogin(snap) {
 			a.loginPane(c, p, snap)
 			return
@@ -213,7 +200,10 @@ func (a *App) updateResponsiveLayout() {
 // controls. It enters with a fade and subtle scale after login.
 func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	a.updateResponsiveLayout()
-	root := ui.Column(c).Key("app-ui").Fill().Background(p.bg)
+	root := ui.Column(c).Key("app-ui").Fill()
+	if !p.paper {
+		root.Background(p.bg)
+	}
 	if !a.bootPaint {
 		root.Transition(ui.ElementTransition{
 			Animation: &motionPage, Enter: &ui.Motion{Opacity: 0, Scale: 0.985},
@@ -335,7 +325,12 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 	moving := math.Abs(float64(w-target)) > 0.01
 	a.sidebarMoving = moving
 	innerBG := p.sidebar
-	if moving {
+	if p.paper {
+		// Matte paper sidebar: the translucent warm tint lets the grain of the
+		// backdrop show through with a single alpha blend — no live blur at all.
+		col.Background(p.sidebar)
+		innerBG = ui.Transparent
+	} else if moving {
 		col.Background(p.sidebarSolid)
 		innerBG = ui.Transparent
 	} else {
@@ -1377,7 +1372,11 @@ func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 	}
 	a.contentPaneW = nextContentPaneWidth(winW, a.sidebarAnimW, a.sidebarOpen)
 	a.mainW = a.contentPaneW
-	ui.Column(c).Grow(1).FillHeight().Background(p.bg).Children(func() {
+	mainCol := ui.Column(c).Grow(1).FillHeight()
+	if !p.paper {
+		mainCol.Background(p.bg)
+	}
+	mainCol.Children(func() {
 		a.chatHeader(c, p, snap)
 
 		if kind, text, action := a.bannerFor(snap); text != "" {
@@ -1403,7 +1402,11 @@ func (a *App) mainSized(c *ui.Context, p palette, snap service.Snapshot, width f
 	a.syncDraftSession(snap.CurrentID)
 	a.syncListSession(snap.CurrentID)
 	a.pruneMemory(snap)
-	ui.Column(c).Width(width).FillHeight().Background(p.bg).Children(func() {
+	mainCol := ui.Column(c).Width(width).FillHeight()
+	if !p.paper {
+		mainCol.Background(p.bg)
+	}
+	mainCol.Children(func() {
 		a.chatHeader(c, p, snap)
 		if kind, text, action := a.bannerFor(snap); text != "" {
 			a.banner(c, p, kind, text, action)
@@ -1564,7 +1567,10 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 			Height(transcriptTopFadeH).IgnoreInput(true)
 		ft := fade.AnimateTo("fade", fadeTarget, motionFade)
 		if ft > 0.002 {
-			fade.Material(glass.Blur{Radius: 12}).Opacity(ft).LinearGradient(ui.LinearGradient{
+			if !p.paper {
+				fade.Material(glass.Blur{Radius: 12})
+			}
+			fade.Opacity(ft).LinearGradient(ui.LinearGradient{
 				Angle: 180,
 				Stops: []ui.GradientStop{
 					{Color: p.bg, At: 0},
@@ -1937,12 +1943,18 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 		}
 		ui.Column(c).Key("composer-col").Width(composerColW).Gap(8).Children(func() {
 			card := ui.Column(c).Key("composer-card").FillWidth().
-				Border(1, p.borderStrong).Radius(22).
-				Material(glass.Blur{Radius: 24})
+				Border(1, p.borderStrong).Radius(22)
+			if p.paper {
+				card.Background(p.surface)
+			} else {
+				card.Material(glass.Blur{Radius: 24})
+			}
 			a.composerCardRect = card.Bounds()
 			card.Children(func() {
 				tint := p.glassTint
-				if !p.dark {
+				if p.paper {
+					tint = p.surface
+				} else if !p.dark {
 					tint = ui.RGBA(255, 255, 255, 0.84)
 				} else {
 					tint = ui.RGBA(23, 23, 26, 0.84)
@@ -2304,7 +2316,11 @@ func (a *App) scrollToEndButton(c *ui.Context, p palette, snap service.Snapshot)
 	bg := btn.AnimateColor("end-bg", bgTarget, motionHover)
 	bd := btn.Border(1, p.borderStrong)
 	_ = bd
-	btn.Material(glass.Blur{Radius: 20})
+	if p.paper {
+		btn.Background(p.surface)
+	} else {
+		btn.Material(glass.Blur{Radius: 20})
+	}
 	btn.Opacity(t).Scale(0.86+0.14*t, 0.86+0.14*t).Translate(0, (1-t)*6)
 	btn.Disabled(t < 0.5)
 	streaming := show && snap.Streaming

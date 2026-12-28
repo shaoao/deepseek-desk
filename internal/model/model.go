@@ -527,6 +527,7 @@ const (
 	ThemeSystem ThemeMode = "system"
 	ThemeLight  ThemeMode = "light"
 	ThemeDark   ThemeMode = "dark"
+	ThemePaper  ThemeMode = "paper"
 )
 
 // Settings are non-sensitive local preferences stored in the local cache DB.
@@ -624,7 +625,7 @@ func IsAccentValue(v string) bool {
 // Normalize fills defaults and clamps reading-style values.
 func (s *Settings) Normalize() {
 	switch s.Theme {
-	case ThemeSystem, ThemeLight, ThemeDark:
+	case ThemeSystem, ThemeLight, ThemeDark, ThemePaper:
 	default:
 		s.Theme = ThemeSystem
 	}

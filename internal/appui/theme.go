@@ -12,7 +12,8 @@ import (
 // glow, no colored borders: hierarchy comes from luminance steps, hairlines
 // and one inverse-solid emphasis per region.
 type palette struct {
-	dark bool
+	dark  bool
+	paper bool // warm paper theme: matte surfaces, grain backdrop, no live blur
 
 	bg           ui.Color // window / conversation background
 	sidebar      ui.Color // translucent sidebar tint (painted over material)
@@ -189,6 +190,49 @@ func lightPalette() palette {
 	}
 }
 
+// paperPalette is the 「素笺」 paper theme: warm rice-paper ivory, cocoa ink,
+// kraft-note user bubbles and a cinnabar accent. It deliberately uses matte
+// surfaces instead of live blur so scrolling and motion stay as fast as the
+// flat themes.
+func paperPalette() palette {
+	return palette{
+		dark:              false,
+		paper:             true,
+		bg:                ui.Hex("#F4EDDF"),
+		sidebar:           ui.RGBA(233, 223, 204, 0.84),
+		sidebarSolid:      ui.Hex("#E9DFCC"),
+		surface:           ui.Hex("#FBF7EE"),
+		surfaceHov:        ui.Hex("#F1E7D5"),
+		surfacePress:      ui.Hex("#E6D9C2"),
+		border:            ui.RGBA(95, 72, 42, 0.15),
+		borderStrong:      ui.RGBA(95, 72, 42, 0.27),
+		hairline:          ui.RGBA(95, 72, 42, 0.10),
+		text:              ui.Hex("#2E2820"),
+		muted:             ui.Hex("#796F60"),
+		faint:             ui.Hex("#A79A85"),
+		inverseBg:         ui.Hex("#3B3227"),
+		inverseText:       ui.Hex("#FBF6EB"),
+		selected:          ui.RGBA(157, 92, 52, 0.14),
+		hoverRow:          ui.RGBA(120, 88, 48, 0.07),
+		userBubble:        ui.Hex("#ECE0C9"),
+		codeBg:            ui.Hex("#EDE3CF"),
+		danger:            ui.Hex("#B13D31"),
+		warn:              ui.Hex("#9C651B"),
+		ok:                ui.Hex("#4E7A43"),
+		scrollThumb:       ui.RGBA(92, 70, 44, 0.28),
+		scrollThumbActive: ui.RGBA(92, 70, 44, 0.45),
+		accent:            ui.Hex("#B0513B"),
+		accentHover:       ui.Hex("#C15F46"),
+		accentInk:         ui.Hex("#FFF9F0"),
+		scrimA:            0.34,
+		glassTint:         ui.RGBA(247, 241, 230, 0.92),
+	}
+}
+
+// paperAccentDefault is the cinnabar/vermillion accent used by the paper
+// theme until the user picks a different theme color.
+const paperAccentDefault = "#B0513B"
+
 func paletteFor(dark bool) palette {
 	if dark {
 		return darkPalette()
@@ -196,11 +240,54 @@ func paletteFor(dark bool) palette {
 	return lightPalette()
 }
 
+// paletteForContext returns the active palette for standalone draw callbacks
+// (markdown, citations, renderers) where only the dark flag is available.
+func paletteForContext(dark bool) palette {
+	if !dark && current != nil && current.paperActive {
+		return paperPalette()
+	}
+	return paletteFor(dark)
+}
+
+// themeIndex maps the settings mode + system appearance to a palette slot:
+// 0 light, 1 dark, 2 paper.
+func themeIndex(sysDark bool, mode model.ThemeMode) int {
+	switch mode {
+	case model.ThemePaper:
+		return 2
+	case model.ThemeDark:
+		return 1
+	case model.ThemeLight:
+		return 0
+	}
+	if sysDark {
+		return 1
+	}
+	return 0
+}
+
+// effectiveAccent keeps an explicitly chosen accent everywhere, while the
+// paper theme falls back to its cinnabar default when the user never picked
+// a color (the default blue saves for the default themes).
+func effectiveAccent(s model.Settings, paper bool) string {
+	if paper && !s.AccentChosen {
+		return paperAccentDefault
+	}
+	if s.Accent == "" {
+		return model.DefaultAccent
+	}
+	return s.Accent
+}
+
 // makeTheme builds the mygo ui.Theme used for the whole window. Accent is an
 // inverse solid so focused controls, switches and primary buttons read as
 // white-on-black (dark mode) or black-on-white (light mode).
 func makeTheme(dark bool) *ui.Theme {
-	p := paletteFor(dark)
+	return makeThemeFromPalette(paletteFor(dark))
+}
+
+func makeThemeFromPalette(p palette) *ui.Theme {
+	dark := p.dark
 	var t *ui.Theme
 	if dark {
 		t = ui.DarkTheme()

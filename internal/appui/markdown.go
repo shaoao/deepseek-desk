@@ -201,21 +201,24 @@ func mdTheme(dark bool) *markdown.Theme {
 
 // syncMarkdownThemes rebuilds the answer and thinking markdown themes only
 // when appearance or reading typography changes, so view caches stay warm.
-func (a *App) syncMarkdownThemes(dark bool, s model.Settings) {
-	key := fmt.Sprintf("%v|%.2f|%.2f|%s|%d|%s|%d", dark, s.FontSize, s.LineHeight,
+func (a *App) syncMarkdownThemes(p palette, s model.Settings) {
+	key := fmt.Sprintf("%v|%v|%.2f|%.2f|%s|%d|%s|%d", p.dark, p.paper, s.FontSize, s.LineHeight,
 		s.FontFamily, s.FontWeight, s.CodeFont, s.CodeWeight)
 	if key == a.mdTypeKey {
 		return
 	}
 	a.mdTypeKey = key
-	answer := buildMDThemeWith(dark, float32(s.FontSize), float32(s.LineHeight))
-	applyMDFonts(answer, s)
+	answer := buildMDThemeWithPalette(p, float32(s.FontSize), float32(s.LineHeight))
+	applyMDFonts(answer, s, p)
 	thinkSize := float32(math.Max(12, s.FontSize-1.5))
-	think := buildThinkMDTheme(dark, thinkSize, float32(s.LineHeight))
-	applyMDFonts(think, s)
-	if dark {
+	think := buildThinkMDThemePalette(p, thinkSize, float32(s.LineHeight))
+	applyMDFonts(think, s, p)
+	switch {
+	case p.paper:
+		a.mdPaper, a.mdThinkPaper = answer, think
+	case p.dark:
 		a.mdDark, a.mdThinkDark = answer, think
-	} else {
+	default:
 		a.mdLight, a.mdThinkLight = answer, think
 	}
 	a.md.Theme = answer
@@ -224,9 +227,13 @@ func (a *App) syncMarkdownThemes(dark bool, s model.Settings) {
 
 // applyMDFonts layers the user's font family / weight choices over a
 // generated markdown theme.
-func applyMDFonts(th *markdown.Theme, s model.Settings) {
+func applyMDFonts(th *markdown.Theme, s model.Settings, p palette) {
 	if s.FontFamily != "" {
 		th.Font = s.FontFamily
+	} else if p.paper {
+		// Paper's default reading voice: the macOS serif (Songti / New York
+		// fallback via system), giving headings and prose a book-page rhythm.
+		th.Font = paperSerifFont
 	}
 	if s.CodeFont != "" {
 		th.CodeFont = s.CodeFont
@@ -247,7 +254,13 @@ func buildMDTheme(dark bool) *markdown.Theme {
 }
 
 func buildMDThemeWith(dark bool, fontSize, lineHeight float32) *markdown.Theme {
-	p := paletteFor(dark)
+	return buildMDThemeWithPalette(paletteFor(dark), fontSize, lineHeight)
+}
+
+const paperSerifFont = "Songti SC"
+
+func buildMDThemeWithPalette(p palette, fontSize, lineHeight float32) *markdown.Theme {
+	dark := p.dark
 	base := ui.LightTheme()
 	if dark {
 		base = ui.DarkTheme()
@@ -266,10 +279,16 @@ func buildMDThemeWith(dark bool, fontSize, lineHeight float32) *markdown.Theme {
 	th.StrongWeight = 640
 	th.Code = p.text
 	th.CodeBackground = p.surfaceHov
+	if p.paper {
+		th.CodeBackground = p.surfacePress
+	}
 	th.BlockSpacing = 0.95
 	th.ItemSpacing = 0.34
 	th.ListIndent = 1.55
 	th.QuoteBar = p.borderStrong
+	if p.paper {
+		th.QuoteBar = p.accent.Alpha(0.55)
+	}
 	th.QuoteBarWidth = 2
 	th.QuoteText = p.muted
 	th.Rule = p.hairline
@@ -286,7 +305,14 @@ func buildMDThemeWith(dark bool, fontSize, lineHeight float32) *markdown.Theme {
 	if !dark {
 		th.Mark = ui.RGBA(0, 0, 0, 0.09)
 	}
+	if p.paper {
+		// Warm highlighter / bookmark ink instead of neutral gray.
+		th.Mark = ui.RGBA(203, 158, 72, 0.36)
+	}
 	th.Checkbox = p.inverseBg
+	if p.paper {
+		th.Checkbox = p.accent
+	}
 	th.Headings = [6]markdown.HeadingStyle{
 		{Size: 1.42, Weight: 700, Color: p.text, Top: 1.4, Bottom: 0.55},
 		{Size: 1.24, Weight: 680, Color: p.text, Top: 1.3, Bottom: 0.5},
@@ -302,8 +328,12 @@ func buildMDThemeWith(dark bool, fontSize, lineHeight float32) *markdown.Theme {
 // slightly smaller headings, tighter spacing, but the same code block cards
 // (including copy and HTML run actions).
 func buildThinkMDTheme(dark bool, fontSize, lineHeight float32) *markdown.Theme {
-	th := buildMDThemeWith(dark, fontSize, lineHeight)
-	p := paletteFor(dark)
+	return buildThinkMDThemePalette(paletteFor(dark), fontSize, lineHeight)
+}
+
+func buildThinkMDThemePalette(p palette, fontSize, lineHeight float32) *markdown.Theme {
+	dark := p.dark
+	th := buildMDThemeWithPalette(p, fontSize, lineHeight)
 	th.Text = p.muted
 	th.Muted = p.faint
 	th.Strong = p.text
@@ -351,7 +381,7 @@ const (
 // rounded card. Highlighting still comes from markdown's own tokenizer.
 func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 	dark := c.Theme() != nil && c.Theme().Dark
-	p := paletteFor(dark)
+	p := paletteForContext(dark)
 	code := b.Code()
 	key := codeKey(code)
 	last, _ := codeCopyAt.Load(key)

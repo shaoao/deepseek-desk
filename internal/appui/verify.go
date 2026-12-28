@@ -206,7 +206,7 @@ func (a *App) verifyPane(c *ui.Context, p palette, _ service.Snapshot) {
 	ready := web != nil && !web.IsDestroyed()
 	a.lmu.Unlock()
 
-	ui.Column(c).Key("verify-pane").Fill().Background(p.bg).Transition(ui.ElementTransition{
+	ui.Column(c).Key("verify-pane").Fill().Background(pickColor(p.paper, ui.Transparent, p.bg)).Transition(ui.ElementTransition{
 		Animation: &motionPage, Enter: &ui.Motion{Y: 6, Opacity: 0},
 		Exit: &ui.Motion{Opacity: 0, Scale: 0.985}, ExitDuration: motionPageOut.Duration,
 		Position: true, Size: true,

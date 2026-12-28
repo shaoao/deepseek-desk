@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.62"
+const Version = "0.6.63"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -31,8 +31,8 @@ type App struct {
 	svc    *service.Service
 	bridge *transport.BridgeTransport
 
-	themes [2]*ui.Theme // [0] light, [1] dark
-	pals   [2]palette
+	themes [3]*ui.Theme // [0] light, [1] dark, [2] paper
+	pals   [3]palette
 
 	// UI-thread state (only touched while building frames or in OnClick /
 	// OnTextKey handlers on the main thread).
@@ -58,8 +58,12 @@ type App struct {
 	mdTypeKey      string
 	mdLight        *markdown.Theme
 	mdDark         *markdown.Theme
+	mdPaper        *markdown.Theme
 	mdThinkLight   *markdown.Theme
 	mdThinkDark    *markdown.Theme
+	mdThinkPaper   *markdown.Theme
+	paperActive    bool
+	winBG          string
 	mdSrcCache     map[string]mdSrcEntry
 	mdRefMapCache  map[string]mdRefMapEntry
 	settingsOpen   bool
@@ -622,6 +626,8 @@ func NewApp() (*App, error) {
 	a.themes[1] = makeTheme(true)
 	a.pals[0] = lightPalette()
 	a.pals[1] = darkPalette()
+	a.themes[2] = makeThemeFromPalette(paperPalette())
+	a.pals[2] = paperPalette()
 	initMarkdownOptions(&a.md)
 	initMarkdownOptions(&a.mdThink)
 	a.md.CodeBlock = func(c *ui.Context, b *markdown.CodeBlockView) { deepmacCodeBlock(c, b, true) }
@@ -632,10 +638,12 @@ func NewApp() (*App, error) {
 	a.mdTypeKey = "\x00"
 	a.syncSettingsIndices(svc.Settings())
 	switch svc.Settings().Theme {
-	case "light":
+	case model.ThemeLight:
 		a.settingsTheme = 1
-	case "dark":
+	case model.ThemeDark:
 		a.settingsTheme = 2
+	case model.ThemePaper:
+		a.settingsTheme = 3
 	default:
 		a.settingsTheme = 0
 	}

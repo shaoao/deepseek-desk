@@ -164,9 +164,12 @@ func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 	if t <= 0.002 {
 		return
 	}
-	overlay.Modal().
-		Material(glass.Blur{Radius: 28}).
-		Background(ui.RGBA(0, 0, 0, p.scrimA*t)).
+	overlay.Modal()
+	if !p.paper {
+		overlay.Material(glass.Blur{Radius: 28})
+	}
+	overlay.
+		Background(scrimColorA(p, p.scrimA*t)).
 		OnClick(func() {
 			if a.settingsOpen {
 				a.closeSettings()
@@ -233,7 +236,7 @@ var settingsSearchIndex = []settingsSearchItem{
 	{"account", "用量与额度", "用量 额度 次数 剩余 账单 消耗 套餐 usage quota"},
 	{"account", "退出登录", "退出登录 登出 清除缓存 注销 logout signout"},
 	{"appearance", "界面语言", "界面 语言 中文 English 英文 language interface chinese"},
-	{"appearance", "主题模式", "深色 浅色 暗色 夜间 跟随系统 外观 dark light theme mode"},
+	{"appearance", "主题模式", "深色 浅色 暗色 夜间 纸质 纸张 护眼 阅读 暖色 跟随系统 外观 paper dark light theme mode"},
 	{"appearance", "主题色", "主题色 强调色 颜色 蓝色 紫色 绿色 橙色 accent color"},
 	{"appearance", "字体大小", "字体 字号 大小 文字大小 font size text"},
 	{"appearance", "字体样式", "字体 苹方 宋体 黑体 无衬线 衬线 font family"},
@@ -616,9 +619,13 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 		ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
 			ui.Column(c).Grow(1).Gap(2).Children(func() {
 				ui.Text(c, T("主题模式")).FontSize(13.5).FontWeight(500).TextColor(p.text)
-				ui.Text(c, T("跟随系统随 macOS 外观自动切换")).FontSize(11.5).LineHeight(1.4).TextColor(p.muted)
+				sub := T("跟随系统随 macOS 外观自动切换")
+				if s.Theme == model.ThemePaper {
+					sub = T("素笺纸质：暖色纸面、可可墨色与朱砂点缀，哑光无模糊，久读不刺眼")
+				}
+				ui.Text(c, sub).FontSize(11.5).LineHeight(1.4).TextColor(p.muted)
 			})
-			seg := ui.Segmented(c, &a.settingsTheme, T("跟随系统"), T("浅色"), T("深色"))
+			seg := ui.Segmented(c, &a.settingsTheme, T("跟随系统"), T("浅色"), T("深色"), T("纸质"))
 			if seg.Changed() {
 				mode := model.ThemeSystem
 				switch a.settingsTheme {
@@ -626,6 +633,8 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 					mode = model.ThemeLight
 				case 2:
 					mode = model.ThemeDark
+				case 3:
+					mode = model.ThemePaper
 				}
 				a.svc.PatchSettings(func(st *model.Settings) { st.Theme = mode })
 			}

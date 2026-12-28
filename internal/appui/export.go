@@ -889,8 +889,11 @@ func (a *App) exportSheetOverlay(c *ui.Context, p palette, snap service.Snapshot
 		}
 	}
 	layer := ui.Box(c).Key("export-layer").Absolute().Left(0).Top(0).Right(0).Bottom(0).
-		Modal().Center().Material(glass.Blur{Radius: 26}).
-		Background(ui.RGBA(0, 0, 0, p.scrimA)).OnClick(closeSheet)
+		Modal().Center()
+	if !p.paper {
+		layer.Material(glass.Blur{Radius: 26})
+	}
+	layer.Background(scrimColorA(p, p.scrimA)).OnClick(closeSheet)
 	layer.Children(func() {
 		card := ui.Column(c).Key("export-card").Width(556).MaxWidthPercent(92).
 			Background(p.surface).Border(1, p.borderStrong).Radius(24).

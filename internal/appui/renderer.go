@@ -602,7 +602,7 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 
 	if kind == rendererKindCard {
 		if script, ok := commandCardScript(source); ok {
-			a.renderCommandScriptBlock(c, paletteFor(dark), script, hash)
+			a.renderCommandScriptBlock(c, paletteForContext(dark), script, hash)
 			return
 		}
 	}
@@ -646,13 +646,13 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 	wrap.Children(func() {
 		if st.showSource && entry != nil && entry.status == rendererOK {
 			ui.Column(c).Key("render-source:"+hash).FillWidth().
-				Background(paletteFor(dark).codeBg).Border(1, paletteFor(dark).border).Radius(16).
+				Background(paletteForContext(dark).codeBg).Border(1, paletteForContext(dark).border).Radius(16).
 				Padding(12, 14, 12, 14).Children(func() {
 				b.Body(c)
 			})
 		} else {
 			ui.Column(c).Key("render-body:" + hash).FillWidth().Children(func() {
-				a.rendererPreview(c, paletteFor(dark), st, entry, false, hash)
+				a.rendererPreview(c, paletteForContext(dark), st, entry, false, hash)
 			})
 		}
 	})
@@ -771,7 +771,7 @@ func (a *App) rendererMarkCopied(hash string) {
 }
 
 func (a *App) rendererSkeleton(c *ui.Context, kind string, height float32) {
-	p := paletteFor(rendererIsDark(c))
+	p := paletteForContext(rendererIsDark(c))
 	body := ui.Column(c).Key("renderer-skeleton:" + kind).FillWidth().Height(height)
 	rendererCardFrame(body, p, 20).Padding(20).Gap(12)
 	body.Children(func() {

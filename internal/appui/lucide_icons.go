@@ -50,6 +50,7 @@ const (
 	animSearch
 	animSquarePen
 	animPanelLeft
+	animPanelLeftClose
 	animPanelRight
 	animClock
 	animRefresh
@@ -88,61 +89,61 @@ const (
 )
 
 type iconAnimSpec struct {
-	dur  time.Duration
-	loop bool
+	dur time.Duration
 }
 
 var iconAnimSpecs = map[iconAnimKind]iconAnimSpec{
-	animNone:       {},
-	animSpin180:    {420 * time.Millisecond, false},
-	animPlus:       {380 * time.Millisecond, false},
-	animCopy:       {420 * time.Millisecond, false},
-	animDownload:   {520 * time.Millisecond, false},
-	animCheck:      {420 * time.Millisecond, false},
-	animX:          {620 * time.Millisecond, false},
-	animArrowUp:    {400 * time.Millisecond, false},
-	animArrowDown:  {400 * time.Millisecond, false},
-	animChevronX:   {500 * time.Millisecond, false},
-	animChevronY:   {500 * time.Millisecond, false},
-	animArrowUR:    {500 * time.Millisecond, false},
-	animSearch:     {1000 * time.Millisecond, false},
-	animSquarePen:  {520 * time.Millisecond, false},
-	animPanelLeft:  {500 * time.Millisecond, false},
-	animPanelRight: {500 * time.Millisecond, false},
-	animClock:      {620 * time.Millisecond, false},
-	animRefresh:    {480 * time.Millisecond, false},
-	animRotateCCW:  {480 * time.Millisecond, false},
-	animFileText:   {1500 * time.Millisecond, false},
-	animSparkles:   {1000 * time.Millisecond, false},
-	animMessage:    {520 * time.Millisecond, false},
-	animPlay:       {500 * time.Millisecond, false},
-	animBookmark:   {600 * time.Millisecond, false},
-	animTerminal:   {800 * time.Millisecond, true},
-	animMaximize:   {440 * time.Millisecond, false},
-	animAttach:     {500 * time.Millisecond, false},
-	animUser:       {600 * time.Millisecond, false},
-	animLogin:      {400 * time.Millisecond, false},
-	animSliders:    {500 * time.Millisecond, false},
-	animVolume:     {1100 * time.Millisecond, true},
-	animKeyboard:   {1500 * time.Millisecond, false},
-	animPin:        {540 * time.Millisecond, false},
-	animStar:       {520 * time.Millisecond, false},
-	animThumbUp:    {460 * time.Millisecond, false},
-	animThumbDown:  {460 * time.Millisecond, false},
-	animTrash:      {480 * time.Millisecond, false},
-	animPencil:     {520 * time.Millisecond, false},
-	animForward:    {420 * time.Millisecond, false},
-	animDatabase:   {520 * time.Millisecond, false},
-	animGlobe:      {560 * time.Millisecond, false},
-	animInfo:       {420 * time.Millisecond, false},
-	animAlert:      {500 * time.Millisecond, false},
-	animEllipsis:   {680 * time.Millisecond, false},
-	animListChecks: {560 * time.Millisecond, false},
-	animMini:       {460 * time.Millisecond, false},
-	animZoom:       {460 * time.Millisecond, false},
-	animStop:       {400 * time.Millisecond, false},
-	animMinus:      {420 * time.Millisecond, false},
-	animCode:       {460 * time.Millisecond, false},
+	animNone:           {},
+	animSpin180:        {420 * time.Millisecond},
+	animPlus:           {380 * time.Millisecond},
+	animCopy:           {420 * time.Millisecond},
+	animDownload:       {520 * time.Millisecond},
+	animCheck:          {420 * time.Millisecond},
+	animX:              {620 * time.Millisecond},
+	animArrowUp:        {400 * time.Millisecond},
+	animArrowDown:      {400 * time.Millisecond},
+	animChevronX:       {500 * time.Millisecond},
+	animChevronY:       {500 * time.Millisecond},
+	animArrowUR:        {500 * time.Millisecond},
+	animSearch:         {1000 * time.Millisecond},
+	animSquarePen:      {520 * time.Millisecond},
+	animPanelLeft:      {500 * time.Millisecond},
+	animPanelLeftClose: {500 * time.Millisecond},
+	animPanelRight:     {500 * time.Millisecond},
+	animClock:          {620 * time.Millisecond},
+	animRefresh:        {480 * time.Millisecond},
+	animRotateCCW:      {480 * time.Millisecond},
+	animFileText:       {1500 * time.Millisecond},
+	animSparkles:       {1000 * time.Millisecond},
+	animMessage:        {520 * time.Millisecond},
+	animPlay:           {500 * time.Millisecond},
+	animBookmark:       {600 * time.Millisecond},
+	animTerminal:       {900 * time.Millisecond},
+	animMaximize:       {440 * time.Millisecond},
+	animAttach:         {500 * time.Millisecond},
+	animUser:           {600 * time.Millisecond},
+	animLogin:          {400 * time.Millisecond},
+	animSliders:        {500 * time.Millisecond},
+	animVolume:         {1000 * time.Millisecond},
+	animKeyboard:       {1500 * time.Millisecond},
+	animPin:            {540 * time.Millisecond},
+	animStar:           {520 * time.Millisecond},
+	animThumbUp:        {460 * time.Millisecond},
+	animThumbDown:      {460 * time.Millisecond},
+	animTrash:          {480 * time.Millisecond},
+	animPencil:         {520 * time.Millisecond},
+	animForward:        {420 * time.Millisecond},
+	animDatabase:       {520 * time.Millisecond},
+	animGlobe:          {560 * time.Millisecond},
+	animInfo:           {420 * time.Millisecond},
+	animAlert:          {500 * time.Millisecond},
+	animEllipsis:       {680 * time.Millisecond},
+	animListChecks:     {560 * time.Millisecond},
+	animMini:           {460 * time.Millisecond},
+	animZoom:           {460 * time.Millisecond},
+	animStop:           {400 * time.Millisecond},
+	animMinus:          {420 * time.Millisecond},
+	animCode:           {460 * time.Millisecond},
 }
 
 type iconDef struct {
@@ -151,7 +152,6 @@ type iconDef struct {
 	svg    *ui.SVG
 	anim   iconAnimKind
 	dur    time.Duration
-	loop   bool
 }
 
 func newIconDef(name string, anim iconAnimKind, fill, fillOnly bool) *iconDef {
@@ -161,7 +161,7 @@ func newIconDef(name string, anim iconAnimKind, fill, fillOnly bool) *iconDef {
 	}
 	def := &iconDef{name: name, anim: anim}
 	if spec, ok := iconAnimSpecs[anim]; ok {
-		def.dur, def.loop = spec.dur, spec.loop
+		def.dur = spec.dur
 	}
 	var svg strings.Builder
 	svg.WriteString(`<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">`)
@@ -333,6 +333,7 @@ func newIconPoses(n int) []iconPose {
 type iconFxState struct {
 	name       string
 	in         bool
+	done       bool
 	t          float32
 	started    time.Time
 	leaving    bool
@@ -340,11 +341,14 @@ type iconFxState struct {
 	leaveFrom  float32
 }
 
-const iconLeaveDur = 160 * time.Millisecond
+const (
+	iconFrameStep = 8 * time.Millisecond
+	iconLeaveDur  = 170 * time.Millisecond
+)
 
-// appIcon draws an animated Lucide icon. The size and color are explicit so
-// the vector renderer can paint hover frames directly; the returned Element
-// still accepts normal Mygo chains such as Rotate, Key, or Absolute.
+// appIcon draws an animated Lucide icon. Every hover plays its motion once;
+// when the motion has finished the icon rests, and when the pointer leaves a
+// displaced pose glides back to rest without replaying the motion.
 func appIcon(c *ui.Context, def *iconDef, size float32, color ui.Color) ui.Element {
 	box := ui.Box(c).Size(size, size)
 	if def == nil || def.svg == nil {
@@ -376,55 +380,162 @@ func appIcon(c *ui.Context, def *iconDef, size float32, color ui.Color) ui.Eleme
 				st.leaving = false
 				if !st.in {
 					st.in = true
-					st.started = now.Add(-time.Duration(float64(st.t) * float64(def.dur)))
+					st.done = false
+					st.t = 0
+					st.started = now
 				}
-				el := now.Sub(st.started)
-				if el < 0 {
-					el = 0
-				}
-				if def.loop {
-					st.t = float32(el%def.dur) / float32(def.dur)
-					pt.After(8 * time.Millisecond)
-				} else {
-					p := float32(el) / float32(def.dur)
-					if p >= 1 {
-						st.t = 1
-					} else {
-						st.t = p
-						pt.After(8 * time.Millisecond)
+				if st.done {
+					if st.t <= 0 {
+						pt.Icon(def.svg, ir, color)
+						return
 					}
+					drawIconFrame(pt, ir, def, color, st.t)
+					return
 				}
-			} else {
-				if st.in {
-					st.in = false
-					st.leaving = st.t > 0
+				p := float32(now.Sub(st.started)) / float32(def.dur)
+				if p >= 1 {
+					st.done = true
+					if iconPoseAtRest(def, 1) {
+						st.t = 0
+						pt.Icon(def.svg, ir, color)
+						return
+					}
+					st.t = 1
+					drawIconFrame(pt, ir, def, color, 1)
+					return
+				}
+				if p < 0 {
+					p = 0
+				}
+				st.t = p
+				pt.After(iconFrameStep)
+				drawIconFrame(pt, ir, def, color, st.t)
+				return
+			}
+			if st.in {
+				st.in = false
+				st.done = false
+				if st.t <= 0 || iconPoseAtRest(def, st.t) {
+					st.t = 0
+					st.leaving = false
+				} else {
+					st.leaving = true
 					st.leaveStart = now
 					st.leaveFrom = st.t
 				}
-				if st.leaving {
-					p := float32(now.Sub(st.leaveStart)) / float32(iconLeaveDur)
-					if p >= 1 {
-						st.t = 0
-						st.leaving = false
-					} else {
-						st.t = st.leaveFrom * (1 - easeOutCubic(p))
-						pt.After(8 * time.Millisecond)
-					}
-				} else {
-					st.t = 0
-				}
 			}
-			if st.t <= 0 && !st.in {
-				pt.Icon(def.svg, ir, color)
+			if st.leaving {
+				p := float32(now.Sub(st.leaveStart)) / float32(iconLeaveDur)
+				if p >= 1 {
+					st.t = 0
+					st.leaving = false
+					pt.Icon(def.svg, ir, color)
+					return
+				}
+				if p < 0 {
+					p = 0
+				}
+				pt.After(iconFrameStep)
+				drawIconBlendFrame(pt, ir, def, color, st.leaveFrom, p)
 				return
 			}
-			drawIconFrame(pt, ir, def, color, st.t)
+			st.t = 0
+			pt.Icon(def.svg, ir, color)
 		})
 	})
 	return box
 }
 
+func iconPoseAtRest(def *iconDef, t float32) bool {
+	if t <= 0 {
+		return true
+	}
+	ps := newIconPoses(len(def.layers))
+	def.computePoses(t, ps)
+	rest := newIconPoses(len(def.layers))
+	for i := range ps {
+		if !iconPoseClose(ps[i], rest[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func iconPoseClose(a, b iconPose) bool {
+	const eps = 0.001
+	if absF(a.dx-b.dx) > eps || absF(a.dy-b.dy) > eps || absF(a.rot-b.rot) > eps ||
+		absF(a.sx-b.sx) > eps || absF(a.sy-b.sy) > eps || absF(a.opacity-b.opacity) > eps ||
+		absF(a.fill-b.fill) > eps ||
+		absF(a.firstDX-b.firstDX) > eps || absF(a.firstDY-b.firstDY) > eps ||
+		absF(a.lastDX-b.lastDX) > eps || absF(a.lastDY-b.lastDY) > eps {
+		return false
+	}
+	if absF(a.rot-b.rot) > eps || absF(a.sx-b.sx) > eps || absF(a.sy-b.sy) > eps {
+		if absF(a.pivotX-b.pivotX) > eps || absF(a.pivotY-b.pivotY) > eps {
+			return false
+		}
+	}
+	at0, at1 := a.t0, a.t1
+	bt0, bt1 := b.t0, b.t1
+	if a.trim && absF(at0) <= eps && absF(at1-1) <= eps {
+		at0, at1 = 0, 1
+	} else if !a.trim {
+		at0, at1 = 0, 1
+	}
+	if b.trim && absF(bt0) <= eps && absF(bt1-1) <= eps {
+		bt0, bt1 = 0, 1
+	} else if !b.trim {
+		bt0, bt1 = 0, 1
+	}
+	return absF(at0-bt0) <= eps && absF(at1-bt1) <= eps
+}
+
+func absF(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func blendIconPose(a, b iconPose, f float32) iconPose {
+	lerp := func(x, y float32) float32 { return x + (y-x)*f }
+	a.dx = lerp(a.dx, b.dx)
+	a.dy = lerp(a.dy, b.dy)
+	a.rot = lerp(a.rot, b.rot)
+	a.sx = lerp(a.sx, b.sx)
+	a.sy = lerp(a.sy, b.sy)
+	a.opacity = lerp(a.opacity, b.opacity)
+	a.fill = lerp(a.fill, b.fill)
+	a.t0 = lerp(a.t0, b.t0)
+	a.t1 = lerp(a.t1, b.t1)
+	a.pivotX = lerp(a.pivotX, b.pivotX)
+	a.pivotY = lerp(a.pivotY, b.pivotY)
+	a.firstDX = lerp(a.firstDX, b.firstDX)
+	a.firstDY = lerp(a.firstDY, b.firstDY)
+	a.lastDX = lerp(a.lastDX, b.lastDX)
+	a.lastDY = lerp(a.lastDY, b.lastDY)
+	a.trim = a.trim || b.trim
+	return a
+}
+
 func drawIconFrame(pt *ui.Painter, r ui.Rect, def *iconDef, color ui.Color, t float32) {
+	poses := newIconPoses(len(def.layers))
+	def.computePoses(t, poses)
+	drawIconPoses(pt, r, def, color, poses)
+}
+
+func drawIconBlendFrame(pt *ui.Painter, r ui.Rect, def *iconDef, color ui.Color, fromT, progress float32) {
+	poses := newIconPoses(len(def.layers))
+	def.computePoses(fromT, poses)
+	rest := newIconPoses(len(def.layers))
+	f := easeOutCubic(clamp01(progress))
+	for i := range poses {
+		poses[i] = blendIconPose(poses[i], rest[i], f)
+	}
+	drawIconPoses(pt, r, def, color, poses)
+}
+
+func drawIconPoses(pt *ui.Painter, r ui.Rect, def *iconDef, color ui.Color, poses []iconPose) {
 	size := r.W
 	if r.H < size {
 		size = r.H
@@ -435,18 +546,19 @@ func drawIconFrame(pt *ui.Painter, r ui.Rect, def *iconDef, color ui.Color, t fl
 	s := size / 24
 	ox := r.X + (r.W-24*s)/2
 	oy := r.Y + (r.H-24*s)/2
-	poses := newIconPoses(len(def.layers))
-	def.computePoses(t, poses)
 	var path ui.Path
 	strokeW := 2 * s
 	for i, layer := range def.layers {
+		if i >= len(poses) {
+			break
+		}
 		pose := poses[i]
 		op := pose.opacity
 		if op <= 0.002 {
 			continue
 		}
 		buildIconPath(&path, layer.cmds, pose, ox, oy, s)
-		if pose.trim {
+		if pose.trim && !(pose.t0 <= 0.0005 && pose.t1 >= 0.9995) {
 			if pose.t1 <= pose.t0+0.0005 || pose.t1 <= 0 {
 				continue
 			}
@@ -697,6 +809,10 @@ func (def *iconDef) computePoses(t float32, ps []iconPose) {
 		if len(ps) > 2 {
 			ps[2].dx = 1.5 * sinPi(t)
 		}
+	case animPanelLeftClose:
+		if len(ps) > 2 {
+			ps[2].dx = -1.5 * sinPi(t)
+		}
 	case animPanelRight:
 		if len(ps) > 2 {
 			ps[2].dx = -1.5 * sinPi(t)
@@ -792,11 +908,12 @@ func (def *iconDef) computePoses(t float32, ps []iconPose) {
 			ps[8].dx = -8 * sp
 		}
 	case animVolume:
+		env := sinPi(t)
 		for i := 1; i < len(ps) && i < 3; i++ {
-			ph := float32(math.Mod(float64(t)+float64(i-1)*0.15, 1))
-			w := float32(math.Sin(2 * math.Pi * float64(ph)))
-			ps[i].opacity = 0.55 + 0.45*(0.5+0.5*w)
-			ps[i].sx, ps[i].sy = 1+0.05*w, 1+0.05*w
+			ph := float64(t*2) + float64(i-1)*0.18
+			w := float32(math.Sin(2*math.Pi*ph)) * env
+			ps[i].opacity = 1 - 0.28*float32(math.Abs(float64(w)))
+			ps[i].sx, ps[i].sy = 1+0.06*w, 1+0.06*w
 			ps[i].pivotX, ps[i].pivotY = 15, 12
 			ps[i].dx = 0.5 * w
 		}

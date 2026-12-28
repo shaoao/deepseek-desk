@@ -354,7 +354,6 @@ func (a *App) miniView(c *ui.Context) {
 				})
 				// Pin toggle: neutral tile with an accent glyph when pinned.
 				pin := ui.Box(c).Key("mini-pin").Size(28, 28).Radius(9).Center().
-					Border(1, p.hairline).
 					Cursor(ui.CursorPointer).Tooltip(pickText(a.miniPinned, T("取消置顶"), T("窗口置顶"))).
 					Label(pickText(a.miniPinned, T("取消置顶"), T("窗口置顶"))).OnClick(func() {
 					a.miniPinned = !a.miniPinned
@@ -368,9 +367,6 @@ func (a *App) miniView(c *ui.Context) {
 					pinBg = p.surfaceHov
 				}
 				pin.Background(pin.AnimateColor("mini-pin-bg", pinBg, motionHover))
-				if pin.Hovered() || a.miniPinned {
-					pin.BorderColor(p.borderStrong)
-				}
 				pin.Children(func() {
 					ic := iconPin
 					if a.miniPinned {

@@ -123,13 +123,13 @@ func (a *App) actionButton(c *ui.Context, p palette, o actionOpts) ui.Element {
 		case o.bars:
 			equalizer(c, p, 13)
 		case o.busy:
-			spinner(c, p, 14)
+			spinner(c, p, 13)
 		default:
 			icon := o.icon
 			if o.active && o.activeIcon != nil {
 				icon = o.activeIcon
 			}
-			appIcon(c, icon, 17, fgTarget)
+			appIcon(c, icon, 13, fgTarget)
 		}
 	})
 	return btn
@@ -203,7 +203,7 @@ func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m m
 
 		// Usage / cost breakdown
 		a.actionButton(c, p, actionOpts{
-			key: "act-usage", icon: iconUsage, tip: T("本轮消耗额度"),
+			key: "act-usage", icon: iconCredits, tip: T("本轮消耗额度"),
 			active:  a.usageOpenID == m.ID,
 			onClick: func() { a.toggleUsage(m) },
 		})

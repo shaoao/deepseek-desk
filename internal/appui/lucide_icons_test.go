@@ -10,20 +10,20 @@ import (
 
 func allAppIcons() []*iconDef {
 	return []*iconDef{
-		iconCompose, iconSidebar, iconChevron, iconChevronD, iconArrowUp, iconArrowDown, iconCopy, iconDownload,
+		iconCompose, iconSidebar, iconSidebarClose, iconChevron, iconChevronD, iconArrowUp, iconArrowDown, iconCopy, iconDownload,
 		iconCheck, iconX, iconPlus, iconMinus, iconZoomIn, iconZoomOut, iconPin, iconSpark,
 		iconGlobe, iconMultiSelect, iconSliders, iconGear, iconUser, iconAlert, iconLogin, iconRetry,
 		iconStop, iconTrash, iconSearch, iconCode, iconExpand, iconPanel, iconClock, iconRefresh,
 		iconPage, iconArrowUR, iconThumbUp, iconThumbDown, iconThumbUpFill, iconThumbDownFill, iconPlay, iconVolume,
-		iconShare, iconUsage, iconPaperclip, iconPencil, iconMore, iconChat, iconInfo, iconMemory,
+		iconShare, iconUsage, iconCredits, iconPaperclip, iconPencil, iconMore, iconChat, iconInfo, iconMemory,
 		iconTerminal, iconStar, iconStarFill, iconKeyboard, iconMini, iconPinFill,
 	}
 }
 
 func TestLucideIconGeometryAndAnimations(t *testing.T) {
 	icons := allAppIcons()
-	if len(icons) != 54 {
-		t.Fatalf("expected 54 icons, got %d", len(icons))
+	if len(icons) != 56 {
+		t.Fatalf("expected 56 icons, got %d", len(icons))
 	}
 	seen := map[*iconDef]bool{}
 	for _, def := range icons {
@@ -60,11 +60,6 @@ func TestLucideIconGeometryAndAnimations(t *testing.T) {
 	if len(iconAlert.layers) != 3 {
 		t.Fatalf("circle-alert should keep 3 layers, got %d", len(iconAlert.layers))
 	}
-	for _, def := range []*iconDef{iconTerminal, iconVolume} {
-		if !def.loop {
-			t.Fatalf("%s should loop while hovered", def.name)
-		}
-	}
 }
 
 func TestLucideIconHoverExpandedAreaAndRestore(t *testing.T) {
@@ -99,5 +94,69 @@ func TestLucideIconHoverExpandedAreaAndRestore(t *testing.T) {
 		if rest[i] != after[i] || rest[i+1] != after[i+1] || rest[i+2] != after[i+2] || rest[i+3] != after[i+3] {
 			t.Fatalf("icon did not return to its static frame after the pointer left")
 		}
+	}
+}
+
+func iconPixelDiff(a, b []byte) int {
+	n := 0
+	for i := 0; i+3 < len(a) && i+3 < len(b); i += 4 {
+		if a[i] != b[i] || a[i+1] != b[i+1] || a[i+2] != b[i+2] || a[i+3] != b[i+3] {
+			n++
+		}
+	}
+	return n
+}
+
+func TestLucideIconPlaysOnceAndRestsOnLeave(t *testing.T) {
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(ui.RGB(255, 255, 255))
+		ui.Box(c).Absolute().Left(50).Top(50).Size(30, 30).Children(func() {
+			appIcon(c, iconPin, 30, ui.RGB(24, 24, 27))
+		})
+	}, 140, 140)
+	rest := append([]byte(nil), tt.Image().Pix...)
+	tt.Move(65, 65)
+	tt.Advance(120 * time.Millisecond)
+	if iconPixelDiff(rest, tt.Image().Pix) == 0 {
+		t.Fatal("pin did not animate on hover")
+	}
+	tt.Advance(800 * time.Millisecond)
+	if d := iconPixelDiff(rest, tt.Image().Pix); d != 0 {
+		t.Fatalf("pin did not come to rest after playing once (%d pixels differ)", d)
+	}
+	// Leaving a finished, resting icon must not replay or wiggle the motion.
+	tt.Move(5, 5)
+	tt.Advance(60 * time.Millisecond)
+	if d := iconPixelDiff(rest, tt.Image().Pix); d != 0 {
+		t.Fatalf("pin moved after leaving a resting state (%d pixels differ)", d)
+	}
+	tt.Advance(120 * time.Millisecond)
+	if d := iconPixelDiff(rest, tt.Image().Pix); d != 0 {
+		t.Fatalf("pin kept animating after leaving (%d pixels differ)", d)
+	}
+}
+
+func TestLucideIconReturnsFromDisplacedHoverPose(t *testing.T) {
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(ui.RGB(255, 255, 255))
+		ui.Box(c).Absolute().Left(50).Top(50).Size(30, 30).Children(func() {
+			appIcon(c, iconCopy, 30, ui.RGB(24, 24, 27))
+		})
+	}, 140, 140)
+	rest := append([]byte(nil), tt.Image().Pix...)
+	tt.Move(65, 65)
+	tt.Advance(600 * time.Millisecond)
+	if iconPixelDiff(rest, tt.Image().Pix) == 0 {
+		t.Fatal("copy icon should keep its displaced hover pose while hovered")
+	}
+	tt.Move(5, 5)
+	tt.Advance(70 * time.Millisecond)
+	mid := iconPixelDiff(rest, tt.Image().Pix)
+	tt.Advance(400 * time.Millisecond)
+	if d := iconPixelDiff(rest, tt.Image().Pix); d != 0 {
+		t.Fatalf("copy icon did not return to rest after leaving (%d pixels differ)", d)
+	}
+	if mid == 0 {
+		t.Log("copy icon returned before midpoint; still settled at rest")
 	}
 }

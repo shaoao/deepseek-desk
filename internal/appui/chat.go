@@ -363,7 +363,7 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 				ui.Spacer(c)
 				searchBtn := iconButton(c, p, iconSearch, 26, T("搜索对话（⌘K）"), func() { a.openSearch() })
 				searchBtn.Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.2)
-				sideBtn := iconButton(c, p, iconSidebar, 26, T("收起侧边栏"), func() { a.toggleSidebar() })
+				sideBtn := iconButton(c, p, iconSidebarClose, 26, T("收起侧边栏"), func() { a.toggleSidebar() })
 				sideBtn.Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.2)
 			})
 

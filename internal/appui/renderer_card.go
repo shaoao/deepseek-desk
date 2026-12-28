@@ -877,7 +877,12 @@ func (a *App) renderCardQuiz(c *ui.Context, p palette, st *rendererUIState, spec
 					Border(1, row.AnimateColor("q-bd", bd, rendererHoverDur(c)))
 				row.Children(func() {
 					// Letter marker keeps options scannable without heavy chrome.
-					marker := ui.Box(c).Size(20, 20).Radius(10).Border(1, pickColor(done && correct, p.ok.Alpha(0.6), p.borderStrong)).Center()
+					marker := ui.Box(c).Size(20, 20).Radius(10).Center()
+					if p.paper {
+						handOutline(marker, p, 10, 0xCA72, handLineNormal)
+					} else {
+						marker.Border(1, pickColor(done && correct, p.ok.Alpha(0.6), p.borderStrong))
+					}
 					if selected {
 						marker.Background(pickColor(done && correct, p.ok, pickColor(done, p.danger, p.accent)))
 					}
@@ -1170,7 +1175,16 @@ func (a *App) renderCardRecipe(c *ui.Context, p palette, st *rendererUIState, sp
 				bgT = p.surfaceHov
 			}
 			row.Background(row.AnimateColor("ing-bg", bgT, rendererHoverDur(c))).Children(func() {
-				box := ui.Box(c).Size(17, 17).Radius(9).Border(1, pickColor(checked, p.accent, p.borderStrong)).Center()
+				box := ui.Box(c).Size(17, 17).Radius(9).Center()
+				if p.paper {
+					style := handLineNormal
+					if checked {
+						style = handLineAccent
+					}
+					handOutline(box, p, 9, handSeed("ing:"+ing.Name), style)
+				} else {
+					box.Border(1, pickColor(checked, p.accent, p.borderStrong))
+				}
 				if checked {
 					box.Background(p.accent)
 					box.Children(func() {
@@ -1436,7 +1450,16 @@ func (a *App) renderCardChecklist(c *ui.Context, p palette, st *rendererUIState,
 				bgT = p.surfaceHov
 			}
 			row.Background(row.AnimateColor("chk-bg", bgT, rendererHoverDur(c))).Children(func() {
-				box := ui.Box(c).Size(19, 19).Radius(10).Border(1, pickColor(checked, p.accent, p.borderStrong)).Center()
+				box := ui.Box(c).Size(19, 19).Radius(10).Center()
+				if p.paper {
+					style := handLineNormal
+					if checked {
+						style = handLineAccent
+					}
+					handOutline(box, p, 10, handSeed("chk:"+it.Text), style)
+				} else {
+					box.Border(1, pickColor(checked, p.accent, p.borderStrong))
+				}
 				if checked {
 					box.Background(p.accent)
 					box.Children(func() {

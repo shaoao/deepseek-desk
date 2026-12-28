@@ -741,9 +741,14 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 	layer.Children(func() {
 		panel := ui.Column(c).Key("updates-panel").Width(700).MaxWidthPercent(92).
 			Height(610).MaxHeightPercent(88).
-			Background(p.surface).Border(1, p.borderStrong).Radius(26).
+			Background(p.surface).Radius(26).
 			Shadow(0, 28, 78, 0, ui.RGBA(0, 0, 0, shadowA*clamp01(v))).
 			Opacity(clamp01((v-0.06)/0.94)).Translate(0, slide).Clip()
+		if p.paper {
+			handOutline(panel, p, 24, 0xA1B, handLineStrong)
+		} else {
+			panel.Border(1, p.borderStrong)
+		}
 		// Absorb clicks inside the sheet.
 		panel.OnClick(func() {})
 		panel.Children(func() {

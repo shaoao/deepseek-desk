@@ -645,9 +645,16 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 	})
 	wrap.Children(func() {
 		if st.showSource && entry != nil && entry.status == rendererOK {
-			ui.Column(c).Key("render-source:"+hash).FillWidth().
-				Background(paletteForContext(dark).codeBg).Border(1, paletteForContext(dark).border).Radius(16).
-				Padding(12, 14, 12, 14).Children(func() {
+			pp := paletteForContext(dark)
+			src := ui.Column(c).Key("render-source:"+hash).FillWidth().
+				Background(pp.codeBg).Radius(16).
+				Padding(12, 14, 12, 14)
+			if pp.paper {
+				handOutline(src, pp, 16, 0xCA70, handLineNormal)
+			} else {
+				src.Border(1, pp.border)
+			}
+			src.Children(func() {
 				b.Body(c)
 			})
 		} else {
@@ -1129,8 +1136,14 @@ func (a *App) rendererFullscreenOverlay(c *ui.Context, p palette) {
 		a.redraw()
 	})
 	layer.Children(func() {
-		ui.Column(c).Key("fs-card").Absolute().Left(24).Right(24).Top(24).Bottom(24).
-			Background(p.bg).Border(1, p.borderStrong).Radius(18).Clip().Children(func() {
+		fsCard := ui.Column(c).Key("fs-card").Absolute().Left(24).Right(24).Top(24).Bottom(24).
+			Background(p.bg).Radius(18).Clip()
+		if p.paper {
+			handOutline(fsCard, p, 18, 0xCA71, handLineStrong)
+		} else {
+			fsCard.Border(1, p.borderStrong)
+		}
+		fsCard.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(10, 12, 10, 12).Children(func() {
 				appIcon(c, rendererKindIcon(ver.kind), 15, p.accent)
 				ui.Text(c, rendererKindLabel(ver.kind)).FontSize(13.5).FontWeight(620).TextColor(p.text)

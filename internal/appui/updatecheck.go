@@ -520,7 +520,12 @@ func (a *App) updateProgressBlock(c *ui.Context, p palette) {
 func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
 	if a.updateChecking {
 		card := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Padding(10, 13, 10, 13).
-			Radius(13).Background(p.sidebarSolid).Border(1, p.hairline)
+			Radius(13).Background(p.sidebarSolid)
+		if p.paper {
+			handOutline(card, p, 13, 0x59A1, handLineNormal)
+		} else {
+			card.Border(1, p.hairline)
+		}
 		card.Children(func() {
 			spinner(c, p, 14)
 			ui.Text(c, T("正在检查更新…")).FontSize(12).TextColor(p.muted).Grow(1)
@@ -530,7 +535,12 @@ func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
 	if a.updateRelease != nil {
 		info := a.updateRelease
 		card := ui.Column(c).Key("update-available").FillWidth().Padding(12, 14, 12, 14).Radius(15).
-			Background(p.accent.Alpha(0.07)).Border(1, p.accent.Alpha(0.24)).Gap(9)
+			Background(p.accent.Alpha(0.07)).Gap(9)
+		if p.paper {
+			handOutline(card, p, 15, 0x59A2, handLineAccent)
+		} else {
+			card.Border(1, p.accent.Alpha(0.24))
+		}
 		card.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 				tile := ui.Box(c).Size(32, 32).Radius(9).Center().Background(p.accent).Shrink(0)
@@ -585,7 +595,12 @@ func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
 	}
 	if a.updateErr != "" {
 		card := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(9).Padding(10, 13, 10, 13).
-			Radius(13).Background(p.sidebarSolid).Border(1, p.hairline)
+			Radius(13).Background(p.sidebarSolid)
+		if p.paper {
+			handOutline(card, p, 13, 0x59A3, handLineNormal)
+		} else {
+			card.Border(1, p.hairline)
+		}
 		card.Children(func() {
 			appIcon(c, iconAlert, 13, p.warn).Shrink(0)
 			ui.Column(c).Grow(1).Gap(1).Children(func() {
@@ -598,7 +613,12 @@ func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
 	}
 	if a.updateCurrent {
 		card := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(9).Padding(10, 13, 10, 13).
-			Radius(13).Background(p.sidebarSolid).Border(1, p.hairline)
+			Radius(13).Background(p.sidebarSolid)
+		if p.paper {
+			handOutline(card, p, 13, 0x59A5, handLineNormal)
+		} else {
+			card.Border(1, p.hairline)
+		}
 		card.Children(func() {
 			appIcon(c, iconCheck, 13, p.ok).Shrink(0)
 			ui.Column(c).Grow(1).Gap(1).Children(func() {
@@ -650,7 +670,12 @@ func (a *App) updateModalBanner(c *ui.Context, p palette) {
 	info := a.updateRelease
 	row := ui.Row(c).Key("upd-modal-banner").FillWidth().AlignItems(ui.Center).Gap(9).
 		Margin(0, 28, 12, 28).Padding(9, 12, 9, 12).Radius(12).
-		Background(p.accent.Alpha(0.09)).Border(1, p.accent.Alpha(0.24))
+		Background(p.accent.Alpha(0.09))
+	if p.paper {
+		handOutline(row, p, 12, 0x59A4, handLineAccent)
+	} else {
+		row.Border(1, p.accent.Alpha(0.24))
+	}
 	row.Children(func() {
 		appIcon(c, iconSpark, 14, p.accent).Shrink(0)
 		ui.Column(c).Grow(1).Gap(1).Clip().Children(func() {

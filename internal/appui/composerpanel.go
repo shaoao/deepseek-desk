@@ -303,9 +303,15 @@ func (a *App) composerTriggerOverlay(c *ui.Context, p palette, snap service.Snap
 			bottom = 96
 		}
 		panel := ui.Column(c).Key("composer-trigger-panel").Absolute().Left(rect.X).Width(rect.W).
-			Bottom(bottom).Background(p.surface).Border(1, p.borderStrong).Radius(16).
+			Bottom(bottom).Background(p.surface).Radius(16).
 			Padding(6, 6, 6, 6).Gap(1).
 			Shadow(0, 12, 34, 0, shadowColor(p, 0.34)).Clip()
+		if p.paper {
+			panel.Background(p.bg)
+			handOutline(panel, p, 16, 0xC0A1, handLineStrong)
+		} else {
+			panel.Border(1, p.borderStrong)
+		}
 		t := panel.AnimateTo("ct-open", target, anim)
 		panel.Opacity(clamp01(t)).Scale(0.97+0.03*t, 0.97+0.03*t).Translate(0, (1-t)*8).
 			IgnoreInput(t < 0.5)
@@ -642,8 +648,13 @@ func (a *App) composerChipsRow(c *ui.Context, p palette) {
 			i, ref := i, ref
 			pending := strings.TrimSpace(ref.Text) == ""
 			chip := ui.Row(c).Key("mchip:"+ref.Title).Height(26).Padding(0, 6, 0, 9).Radius(8).
-				Gap(5).AlignItems(ui.Center).Background(p.surface).Border(1, p.border).
+				Gap(5).AlignItems(ui.Center).Background(p.surface).
 				Label(T("引用会话：") + ref.Title)
+			if p.paper {
+				handOutline(chip, p, 8, handSeed("mchip:"+ref.Title), handLineNormal)
+			} else {
+				chip.Border(1, p.border)
+			}
 			chip.Children(func() {
 				ui.Text(c, "@").Font(cardCodeFont(p)).FontSize(12).FontWeight(600).
 					TextColor(p.accent).LineHeight(1)

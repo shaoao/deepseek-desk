@@ -522,8 +522,7 @@ func (a *App) miniView(c *ui.Context) {
 								} else if p.paper {
 									bubble.Background(p.userBubble).Radius(10)
 									seed := uint32(0xB50 + rowIdx*13)
-									handOutline(bubble, p, 9, seed, handLineNormal)
-									handHatch(bubble, p, seed)
+									handOutlineHatch(bubble, p, 10, seed, handLineNormal)
 								} else {
 									bubble.Background(p.userBubble)
 								}

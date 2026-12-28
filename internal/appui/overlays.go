@@ -220,8 +220,7 @@ func (a *App) deleteConfirmOverlay(c *ui.Context, p palette) {
 			Padding(20, 20, 16, 20).Gap(12).
 			Shadow(0, 24, 64, 0, shadowColor(p, 0.45))
 		if p.paper {
-			handOutline(card, p, 17, 0xDE1, handLineStrong)
-			handHatch(card, p, 0xDE1)
+			handOutlineHatch(card, p, 17, 0xDE1, handLineStrong)
 		}
 		card.OnClick(func() {})
 		card.Children(func() {

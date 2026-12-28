@@ -109,8 +109,7 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 				} else if p.paper {
 					bubble.Background(p.userBubble).Radius(11)
 					seed := uint32(0xB00 + rowKey*13)
-					handOutline(bubble, p, 10, seed, handLineNormal)
-					handHatch(bubble, p, seed)
+					handOutlineHatch(bubble, p, 11, seed, handLineNormal)
 				} else {
 					bubble.Background(p.userBubble)
 				}

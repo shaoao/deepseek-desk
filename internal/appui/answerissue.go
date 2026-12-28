@@ -71,7 +71,12 @@ func (a *App) renderAnswerIssue(c *ui.Context, p palette, snap service.Snapshot,
 	hasBody := hasVisibleText(model.VisibleAssistantText(m.Text(), false)) || m.Thinking() != ""
 	canAct := m.ID != "" && !isLocalMessage(m.ID) && !snap.Streaming
 	row := ui.Row(c).Key("issue:"+m.ID).FillWidth().Padding(10, 12, 10, 12).Radius(12).
-		Gap(9).AlignItems(ui.Center).Background(accent.Alpha(0.10)).Border(1, accent.Alpha(0.28))
+		Gap(9).AlignItems(ui.Center).Background(accent.Alpha(0.10))
+	if p.paper {
+		handOutline(row, p, 12, handSeed("issue:"+m.ID), handLineAccent)
+	} else {
+		row.Border(1, accent.Alpha(0.28))
+	}
 	row.Children(func() {
 		appIcon(c, iconAlert, 16, accent)
 		ui.Text(c, text).FontSize(12.5).LineHeight(1.5).TextColor(p.text).Grow(1).Selectable()

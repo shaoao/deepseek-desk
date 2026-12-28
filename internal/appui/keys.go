@@ -298,7 +298,12 @@ func drawKeycaps(c *ui.Context, p palette, acc string, size float32) ui.Element 
 				}
 			}
 			cap := ui.Box(c).Height(size+11).MinWidth(size+11).Padding(0, 6).Radius(6).
-				Background(p.bg).Border(1, p.hairline).Center()
+				Background(p.bg).Center()
+			if p.paper {
+				handOutline(cap, p, 6, handSeed("keycap:"+acc+":"+label), handLineNormal)
+			} else {
+				cap.Border(1, p.hairline)
+			}
 			cap.Children(func() {
 				ui.Text(c, label).FontSize(size).FontWeight(600).TextColor(p.text).LineHeight(1).MaxLines(1)
 			})
@@ -724,8 +729,15 @@ func (a *App) settingsKeys(c *ui.Context, p palette, snap service.Snapshot) {
 	ui.Column(c).Key("keys-page").FillWidth().Gap(14).Children(func() {
 		// Intro card.
 		intro := ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(11).Radius(16).Background(p.sidebarSolid).Padding(13, 14)
+		if p.paper {
+			intro.Background(p.noteButter.Alpha(0.28))
+			handOutline(intro, p, 16, 0x5C0, handLineNormal)
+		}
 		intro.Children(func() {
 			tile := ui.Box(c).Size(30, 30).Radius(9).Background(p.accent.Alpha(0.13)).Center().Shrink(0)
+			if p.paper {
+				handOutline(tile, p, 9, 0x5C0+1, handLineNormal)
+			}
 			tile.Children(func() { appIcon(c, iconKeyboard, 15, p.accent) })
 			ui.Column(c).Grow(1).Gap(4).Children(func() {
 				ui.Text(c, T("快捷键总览与自定义")).FontSize(13).FontWeight(620).TextColor(p.text)
@@ -769,12 +781,18 @@ func (a *App) settingsKeysGroup(c *ui.Context, p palette, snap service.Snapshot,
 	ui.Column(c).Key("keys-group:" + group).FillWidth().Gap(8).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(0, 2).Children(func() {
 			ui.Text(c, title).FontSize(11.5).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
-			ui.Text(c, strconv.Itoa(len(list))).FontSize(10.5).FontWeight(560).TextColor(p.muted).
+			countBadge := ui.Text(c, strconv.Itoa(len(list))).FontSize(10.5).FontWeight(560).TextColor(p.muted).
 				Background(p.surfaceHov).Padding(1, 6).Radius(8)
+			if p.paper {
+				handOutline(countBadge, p, 8, handSeed("keycount:"+group), handLineSoft)
+			}
 			ui.Spacer(c)
 			ui.Text(c, subtitle).FontSize(10.5).TextColor(p.faint).MaxLines(1)
 		})
 		card := ui.Column(c).FillWidth().Background(p.sidebarSolid).Radius(16).Padding(6).Gap(1)
+		if p.paper {
+			handOutline(card, p, 16, handSeed("keygroup:"+group), handLineNormal)
+		}
 		card.Children(func() {
 			for i, def := range list {
 				def := def
@@ -784,7 +802,11 @@ func (a *App) settingsKeysGroup(c *ui.Context, p palette, snap service.Snapshot,
 				}
 				a.keyRow(c, p, def)
 				if i < len(list)-1 {
-					ui.Box(c).Height(1).FillWidth().Background(p.hairline).Margin(0, 44, 0, 0)
+					if p.paper {
+						handRuleIndent(c, p, handSeed("keysep:"+group+":"+def.ID), 44)
+					} else {
+						ui.Box(c).Height(1).FillWidth().Background(p.hairline).Margin(0, 44, 0, 0)
+					}
 				}
 			}
 		})
@@ -807,8 +829,14 @@ func (a *App) keyRow(c *ui.Context, p palette, def keyAction) {
 		bgTarget = p.surface
 	}
 	row.Background(row.AnimateColor("key-row-bg", bgTarget, motionHover))
+	if p.paper && hovered {
+		handOutline(row, p, 11, handSeed("keyrow:"+def.ID), handLineNormal)
+	}
 	row.Children(func() {
 		tile := ui.Box(c).Size(28, 28).Radius(8).Center().Background(p.surfaceHov).Shrink(0)
+		if p.paper {
+			handOutline(tile, p, 8, handSeed("keytile:"+def.ID), handLineSoft)
+		}
 		tile.Children(func() { appIcon(c, def.Icon, 14, pick(hovered, p.accent, p.muted)) })
 		ui.Column(c).Grow(1).Gap(2).Clip().Children(func() {
 			ui.Text(c, T(def.Label)).FontSize(13).FontWeight(540).TextColor(p.text).MaxLines(1)
@@ -825,7 +853,12 @@ func (a *App) keyRow(c *ui.Context, p palette, def keyAction) {
 func (a *App) keyEditCard(c *ui.Context, p palette, def keyAction) {
 	acc := a.shortcutAccel(def.ID)
 	card := ui.Column(c).Key("key-edit:"+def.ID).FillWidth().Padding(10, 12, 10, 12).Radius(12).
-		Gap(9).Background(p.accent.Alpha(0.09)).Border(1, p.accent.Alpha(0.28))
+		Gap(9).Background(p.accent.Alpha(0.09))
+	if p.paper {
+		handOutline(card, p, 12, handSeed("keyedit:"+def.ID), handLineAccent)
+	} else {
+		card.Border(1, p.accent.Alpha(0.28))
+	}
 	card.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(9).Children(func() {
 			tile := ui.Box(c).Size(28, 28).Radius(8).Center().Background(p.accent.Alpha(0.14)).Shrink(0)
@@ -841,7 +874,12 @@ func (a *App) keyEditCard(c *ui.Context, p palette, def keyAction) {
 			}
 		})
 		capture := ui.Row(c).FillWidth().Height(34).Padding(0, 10).Radius(9).
-			Background(p.bg).Border(1, p.border).AlignItems(ui.Center).Gap(6)
+			Background(p.bg).AlignItems(ui.Center).Gap(6)
+		if p.paper {
+			handOutline(capture, p, 9, handSeed("keycapture:"+def.ID), handLineNormal)
+		} else {
+			capture.Border(1, p.border)
+		}
 		capture.Children(func() {
 			appIcon(c, iconKeyboard, 13, p.accent).Shrink(0)
 			inp := ui.TextInputBase(c.Key("key-rec-"+def.ID), &a.keysCapture).Grow(1).Height(26).
@@ -927,7 +965,11 @@ func (a *App) shortcutOverviewOverlay(c *ui.Context, p palette) {
 						}
 						ui.Column(c).FillWidth().Gap(8).Children(func() {
 							ui.Text(c, title).FontSize(11.5).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
-							ui.Column(c).FillWidth().Background(p.sidebarSolid).Radius(14).Padding(4).Gap(1).Children(func() {
+							gc := ui.Column(c).FillWidth().Background(p.sidebarSolid).Radius(14).Padding(4).Gap(1)
+							if p.paper {
+								handOutline(gc, p, 14, handSeed("keyov:"+group), handLineNormal)
+							}
+							gc.Children(func() {
 								for _, def := range keyActions {
 									if def.Group != group {
 										continue

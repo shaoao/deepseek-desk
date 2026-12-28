@@ -63,12 +63,12 @@ func handStrokeH(pt *ui.Painter, x0, x1, y, width float32, col ui.Color, wobble 
 	if ln < 2 || width <= 0 {
 		return
 	}
-	segs := int(ln/56) + 2
+	segs := int(ln/30) + 2
 	if segs < 2 {
 		segs = 2
 	}
-	if segs > 8 {
-		segs = 8
+	if segs > 22 {
+		segs = 22
 	}
 	sign := handNoise(seed, 71)
 	if sign >= 0 {
@@ -76,10 +76,25 @@ func handStrokeH(pt *ui.Painter, x0, x1, y, width float32, col ui.Color, wobble 
 	} else {
 		sign = -1
 	}
-	bow := wobble * sign * 0.62
+	// Two harmonics make the stroke wander like a real pen: one broad bow
+	// plus a slower secondary wave, with a little pressure variation so the
+	// line is never a constant-width ruler stroke.
+	amp := wobble * (0.95 + 0.22*absFloat(handNoise(seed, 17)))
+	phase := handNoise(seed, 23) * 1.7
+	bow := amp * sign
 	at := func(t float32, idx int) float32 {
 		mid := float32(math.Sin(math.Pi * float64(t)))
-		return y + bow*mid + handNoise(seed+uint32(idx)*7, 3)*wobble*0.34
+		wave := float32(math.Sin(math.Pi*2.35*float64(t) + float64(phase)))
+		drift := handNoise(seed+uint32(idx)*7, 3) * wobble * 0.30
+		return y + bow*mid + wobble*0.34*wave + drift
+	}
+	press := func(t float32, idx int) float32 {
+		k := 1 + 0.24*float32(math.Sin(float64(t)*math.Pi*2.1+float64(phase)*0.6)) +
+			handNoise(seed+uint32(idx)*13, 9)*0.13
+		if t < 0.07 || t > 0.93 {
+			k *= 0.84 // the nib lifts slightly at both ends
+		}
+		return k
 	}
 	for i := 0; i < segs; i++ {
 		t0 := float32(i) / float32(segs)
@@ -92,16 +107,17 @@ func handStrokeH(pt *ui.Painter, x0, x1, y, width float32, col ui.Color, wobble 
 			yb = at(t1, i+1)
 		}
 		sx := x0 + ln*t0
-		sw := ln*(t1-t0) + width*0.8
+		sw := ln*(t1-t0) + width*0.9
 		if i > 0 {
-			sx -= width * 0.35
-			sw += width * 0.35
+			sx -= width * 0.4
+			sw += width * 0.4
 		}
+		pw := width * press((t0+t1)/2, i)
 		top, bot := ya, yb
 		if top > bot {
 			top, bot = bot, top
 		}
-		pt.Fill(ui.Rect{X: sx, Y: top - width/2, W: sw, H: (bot - top) + width}, col, width*0.46)
+		pt.Fill(ui.Rect{X: sx, Y: top - pw/2, W: sw, H: (bot - top) + pw}, col, pw*0.46)
 	}
 }
 
@@ -114,12 +130,12 @@ func handStrokeV(pt *ui.Painter, x, y0, y1, width float32, col ui.Color, wobble 
 	if ln < 2 || width <= 0 {
 		return
 	}
-	segs := int(ln/56) + 2
+	segs := int(ln/30) + 2
 	if segs < 2 {
 		segs = 2
 	}
-	if segs > 8 {
-		segs = 8
+	if segs > 22 {
+		segs = 22
 	}
 	sign := handNoise(seed+19, 72)
 	if sign >= 0 {
@@ -127,10 +143,22 @@ func handStrokeV(pt *ui.Painter, x, y0, y1, width float32, col ui.Color, wobble 
 	} else {
 		sign = -1
 	}
-	bow := wobble * sign * 0.62
+	amp := wobble * (0.95 + 0.22*absFloat(handNoise(seed+19, 17)))
+	phase := handNoise(seed+19, 23) * 1.7
+	bow := amp * sign
 	at := func(t float32, idx int) float32 {
 		mid := float32(math.Sin(math.Pi * float64(t)))
-		return x + bow*mid + handNoise(seed+uint32(idx)*11, 5)*wobble*0.34
+		wave := float32(math.Sin(math.Pi*2.35*float64(t) + float64(phase)))
+		drift := handNoise(seed+uint32(idx)*11, 5) * wobble * 0.30
+		return x + bow*mid + wobble*0.34*wave + drift
+	}
+	press := func(t float32, idx int) float32 {
+		k := 1 + 0.24*float32(math.Sin(float64(t)*math.Pi*2.1+float64(phase)*0.6)) +
+			handNoise(seed+uint32(idx)*13, 9)*0.13
+		if t < 0.07 || t > 0.93 {
+			k *= 0.84
+		}
+		return k
 	}
 	for i := 0; i < segs; i++ {
 		t0 := float32(i) / float32(segs)
@@ -143,17 +171,25 @@ func handStrokeV(pt *ui.Painter, x, y0, y1, width float32, col ui.Color, wobble 
 			xb = at(t1, i+1)
 		}
 		sy := y0 + ln*t0
-		sh := ln*(t1-t0) + width*0.8
+		sh := ln*(t1-t0) + width*0.9
 		if i > 0 {
-			sy -= width * 0.35
-			sh += width * 0.35
+			sy -= width * 0.4
+			sh += width * 0.4
 		}
+		pw := width * press((t0+t1)/2, i)
 		lft, rgt := xa, xb
 		if lft > rgt {
 			lft, rgt = rgt, lft
 		}
-		pt.Fill(ui.Rect{X: lft - width/2, Y: sy, W: (rgt - lft) + width, H: sh}, col, width*0.46)
+		pt.Fill(ui.Rect{X: lft - pw/2, Y: sy, W: (rgt - lft) + pw, H: sh}, col, pw*0.46)
 	}
+}
+
+func absFloat(v float32) float32 {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // handCornerArc draws one small rounded pen turn via a cached tiny path mask.
@@ -247,6 +283,36 @@ func handStrokeFrame(pt *ui.Painter, r ui.Rect, radius, wobble float32, seed uin
 	handStrokeV(pt, gr, gt+ge, gb-ge, gw, gcol, gwob, gseed+4)
 }
 
+// handPaintOutline paints the wobbly pen frame for an element box.
+func handPaintOutline(pt *ui.Painter, p palette, r ui.Rect, radius float32, seed uint32, style handLineStyle) {
+	if r.W < 8 || r.H < 8 {
+		return
+	}
+	// Scale the wobble down on tiny controls so they never look broken.
+	wob := float32(1.35)
+	ins := float32(1.25)
+	width := float32(1.5)
+	col := p.ink.Alpha(0.72)
+	ghost := true
+	small := r.W < 46 || r.H < 30
+	if small {
+		wob = 0.60
+		ins = 0.78
+	}
+	switch style {
+	case handLineSoft:
+		width, col, ghost = 1.15, p.ink.Alpha(0.42), false
+	case handLineStrong:
+		width, col = 1.85, p.ink.Alpha(0.86)
+	case handLineAccent:
+		width, col = 1.7, p.accent.Alpha(0.86)
+	}
+	if small {
+		width *= 0.82
+	}
+	handStrokeFrame(pt, r, radius, wob, seed, ins, width, col, ghost)
+}
+
 // handOutline overlays a wobbly pen outline on an element (after its
 // children, so opaque child surfaces never hide the edge). On the flat
 // themes it is a no-op, keeping every call site theme-neutral.
@@ -256,28 +322,21 @@ func handOutline(el ui.Element, p palette, radius float32, seed uint32, style ha
 	}
 	el = el.BorderWidth(0)
 	return el.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-		if r.W < 8 || r.H < 8 {
-			return
-		}
-		// Scale the wobble down on tiny controls so they never look broken.
-		wob := float32(0.95)
-		ins := float32(1.15)
-		width := float32(1.3)
-		col := p.ink.Alpha(0.62)
-		ghost := true
-		if r.W < 46 || r.H < 30 {
-			wob = 0.42
-			ins = 0.65
-		}
-		switch style {
-		case handLineSoft:
-			width, col, ghost = 1.05, p.ink.Alpha(0.34), false
-		case handLineStrong:
-			width, col = 1.5, p.ink.Alpha(0.80)
-		case handLineAccent:
-			width, col = 1.45, p.accent.Alpha(0.78)
-		}
-		handStrokeFrame(pt, r, radius, wob, seed, ins, width, col, ghost)
+		handPaintOutline(pt, p, r, radius, seed, style)
+	})
+}
+
+// handOutlineHatch combines a pen outline and a corner pencil hatch in one
+// DrawOver pass. DrawOver stores a single callback per element, so calling
+// handOutline and handHatch separately would silently drop the outline.
+func handOutlineHatch(el ui.Element, p palette, radius float32, seed uint32, style handLineStyle) ui.Element {
+	if !p.paper {
+		return el
+	}
+	el = el.BorderWidth(0)
+	return el.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+		handPaintOutline(pt, p, r, radius, seed, style)
+		paintHandHatch(pt, p, r, seed)
 	})
 }
 
@@ -289,7 +348,21 @@ func handRule(c *ui.Context, p palette, seed uint32) ui.Element {
 			if r.W < 8 {
 				return
 			}
-			handStrokeH(pt, r.X+1, r.X+r.W-1, r.Y+r.H/2, 1.05, p.ink.Alpha(0.24), 0.9, seed)
+			handStrokeH(pt, r.X+1, r.X+r.W-1, r.Y+r.H/2, 1.25, p.ink.Alpha(0.34), 1.3, seed)
+		})
+	}
+	return box
+}
+
+// handRuleIndent is a hand-drawn horizontal separator inset from the left.
+func handRuleIndent(c *ui.Context, p palette, seed uint32, left float32) ui.Element {
+	box := ui.Box(c).Height(5).FillWidth().Margin(0, 0, 0, left).IgnoreInput(true)
+	if p.paper {
+		box.Draw(func(pt *ui.Painter, r ui.Rect) {
+			if r.W < 8 {
+				return
+			}
+			handStrokeH(pt, r.X+1, r.X+r.W-1, r.Y+r.H/2, 1.15, p.ink.Alpha(0.30), 1.25, seed)
 		})
 	}
 	return box
@@ -365,21 +438,25 @@ func handTape(c *ui.Context, p palette, width, rotate float32) ui.Element {
 // handHatch adds a small cluster of pencil shading strokes in the lower-right
 // corner of a note or bubble. Kept to three hairline dashes so the character
 // stays quiet and costs almost nothing to paint.
+func paintHandHatch(pt *ui.Painter, p palette, r ui.Rect, seed uint32) {
+	if r.W < 34 || r.H < 22 {
+		return
+	}
+	col := p.ink.Alpha(0.22)
+	for i := 0; i < 3; i++ {
+		x1 := r.X + r.W - 7 - float32(i)*4.5 + handNoise(seed+uint32(i), 0)*1.2
+		y := r.Y + r.H - 5.5 - float32(i)*2.6
+		ln := 6.5 + float32(i)*2.8
+		handStrokeH(pt, x1-ln, x1, y, 1.05, col, 0.75, seed+uint32(i)*5)
+	}
+}
+
 func handHatch(el ui.Element, p palette, seed uint32) ui.Element {
 	if !p.paper {
 		return el
 	}
 	return el.DrawOver(func(pt *ui.Painter, r ui.Rect) {
-		if r.W < 34 || r.H < 22 {
-			return
-		}
-		col := p.ink.Alpha(0.14)
-		for i := 0; i < 3; i++ {
-			x1 := r.X + r.W - 7 - float32(i)*4.5 + handNoise(seed+uint32(i), 0)*1.2
-			y := r.Y + r.H - 5.5 - float32(i)*2.6
-			ln := 6.5 + float32(i)*2.4
-			handStrokeH(pt, x1-ln, x1, y, 0.85, col, 0.4, seed+uint32(i)*5)
-		}
+		paintHandHatch(pt, p, r, seed)
 	})
 }
 
@@ -599,8 +676,10 @@ func handSegmented(c *ui.Context, p palette, selected *int, seedKey string, labe
 			Padding(0, 11).Radius(7).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 		if active {
 			opt.Background(p.highlighter.Alpha(0.56))
+			handOutlineHatch(opt, p, 7, seed+uint32(i)*17+3, handLineNormal)
 		} else if opt.Hovered() {
 			opt.Background(p.ink.Alpha(0.055))
+			handOutline(opt, p, 7, seed+uint32(i)*17+3, handLineSoft)
 		}
 		opt.OnClick(func() {
 			if *selected != idx {
@@ -620,6 +699,6 @@ func handSegmented(c *ui.Context, p palette, selected *int, seedKey string, labe
 			ui.Text(c, label).FontSize(12.5).FontWeight(fw).TextColor(fg).SingleLine()
 		})
 	}
-	handOutline(track, p, 10, seed, handLineSoft)
+	handOutline(track, p, 10, seed, handLineNormal)
 	return track
 }

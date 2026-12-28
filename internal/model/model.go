@@ -527,7 +527,10 @@ const (
 	ThemeSystem ThemeMode = "system"
 	ThemeLight  ThemeMode = "light"
 	ThemeDark   ThemeMode = "dark"
-	ThemePaper  ThemeMode = "paper"
+	// ThemeHand is the hand-drawn sketchbook theme (formerly "paper").
+	ThemeHand ThemeMode = "hand"
+	// ThemePaper is kept as a source-compatible alias for ThemeHand.
+	ThemePaper ThemeMode = ThemeHand
 )
 
 // Settings are non-sensitive local preferences stored in the local cache DB.
@@ -624,8 +627,11 @@ func IsAccentValue(v string) bool {
 
 // Normalize fills defaults and clamps reading-style values.
 func (s *Settings) Normalize() {
+	if s.Theme == "paper" {
+		s.Theme = ThemeHand // migrate the 0.6.63 paper theme to hand-drawn
+	}
 	switch s.Theme {
-	case ThemeSystem, ThemeLight, ThemeDark, ThemePaper:
+	case ThemeSystem, ThemeLight, ThemeDark, ThemeHand:
 	default:
 		s.Theme = ThemeSystem
 	}

@@ -601,7 +601,12 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 							}
 							profile.Children(func() {
 								avatar := ui.Box(c).Size(30, 30).Radius(15).Clip().
-									Background(p.surfaceHov).Border(1, p.border).Center()
+									Background(p.surfaceHov).Center()
+								if p.paper {
+									handOutline(avatar, p, 15, 0xA7A1, handLineNormal)
+								} else {
+									avatar.Border(1, p.border)
+								}
 								avatar.Children(func() {
 									if src := a.avatarSource(user.AvatarURL); src != nil {
 										ui.Image(c, src).Size(28, 28).Fit(ui.Cover)
@@ -1137,7 +1142,12 @@ func (a *App) sessionRenameInput(c *ui.Context, p palette, s model.Session) {
 	row.Children(func() {
 		ti := ui.TextInputBase(c, &a.renameText).Grow(1).Height(26).
 			FontSize(13).TextColor(p.text).Padding(0, 6).
-			Background(p.surface).Border(1, p.accent).Radius(7)
+			Background(p.surface).Radius(7)
+		if p.paper {
+			handOutline(ti, p, 7, 0xA7A2, handLineAccent)
+		} else {
+			ti.Border(1, p.accent)
+		}
 		if a.renameFocus {
 			ti.AutoFocus()
 			a.renameFocus = false
@@ -1670,8 +1680,7 @@ func (a *App) banner(c *ui.Context, p palette, kind, text, action string) {
 				note = p.noteSage
 			}
 			row.Background(note)
-			handOutline(row, p, 12, 0xBA7, handLineStrong)
-			handHatch(row, p, 0xBA7)
+			handOutlineHatch(row, p, 12, 0xBA7, handLineStrong)
 		} else {
 			row.Background(p.surface).Border(1, p.borderStrong)
 		}
@@ -1951,8 +1960,7 @@ func (a *App) suggestionCard(c *ui.Context, p palette, q string, idx int, fullWi
 		dy := card.AnimateTo("card-dy", pickF(hovered && !pressed, -2.5, 0), motionHover)
 		sc := card.AnimateTo("card-sc", pressScale(pressed), motionPress)
 		card.Background(bg).Translate(0, dy).Scale(sc, sc)
-		handOutline(card, p, 13, seed, handLineNormal)
-		handHatch(card, p, seed)
+		handOutlineHatch(card, p, 13, seed, handLineNormal)
 	} else {
 		bgTarget := p.surface
 		borderTarget := p.border

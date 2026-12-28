@@ -830,8 +830,13 @@ func (a *App) usageBody(c *ui.Context, p palette, m model.Message, snap service.
 				ui.Text(c, T("正在统计本轮用量…")).FontSize(12.5).TextColor(p.muted)
 			})
 		} else {
-			ui.Column(c).FillWidth().Background(p.bg).Border(1, p.border).Radius(14).
-				Padding(14, 16).Gap(4).Children(func() {
+			empty := ui.Column(c).FillWidth().Background(p.bg).Radius(14).Padding(14, 16).Gap(4)
+			if p.paper {
+				handOutline(empty, p, 14, 0xA5F, handLineNormal)
+			} else {
+				empty.Border(1, p.border)
+			}
+			empty.Children(func() {
 				ui.Text(c, T("暂无用量数据")).FontSize(13).FontWeight(540).TextColor(p.text)
 				ui.Text(c, T("该消息没有可用的 token 用量或费用明细。")).
 					FontSize(11.5).LineHeight(1.55).TextColor(p.muted)

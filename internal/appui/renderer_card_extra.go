@@ -194,8 +194,13 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 			})
 
 			hub := ui.Column(c).Key("wheel-hub").Absolute().Left(84).Top(84).Size(84, 84).Radius(42).
-				Background(p.surface).Border(1.2, p.borderStrong).Center().Padding(8, 10, 8, 10).
+				Background(p.surface).Center().Padding(8, 10, 8, 10).
 				Shadow(0, 5, 16, 0, rendererShadow(p))
+			if p.paper {
+				handOutline(hub, p, 42, 0xCA60, handLineNormal)
+			} else {
+				hub.Border(1.2, p.borderStrong)
+			}
 			hub.Children(func() {
 				if st.wheelSpin {
 					ui.Column(c).AlignItems(ui.Center).Gap(3).Children(func() {
@@ -272,8 +277,18 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 				fg = p.accent
 				bd = p.accent.Alpha(0.30)
 			}
-			ui.Row(c).Key("wheel-chip:"+strconv.Itoa(i)).Height(28).Padding(0, 11).Radius(14).
-				Background(bg).Border(1, bd).AlignItems(ui.Center).Gap(6).Children(func() {
+			chip := ui.Row(c).Key("wheel-chip:"+strconv.Itoa(i)).Height(28).Padding(0, 11).Radius(14).
+				Background(bg).AlignItems(ui.Center).Gap(6)
+			if p.paper {
+				style := handLineNormal
+				if selected {
+					style = handLineAccent
+				}
+				handOutline(chip, p, 14, 0xCA61+uint32(i), style)
+			} else {
+				chip.Border(1, bd)
+			}
+			chip.Children(func() {
 				if selected {
 					ui.Box(c).Size(7, 7).Radius(3.5).Background(wheelColors[i%len(wheelColors)]).
 						Border(1, p.accent.Alpha(0.35))

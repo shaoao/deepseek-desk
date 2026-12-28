@@ -174,7 +174,9 @@ func (a *App) toggleRead(sessionID string, m model.Message) {
 			// ScrollIntoView moves only as far as needed to show the reply,
 			// then the reading view's own band keeps it in place. Centering
 			// here produced a visible up/down jolt when starting a read.
-			a.list.ScrollIntoView(i)
+			if !a.miniMode {
+				a.list.ScrollIntoView(i)
+			}
 			break
 		}
 	}

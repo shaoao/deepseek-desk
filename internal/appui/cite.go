@@ -788,7 +788,22 @@ func (a *App) searchPanel(c *ui.Context, p palette) {
 		scrim.Background(ui.RGBA(0, 0, 0, p.scrimA*0.16*st))
 	}
 
-	panel := ui.Box(c).Key("search-panel").Absolute().Right(8).Top(8).Bottom(8).Width(384)
+	// Keep the drawer clear of the traffic lights in the compact mini window:
+	// reserve the left 84pt there and let the panel hug the right edge.
+	panelW := float32(384)
+	if winW := float32(maxInt(1, mustContentWidth(a.win))); winW > 0 {
+		leftReserve := float32(8)
+		if a.miniMode {
+			leftReserve = 84
+		}
+		if avail := winW - 8 - leftReserve; avail < panelW {
+			panelW = avail
+		}
+		if panelW < 220 {
+			panelW = 220
+		}
+	}
+	panel := ui.Box(c).Key("search-panel").Absolute().Right(8).Top(8).Bottom(8).Width(panelW)
 	t := panel.AnimateTo("panel", target, anim)
 	panel.IgnoreInput(!a.panelOpen)
 	if t <= 0.002 {

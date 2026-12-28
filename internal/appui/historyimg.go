@@ -2,14 +2,9 @@ package appui
 
 import (
 	"context"
-	"crypto/sha1"
-	"encoding/hex"
 	"errors"
-	"io"
-	"net/http"
-	"os"
-	"path/filepath"
-	"strings"
+	"log"
+	"runtime/debug"
 	"time"
 
 	"deepmac/internal/model"
@@ -17,64 +12,11 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// historyImageCacheDir holds thumbnail/original image bytes of sent image
-// attachments keyed by file id. It lives beside cache.db so restarting the
-// app (or going offline) still paints every previously sent picture.
-func historyImageCacheDir() string {
-	return filepath.Join(DataDir(), "image-cache")
-}
-
-func historyImageCachePath(id string) string {
-	sum := sha1.Sum([]byte(id))
-	return filepath.Join(historyImageCacheDir(), hex.EncodeToString(sum[:])+".img")
-}
-
-// storeHistoryImage saves image bytes asynchronously (atomic write). The
-// caller hands ownership of data to this function; it is never mutated.
-func storeHistoryImage(id string, data []byte) {
-	if id == "" || len(data) == 0 {
-		return
-	}
-	go func() {
-		dir := historyImageCacheDir()
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return
-		}
-		tmp, err := os.CreateTemp(dir, ".img-*")
-		if err != nil {
-			return
-		}
-		name := tmp.Name()
-		if _, err := tmp.Write(data); err != nil {
-			tmp.Close()
-			os.Remove(name)
-			return
-		}
-		if err := tmp.Close(); err != nil {
-			os.Remove(name)
-			return
-		}
-		if err := os.Rename(name, historyImageCachePath(id)); err != nil {
-			os.Remove(name)
-		}
-	}()
-}
-
-func readHistoryImageCache(id string) []byte {
-	if id == "" {
-		return nil
-	}
-	data, err := os.ReadFile(historyImageCachePath(id))
-	if err != nil || len(data) == 0 {
-		return nil
-	}
-	return data
-}
-
-// fileImageSource returns the decoded preview for an image attachment. On a
-// cache miss it starts a single-flight background load: disk cache first,
-// then the signed URL through the logged-in page's cookies. nil means "show
-// the placeholder; a redraw follows when the image is ready".
+// fileImageSource returns the decoded preview for an image attachment. Images
+// sent in this process are already in a.previews; anything older is fetched
+// only through the logged-in page (the account's own authenticated request),
+// never from a local disk cache. Fetches run one at a time so switching into
+// a picture-heavy conversation cannot flood WebKit or spike memory.
 func (a *App) fileImageSource(f model.FileInfo) ui.ImageSource {
 	id := f.ID.String()
 	if id == "" {
@@ -109,30 +51,64 @@ func (a *App) fileImageSource(f model.FileInfo) ui.ImageSource {
 	}
 	a.imgLoading[id] = true
 	a.imgTries[id]++
-	go a.loadHistoryImage(f)
+	a.enqueueHistoryImage(f)
 	return nil
 }
 
+// enqueueHistoryImage appends a render miss to the single serial worker.
+func (a *App) enqueueHistoryImage(f model.FileInfo) {
+	a.imgQueueMu.Lock()
+	a.imgQueue = append(a.imgQueue, f)
+	if a.imgWorking {
+		a.imgQueueMu.Unlock()
+		return
+	}
+	a.imgWorking = true
+	a.imgQueueMu.Unlock()
+	go a.runImageQueue()
+}
+
+func (a *App) runImageQueue() {
+	for {
+		a.imgQueueMu.Lock()
+		if len(a.imgQueue) == 0 {
+			a.imgWorking = false
+			a.imgQueueMu.Unlock()
+			return
+		}
+		f := a.imgQueue[0]
+		a.imgQueue = a.imgQueue[1:]
+		a.imgQueueMu.Unlock()
+		a.safeLoadHistoryImage(f)
+	}
+}
+
+// safeLoadHistoryImage isolates one image's fetch/decode so a malformed
+// picture can never take down the whole app.
+func (a *App) safeLoadHistoryImage(f model.FileInfo) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("[ui] recovered history image panic: %v\n%s", r, debug.Stack())
+		}
+	}()
+	a.loadHistoryImage(f)
+}
+
 // loadHistoryImage resolves one image off the UI thread and posts the result
-// back with win.Update.
+// back with win.Update. It only uses the logged-in page's network stack: the
+// page carries the account cookies the image endpoint expects, so restored
+// conversations show the same pictures as the website.
 func (a *App) loadHistoryImage(f model.FileInfo) {
 	id := f.ID.String()
-	src := decodeHistoryImage(readHistoryImageCache(id))
-	var downloaded []byte
-	if src == nil {
-		if u := fileURL(f); u != "" {
-			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			data, err := a.fetchHistoryImage(ctx, u)
-			cancel()
-			if err == nil && len(data) > 0 {
-				if s := decodeHistoryImage(data); s != nil {
-					src, downloaded = s, data
-				}
-			}
+	var src ui.ImageSource
+	u := fileURL(f)
+	if u != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		data, err := a.fetchHistoryImage(ctx, u)
+		cancel()
+		if err == nil && len(data) > 0 {
+			src = decodeHistoryImage(data)
 		}
-	}
-	if len(downloaded) > 0 {
-		storeHistoryImage(id, downloaded)
 	}
 	win := a.win
 	if win == nil || win.IsDestroyed() {
@@ -175,55 +151,43 @@ func decodeHistoryImage(data []byte) ui.ImageSource {
 	return src
 }
 
-// fetchHistoryImage prefers the page's own network stack (it carries the
-// login cookies the signed /file URL expects), falling back to a direct HTTPS
-// request when the bridge is unavailable.
+// fetchHistoryImage waits for the logged-in page bridge and asks it to fetch
+// the image with the page's own cookies. There is no direct/offline fallback:
+// if the account is not signed in, the placeholder simply stays until a later
+// retry succeeds.
 func (a *App) fetchHistoryImage(ctx context.Context, rawURL string) ([]byte, error) {
-	var firstErr error
-	if a.bridge != nil && a.bridge.Attached() {
-		if data, err := a.bridge.FetchAvatarBytes(ctx, rawURL); err == nil && len(data) > 0 {
-			return data, nil
-		} else if err != nil {
-			firstErr = err
-		}
-	}
-	if data, err := fetchHistoryImageDirect(ctx, rawURL); err == nil && len(data) > 0 {
-		return data, nil
-	} else if firstErr == nil {
-		firstErr = err
-	}
-	if firstErr == nil {
-		firstErr = errors.New("image unavailable")
-	}
-	return nil, firstErr
-}
-
-func fetchHistoryImageDirect(ctx context.Context, rawURL string) ([]byte, error) {
-	rawURL = strings.TrimSpace(rawURL)
-	if rawURL == "" {
-		return nil, errors.New("empty image url")
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	wctx, wcancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	err := a.waitImageBridge(wctx)
+	wcancel()
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Accept", "image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8")
-	req.Header.Set("Referer", chatOrigin+"/")
-	resp, err := http.DefaultClient.Do(req)
+	if a.bridge == nil {
+		return nil, errors.New("page unavailable")
+	}
+	data, err := a.bridge.FetchAvatarBytes(ctx, rawURL)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, errors.New("image request failed")
-	}
-	ct := strings.ToLower(resp.Header.Get("Content-Type"))
-	if ct != "" && !strings.HasPrefix(ct, "image/") {
-		return nil, errors.New("not an image response")
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 24<<20))
-	if err != nil || len(data) == 0 {
+	if len(data) == 0 {
 		return nil, errors.New("empty image response")
 	}
 	return data, nil
+}
+
+// waitImageBridge polls briefly until the login WebView and its bridge are
+// attached (the window may still be booting right after launch).
+func (a *App) waitImageBridge(ctx context.Context) error {
+	for {
+		if a.bridge != nil && a.bridge.Attached() {
+			if w := a.loginWeb; w != nil && !w.IsDestroyed() {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(220 * time.Millisecond):
+		}
+	}
 }

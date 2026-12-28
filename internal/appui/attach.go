@@ -192,12 +192,6 @@ func (a *App) uploadAttachment(att *attachment) {
 			att.Err = shortErr(err)
 		} else {
 			att.FileID = id
-			if att.IsImage && len(att.Data) > 0 {
-				// Mirror the original image bytes into the local history cache
-				// before dropping them: after restart the transcript can show
-				// the picture immediately (and offline) without re-downloading.
-				storeHistoryImage(id, att.Data)
-			}
 			att.Data = nil // free the bytes once the server accepted them
 			if att.Preview != nil {
 				a.previews[id] = att.Preview
@@ -924,6 +918,9 @@ func (a *App) resetTransient() {
 	a.editFocus = false
 	a.usageOpenID = ""
 	a.panelOpen = false
+	a.panelItems = nil
 	a.voiceMenuOpen = false
+	a.miniNotice = ""
+	a.clearLightbox()
 	a.stopRead()
 }

@@ -68,6 +68,17 @@ func (a *App) shortcutAccel(id string) string {
 	return ""
 }
 
+// shortcutTip appends the currently bound shortcut (in macOS key glyphs) to
+// a tooltip label, e.g. "迷你阅读窗（⌘⇧M）".
+func (a *App) shortcutTip(label, actionID string) string {
+	if acc := a.shortcutAccel(actionID); acc != "" {
+		if d := accelDisplay(acc); d != "" {
+			return label + "（" + d + "）"
+		}
+	}
+	return label
+}
+
 // splitAccelParts splits "CmdOrCtrl+Shift+M" while keeping a literal plus as
 // the final key ("CmdOrCtrl++").
 func splitAccelParts(s string) []string {

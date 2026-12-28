@@ -190,7 +190,8 @@ func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m m
 		// Read aloud: equalizer bars replace the speaker while speaking.
 		speaking := a.isSpeaking(m.ID)
 		a.actionButton(c, p, actionOpts{
-			key: "act-read", icon: iconVolume, tip: pickText(speaking, T("停止朗读"), T("朗读")),
+			key: "act-read", icon: iconVolume,
+			tip:      pickText(speaking, T("停止朗读"), a.shortcutTip(T("朗读"), "read_latest")),
 			iconSize: 15,
 			active:   speaking, bars: speaking,
 			disabled: m.Status == model.StatusStream,

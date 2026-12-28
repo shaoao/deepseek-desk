@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
 	"runtime/pprof"
+	"syscall"
 	"time"
 
 	"deepmac/internal/appui"
@@ -77,6 +79,22 @@ func main() {
 	if *diag {
 		fmt.Println(appui.DataDir())
 		return
+	}
+
+	// Capture Go panics and runtime fatal errors in the app data directory.
+	// When launched from Finder stderr points at /dev/null, so without this
+	// an unexpected exit leaves no stack to diagnose.
+	if dir := appui.DataDir(); dir != "" {
+		_ = os.MkdirAll(dir, 0o700)
+		logPath := filepath.Join(dir, "deepmac.log")
+		if st, err := os.Stat(logPath); err == nil && st.Size() > 1<<20 {
+			_ = os.Remove(logPath)
+		}
+		if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+			_ = syscall.Dup2(int(f.Fd()), 2)
+			os.Stderr = f
+			log.Printf("---- DeepMac %s start %s ----", appui.Version, time.Now().Format(time.RFC3339))
+		}
 	}
 
 	// One instance only: a second launch forwards its arguments to the first

@@ -843,6 +843,12 @@ func smoothStep01(v float64) float64 {
 // background that follows the sentence being spoken. Text colors never change;
 // the active block scrolls smoothly into view.
 func (a *App) renderReadingAnswer(c *ui.Context, p palette, m model.Message, ls float32) {
+	a.renderReadingAnswerSized(c, p, m, ls, 430)
+}
+
+// renderReadingAnswerSized is the same highlight view with a caller-chosen
+// inner max height, so the compact mini window can use a shorter band.
+func (a *App) renderReadingAnswerSized(c *ui.Context, p palette, m model.Message, ls float32, maxH float32) {
 	src := model.VisibleAssistantText(m.Text(), false)
 	cache := a.readingSegments(m.ID, src)
 	if len(cache.segs) == 0 {
@@ -863,7 +869,7 @@ func (a *App) renderReadingAnswer(c *ui.Context, p palette, m model.Message, ls 
 
 	activeSeg, activeTok, activeFrac := a.readingPosition(m.ID, cache)
 
-	scrollEl := ui.Scroll(c).Key("read-scroll-" + m.ID).FillWidth().MaxHeight(430).
+	scrollEl := ui.Scroll(c).Key("read-scroll-" + m.ID).FillWidth().MaxHeight(maxH).
 		TrackScroll(&a.readScroll)
 	var segEls []ui.Element
 	scrollEl.Children(func() {

@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.60"
+const Version = "0.6.61"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -382,12 +382,15 @@ type App struct {
 	editFocus       bool
 	previews        map[string]ui.ImageSource
 	editPreviews    map[string]ui.ImageSource
-	// History image loading: sent previews are mirrored to a disk cache so
-	// they stay visible after restart, and older cached messages fetch their
-	// signed image URLs through the logged-in page's own network stack.
+	// History image loading: every render miss queues one serialized fetch
+	// through the logged-in page's own network stack. Serializing protects
+	// WebKit and keeps memory flat when a conversation has many pictures.
 	imgLoading  map[string]bool
 	imgTries    map[string]int
 	imgFailedAt map[string]time.Time
+	imgQueueMu  sync.Mutex
+	imgQueue    []model.FileInfo
+	imgWorking  bool
 
 	// Settings → 记忆: library editor state.
 	memNewOpen      bool

@@ -122,6 +122,18 @@ func (a *App) restoreMainFromMini() {
 	// final size and plays its fade/scale entrance in paint-only frames.
 	a.miniMorphGen.Add(1)
 	a.morphing.Store(false)
+	// Clear every transient mini state before the full shell mounts: a
+	// half-open drawer, TTS session or stale mini list after restoring used to
+	// leave the next conversation switch in an inconsistent state.
+	a.stopRead()
+	a.clearLightbox()
+	a.panelOpen = false
+	a.panelItems = nil
+	a.usageOpenID = ""
+	a.miniFocus = false
+	a.miniNotice = ""
+	a.miniList = ui.ListState{FollowEnd: true}
+	a.miniListSession = ""
 	a.miniTransition = false
 	a.miniMode = false
 	a.miniPinned = false
@@ -544,9 +556,14 @@ func (a *App) miniView(c *ui.Context) {
 									})
 									a.mdRefMsg = m
 									a.mdCtx = c
-									md := markdown.View(c, a.refSource(m.ID, raw), &a.md)
-									if ls := float32(snap.Settings.LetterSpacing); ls != 0 {
-										md.LetterSpacing(ls)
+									ls := float32(snap.Settings.LetterSpacing)
+									if a.isSpeaking(m.ID) || (a.readDemoMsg == m.ID && !a.readDemoAt.IsZero()) {
+										a.renderReadingAnswerSized(c, p, m, ls, 300)
+									} else {
+										md := markdown.View(c, a.refSource(m.ID, raw), &a.md)
+										if ls != 0 {
+											md.LetterSpacing(ls)
+										}
 									}
 								}
 								if live {

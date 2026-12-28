@@ -32,7 +32,7 @@ func breathingDot(c *ui.Context, p palette, w, h float32, delay time.Duration, c
 // feedback. It stays quiet until hovered and never paints a border.
 func iconButton(c *ui.Context, p palette, icon *iconDef, size float32, label string, onClick func()) ui.Element {
 	btn := ui.Box(c).Size(size, size).Radius(size * 0.3).Center().
-		Cursor(ui.CursorPointer).Label(label).OnClick(onClick)
+		Cursor(ui.CursorPointer).Label(label).Tooltip(label).OnClick(onClick)
 	hovered, pressed := btn.Hovered(), btn.Pressed()
 	bgTarget := ui.Transparent
 	fgTarget := p.muted
@@ -53,9 +53,9 @@ func iconButton(c *ui.Context, p palette, icon *iconDef, size float32, label str
 
 // toggleChip is the composer's mode pill: icon + label, inverse-solid when
 // on, quiet gray when off. Colors cross-fade in 120 ms.
-func toggleChip(c *ui.Context, p palette, icon *iconDef, label string, on bool, onClick func()) ui.Element {
+func toggleChip(c *ui.Context, p palette, icon *iconDef, label, tip string, on bool, onClick func()) ui.Element {
 	row := ui.Row(c).Height(28).Padding(0, 10).Radius(14).Gap(5).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label).Tooltip(tip).
 		OnClick(onClick)
 	hovered, pressed := row.Hovered(), row.Pressed()
 	bgTarget := ui.Transparent

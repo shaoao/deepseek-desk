@@ -365,9 +365,9 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 			ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
 				Padding(0, 12, 0, 12).Gap(2).Children(func() {
 				ui.Spacer(c)
-				searchBtn := iconButton(c, p, iconSearch, 26, T("搜索对话（⌘K）"), func() { a.openSearch() })
+				searchBtn := iconButton(c, p, iconSearch, 26, a.shortcutTip(T("搜索对话"), "search_all"), func() { a.openSearch() })
 				searchBtn.Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.2)
-				sideBtn := iconButton(c, p, iconSidebar, 26, T("收起侧边栏"), func() { a.toggleSidebar() })
+				sideBtn := iconButton(c, p, iconSidebar, 26, a.shortcutTip(T("收起侧边栏"), "toggle_sidebar"), func() { a.toggleSidebar() })
 				sideBtn.Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.2)
 			})
 
@@ -616,7 +616,7 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 									})
 								})
 							})
-							iconButton(c, p, iconGear, 30, T("设置"), func() {
+							iconButton(c, p, iconGear, 30, a.shortcutTip(T("设置"), "open_settings"), func() {
 								if a.settingsOpen {
 									a.closeSettings()
 								} else {
@@ -738,21 +738,21 @@ func (a *App) selectActionBar(c *ui.Context, p palette, snap service.Snapshot) {
 	if allPinned {
 		pinLabel = T("取消置顶")
 	}
-	a.selectActionButton(c, p, "sel-pin", iconPin, pinLabel, enabled, false, func() {
+	a.selectActionButton(c, p, "sel-pin", iconPin, pinLabel, pinLabel, enabled, false, func() {
 		if !enabled || !a.selectMode {
 			return
 		}
 		a.batchPinSessions(append([]string(nil), ids...), !allPinned)
 	})
 	ui.Box(c).Width(1).Height(20).Background(p.hairline).Margin(0, 12, 0, 12)
-	a.selectActionButton(c, p, "sel-export", iconDownload, T("导出"), enabled, false, func() {
+	a.selectActionButton(c, p, "sel-export", iconDownload, T("导出"), a.shortcutTip(T("导出"), "export_chats"), enabled, false, func() {
 		if !enabled || !a.selectMode {
 			return
 		}
 		a.openExportSheet(append([]string(nil), ids...))
 	})
 	ui.Box(c).Width(1).Height(20).Background(p.hairline).Margin(0, 12, 0, 12)
-	a.selectActionButton(c, p, "sel-del", iconTrash, T("删除"), enabled, true, func() {
+	a.selectActionButton(c, p, "sel-del", iconTrash, T("删除"), T("删除"), enabled, true, func() {
 		if !enabled || !a.selectMode {
 			return
 		}
@@ -762,9 +762,9 @@ func (a *App) selectActionBar(c *ui.Context, p palette, snap service.Snapshot) {
 	})
 }
 
-func (a *App) selectActionButton(c *ui.Context, p palette, key string, icon *iconDef, label string, enabled, danger bool, onClick func()) {
+func (a *App) selectActionButton(c *ui.Context, p palette, key string, icon *iconDef, label, tip string, enabled, danger bool, onClick func()) {
 	row := ui.Row(c).Key(key).Grow(1).Height(36).Radius(10).AlignItems(ui.Center).
-		Justify(ui.Center).Gap(6).Label(label)
+		Justify(ui.Center).Gap(6).Label(label).Tooltip(tip)
 	if enabled {
 		row.Cursor(ui.CursorPointer).OnClick(onClick)
 	}
@@ -1041,6 +1041,7 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 			} else if snap.CurrentID != s.ID {
 				a.closeHTMLPreviewPanel()
 				a.resetTransient()
+				a.clearLightbox()
 				a.pendingJumpMsg = ""
 				a.flashMsgID = ""
 				a.svc.SelectSession(s.ID)
@@ -1438,8 +1439,8 @@ func (a *App) chatHeader(c *ui.Context, p palette, snap service.Snapshot) {
 					MaxLines(1).MaxWidthPercent(titleMax)
 			})
 		btn := ui.Box(c).Key("mini-toggle").Absolute().Right(14).Top(9).Size(26, 26).Radius(8).
-			Center().Cursor(ui.CursorPointer).Label(T("迷你阅读窗（⌘⇧M）")).
-			Tooltip(T("迷你阅读窗（⌘⇧M）")).OnClick(func() { a.enterMiniMode() })
+			Center().Cursor(ui.CursorPointer).Label(a.shortcutTip(T("迷你阅读窗"), "toggle_mini")).
+			Tooltip(a.shortcutTip(T("迷你阅读窗"), "toggle_mini")).OnClick(func() { a.enterMiniMode() })
 		bgT := ui.Transparent
 		if btn.Hovered() {
 			bgT = p.surfaceHov
@@ -2103,8 +2104,8 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 						a.focusInput = false
 					}
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(0, 4, 0, 4).Children(func() {
-						toggleChip(c, p, iconSpark, T("深度思考"), snap.Settings.Thinking, func() { a.svc.ToggleThinking() })
-						toggleChip(c, p, iconGlobe, T("联网搜索"), snap.Settings.Search, func() { a.svc.ToggleSearch() })
+						toggleChip(c, p, iconSpark, T("深度思考"), a.shortcutTip(T("深度思考"), "toggle_thinking"), snap.Settings.Thinking, func() { a.svc.ToggleThinking() })
+						toggleChip(c, p, iconGlobe, T("联网搜索"), a.shortcutTip(T("联网搜索"), "toggle_web"), snap.Settings.Search, func() { a.svc.ToggleSearch() })
 						ui.Spacer(c)
 						a.attachButton(c, p)
 						a.sendControl(c, p, snap, kb)
@@ -2201,8 +2202,13 @@ func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot, kick 
 	stopMode := streaming && empty
 	enabled := !empty || stopMode
 
+	sendTip := T("发送（Enter）")
+	if stopMode {
+		sendTip = a.shortcutTip(T("停止生成"), "stop_generation")
+	}
 	btn := ui.Box(c).Key("send-btn").Size(32, 32).Radius(16).Center().
 		Cursor(ui.CursorPointer).Label(pickText(stopMode, T("停止生成"), T("发送"))).
+		Tooltip(sendTip).
 		OnClick(func() {
 			if stopMode {
 				a.svc.Stop()

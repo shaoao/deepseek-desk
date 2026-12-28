@@ -2,6 +2,7 @@ package markdown
 
 import (
 	"math"
+	"sync"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -16,125 +17,186 @@ func mdNoise(seed uint32, i int) float32 {
 	return float32(h&0xFFFFFF)/float32(0xFFFFFF)*2 - 1
 }
 
-// handLineH paints a slightly bowed, pressure-varied pen stroke with
-// rounded fill segments. Two gentle harmonics keep it natural without
-// allocating path masks on large tables.
-func handLineH(pt *ui.Painter, x0, x1, y, width float32, col ui.Color, wobble float32, seed uint32) {
-	if x1 < x0 {
-		x0, x1 = x1, x0
+// mdPenPt is one sample of a pen stroke's centerline and its half-width.
+type mdPenPt struct{ x, y, hw float32 }
+
+const mdPenMaxPts = 128
+
+type mdPenScratch struct{ pts [mdPenMaxPts]mdPenPt }
+
+var mdPenScratchPool = sync.Pool{New: func() any { return &mdPenScratch{} }}
+
+func mdSmooth01(v float32) float32 {
+	if v <= 0 {
+		return 0
 	}
-	ln := x1 - x0
-	if ln < 2 || width <= 0 || col.A == 0 {
+	if v >= 1 {
+		return 1
+	}
+	return v * v * (3 - 2*v)
+}
+
+func mdUnit(dx, dy float32) (float32, float32) {
+	l := float32(math.Hypot(float64(dx), float64(dy)))
+	if l < 1e-4 {
+		return 0, 0
+	}
+	return dx / l, dy / l
+}
+
+// mdFillRibbon fills one closed pen body around pts, with round nib caps.
+func mdFillRibbon(pt *ui.Painter, pts []mdPenPt, col ui.Color, round bool) {
+	n := len(pts)
+	if n < 2 || col.A == 0 {
 		return
 	}
-	segs := int(ln/30) + 2
-	if segs < 2 {
-		segs = 2
+	var p ui.Path
+	p.Cap(ui.RoundCap).Join(ui.RoundJoin)
+	tx, ty := mdUnit(pts[1].x-pts[0].x, pts[1].y-pts[0].y)
+	nx, ny := -ty, tx
+	hw := pts[0].hw
+	if round && hw > 0.25 {
+		const capSteps = 4
+		for i := 0; i <= capSteps; i++ {
+			a := -math.Pi/2 + math.Pi*float64(i)/capSteps
+			ax := pts[0].x + nx*hw*float32(math.Sin(a)) - tx*hw*float32(math.Cos(a))
+			ay := pts[0].y + ny*hw*float32(math.Sin(a)) - ty*hw*float32(math.Cos(a))
+			if i == 0 {
+				p.MoveTo(ax, ay)
+			} else {
+				p.LineTo(ax, ay)
+			}
+		}
+	} else {
+		p.MoveTo(pts[0].x+nx*hw, pts[0].y+ny*hw)
 	}
-	if segs > 18 {
-		segs = 18
+	for i := 0; i < n; i++ {
+		var dx, dy float32
+		switch {
+		case i == 0:
+			dx, dy = pts[1].x-pts[0].x, pts[1].y-pts[0].y
+		case i == n-1:
+			dx, dy = pts[n-1].x-pts[n-2].x, pts[n-1].y-pts[n-2].y
+		default:
+			dx, dy = pts[i+1].x-pts[i-1].x, pts[i+1].y-pts[i-1].y
+		}
+		ux, uy := mdUnit(dx, dy)
+		p.LineTo(pts[i].x-uy*pts[i].hw, pts[i].y+ux*pts[i].hw)
+	}
+	last := pts[n-1]
+	tx, ty = mdUnit(last.x-pts[n-2].x, last.y-pts[n-2].y)
+	nx, ny = -ty, tx
+	hw = last.hw
+	if round && hw > 0.25 {
+		const capSteps = 4
+		for i := 0; i <= capSteps; i++ {
+			a := math.Pi * float64(i) / capSteps
+			ax := last.x + nx*hw*float32(math.Cos(a)) + tx*hw*float32(math.Sin(a))
+			ay := last.y + ny*hw*float32(math.Cos(a)) + ty*hw*float32(math.Sin(a))
+			p.LineTo(ax, ay)
+		}
+	} else {
+		p.LineTo(last.x-nx*hw, last.y-ny*hw)
+	}
+	for i := n - 1; i >= 0; i-- {
+		var dx, dy float32
+		switch {
+		case i == 0:
+			dx, dy = pts[1].x-pts[0].x, pts[1].y-pts[0].y
+		case i == n-1:
+			dx, dy = pts[n-1].x-pts[n-2].x, pts[n-1].y-pts[n-2].y
+		default:
+			dx, dy = pts[i+1].x-pts[i-1].x, pts[i+1].y-pts[i-1].y
+		}
+		ux, uy := mdUnit(dx, dy)
+		p.LineTo(pts[i].x+uy*pts[i].hw, pts[i].y-ux*pts[i].hw)
+	}
+	p.Close()
+	pt.FillPath(&p, col)
+}
+
+// mdPenLine paints one smooth, pressure-varied pen line as a single ribbon.
+// The centerline uses three gentle integer harmonics, so it never breaks or
+// steps between sections, and its ends fade to round nib tips.
+func mdPenLine(pt *ui.Painter, x0, y0, x1, y1, width float32, col ui.Color, wobble float32, seed uint32, taper bool) {
+	if width <= 0 || col.A == 0 {
+		return
+	}
+	dx, dy := x1-x0, y1-y0
+	ln := float32(math.Hypot(float64(dx), float64(dy)))
+	if ln < 0.75 {
+		handDab(pt, x0, y0, width, col)
+		return
+	}
+	ux, uy := dx/ln, dy/ln
+	nx, ny := -uy, ux
+	n := int(ln/9) + 2
+	if n < 6 {
+		n = 6
+	}
+	if n > mdPenMaxPts-4 {
+		n = mdPenMaxPts - 4
 	}
 	sign := float32(1)
 	if mdNoise(seed, 71) < 0 {
 		sign = -1
 	}
-	phase := mdNoise(seed, 23) * 1.6
-	bow := wobble * sign * 1.02
-	at := func(t float32, idx int) float32 {
-		wave := float32(math.Sin(math.Pi*2.3*float64(t) + float64(phase)))
-		return y + bow*float32(math.Sin(math.Pi*float64(t))) + wobble*0.32*wave +
-			mdNoise(seed+uint32(idx)*7, 3)*wobble*0.28
+	a1 := wobble * sign * (0.62 + 0.16*mdNoise(seed, 11))
+	a2 := wobble * 0.20 * mdNoise(seed, 23)
+	a3 := wobble * 0.08 * mdNoise(seed, 37)
+	ph1 := mdNoise(seed, 41) * 1.4
+	ph2 := mdNoise(seed, 43) * 2.1
+	tip := float32(1)
+	taperFrac := float32(0)
+	if taper {
+		tip = 0.36
+		dist := ln * 0.09
+		if dist > 11 {
+			dist = 11
+		}
+		if dist < 2.2 {
+			dist = 2.2
+		}
+		if dist > ln*0.32 {
+			dist = ln * 0.32
+		}
+		taperFrac = dist / ln
 	}
-	press := func(t float32, idx int) float32 {
-		k := 1 + 0.22*float32(math.Sin(float64(t)*math.Pi*2.1+float64(phase)*0.6)) +
-			mdNoise(seed+uint32(idx)*13, 9)*0.12
-		if t < 0.08 || t > 0.92 {
-			k *= 0.85
+	buf := mdPenScratchPool.Get().(*mdPenScratch)
+	defer mdPenScratchPool.Put(buf)
+	for i := 0; i < n; i++ {
+		t := float32(i) / float32(n-1)
+		ang := math.Pi * float64(t)
+		d := a1*float32(math.Sin(ang)) + a2*float32(math.Sin(2*ang)) + a3*float32(math.Sin(3*ang))
+		cx := x0 + dx*t + nx*d
+		cy := y0 + dy*t + ny*d
+		k := 1 + 0.16*float32(math.Sin(2*ang+float64(ph1))) + 0.065*float32(math.Sin(4*ang+float64(ph2)))
+		if taper && taperFrac > 0 {
+			e := mdSmooth01(t/taperFrac) * mdSmooth01((1-t)/taperFrac)
+			k *= tip + (1-tip)*e
 		}
-		return k
+		if k < 0.3 {
+			k = 0.3
+		}
+		buf.pts[i] = mdPenPt{x: cx, y: cy, hw: 0.5 * width * k}
 	}
-	for i := 0; i < segs; i++ {
-		t0 := float32(i) / float32(segs)
-		t1 := float32(i+1) / float32(segs)
-		ya, yb := at((t0+t1)/2, i), at(t1, i+1)
-		if i == 0 {
-			ya = at(t0, i)
-		}
-		if i == segs-1 {
-			yb = at(t1, i+1)
-		}
-		sx := x0 + ln*t0
-		sw := ln*(t1-t0) + width*0.85
-		if i > 0 {
-			sx -= width * 0.35
-			sw += width * 0.35
-		}
-		pw := width * press((t0+t1)/2, i)
-		top, bot := ya, yb
-		if top > bot {
-			top, bot = bot, top
-		}
-		pt.Fill(ui.Rect{X: sx, Y: top - pw/2, W: sw, H: (bot - top) + pw}, col, pw*0.46)
-	}
+	mdFillRibbon(pt, buf.pts[:n], col, true)
 }
 
+// handLineH paints a flowing horizontal pen line.
+func handLineH(pt *ui.Painter, x0, x1, y, width float32, col ui.Color, wobble float32, seed uint32) {
+	if x1 < x0 {
+		x0, x1 = x1, x0
+	}
+	mdPenLine(pt, x0, y, x1, y, width, col, wobble, seed, true)
+}
+
+// handLineV paints a flowing vertical pen line.
 func handLineV(pt *ui.Painter, x, y0, y1, width float32, col ui.Color, wobble float32, seed uint32) {
 	if y1 < y0 {
 		y0, y1 = y1, y0
 	}
-	ln := y1 - y0
-	if ln < 2 || width <= 0 || col.A == 0 {
-		return
-	}
-	segs := int(ln/30) + 2
-	if segs < 2 {
-		segs = 2
-	}
-	if segs > 18 {
-		segs = 18
-	}
-	sign := float32(1)
-	if mdNoise(seed+19, 72) < 0 {
-		sign = -1
-	}
-	phase := mdNoise(seed+19, 23) * 1.6
-	bow := wobble * sign * 1.02
-	at := func(t float32, idx int) float32 {
-		wave := float32(math.Sin(math.Pi*2.3*float64(t) + float64(phase)))
-		return x + bow*float32(math.Sin(math.Pi*float64(t))) + wobble*0.32*wave +
-			mdNoise(seed+uint32(idx)*11, 5)*wobble*0.28
-	}
-	press := func(t float32, idx int) float32 {
-		k := 1 + 0.22*float32(math.Sin(float64(t)*math.Pi*2.1+float64(phase)*0.6)) +
-			mdNoise(seed+uint32(idx)*13, 9)*0.12
-		if t < 0.08 || t > 0.92 {
-			k *= 0.85
-		}
-		return k
-	}
-	for i := 0; i < segs; i++ {
-		t0 := float32(i) / float32(segs)
-		t1 := float32(i+1) / float32(segs)
-		xa, xb := at((t0+t1)/2, i), at(t1, i+1)
-		if i == 0 {
-			xa = at(t0, i)
-		}
-		if i == segs-1 {
-			xb = at(t1, i+1)
-		}
-		sy := y0 + ln*t0
-		sh := ln*(t1-t0) + width*0.85
-		if i > 0 {
-			sy -= width * 0.35
-			sh += width * 0.35
-		}
-		pw := width * press((t0+t1)/2, i)
-		lft, rgt := xa, xb
-		if lft > rgt {
-			lft, rgt = rgt, lft
-		}
-		pt.Fill(ui.Rect{X: lft - pw/2, Y: sy, W: (rgt - lft) + pw, H: sh}, col, pw*0.46)
-	}
+	mdPenLine(pt, x, y0, x, y1, width, col, wobble, seed, true)
 }
 
 func handRuleElement(c *ui.Context, col ui.Color, height, marginTop, marginBottom float32, seed uint32) ui.Element {
@@ -153,14 +215,10 @@ func handDab(pt *ui.Painter, x, y, size float32, col ui.Color) {
 	pt.Fill(ui.Rect{X: x - size/2, Y: y - size/2, W: size, H: size}, col, size*0.45)
 }
 
+// handCheckStroke paints one leg of a hand-drawn check mark as a smooth
+// tapered ribbon with a round nib.
 func handCheckStroke(pt *ui.Painter, x0, y0, x1, y1, width float32, col ui.Color) {
-	dx, dy := x1-x0, y1-y0
-	n := int(math.Hypot(float64(dx), float64(dy))/(float64(width)*0.5)) + 1
-	if n < 1 {
-		n = 1
-	}
-	for i := 0; i <= n; i++ {
-		t := float32(i) / float32(n)
-		handDab(pt, x0+dx*t, y0+dy*t, width, col)
-	}
+	seed := uint32(math.Float32bits(x0))*29 + uint32(math.Float32bits(y0))*13 +
+		uint32(math.Float32bits(x1))*5 + uint32(math.Float32bits(y1))
+	mdPenLine(pt, x0, y0, x1, y1, width, col, 0.22, seed, false)
 }

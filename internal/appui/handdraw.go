@@ -51,74 +51,214 @@ func handNoise(seed uint32, i int) float32 {
 
 func colAlpha(c ui.Color) float32 { return float32(c.A) / 255 }
 
-// handStrokeH paints an imperfect horizontal pen edge as a few joined
-// rounded segments with a gentle bow and a little drift. Primitive fills are
-// used on purpose: they keep large resizable frames out of Mygo's path mask
-// atlas, which otherwise grows with every new message height while streaming.
+// handPt is one sample of a pen stroke's centerline: its position plus the
+// half-width of the ink at that point. A stroke is painted as one closed
+// ribbon around a smooth centerline, so changes in direction and pressure
+// flow continuously instead of being stitched together from segments.
+type handPt struct{ x, y, hw float32 }
+
+const handMaxPts = 128
+
+type handScratch struct{ pts [handMaxPts]handPt }
+
+var handScratchPool = sync.Pool{New: func() any { return &handScratch{} }}
+
+func handSmooth01(v float32) float32 {
+	if v <= 0 {
+		return 0
+	}
+	if v >= 1 {
+		return 1
+	}
+	return v * v * (3 - 2*v)
+}
+
+func handUnit(dx, dy float32) (float32, float32) {
+	l := float32(math.Hypot(float64(dx), float64(dy)))
+	if l < 1e-4 {
+		return 0, 0
+	}
+	return dx / l, dy / l
+}
+
+// handFillRibbon fills one closed pen body around pts. Normals follow the
+// smoothed tangent at every sample, and round caps close the two ends with
+// a real nib tip rather than a squared-off block.
+func handFillRibbon(pt *ui.Painter, pts []handPt, col ui.Color, round bool) {
+	n := len(pts)
+	if n < 2 || col.A == 0 {
+		return
+	}
+	withHandPath(func(path *ui.Path) {
+		tx, ty := handUnit(pts[1].x-pts[0].x, pts[1].y-pts[0].y)
+		nx, ny := -ty, tx
+		hw := pts[0].hw
+		if round && hw > 0.25 {
+			const capSteps = 4
+			for i := 0; i <= capSteps; i++ {
+				a := -math.Pi/2 + math.Pi*float64(i)/capSteps
+				ax := pts[0].x + nx*hw*float32(math.Sin(a)) - tx*hw*float32(math.Cos(a))
+				ay := pts[0].y + ny*hw*float32(math.Sin(a)) - ty*hw*float32(math.Cos(a))
+				if i == 0 {
+					path.MoveTo(ax, ay)
+				} else {
+					path.LineTo(ax, ay)
+				}
+			}
+		} else {
+			path.MoveTo(pts[0].x+nx*hw, pts[0].y+ny*hw)
+		}
+		for i := 0; i < n; i++ {
+			var dx, dy float32
+			switch {
+			case i == 0:
+				dx, dy = pts[1].x-pts[0].x, pts[1].y-pts[0].y
+			case i == n-1:
+				dx, dy = pts[n-1].x-pts[n-2].x, pts[n-1].y-pts[n-2].y
+			default:
+				dx, dy = pts[i+1].x-pts[i-1].x, pts[i+1].y-pts[i-1].y
+			}
+			ux, uy := handUnit(dx, dy)
+			path.LineTo(pts[i].x-uy*pts[i].hw, pts[i].y+ux*pts[i].hw)
+		}
+		last := pts[n-1]
+		tx, ty = handUnit(last.x-pts[n-2].x, last.y-pts[n-2].y)
+		nx, ny = -ty, tx
+		hw = last.hw
+		if round && hw > 0.25 {
+			const capSteps = 4
+			for i := 0; i <= capSteps; i++ {
+				a := math.Pi * float64(i) / capSteps
+				ax := last.x + nx*hw*float32(math.Cos(a)) + tx*hw*float32(math.Sin(a))
+				ay := last.y + ny*hw*float32(math.Cos(a)) + ty*hw*float32(math.Sin(a))
+				path.LineTo(ax, ay)
+			}
+		} else {
+			path.LineTo(last.x-nx*hw, last.y-ny*hw)
+		}
+		for i := n - 1; i >= 0; i-- {
+			var dx, dy float32
+			switch {
+			case i == 0:
+				dx, dy = pts[1].x-pts[0].x, pts[1].y-pts[0].y
+			case i == n-1:
+				dx, dy = pts[n-1].x-pts[n-2].x, pts[n-1].y-pts[n-2].y
+			default:
+				dx, dy = pts[i+1].x-pts[i-1].x, pts[i+1].y-pts[i-1].y
+			}
+			ux, uy := handUnit(dx, dy)
+			path.LineTo(pts[i].x+uy*pts[i].hw, pts[i].y-ux*pts[i].hw)
+		}
+		path.Close()
+		pt.FillPath(path, col)
+	})
+}
+
+// handPressPhases anchors the slow swell of pen pressure along a stroke or
+// around a whole frame loop.
+type handPressPhases struct{ p1, p2, p3 float32 }
+
+func handPhases(seed uint32) handPressPhases {
+	return handPressPhases{
+		p1: handNoise(seed, 101) * 2 * math.Pi,
+		p2: handNoise(seed, 103) * 2 * math.Pi,
+		p3: handNoise(seed, 107) * 2 * math.Pi,
+	}
+}
+
+// at returns the pressure factor at s (0..1 along the stroke or the frame's
+// perimeter). Every piece of a frame samples the same function, so widths
+// agree exactly where an edge meets a rounded corner.
+func (ph handPressPhases) at(s float32) float32 {
+	ang := 2 * math.Pi * float64(s)
+	k := 1 +
+		0.15*float32(math.Sin(ang+float64(ph.p1))) +
+		0.06*float32(math.Sin(2*ang+float64(ph.p2))) +
+		0.025*float32(math.Sin(3*ang+float64(ph.p3)))
+	if k < 0.55 {
+		k = 0.55
+	}
+	return k
+}
+
+// handStrokeLineFull paints one flowing pen line between two points. The
+// centerline is a continuous curve of three low harmonics whose
+// displacement vanishes at both endpoints, so straight sections can meet
+// rounded corners without any visible seam or step. Width follows ph along
+// [s0, s0+ds], and (for standalone strokes) narrows smoothly into round nib
+// tips.
+func handStrokeLineFull(pt *ui.Painter, x0, y0, x1, y1, width float32, col ui.Color, wobble float32, seed uint32, taper, round bool, s0, ds float32, ph handPressPhases) {
+	if width <= 0 || col.A == 0 {
+		return
+	}
+	dx, dy := x1-x0, y1-y0
+	ln := float32(math.Hypot(float64(dx), float64(dy)))
+	if ln < 0.75 {
+		handDab(pt, x0, y0, width, col)
+		return
+	}
+	ux, uy := dx/ln, dy/ln
+	nx, ny := -uy, ux
+	n := int(ln/9) + 2
+	if n < 6 {
+		n = 6
+	}
+	if n > handMaxPts-4 {
+		n = handMaxPts - 4
+	}
+	sign := float32(1)
+	if handNoise(seed, 71) < 0 {
+		sign = -1
+	}
+	a1 := wobble * sign * (0.62 + 0.16*handNoise(seed, 11))
+	a2 := wobble * 0.20 * handNoise(seed, 23)
+	a3 := wobble * 0.08 * handNoise(seed, 37)
+	tip := float32(1)
+	taperFrac := float32(0)
+	if taper {
+		tip = 0.36
+		dist := ln * 0.09
+		if dist > 11 {
+			dist = 11
+		}
+		if dist < 2.2 {
+			dist = 2.2
+		}
+		if dist > ln*0.32 {
+			dist = ln * 0.32
+		}
+		taperFrac = dist / ln
+	}
+	buf := handScratchPool.Get().(*handScratch)
+	defer handScratchPool.Put(buf)
+	for i := 0; i < n; i++ {
+		t := float32(i) / float32(n-1)
+		ang := math.Pi * float64(t)
+		d := a1*float32(math.Sin(ang)) + a2*float32(math.Sin(2*ang)) + a3*float32(math.Sin(3*ang))
+		cx := x0 + dx*t + nx*d
+		cy := y0 + dy*t + ny*d
+		k := ph.at(s0 + ds*t)
+		if taper && taperFrac > 0 {
+			e := handSmooth01(t/taperFrac) * handSmooth01((1-t)/taperFrac)
+			k *= tip + (1-tip)*e
+		}
+		buf.pts[i] = handPt{x: cx, y: cy, hw: 0.5 * width * k}
+	}
+	handFillRibbon(pt, buf.pts[:n], col, round)
+}
+
+// handStrokeLineEx is the standalone stroke: tapered at both ends with round
+// nib caps.
+func handStrokeLineEx(pt *ui.Painter, x0, y0, x1, y1, width float32, col ui.Color, wobble float32, seed uint32) {
+	handStrokeLineFull(pt, x0, y0, x1, y1, width, col, wobble, seed, true, true, 0, 1, handPhases(seed))
+}
+
+// handStrokeH paints a flowing horizontal pen line from x0 to x1.
 func handStrokeH(pt *ui.Painter, x0, x1, y, width float32, col ui.Color, wobble float32, seed uint32) {
 	if x1 < x0 {
 		x0, x1 = x1, x0
 	}
-	ln := x1 - x0
-	if ln < 2 || width <= 0 {
-		return
-	}
-	segs := int(ln/30) + 2
-	if segs < 2 {
-		segs = 2
-	}
-	if segs > 22 {
-		segs = 22
-	}
-	sign := handNoise(seed, 71)
-	if sign >= 0 {
-		sign = 1
-	} else {
-		sign = -1
-	}
-	// Two harmonics make the stroke wander like a real pen: one broad bow
-	// plus a slower secondary wave, with a little pressure variation so the
-	// line is never a constant-width ruler stroke.
-	amp := wobble * (0.95 + 0.22*absFloat(handNoise(seed, 17)))
-	phase := handNoise(seed, 23) * 1.7
-	bow := amp * sign
-	at := func(t float32, idx int) float32 {
-		mid := float32(math.Sin(math.Pi * float64(t)))
-		wave := float32(math.Sin(math.Pi*2.35*float64(t) + float64(phase)))
-		drift := handNoise(seed+uint32(idx)*7, 3) * wobble * 0.30
-		return y + bow*mid + wobble*0.34*wave + drift
-	}
-	press := func(t float32, idx int) float32 {
-		k := 1 + 0.24*float32(math.Sin(float64(t)*math.Pi*2.1+float64(phase)*0.6)) +
-			handNoise(seed+uint32(idx)*13, 9)*0.13
-		if t < 0.07 || t > 0.93 {
-			k *= 0.84 // the nib lifts slightly at both ends
-		}
-		return k
-	}
-	for i := 0; i < segs; i++ {
-		t0 := float32(i) / float32(segs)
-		t1 := float32(i+1) / float32(segs)
-		ya, yb := at((t0+t1)/2, i), at(t1, i+1)
-		if i == 0 {
-			ya = at(t0, i)
-		}
-		if i == segs-1 {
-			yb = at(t1, i+1)
-		}
-		sx := x0 + ln*t0
-		sw := ln*(t1-t0) + width*0.9
-		if i > 0 {
-			sx -= width * 0.4
-			sw += width * 0.4
-		}
-		pw := width * press((t0+t1)/2, i)
-		top, bot := ya, yb
-		if top > bot {
-			top, bot = bot, top
-		}
-		pt.Fill(ui.Rect{X: sx, Y: top - pw/2, W: sw, H: (bot - top) + pw}, col, pw*0.46)
-	}
+	handStrokeLineEx(pt, x0, y, x1, y, width, col, wobble, seed)
 }
 
 // handStrokeV is the vertical sibling of handStrokeH.
@@ -126,108 +266,58 @@ func handStrokeV(pt *ui.Painter, x, y0, y1, width float32, col ui.Color, wobble 
 	if y1 < y0 {
 		y0, y1 = y1, y0
 	}
-	ln := y1 - y0
-	if ln < 2 || width <= 0 {
+	handStrokeLineEx(pt, x, y0, x, y1, width, col, wobble, seed)
+}
+
+// handCornerArc paints one smooth rounded pen turn. Both ends run a hair
+// past the tangent points along the adjacent edges so the ink joins without
+// a gap or a blunt splice. Radial wander and pressure follow the frame's
+// shared perimeter parameter, keeping the turn continuous with the edges.
+func handCornerArc(pt *ui.Painter, cx, cy, rad, a0, width float32, col ui.Color, wobble float32, seed uint32, s0, ds float32, ph handPressPhases) {
+	if width <= 0 || col.A == 0 || rad < 1.6 {
 		return
 	}
-	segs := int(ln/30) + 2
-	if segs < 2 {
-		segs = 2
+	const overshoot = 0.32
+	delta := overshoot / rad
+	span := float32(math.Pi/2) + 2*delta
+	arcLen := rad * span
+	n := int(arcLen/3.5) + 4
+	if n < 5 {
+		n = 5
 	}
-	if segs > 22 {
-		segs = 22
+	if n > 24 {
+		n = 24
 	}
-	sign := handNoise(seed+19, 72)
-	if sign >= 0 {
-		sign = 1
-	} else {
+	sign := float32(1)
+	if handNoise(seed, 31) < 0 {
 		sign = -1
 	}
-	amp := wobble * (0.95 + 0.22*absFloat(handNoise(seed+19, 17)))
-	phase := handNoise(seed+19, 23) * 1.7
-	bow := amp * sign
-	at := func(t float32, idx int) float32 {
-		mid := float32(math.Sin(math.Pi * float64(t)))
-		wave := float32(math.Sin(math.Pi*2.35*float64(t) + float64(phase)))
-		drift := handNoise(seed+uint32(idx)*11, 5) * wobble * 0.30
-		return x + bow*mid + wobble*0.34*wave + drift
+	amp := wobble * 0.55
+	a2 := wobble * 0.16 * handNoise(seed, 29)
+	buf := handScratchPool.Get().(*handScratch)
+	defer handScratchPool.Put(buf)
+	for i := 0; i < n; i++ {
+		t := float32(i) / float32(n-1)
+		a := float64(a0-delta) + float64(span*t)
+		d := amp*sign*float32(math.Sin(math.Pi*float64(t))) + a2*float32(math.Sin(2*math.Pi*float64(t)))
+		rr := rad + d
+		u := (t*span - delta) / (float32(math.Pi) / 2)
+		if u < 0 {
+			u = 0
+		}
+		if u > 1 {
+			u = 1
+		}
+		buf.pts[i] = handPt{x: cx + rr*float32(math.Cos(a)), y: cy + rr*float32(math.Sin(a)), hw: 0.5 * width * ph.at(s0+ds*u)}
 	}
-	press := func(t float32, idx int) float32 {
-		k := 1 + 0.24*float32(math.Sin(float64(t)*math.Pi*2.1+float64(phase)*0.6)) +
-			handNoise(seed+uint32(idx)*13, 9)*0.13
-		if t < 0.07 || t > 0.93 {
-			k *= 0.84
-		}
-		return k
-	}
-	for i := 0; i < segs; i++ {
-		t0 := float32(i) / float32(segs)
-		t1 := float32(i+1) / float32(segs)
-		xa, xb := at((t0+t1)/2, i), at(t1, i+1)
-		if i == 0 {
-			xa = at(t0, i)
-		}
-		if i == segs-1 {
-			xb = at(t1, i+1)
-		}
-		sy := y0 + ln*t0
-		sh := ln*(t1-t0) + width*0.9
-		if i > 0 {
-			sy -= width * 0.4
-			sh += width * 0.4
-		}
-		pw := width * press((t0+t1)/2, i)
-		lft, rgt := xa, xb
-		if lft > rgt {
-			lft, rgt = rgt, lft
-		}
-		pt.Fill(ui.Rect{X: lft - pw/2, Y: sy, W: (rgt - lft) + pw, H: sh}, col, pw*0.46)
-	}
+	handFillRibbon(pt, buf.pts[:n], col, false)
 }
 
-func absFloat(v float32) float32 {
-	if v < 0 {
-		return -v
-	}
-	return v
-}
-
-// handCornerArc draws one small rounded pen turn via a cached tiny path mask.
-// Radius is quantized so all frames share a handful of mask shapes instead of
-// allocating one full-size mask per resized card.
-func handCornerArc(pt *ui.Painter, r ui.Rect, rad float32, corner int, width float32, col ui.Color) {
+// handPaintFrameLoop paints one rounded rectangular pen loop: four flowing
+// edges plus four smooth turns, sampled along one shared perimeter
+// parameter so position, tangent and pressure agree at every joint.
+func handPaintFrameLoop(pt *ui.Painter, r ui.Rect, radius, wobble, inset, width float32, col ui.Color, seed uint32) {
 	if width <= 0 || col.A == 0 {
-		return
-	}
-	q := float32(int(rad + 0.5))
-	if q < 2 {
-		return
-	}
-	if q > 16 {
-		q = 16
-	}
-	left, top, right, bottom := r.X, r.Y, r.X+r.W, r.Y+r.H
-	withHandPath(func(path *ui.Path) {
-		switch corner {
-		case 0:
-			path.MoveTo(left, top+q)
-			path.QuadTo(left, top, left+q, top)
-		case 1:
-			path.MoveTo(right-q, top)
-			path.QuadTo(right, top, right, top+q)
-		case 2:
-			path.MoveTo(right, bottom-q)
-			path.QuadTo(right, bottom, right-q, bottom)
-		case 3:
-			path.MoveTo(left+q, bottom)
-			path.QuadTo(left, bottom, left, bottom-q)
-		}
-		pt.StrokePath(path, width, col)
-	})
-}
-
-func handStrokeFrame(pt *ui.Painter, r ui.Rect, radius, wobble float32, seed uint32, inset, width float32, col ui.Color, ghost bool) {
-	if r.W < 6 || r.H < 6 {
 		return
 	}
 	left, top := r.X+inset, r.Y+inset
@@ -243,44 +333,63 @@ func handStrokeFrame(pt *ui.Painter, r ui.Rect, radius, wobble float32, seed uin
 	if rad > h/2 {
 		rad = h / 2
 	}
-	if rad < 0 {
+	if rad < 2.1 {
 		rad = 0
 	}
-	edge := float32(0)
-	if rad >= 2 {
-		edge = rad * 0.72
+	hwLen, hhLen := w-2*rad, h-2*rad
+	arcLen := rad * float32(math.Pi) / 2
+	perim := 2*hwLen + 2*hhLen + 4*arcLen
+	if perim <= 0 {
+		return
 	}
-	// slightly asymmetric edge endpoints, like a pen lifting at each corner
-	j := func(i int, sc float32) float32 { return handNoise(seed+uint32(i)*3, i) * wobble * sc }
-	handStrokeH(pt, left+edge+j(1, 0.5), right-edge+j(2, 0.5), top+j(3, 0.45), width, col, wobble, seed+1)
-	handStrokeH(pt, left+edge+j(4, 0.5), right-edge+j(5, 0.5), bottom+j(6, 0.45), width, col, wobble, seed+2)
-	handStrokeV(pt, left+j(7, 0.5), top+edge+j(8, 0.5), bottom-edge+j(9, 0.5), width, col, wobble, seed+3)
-	handStrokeV(pt, right+j(10, 0.5), top+edge+j(11, 0.5), bottom-edge+j(12, 0.5), width, col, wobble, seed+4)
-	if edge > 0 {
-		fr := ui.Rect{X: left, Y: top, W: w, H: h}
-		for corner := 0; corner < 4; corner++ {
-			handCornerArc(pt, fr, rad, corner, width, col)
-		}
+	ph := handPhases(seed)
+	s := float32(0)
+	step := func(length float32) (float32, float32) {
+		s0 := s / perim
+		ds := length / perim
+		s += length
+		return s0, ds
 	}
+	// Walk clockwise from the top-left tangent: top, TR, right, BR, bottom,
+	// BL, left, TL. Edges use flat ends; the turns overlap them by a hair.
+	s0, ds := step(hwLen)
+	handStrokeLineFull(pt, left+rad, top, right-rad, top, width, col, wobble, seed+1, false, false, s0, ds, ph)
+	s0, ds = step(arcLen)
+	handCornerArc(pt, right-rad, top+rad, rad, 1.5*math.Pi, width, col, wobble*0.62, seed+12, s0, ds, ph)
+	s0, ds = step(hhLen)
+	handStrokeLineFull(pt, right, top+rad, right, bottom-rad, width, col, wobble, seed+3, false, false, s0, ds, ph)
+	s0, ds = step(arcLen)
+	handCornerArc(pt, right-rad, bottom-rad, rad, 2*math.Pi, width, col, wobble*0.62, seed+13, s0, ds, ph)
+	s0, ds = step(hwLen)
+	handStrokeLineFull(pt, right-rad, bottom, left+rad, bottom, width, col, wobble, seed+2, false, false, s0, ds, ph)
+	s0, ds = step(arcLen)
+	handCornerArc(pt, left+rad, bottom-rad, rad, 2.5*math.Pi, width, col, wobble*0.62, seed+14, s0, ds, ph)
+	s0, ds = step(hhLen)
+	handStrokeLineFull(pt, left, bottom-rad, left, top+rad, width, col, wobble, seed+4, false, false, s0, ds, ph)
+	s0, ds = step(arcLen)
+	handCornerArc(pt, left+rad, top+rad, rad, 3*math.Pi, width, col, wobble*0.62, seed+11, s0, ds, ph)
+}
+
+func handStrokeFrame(pt *ui.Painter, r ui.Rect, radius, wobble float32, seed uint32, inset, width float32, col ui.Color, ghost bool) {
+	if r.W < 6 || r.H < 6 {
+		return
+	}
+	handPaintFrameLoop(pt, r, radius, wobble, inset, width, col, seed)
 	if !ghost {
 		return
 	}
-	// Faint graphite second pass: edges only so it stays cheap and quiet.
+	// Faint graphite second pass: a thinner, lighter line that wanders a
+	// little more, drawn slightly inside the ink pass.
 	gcol := col.Alpha(colAlpha(col) * 0.30)
 	gw := width * 0.52
-	gi := inset + 0.55
-	gl, gt := r.X+gi, r.Y+gi
-	gr, gb := r.X+r.W-gi, r.Y+r.H-gi
-	gwob := wobble * 1.35
-	gseed := seed + 97
-	ge := edge
-	if ge > 0 {
-		ge = ge * 0.9
+	if gw < 0.7 {
+		gw = 0.7
 	}
-	handStrokeH(pt, gl+ge, gr-ge, gt, gw, gcol, gwob, gseed+1)
-	handStrokeH(pt, gl+ge, gr-ge, gb, gw, gcol, gwob, gseed+2)
-	handStrokeV(pt, gl, gt+ge, gb-ge, gw, gcol, gwob, gseed+3)
-	handStrokeV(pt, gr, gt+ge, gb-ge, gw, gcol, gwob, gseed+4)
+	grad := radius - 0.6
+	if grad < 0 {
+		grad = 0
+	}
+	handPaintFrameLoop(pt, r, grad, wobble*1.35, inset+0.6, gw, gcol, seed+97)
 }
 
 // handPaintOutline paints the wobbly pen frame for an element box.
@@ -368,34 +477,15 @@ func handRuleIndent(c *ui.Context, p palette, seed uint32, left float32) ui.Elem
 	return box
 }
 
-// handDashLine paints an arbitrary slanted pen stroke from overlapping round
-// dabs. It is reserved for small doodles; long card edges use the segmented
-// horizontal/vertical helpers so no large raster masks are ever allocated.
+// handDashLine paints a short slanted pen stroke as one flowing ribbon.
+// It is used for small doodles (pencil bodies, folded-paper edges, ticks).
 func handDashLine(pt *ui.Painter, x0, y0, x1, y1, width float32, col ui.Color) {
 	if width <= 0 || col.A == 0 {
 		return
 	}
-	dx, dy := x1-x0, y1-y0
-	ln := float32(math.Hypot(float64(dx), float64(dy)))
-	if ln < 0.5 {
-		return
-	}
-	step := width * 0.60
-	if step < 1.15 {
-		step = 1.15
-	}
-	n := int(ln/step) + 1
-	if n > 90 {
-		n = 90
-	}
-	if n < 1 {
-		n = 1
-	}
-	for i := 0; i <= n; i++ {
-		t := float32(i) / float32(n)
-		x, y := x0+dx*t, y0+dy*t
-		pt.Fill(ui.Rect{X: x - width/2, Y: y - width/2, W: width, H: width}, col, width*0.48)
-	}
+	seed := uint32(math.Float32bits(x0))*31 + uint32(math.Float32bits(y0))*17 +
+		uint32(math.Float32bits(x1))*7 + uint32(math.Float32bits(y1))*3
+	handStrokeLineEx(pt, x0, y0, x1, y1, width, col, 0.45, seed)
 }
 
 // handDab paints one little rounded pen dot.
@@ -447,7 +537,7 @@ func paintHandHatch(pt *ui.Painter, p palette, r ui.Rect, seed uint32) {
 		x1 := r.X + r.W - 7 - float32(i)*4.5 + handNoise(seed+uint32(i), 0)*1.2
 		y := r.Y + r.H - 5.5 - float32(i)*2.6
 		ln := 6.5 + float32(i)*2.8
-		handStrokeH(pt, x1-ln, x1, y, 1.05, col, 0.75, seed+uint32(i)*5)
+		handStrokeH(pt, x1-ln, x1, y, 1.05, col, 0.45, seed+uint32(i)*5)
 	}
 }
 

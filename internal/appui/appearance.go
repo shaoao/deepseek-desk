@@ -169,7 +169,7 @@ func (a *App) settingsAccentPicker(c *ui.Context, p palette, s model.Settings) {
 				wrap.Children(func() {
 					ui.Box(c).Size(19, 19).Radius(9.5).Background(col).Center().Children(func() {
 						if on {
-							ui.Icon(c, iconCheck).Size(11, 11).TextColor(accentInkFor(col))
+							appIcon(c, iconCheck, 11, accentInkFor(col))
 						}
 					})
 				})
@@ -209,7 +209,7 @@ func (a *App) settingsAccentPicker(c *ui.Context, p palette, s model.Settings) {
 			sc := add.AnimateTo("sc", pickF(add.Hovered(), 1.1, 1.0), motionHover)
 			add.Scale(sc, sc)
 			add.Children(func() {
-				plus := ui.Icon(c, iconPlus).Size(14, 14).TextColor(pickColor(open, p.accent, p.muted))
+				plus := appIcon(c, iconPlus, 14, pickColor(open, p.accent, p.muted))
 				plus.Rotate(rot)
 			})
 		})
@@ -291,7 +291,7 @@ func (a *App) accentPickerOverlay(c *ui.Context, p palette, s model.Settings) {
 						cell.Scale(sc, sc)
 						cell.Children(func() {
 							if isOn {
-								ui.Icon(c, iconCheck).Size(12, 12).TextColor(accentInkFor(ui.Hex(hex)))
+								appIcon(c, iconCheck, 12, accentInkFor(ui.Hex(hex)))
 							}
 						})
 					}
@@ -361,7 +361,7 @@ func (a *App) fontSelectButton(c *ui.Context, p palette, key, menu, label, value
 	btn.Children(func() {
 		ui.Text(c, value).FontSize(12).FontWeight(520).LineHeight(1).TextColor(p.text).
 			MaxLines(1).Grow(1)
-		ui.Icon(c, iconChevronD).Size(11, 11).TextColor(p.faint).Rotate(rot)
+		appIcon(c, iconChevronD, 11, p.faint).Rotate(rot)
 	})
 	if open {
 		if b := btn.Bounds(); b.W > 0 {
@@ -545,7 +545,7 @@ func (a *App) fontMenuOverlay(c *ui.Context, p palette, s model.Settings) {
 						wtxt.FontWeight(opt.Value)
 					}
 					if active {
-						ui.Icon(c, iconCheck).Size(12, 12).TextColor(p.accent)
+						appIcon(c, iconCheck, 12, p.accent)
 					}
 				})
 			}
@@ -555,7 +555,7 @@ func (a *App) fontMenuOverlay(c *ui.Context, p palette, s model.Settings) {
 		searchWrap := ui.Row(c).FillWidth().Height(32).AlignItems(ui.Center).Gap(7).
 			Padding(0, 9).Radius(8).Background(p.bg).Border(1, p.border)
 		searchWrap.Children(func() {
-			ui.Icon(c, iconSearch).Size(12, 12).TextColor(p.faint)
+			appIcon(c, iconSearch, 12, p.faint)
 			inp := ui.TextInputBase(c.Key("font-search"), &a.fontQuery).Grow(1).Height(24).
 				FontSize(12).TextColor(p.text).Placeholder(T("搜索字体名称")).PlaceholderColor(p.faint)
 			if a.fontFocus && open {
@@ -639,7 +639,7 @@ func (a *App) fontMenuOverlay(c *ui.Context, p palette, s model.Settings) {
 							t.Font(o.name)
 						}
 						if active {
-							ui.Icon(c, iconCheck).Size(12, 12).TextColor(p.accent)
+							appIcon(c, iconCheck, 12, p.accent)
 						}
 					})
 				}
@@ -854,7 +854,7 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 									}
 									toggle.Background(toggle.AnimateColor("rel-more-bg", bgT, motionHover))
 									toggle.Children(func() {
-										ui.Icon(c, iconChevronD).Size(11, 11).TextColor(p.accent)
+										appIcon(c, iconChevronD, 11, p.accent)
 										ui.Text(c, toggleLabel).FontSize(12).FontWeight(560).
 											LineHeight(1).TextColor(p.accent).MaxLines(1)
 									})

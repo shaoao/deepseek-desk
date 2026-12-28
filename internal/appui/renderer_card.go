@@ -781,7 +781,7 @@ func cardProgressBar(c *ui.Context, p palette, frac float32) {
 
 // cardCircleButton renders a minimal circular icon button with hover/press
 // feedback for card navigation.
-func cardCircleButton(c *ui.Context, p palette, icon *ui.SVG, label string, rotate float32, enabled bool, onClick func()) {
+func cardCircleButton(c *ui.Context, p palette, icon *iconDef, label string, rotate float32, enabled bool, onClick func()) {
 	btn := ui.Box(c).Size(30, 30).Radius(15).Center().Cursor(ui.CursorPointer).Label(label).Tooltip(label)
 	if !enabled {
 		btn.Cursor(ui.CursorDefault).Opacity(0.35)
@@ -799,7 +799,7 @@ func cardCircleButton(c *ui.Context, p palette, icon *ui.SVG, label string, rota
 		if enabled && btn.Hovered() {
 			col = p.text
 		}
-		ic := ui.Icon(c, icon).Size(13, 13).TextColor(col)
+		ic := appIcon(c, icon, 13, col)
 		if rotate != 0 {
 			ic.Rotate(rotate)
 		}
@@ -892,9 +892,9 @@ func (a *App) renderCardQuiz(c *ui.Context, p palette, st *rendererUIState, spec
 					})
 					ui.Text(c, opt).FontSize(13).LineHeight(1.5).TextColor(pickColor(done && !correct && !selected, p.faint, fg)).Grow(1)
 					if done && correct {
-						ui.Icon(c, iconCheck).Size(14, 14).TextColor(p.ok)
+						appIcon(c, iconCheck, 14, p.ok)
 					} else if done && selected && !correct {
-						ui.Icon(c, iconX).Size(13, 13).TextColor(p.danger)
+						appIcon(c, iconX, 13, p.danger)
 					}
 				})
 			}
@@ -1162,7 +1162,7 @@ func (a *App) renderCardRecipe(c *ui.Context, p palette, st *rendererUIState, sp
 				if checked {
 					box.Background(p.accent)
 					box.Children(func() {
-						ui.Icon(c, iconCheck).Size(10, 10).TextColor(p.inverseText)
+						appIcon(c, iconCheck, 10, p.inverseText)
 					})
 				}
 				ui.Text(c, ing.Name).FontSize(13).TextColor(pickColor(checked, p.faint, p.text)).Grow(1)
@@ -1428,7 +1428,7 @@ func (a *App) renderCardChecklist(c *ui.Context, p palette, st *rendererUIState,
 				if checked {
 					box.Background(p.accent)
 					box.Children(func() {
-						ui.Icon(c, iconCheck).Size(11, 11).TextColor(p.inverseText)
+						appIcon(c, iconCheck, 11, p.inverseText)
 					})
 				}
 				ui.Text(c, it.Text).FontSize(13.5).LineHeight(1.5).TextColor(pickColor(checked, p.faint, p.text)).Grow(1)

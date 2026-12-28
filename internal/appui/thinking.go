@@ -168,18 +168,18 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 				a.redraw()
 			})
 			hdr.Children(func() {
-				ui.Icon(c, iconSpark).Size(14, 14).TextColor(p.muted)
+				appIcon(c, iconSpark, 14, p.muted)
 				ui.Text(c, label).FontSize(12.5).FontWeight(560).TextColor(p.muted)
 				if liveThinking {
 					breathingDot(c, p, 4, 4, 0, p.muted)
 				}
-				chev := ui.Icon(c, iconChevron)
+				chev := appIcon(c, iconChevron, 12, p.faint)
 				rotTarget := float32(0)
 				if open {
 					rotTarget = 90
 				}
 				rot := chev.AnimateTo("rot", rotTarget, motionThink)
-				chev.Size(12, 12).TextColor(p.faint).Rotate(rot)
+				chev.Rotate(rot)
 			})
 			ui.Spacer(c)
 			copied := a.copiedID == m.ID && m.ID != ""
@@ -251,8 +251,7 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 							if hot {
 								mc = p.accent
 							}
-							ui.Icon(c, ic).Absolute().Left(0).Top(3).Size(14, 14).
-								TextColor(mc).IgnoreInput(true)
+							appIcon(c, ic, 14, mc).Absolute().Left(0).Top(3).IgnoreInput(true)
 						}
 						ui.Column(c).FillWidth().Padding(0, 0, 0, 16).Children(content)
 					})
@@ -452,7 +451,7 @@ func (a *App) renderOpenPages(c *ui.Context, p palette, m model.Message, n int, 
 						title.TextColor(col)
 					}
 					if link != "" {
-						ui.Icon(c, iconArrowUR).Size(10, 10).TextColor(p.faint)
+						appIcon(c, iconArrowUR, 10, p.faint)
 					}
 				})
 			}

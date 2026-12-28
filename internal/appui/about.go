@@ -7,7 +7,7 @@ import (
 )
 
 type aboutCapability struct {
-	icon  *ui.SVG
+	icon  *iconDef
 	title string
 	desc  string
 }
@@ -57,7 +57,7 @@ func (a *App) settingsAbout(c *ui.Context, p palette) {
 				}
 				btn.Background(btn.AnimateColor("upd-search-bg", bgT, motionHover))
 				btn.Children(func() {
-					ui.Icon(c, iconRefresh).Size(11, 11).TextColor(p.accentInk)
+					appIcon(c, iconRefresh, 11, p.accentInk)
 					ui.Text(c, T("检查更新")).FontSize(11.5).FontWeight(600).TextColor(p.accentInk)
 				})
 			})
@@ -77,7 +77,7 @@ func (a *App) settingsAbout(c *ui.Context, p palette) {
 		Padding(6, 0, 2, 0).Transition(*enter(0)).Children(func() {
 		ui.Box(c).Size(54, 54).Radius(15).Center().Background(p.accent).
 			Shadow(0, 8, 22, 0, p.accent.Alpha(0.28)).Children(func() {
-			ui.Icon(c, iconSpark).Size(27, 27).TextColor(p.accentInk)
+			appIcon(c, iconSpark, 27, p.accentInk)
 		})
 		ui.Text(c, "DeepMac").FontSize(22).FontWeight(700).LetterSpacing(-0.4).TextColor(p.text)
 		ui.Text(c, T("原生渲染 · 本地优先 · 轻快干净")).FontSize(12).TextColor(p.muted)
@@ -117,7 +117,7 @@ func (a *App) settingsAbout(c *ui.Context, p palette) {
 				tile := ui.Box(c).Size(28, 28).Radius(8).Center().
 					Background(row.AnimateColor("cap-tile", p.accent.Alpha(0.11), motionHover))
 				tile.Children(func() {
-					ui.Icon(c, cp.icon).Size(15, 15).TextColor(p.accent)
+					appIcon(c, cp.icon, 15, p.accent)
 				})
 				ui.Column(c).Grow(1).Gap(1).Children(func() {
 					ui.Text(c, T(cp.title)).FontSize(12.5).FontWeight(600).TextColor(p.text)

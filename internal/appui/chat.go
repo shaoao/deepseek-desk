@@ -397,7 +397,7 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 							}
 							closeBtn.Background(closeBtn.AnimateColor("close-bg", bgT, motionHover))
 							closeBtn.Children(func() {
-								ui.Icon(c, iconX).Size(13, 13).TextColor(pick(closeHover, p.text, p.muted))
+								appIcon(c, iconX, 13, pick(closeHover, p.text, p.muted))
 							})
 						})
 					})
@@ -458,7 +458,7 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 									ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).
 										Padding(10, 4, 3, 8).Children(func() {
 										if g.Pinned {
-											ui.Icon(c, iconPin).Size(10, 10).TextColor(p.accent)
+											appIcon(c, iconPin, 10, p.accent)
 										}
 										ui.Text(c, sessionGroupDisplay(g.Label)).FontSize(11).FontWeight(600).LetterSpacing(0.4).
 											TextColor(p.faint)
@@ -596,7 +596,7 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 									if src := a.avatarSource(user.AvatarURL); src != nil {
 										ui.Image(c, src).Size(28, 28).Fit(ui.Cover)
 									} else {
-										ui.Icon(c, iconUser).Size(14, 14).TextColor(p.muted)
+										appIcon(c, iconUser, 14, p.muted)
 									}
 								})
 								ui.Column(c).Grow(1).Gap(2).Clip().Children(func() {
@@ -653,7 +653,7 @@ func (a *App) sidebarSelectButton(c *ui.Context, p palette, opacity float32) {
 	}
 	btn.Background(btn.AnimateColor("multi-bg", bgTarget, motionHover))
 	btn.Children(func() {
-		ui.Icon(c, iconMultiSelect).Size(14, 14).TextColor(pick(hovered && opacity >= 0.5, p.text, p.muted))
+		appIcon(c, iconMultiSelect, 14, pick(hovered && opacity >= 0.5, p.text, p.muted))
 	})
 }
 
@@ -758,7 +758,7 @@ func (a *App) selectActionBar(c *ui.Context, p palette, snap service.Snapshot) {
 	})
 }
 
-func (a *App) selectActionButton(c *ui.Context, p palette, key string, icon *ui.SVG, label string, enabled, danger bool, onClick func()) {
+func (a *App) selectActionButton(c *ui.Context, p palette, key string, icon *iconDef, label string, enabled, danger bool, onClick func()) {
 	row := ui.Row(c).Key(key).Grow(1).Height(36).Radius(10).AlignItems(ui.Center).
 		Justify(ui.Center).Gap(6).Label(label)
 	if enabled {
@@ -783,7 +783,7 @@ func (a *App) selectActionButton(c *ui.Context, p palette, key string, icon *ui.
 				fg = p.text
 			}
 		}
-		ui.Icon(c, icon).Size(14, 14).TextColor(fg)
+		appIcon(c, icon, 14, fg)
 		ui.Text(c, label).FontSize(12.5).FontWeight(560).TextColor(fg)
 	})
 }
@@ -1046,7 +1046,7 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 		})
 		main.Children(func() {
 			if s.Draft {
-				ui.Icon(c, iconCompose).Size(15, 15).TextColor(fg)
+				appIcon(c, iconCompose, 15, fg)
 			}
 			if !s.Draft && selT > 0.003 {
 				// Restored 0.6.48 checkbox layout: only mounted while the
@@ -1065,7 +1065,7 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 						Background(circleBg).Border(1.5, circleBorder).Center()
 					circle.Children(func() {
 						if checked {
-							ui.Icon(c, iconCheck).Size(11, 11).TextColor(p.accentInk)
+							appIcon(c, iconCheck, 11, p.accentInk)
 						}
 					})
 				})
@@ -1096,7 +1096,7 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 				ui.Text(c, "⌘N").FontSize(11).FontWeight(500).TextColor(col).Opacity(0.55)
 			}
 			if !s.Draft && s.Pinned && selT < 0.4 {
-				ui.Icon(c, iconPin).Size(11, 11).TextColor(p.accent)
+				appIcon(c, iconPin, 11, p.accent)
 			}
 		})
 		if !s.Draft && !a.selectMode && (selected || hovered || a.menuSession == s.ID) {
@@ -1199,7 +1199,7 @@ func (a *App) sessionMoreButton(c *ui.Context, p palette, s model.Session) {
 	fg := btn.AnimateColor("more-fg", pick(hovered || a.menuSession == s.ID, p.text, p.muted), motionHover)
 	btn.Background(bg)
 	btn.Children(func() {
-		ui.Icon(c, iconMore).Size(14, 14).TextColor(fg)
+		appIcon(c, iconMore, 14, fg)
 	})
 }
 
@@ -1230,7 +1230,7 @@ func (a *App) sessionDelete(c *ui.Context, p palette, s model.Session) {
 	fg := btn.AnimateColor("del-fg", pick(hovered, p.danger, p.faint), motionHover)
 	btn.Background(bg)
 	btn.Children(func() {
-		ui.Icon(c, iconTrash).Size(13, 13).TextColor(fg)
+		appIcon(c, iconTrash, 13, fg)
 	})
 }
 
@@ -1337,7 +1337,7 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 	})
 	for i, item := range []struct {
 		btn  ui.Element
-		icon *ui.SVG
+		icon *iconDef
 	}{
 		{reveal, iconSidebar},
 		{search, iconSearch},
@@ -1355,7 +1355,7 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 		item.btn.IgnoreInput(t <= 0.05)
 		item.btn.Disabled(t <= 0.5)
 		item.btn.Children(func() {
-			ui.Icon(c, item.icon).Size(16, 16).TextColor(p.muted)
+			appIcon(c, item.icon, 16, p.muted)
 		})
 	}
 }
@@ -1446,7 +1446,7 @@ func (a *App) chatHeader(c *ui.Context, p palette, snap service.Snapshot) {
 			if btn.Hovered() {
 				fg = p.text
 			}
-			ui.Icon(c, iconMini).Size(15, 15).TextColor(fg)
+			appIcon(c, iconMini, 15, fg)
 		})
 	})
 }
@@ -1612,7 +1612,7 @@ func (a *App) banner(c *ui.Context, p palette, kind, text, action string) {
 			Position:     true, Size: true,
 		}).MaxWidth(620).Background(p.surface).Border(1, p.borderStrong).Radius(14).
 			Padding(7, 8, 7, 13).Gap(9).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icon).Size(15, 15).TextColor(tone)
+			appIcon(c, icon, 15, tone)
 			ui.Text(c, text).FontSize(12.5).LineHeight(1.45).TextColor(p.text).Grow(1)
 			if action != "" {
 				inverse := action == "登录" || action == "去验证"
@@ -1881,7 +1881,7 @@ func (a *App) suggestionCard(c *ui.Context, p palette, q string, idx int, fullWi
 			ui.Text(c, T("试试这样问")).FontSize(11).LetterSpacing(0.1).TextColor(p.faint).Grow(1)
 			arrow := ui.Box(c).Size(22, 22).Radius(11).Background(p.surfaceHov).Center()
 			arrow.Children(func() {
-				ui.Icon(c, iconArrowUp).Size(12, 12).TextColor(p.muted).Rotate(45)
+				appIcon(c, iconArrowUp, 12, p.muted).Rotate(45)
 			})
 		})
 	})
@@ -2231,12 +2231,12 @@ func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot, kick 
 		arrow := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center()
 		arrow.Opacity(clamp01(1-m*1.5)).Rotate(m*90).Scale(1-0.35*m, 1-0.35*m)
 		arrow.Children(func() {
-			ui.Icon(c, iconArrowUp).Size(17, 17).TextColor(fg)
+			appIcon(c, iconArrowUp, 17, fg)
 		})
 		stop := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center()
 		stop.Opacity(clamp01(m*1.5-0.25)).Rotate((1-m)*-90).Scale(0.6+0.4*m, 0.6+0.4*m)
 		stop.Children(func() {
-			ui.Icon(c, iconStop).Size(16, 16).TextColor(fg)
+			appIcon(c, iconStop, 16, fg)
 		})
 	})
 }
@@ -2314,7 +2314,7 @@ func (a *App) scrollToEndButton(c *ui.Context, p palette, snap service.Snapshot)
 			})
 		}
 		inner.Children(func() {
-			ui.Icon(c, iconArrowDown).Size(16, 16).TextColor(p.text)
+			appIcon(c, iconArrowDown, 16, p.text)
 		})
 	})
 }

@@ -258,6 +258,7 @@ func (a *App) submitMini() {
 	a.miniNotice = ""
 	a.miniFocus = true
 	a.miniList.FollowEnd = true
+	a.miniList.ScrollToEndAnimated()
 	a.redraw()
 }
 
@@ -303,6 +304,7 @@ func (a *App) miniView(c *ui.Context) {
 		a.miniNotice = ""
 	}
 	a.miniList.FollowEnd = true
+	a.miniList.FollowAnimation = &ui.Smooth
 
 	// Filter to visible turns for a clean reading view, keeping each row's
 	// original index so send animations can match the message that was just
@@ -350,7 +352,7 @@ func (a *App) miniView(c *ui.Context) {
 					ui.Text(c, miniSessionTitle(snap)).FontSize(13).FontWeight(650).LetterSpacing(-0.15).
 						TextColor(p.text).MaxLines(1)
 				})
-				// Pin toggle: drop shadow-free accent tile when pinned.
+				// Pin toggle: neutral tile with an accent glyph when pinned.
 				pin := ui.Box(c).Key("mini-pin").Size(28, 28).Radius(9).Center().
 					Border(1, p.hairline).
 					Cursor(ui.CursorPointer).Tooltip(pickText(a.miniPinned, T("取消置顶"), T("窗口置顶"))).
@@ -362,15 +364,11 @@ func (a *App) miniView(c *ui.Context) {
 					a.redraw()
 				})
 				pinBg := p.surface
-				if a.miniPinned {
-					pinBg = p.accent.Alpha(0.14)
-				} else if pin.Hovered() {
+				if pin.Hovered() || a.miniPinned {
 					pinBg = p.surfaceHov
 				}
 				pin.Background(pin.AnimateColor("mini-pin-bg", pinBg, motionHover))
-				if a.miniPinned {
-					pin.BorderColor(p.accent.Alpha(0.28))
-				} else if pin.Hovered() {
+				if pin.Hovered() || a.miniPinned {
 					pin.BorderColor(p.borderStrong)
 				}
 				pin.Children(func() {
@@ -378,7 +376,7 @@ func (a *App) miniView(c *ui.Context) {
 					if a.miniPinned {
 						ic = iconPinFill
 					}
-					ui.Icon(c, ic).Size(14, 14).TextColor(pick(a.miniPinned, p.accent, p.muted))
+					appIcon(c, ic, 14, pick(a.miniPinned, p.accent, p.muted))
 				})
 				expand := ui.Box(c).Key("mini-expand").Size(28, 28).Radius(9).Center().
 					Cursor(ui.CursorPointer).Tooltip(T("恢复主窗口（Esc）")).Label(T("恢复主窗口（Esc）")).
@@ -387,7 +385,7 @@ func (a *App) miniView(c *ui.Context) {
 					expand.Background(p.surfaceHov)
 				}
 				expand.Children(func() {
-					ui.Icon(c, iconExpand).Size(12, 12).TextColor(p.muted)
+					appIcon(c, iconExpand, 12, p.muted)
 				})
 			})
 			// Only a live generation indicator belongs under the title; the
@@ -546,7 +544,7 @@ func (a *App) miniView(c *ui.Context) {
 			}
 			if a.miniNotice != "" {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(0, 2).Children(func() {
-					ui.Icon(c, iconAlert).Size(11, 11).TextColor(p.danger).Shrink(0)
+					appIcon(c, iconAlert, 11, p.danger).Shrink(0)
 					ui.Text(c, a.miniNotice).FontSize(10.5).LineHeight(1.35).TextColor(p.danger).Grow(1)
 				})
 			}
@@ -606,7 +604,7 @@ func (a *App) miniView(c *ui.Context) {
 							if canSend {
 								fg = p.accentInk
 							}
-							ui.Icon(c, iconArrowUp).Size(13, 13).TextColor(fg)
+							appIcon(c, iconArrowUp, 13, fg)
 						})
 					})
 				})
@@ -671,7 +669,7 @@ func (a *App) miniAttachmentsRow(c *ui.Context, p palette) {
 					ui.Image(c, att.Preview).Size(38, 38).Fit(ui.Cover)
 				} else {
 					ui.Column(c).Fill().Center().Children(func() {
-						ui.Icon(c, iconPage).Size(15, 15).TextColor(p.muted)
+						appIcon(c, iconPage, 15, p.muted)
 					})
 				}
 				// Image previews show instantly with no spinner or dim veil;
@@ -691,12 +689,12 @@ func (a *App) miniAttachmentsRow(c *ui.Context, p palette) {
 				if att.Err != "" {
 					ov := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
 						Background(ui.RGBA(0, 0, 0, 0.46))
-					ov.Children(func() { ui.Icon(c, iconAlert).Size(13, 13).TextColor(ui.Hex("#ff7b72")) })
+					ov.Children(func() { appIcon(c, iconAlert, 13, ui.Hex("#ff7b72")) })
 				}
 				rm := ui.Box(c).Size(16, 16).Radius(8).Center().Absolute().Right(1).Top(1).
 					Cursor(ui.CursorPointer).Label(T("移除附件 ") + att.Name).
 					Background(ui.RGBA(0, 0, 0, 0.62)).OnClick(func() { a.removeAttachment(att.Key) })
-				rm.Children(func() { ui.Icon(c, iconX).Size(8, 8).TextColor(ui.Hex("#ffffff")) })
+				rm.Children(func() { appIcon(c, iconX, 8, ui.Hex("#ffffff")) })
 			})
 		}
 	})
@@ -705,7 +703,7 @@ func (a *App) miniAttachmentsRow(c *ui.Context, p palette) {
 func (a *App) miniEmptyState(c *ui.Context, p palette, snap service.Snapshot) {
 	ui.Column(c).Fill().Center().Gap(10).Padding(28, 24).Children(func() {
 		tile := ui.Box(c).Size(48, 48).Radius(15).Background(p.accent.Alpha(0.12)).Center()
-		tile.Children(func() { ui.Icon(c, iconMini).Size(22, 22).TextColor(p.accent) })
+		tile.Children(func() { appIcon(c, iconMini, 22, p.accent) })
 		ui.Text(c, T("迷你阅读")).FontSize(15).FontWeight(650).TextColor(p.text)
 		ui.Text(c, T("这里会实时显示当前对话的回答，边看资料边提问，窗口始终置顶。")).
 			FontSize(11.5).LineHeight(1.55).TextColor(p.muted).TextAlign(ui.Center)

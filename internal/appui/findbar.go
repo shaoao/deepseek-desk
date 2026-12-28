@@ -269,7 +269,7 @@ func (a *App) findOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 				Background(p.surface).Border(1, p.borderStrong).
 				Shadow(0, 10, 28, 0, shadowColor(p, 0.28)).AlignItems(ui.Center).Gap(5)
 			bar.Children(func() {
-				ui.Icon(c, iconSearch).Size(14, 14).TextColor(p.accent).Shrink(0)
+				appIcon(c, iconSearch, 14, p.accent).Shrink(0)
 				inp := ui.TextInputBase(c.Key("find-input"), &a.findQuery).Grow(1).Height(30).
 					FontSize(13).TextColor(p.text).Placeholder(T("在对话中查找…")).
 					PlaceholderColor(p.faint).CaretWidth(1.5).CaretColor(p.accent).
@@ -334,7 +334,7 @@ func (a *App) findOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 				})
 				if count == 0 {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Padding(12, 14, 14, 14).Children(func() {
-						ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.faint)
+						appIcon(c, iconSearch, 13, p.faint)
 						ui.Text(c, T("当前对话中没有找到匹配内容")).FontSize(12).TextColor(p.muted)
 					})
 				} else {
@@ -380,7 +380,7 @@ func (a *App) findOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 											ui.Text(c, fmt.Sprintf(T("此消息出现 %d 次"), m.Count)).FontSize(10).TextColor(p.faint)
 										}
 									})
-									ui.Icon(c, iconChevron).Size(11, 11).TextColor(p.faint).Shrink(0).Margin(4, 0, 0, 0)
+									appIcon(c, iconChevron, 11, p.faint).Shrink(0).Margin(4, 0, 0, 0)
 								})
 							}
 						})
@@ -391,7 +391,7 @@ func (a *App) findOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 	})
 }
 
-func (a *App) findNavButton(c *ui.Context, p palette, key string, icon *ui.SVG, tip string, disabled bool, onClick func()) {
+func (a *App) findNavButton(c *ui.Context, p palette, key string, icon *iconDef, tip string, disabled bool, onClick func()) {
 	btn := ui.Box(c).Key(key).Size(28, 28).Radius(8).Center().Shrink(0).
 		Cursor(ui.CursorPointer).Label(tip).Tooltip(tip).OnClick(onClick)
 	if btn.Hovered() && !disabled {
@@ -402,6 +402,6 @@ func (a *App) findNavButton(c *ui.Context, p palette, key string, icon *ui.SVG, 
 		if disabled {
 			fg = p.border
 		}
-		ui.Icon(c, icon).Size(12, 12).TextColor(fg)
+		appIcon(c, icon, 12, fg)
 	})
 }

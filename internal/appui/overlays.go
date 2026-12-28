@@ -139,7 +139,7 @@ func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot
 	})
 }
 
-func (a *App) menuRow(c *ui.Context, p palette, key string, icon *ui.SVG, label string, danger bool, onClick func()) {
+func (a *App) menuRow(c *ui.Context, p palette, key string, icon *iconDef, label string, danger bool, onClick func()) {
 	row := ui.Row(c).Key("sess-menu-"+key).Height(34).FillWidth().Radius(8).
 		AlignItems(ui.Center).Gap(9).Padding(0, 10).
 		Cursor(ui.CursorPointer).Label(label).OnClick(onClick)
@@ -157,7 +157,7 @@ func (a *App) menuRow(c *ui.Context, p palette, key string, icon *ui.SVG, label 
 		} else if !hovered {
 			fg = p.muted
 		}
-		ui.Icon(c, icon).Size(14, 14).TextColor(fg)
+		appIcon(c, icon, 14, fg)
 		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(fg).Grow(1)
 	})
 }
@@ -479,7 +479,7 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 					AlignItems(ui.Center).Gap(8).Padding(0, 10, 0, 10).
 					Border(1, p.border).Radius(10)
 				field.Children(func() {
-					ui.Icon(c, iconSearch).Size(16, 16).TextColor(p.muted).Shrink(0)
+					appIcon(c, iconSearch, 16, p.muted).Shrink(0)
 					input := ui.TextInputBase(c, &a.searchQuery).Grow(1).Height(26).
 						FontSize(15.5).TextColor(p.text).Placeholder(T("搜索全部对话")).
 						PlaceholderColor(p.faint).CaretWidth(2).CaretColor(p.accent)
@@ -619,7 +619,7 @@ func (a *App) searchResultRow(c *ui.Context, p palette, snap service.Snapshot, i
 			}
 			circle := ui.Box(c).Size(34, 34).Radius(17).Center().Background(p.surfaceHov)
 			circle.Children(func() {
-				ui.Icon(c, icon).Size(16, 16).TextColor(p.muted)
+				appIcon(c, icon, 16, p.muted)
 				if item.Type == "message" && item.MessageRole == "USER" {
 					badge := ui.Box(c).Absolute().Right(-3).Bottom(-3).Size(17, 17).
 						Radius(8.5).Background(p.surface).Center().Clip()
@@ -628,7 +628,7 @@ func (a *App) searchResultRow(c *ui.Context, p palette, snap service.Snapshot, i
 							ui.Image(c, src).Size(15, 15).Fit(ui.Cover).Radius(7.5)
 						} else {
 							ui.Box(c).Size(15, 15).Radius(7.5).Background(p.accent).Center().Children(func() {
-								ui.Icon(c, iconUser).Size(9, 9).TextColor(ui.Hex("#ffffff"))
+								appIcon(c, iconUser, 9, ui.Hex("#ffffff"))
 							})
 						}
 					})

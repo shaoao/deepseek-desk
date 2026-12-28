@@ -467,7 +467,7 @@ func (a *App) renderCardHTML(c *ui.Context, p palette, spec *cardSpec, e *render
 			switch {
 			case snap.err != "":
 				ui.Column(c).Fill().Center().Gap(8).Padding(20, 20, 20, 20).Children(func() {
-					ui.Icon(c, iconAlert).Size(18, 18).TextColor(p.warn)
+					appIcon(c, iconAlert, 18, p.warn)
 					ui.Text(c, snap.err).FontSize(12).TextColor(p.muted).TextAlign(ui.Center).MaxWidth(320)
 				})
 			case snap.web != nil && !snap.web.IsDestroyed():

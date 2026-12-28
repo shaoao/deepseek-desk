@@ -452,7 +452,7 @@ func (a *App) organizingLine(c *ui.Context, p palette, snap service.Snapshot, m 
 	}
 	row.Children(func() {
 		if memory {
-			ui.Icon(c, iconMemory).Size(12, 12).TextColor(p.accent.Alpha(0.9))
+			appIcon(c, iconMemory, 12, p.accent.Alpha(0.9))
 			if working {
 				breathingDot(c, p, 4, 4, 0, p.accent)
 			}
@@ -534,7 +534,7 @@ func (a *App) renderCompareBar(c *ui.Context, p palette, snap service.Snapshot, 
 	ui.Row(c).Key("cmp-bar:" + m.ID).AlignItems(ui.Center).Gap(8).Height(26).Children(func() {
 		ui.Row(c).Height(24).Padding(0, 8).Radius(7).Background(p.surfaceHov).
 			AlignItems(ui.Center).Justify(ui.Center).Gap(4).Children(func() {
-			ui.Icon(c, iconSpark).Size(11, 11).TextColor(p.accent)
+			appIcon(c, iconSpark, 11, p.accent)
 			ui.Text(c, T("重新生成对比")).FontSize(11.5).FontWeight(560).
 				LineHeight(1).TextColor(p.muted).MaxLines(1)
 		})
@@ -984,7 +984,7 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 	}
 
 	ui.Row(c).Key("stats:" + m.ID).AlignItems(ui.Center).Gap(6).Height(18).Children(func() {
-		ui.Icon(c, iconSpark).Size(11, 11).TextColor(p.muted)
+		appIcon(c, iconSpark, 11, p.muted)
 		first := true
 		sep := func() {
 			if !first {
@@ -1050,7 +1050,7 @@ func (a *App) copyButton(c *ui.Context, p palette, m model.Message) {
 		if copied {
 			icon = iconCheck
 		}
-		ui.Icon(c, icon).Size(14, 14).TextColor(fg)
+		appIcon(c, icon, 14, fg)
 		if copied {
 			ui.Text(c, T("已复制")).FontSize(11.5).FontWeight(540).TextColor(fg)
 		}

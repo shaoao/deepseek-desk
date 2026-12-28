@@ -358,7 +358,7 @@ func TestShellStatusAndDuration(t *testing.T) {
 func TestShortcutIcon(t *testing.T) {
 	cases := []struct {
 		sc   model.Shortcut
-		want *ui.SVG
+		want *iconDef
 	}{
 		{model.Shortcut{Name: "translate"}, iconGlobe},
 		{model.Shortcut{Name: "x", Title: "总结一下"}, iconSliders},

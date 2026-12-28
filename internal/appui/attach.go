@@ -632,7 +632,7 @@ func (a *App) attachButton(c *ui.Context, p palette) {
 	sc := btn.AnimateTo("attach-press", pressScale(pressed), motionPress)
 	btn.Background(bg).Scale(sc, sc)
 	btn.Children(func() {
-		ui.Icon(c, iconPaperclip).Size(16, 16).TextColor(fg)
+		appIcon(c, iconPaperclip, 16, fg)
 	})
 }
 
@@ -666,7 +666,7 @@ func (a *App) attachmentChip(c *ui.Context, p palette, att *attachment) {
 			ui.Image(c, att.Preview).Size(58, 60).Fit(ui.Cover)
 		} else {
 			ui.Column(c).Fill().Center().Gap(3).Padding(4).Children(func() {
-				ui.Icon(c, iconPage).Size(18, 18).TextColor(p.muted)
+				appIcon(c, iconPage, 18, p.muted)
 				ui.Text(c, att.Name).FontSize(9.5).TextColor(p.muted).MaxLines(1)
 			})
 		}
@@ -690,7 +690,7 @@ func (a *App) attachmentChip(c *ui.Context, p palette, att *attachment) {
 			ov := ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center().
 				Background(ui.RGBA(0, 0, 0, 0.5))
 			ov.Children(func() {
-				ui.Icon(c, iconAlert).Size(16, 16).TextColor(ui.Hex("#ff7b72"))
+				appIcon(c, iconAlert, 16, ui.Hex("#ff7b72"))
 			})
 		}
 		// Remove badge stays inside the clipped chip so it is always visible
@@ -709,7 +709,7 @@ func (a *App) attachmentChip(c *ui.Context, p palette, att *attachment) {
 		rm.Background(rbg).Scale(rsc, rsc).
 			Border(1, ui.RGBA(255, 255, 255, 0.18))
 		rm.Children(func() {
-			ui.Icon(c, iconX).Size(11, 11).TextColor(ui.Hex("#ffffff"))
+			appIcon(c, iconX, 11, ui.Hex("#ffffff"))
 		})
 	})
 }
@@ -723,7 +723,7 @@ func (a *App) pastedAttachmentChip(c *ui.Context, p palette, att *attachment) {
 	chip.Children(func() {
 		iconBox := ui.Box(c).Size(30, 30).Radius(8).Center().Background(p.accent.Alpha(0.12))
 		iconBox.Children(func() {
-			ui.Icon(c, iconPage).Size(15, 15).TextColor(p.accent)
+			appIcon(c, iconPage, 15, p.accent)
 		})
 		ui.Column(c).Grow(1).Gap(1).Children(func() {
 			ui.Text(c, T("粘贴的长文本")).FontSize(12.5).FontWeight(560).TextColor(p.text).MaxLines(1)
@@ -745,7 +745,7 @@ func (a *App) pastedAttachmentChip(c *ui.Context, p palette, att *attachment) {
 			fgT = p.danger
 		}
 		rm.Background(rm.AnimateColor("prm-bg", bgT, motionHover)).Children(func() {
-			ui.Icon(c, iconX).Size(11, 11).TextColor(fgT)
+			appIcon(c, iconX, 11, fgT)
 		})
 	})
 }
@@ -861,7 +861,7 @@ func (a *App) fileChip(c *ui.Context, p palette, f model.FileInfo) {
 		row.Cursor(ui.CursorPointer).Label(T("打开附件：") + name).OnClick(func() { c.OpenURL(u) })
 	}
 	row.Children(func() {
-		ui.Icon(c, iconPage).Size(16, 16).TextColor(p.muted)
+		appIcon(c, iconPage, 16, p.muted)
 		ui.Column(c).Gap(1).Grow(1).Children(func() {
 			ui.Text(c, name).FontSize(12).FontWeight(540).TextColor(p.text).MaxLines(1)
 			if f.FileSize > 0 {

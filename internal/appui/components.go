@@ -30,7 +30,7 @@ func breathingDot(c *ui.Context, p palette, w, h float32, delay time.Duration, c
 
 // iconButton is a 28pt ghost button with layered background + press-scale
 // feedback. It stays quiet until hovered and never paints a border.
-func iconButton(c *ui.Context, p palette, icon *ui.SVG, size float32, label string, onClick func()) ui.Element {
+func iconButton(c *ui.Context, p palette, icon *iconDef, size float32, label string, onClick func()) ui.Element {
 	btn := ui.Box(c).Size(size, size).Radius(size * 0.3).Center().
 		Cursor(ui.CursorPointer).Label(label).OnClick(onClick)
 	hovered, pressed := btn.Hovered(), btn.Pressed()
@@ -46,14 +46,14 @@ func iconButton(c *ui.Context, p palette, icon *ui.SVG, size float32, label stri
 	btn.Background(bg).Scale(sc, sc)
 	btn.Children(func() {
 		px := size * 0.56
-		ui.Icon(c, icon).Size(px, px).TextColor(fg)
+		appIcon(c, icon, px, fg)
 	})
 	return btn
 }
 
 // toggleChip is the composer's mode pill: icon + label, inverse-solid when
 // on, quiet gray when off. Colors cross-fade in 120 ms.
-func toggleChip(c *ui.Context, p palette, icon *ui.SVG, label string, on bool, onClick func()) ui.Element {
+func toggleChip(c *ui.Context, p palette, icon *iconDef, label string, on bool, onClick func()) ui.Element {
 	row := ui.Row(c).Height(28).Padding(0, 10).Radius(14).Gap(5).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label).
 		OnClick(onClick)
@@ -79,7 +79,7 @@ func toggleChip(c *ui.Context, p palette, icon *ui.SVG, label string, on bool, o
 	row.BorderColor(row.AnimateColor("chip-ring", ring, motionHover)).Border(1, ring)
 	row.Background(bg).Scale(sc, sc)
 	row.Children(func() {
-		ui.Icon(c, icon).Size(13, 13).TextColor(fg)
+		appIcon(c, icon, 13, fg)
 		ui.Text(c, label).FontSize(12.5).FontWeight(520).TextColor(fg)
 	})
 	return row

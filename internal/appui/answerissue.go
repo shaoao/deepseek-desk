@@ -73,7 +73,7 @@ func (a *App) renderAnswerIssue(c *ui.Context, p palette, snap service.Snapshot,
 	row := ui.Row(c).Key("issue:"+m.ID).FillWidth().Padding(10, 12, 10, 12).Radius(12).
 		Gap(9).AlignItems(ui.Center).Background(accent.Alpha(0.10)).Border(1, accent.Alpha(0.28))
 	row.Children(func() {
-		ui.Icon(c, iconAlert).Size(16, 16).TextColor(accent)
+		appIcon(c, iconAlert, 16, accent)
 		ui.Text(c, text).FontSize(12.5).LineHeight(1.5).TextColor(p.text).Grow(1).Selectable()
 		if canAct && hasBody {
 			a.issueActionButton(c, p, "issue-continue", T("继续生成"), T("从被中断处继续生成"), func() {
@@ -103,7 +103,7 @@ func (a *App) issueActionButton(c *ui.Context, p palette, key, label, tip string
 	sc := btn.AnimateTo("issue-btn-press", pressScale(btn.Pressed()), motionPress)
 	btn.Background(bg).Scale(sc, sc)
 	btn.Children(func() {
-		ui.Icon(c, iconPlay).Size(11, 11).TextColor(fg)
+		appIcon(c, iconPlay, 11, fg)
 		ui.Text(c, label).FontSize(12).FontWeight(580).TextColor(fg)
 	})
 }

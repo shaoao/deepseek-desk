@@ -328,7 +328,7 @@ func (a *App) mentionPanelContent(c *ui.Context, p palette, snap service.Snapsho
 	a.mentionIdx = clampIdx(a.mentionIdx, len(items))
 	panel.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(5, 10, 5, 10).Children(func() {
-			ui.Icon(c, iconChat).Size(12, 12).TextColor(p.faint)
+			appIcon(c, iconChat, 12, p.faint)
 			ui.Text(c, T("引用会话")).FontSize(11).FontWeight(600).TextColor(p.faint)
 			if len(items) > 0 {
 				ui.Text(c, strconvItoa(len(items))).FontSize(10.5).TextColor(p.faint)
@@ -371,7 +371,7 @@ func (a *App) mentionPanelContent(c *ui.Context, p palette, snap service.Snapsho
 						if selected {
 							fg = p.accent
 						}
-						ui.Icon(c, iconChat).Size(14, 14).TextColor(fg)
+						appIcon(c, iconChat, 14, fg)
 						ui.Text(c, s.DisplayTitle()).FontSize(13).FontWeight(540).
 							TextColor(pickColor(selected, p.accent, p.text)).Grow(1).MaxLines(1)
 						if s.ID == snap.CurrentID {
@@ -392,7 +392,7 @@ func (a *App) slashPanelContent(c *ui.Context, p palette, snap service.Snapshot,
 	a.slashIdx = clampIdx(a.slashIdx, len(items))
 	panel.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Padding(5, 10, 5, 10).Children(func() {
-			ui.Icon(c, iconTerminal).Size(12, 12).TextColor(p.faint)
+			appIcon(c, iconTerminal, 12, p.faint)
 			ui.Text(c, T("指令")).FontSize(11).FontWeight(600).TextColor(p.faint).Grow(1)
 			ui.Text(c, T("↑↓ 选择 · Enter 选择 · Esc 取消")).FontSize(10.5).TextColor(p.faint)
 		})
@@ -532,12 +532,12 @@ type composerChip struct {
 	Name  string
 	Title string
 	Body  string
-	Icon  *ui.SVG
+	Icon  *iconDef
 }
 
 // shortcutIcon picks a quiet icon for a shortcut from its name or title, so
 // each chip reads at a glance without any configuration.
-func shortcutIcon(sc model.Shortcut) *ui.SVG {
+func shortcutIcon(sc model.Shortcut) *iconDef {
 	key := strings.ToLower(sc.Name + " " + sc.Title)
 	switch {
 	case strings.Contains(key, "trans"), strings.Contains(key, "译"):
@@ -625,7 +625,7 @@ func (a *App) composerChipsRow(c *ui.Context, p palette) {
 				Gap(5).AlignItems(ui.Center).Background(p.accent.Alpha(0.10)).
 				Label(T("指令：") + T(ch.Title))
 			chip.Children(func() {
-				ui.Icon(c, ch.Icon).Size(12, 12).TextColor(p.accent)
+				appIcon(c, ch.Icon, 12, p.accent)
 				ui.Text(c, T(ch.Title)).FontSize(11.5).FontWeight(540).TextColor(p.text).MaxLines(1)
 				x := ui.Box(c).Size(18, 18).Radius(9).Center().Cursor(ui.CursorPointer).
 					Label(T("移除指令 ") + T(ch.Title)).OnClick(func() { a.removeComposerChip(i) })
@@ -634,7 +634,7 @@ func (a *App) composerChipsRow(c *ui.Context, p palette) {
 					xbg = p.surfaceHov
 				}
 				x.Background(x.AnimateColor("chip-x-bg", xbg, motionHover)).Children(func() {
-					ui.Icon(c, iconX).Size(9, 9).TextColor(p.muted)
+					appIcon(c, iconX, 9, p.muted)
 				})
 			})
 		}
@@ -658,7 +658,7 @@ func (a *App) composerChipsRow(c *ui.Context, p palette) {
 					xbg = p.surfaceHov
 				}
 				x.Background(x.AnimateColor("mchip-x-bg", xbg, motionHover)).Children(func() {
-					ui.Icon(c, iconX).Size(9, 9).TextColor(p.muted)
+					appIcon(c, iconX, 9, p.muted)
 				})
 			})
 		}

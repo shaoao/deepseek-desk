@@ -249,7 +249,7 @@ func (a *App) renderChartPreview(c *ui.Context, p palette, st *rendererUIState, 
 	spec := e.chart
 	if spec == nil || len(spec.Labels) == 0 && len(spec.Links) == 0 {
 		ui.Column(c).FillWidth().Height(120).Center().Gap(6).Children(func() {
-			ui.Icon(c, iconUsage).Size(18, 18).TextColor(p.faint)
+			appIcon(c, iconUsage, 18, p.faint)
 			ui.Text(c, T("暂无可绘制的数据")).FontSize(12).TextColor(p.muted)
 		})
 		return
@@ -323,7 +323,7 @@ func (a *App) renderChartPreview(c *ui.Context, p palette, st *rendererUIState, 
 				ebg = p.surfaceHov
 			}
 			exp.Background(exp.AnimateColor("ce-bg", ebg, rendererHoverDur(c))).Children(func() {
-				ui.Icon(c, iconExpand).Size(13, 13).TextColor(p.muted)
+				appIcon(c, iconExpand, 13, p.muted)
 			})
 		})
 

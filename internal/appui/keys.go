@@ -21,7 +21,7 @@ type keyAction struct {
 	Label   string
 	Desc    string
 	Default string
-	Icon    *ui.SVG
+	Icon    *iconDef
 }
 
 var keyActions = []keyAction{
@@ -715,7 +715,7 @@ func (a *App) settingsKeys(c *ui.Context, p palette, snap service.Snapshot) {
 		intro := ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(11).Radius(16).Background(p.sidebarSolid).Padding(13, 14)
 		intro.Children(func() {
 			tile := ui.Box(c).Size(30, 30).Radius(9).Background(p.accent.Alpha(0.13)).Center().Shrink(0)
-			tile.Children(func() { ui.Icon(c, iconKeyboard).Size(15, 15).TextColor(p.accent) })
+			tile.Children(func() { appIcon(c, iconKeyboard, 15, p.accent) })
 			ui.Column(c).Grow(1).Gap(4).Children(func() {
 				ui.Text(c, T("快捷键总览与自定义")).FontSize(13).FontWeight(620).TextColor(p.text)
 				ui.Text(c, T("点击任意一行即可录制新的组合键；修改后立即生效，Esc 取消，Delete 清除绑定。")).FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
@@ -726,7 +726,7 @@ func (a *App) settingsKeys(c *ui.Context, p palette, snap service.Snapshot) {
 		a.settingsKeysGroup(c, p, snap, "global", T("全局快捷键"), T("应用在后台运行时同样生效"))
 		if a.globalShortcutErr != "" {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Padding(4, 3, 0, 3).Children(func() {
-				ui.Icon(c, iconAlert).Size(12, 12).TextColor(p.warn)
+				appIcon(c, iconAlert, 12, p.warn)
 				ui.Text(c, T("全局快捷键未生效，可能已被其他应用占用；请换一个组合。")).FontSize(11.5).LineHeight(1.4).TextColor(p.warn).Grow(1)
 			})
 		}
@@ -798,7 +798,7 @@ func (a *App) keyRow(c *ui.Context, p palette, def keyAction) {
 	row.Background(row.AnimateColor("key-row-bg", bgTarget, motionHover))
 	row.Children(func() {
 		tile := ui.Box(c).Size(28, 28).Radius(8).Center().Background(p.surfaceHov).Shrink(0)
-		tile.Children(func() { ui.Icon(c, def.Icon).Size(14, 14).TextColor(pick(hovered, p.accent, p.muted)) })
+		tile.Children(func() { appIcon(c, def.Icon, 14, pick(hovered, p.accent, p.muted)) })
 		ui.Column(c).Grow(1).Gap(2).Clip().Children(func() {
 			ui.Text(c, T(def.Label)).FontSize(13).FontWeight(540).TextColor(p.text).MaxLines(1)
 			ui.Text(c, T(def.Desc)).FontSize(11).LineHeight(1.35).TextColor(p.muted).MaxLines(1)
@@ -806,7 +806,7 @@ func (a *App) keyRow(c *ui.Context, p palette, def keyAction) {
 		acc := a.shortcutAccel(def.ID)
 		drawKeycaps(c, p, acc, 11)
 		if hovered {
-			ui.Icon(c, iconPencil).Size(11, 11).TextColor(p.faint).Shrink(0)
+			appIcon(c, iconPencil, 11, p.faint).Shrink(0)
 		}
 	})
 }
@@ -818,7 +818,7 @@ func (a *App) keyEditCard(c *ui.Context, p palette, def keyAction) {
 	card.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(9).Children(func() {
 			tile := ui.Box(c).Size(28, 28).Radius(8).Center().Background(p.accent.Alpha(0.14)).Shrink(0)
-			tile.Children(func() { ui.Icon(c, def.Icon).Size(14, 14).TextColor(p.accent) })
+			tile.Children(func() { appIcon(c, def.Icon, 14, p.accent) })
 			ui.Column(c).Grow(1).Gap(1).Clip().Children(func() {
 				ui.Text(c, fmt.Sprintf(T("为「%s」设置快捷键"), T(def.Label))).FontSize(12.5).FontWeight(600).TextColor(p.text).MaxLines(1)
 				ui.Text(c, T("按下新的组合键，至少包含 ⌘、⌥ 或 ⌃")).FontSize(11).TextColor(p.muted).MaxLines(1)
@@ -832,7 +832,7 @@ func (a *App) keyEditCard(c *ui.Context, p palette, def keyAction) {
 		capture := ui.Row(c).FillWidth().Height(34).Padding(0, 10).Radius(9).
 			Background(p.bg).Border(1, p.border).AlignItems(ui.Center).Gap(6)
 		capture.Children(func() {
-			ui.Icon(c, iconKeyboard).Size(13, 13).TextColor(p.accent).Shrink(0)
+			appIcon(c, iconKeyboard, 13, p.accent).Shrink(0)
 			inp := ui.TextInputBase(c.Key("key-rec-"+def.ID), &a.keysCapture).Grow(1).Height(26).
 				FontSize(12.5).TextColor(p.text).Placeholder(T("请直接按下组合键…")).
 				PlaceholderColor(p.faint).CaretWidth(0).CaretColor(ui.Transparent)
@@ -847,7 +847,7 @@ func (a *App) keyEditCard(c *ui.Context, p palette, def keyAction) {
 		})
 		if a.keysEditErr != "" {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Icon(c, iconAlert).Size(11, 11).TextColor(p.danger)
+				appIcon(c, iconAlert, 11, p.danger)
 				ui.Text(c, a.keysEditErr).FontSize(11).LineHeight(1.4).TextColor(p.danger).Grow(1)
 			})
 		}
@@ -912,7 +912,7 @@ func (a *App) shortcutOverviewOverlay(c *ui.Context, p palette) {
 									}
 									row := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Padding(7, 9).Radius(10)
 									row.Children(func() {
-										ui.Icon(c, def.Icon).Size(14, 14).TextColor(p.muted).Shrink(0)
+										appIcon(c, def.Icon, 14, p.muted).Shrink(0)
 										ui.Column(c).Grow(1).Gap(1).Clip().Children(func() {
 											ui.Text(c, T(def.Label)).FontSize(12.5).FontWeight(540).TextColor(p.text).MaxLines(1)
 											ui.Text(c, T(def.Desc)).FontSize(11).TextColor(p.muted).MaxLines(1)

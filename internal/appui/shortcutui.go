@@ -28,7 +28,7 @@ func (a *App) settingsShortcuts(c *ui.Context, p palette, snap service.Snapshot)
 			intro.Children(func() {
 				badge := ui.Box(c).Size(30, 30).Radius(9).Background(p.accent.Alpha(0.13)).Center().Shrink(0)
 				badge.Children(func() {
-					ui.Icon(c, iconSliders).Size(15, 15).TextColor(p.accent)
+					appIcon(c, iconSliders, 15, p.accent)
 				})
 				ui.Column(c).Grow(1).Gap(4).Children(func() {
 					ui.Text(c, T("在输入框中输入 / 即可打开指令面板，选中后以标签形式加入输入框，发送时自动附带对应内容。")).
@@ -69,7 +69,7 @@ func (a *App) settingsShortcuts(c *ui.Context, p palette, snap service.Snapshot)
 					ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(7).Padding(26, 18).Children(func() {
 						tile := ui.Box(c).Size(42, 42).Radius(21).Background(p.surface).Center()
 						tile.Children(func() {
-							ui.Icon(c, iconSliders).Size(18, 18).TextColor(p.faint)
+							appIcon(c, iconSliders, 18, p.faint)
 						})
 						ui.Text(c, T("还没有指令")).FontSize(13).FontWeight(550).TextColor(p.text)
 						ui.Text(c, T("点击上方「添加指令」，或恢复默认指令。")).
@@ -116,7 +116,7 @@ func (a *App) shortcutRow(c *ui.Context, p palette, sc model.Shortcut) {
 		ui.Row(c).AlignItems(ui.Center).Gap(11).Children(func() {
 			tile := ui.Box(c).Size(32, 32).Radius(10).Background(p.accent.Alpha(0.12)).Center().Shrink(0)
 			tile.Children(func() {
-				ui.Icon(c, shortcutIcon(sc)).Size(15, 15).TextColor(p.accent)
+				appIcon(c, shortcutIcon(sc), 15, p.accent)
 			})
 			ui.Column(c).Grow(1).Gap(3).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
@@ -204,7 +204,7 @@ func (a *App) shortcutEditor(c *ui.Context, p palette, inline bool) {
 	}
 	panel.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
-			ui.Icon(c, icon).Size(13, 13).TextColor(p.accent)
+			appIcon(c, icon, 13, p.accent)
 			ui.Text(c, title).FontSize(12.5).FontWeight(600).TextColor(p.text)
 		})
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
@@ -237,7 +237,7 @@ func (a *App) shortcutEditor(c *ui.Context, p palette, inline bool) {
 		})
 		if a.shortcutErr != "" {
 			ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
-				ui.Icon(c, iconAlert).Size(12, 12).TextColor(p.danger)
+				appIcon(c, iconAlert, 12, p.danger)
 				ui.Text(c, a.shortcutErr).FontSize(11.5).TextColor(p.danger)
 			})
 		}

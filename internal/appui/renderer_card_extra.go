@@ -246,11 +246,11 @@ func (a *App) renderCardWheel(c *ui.Context, p palette, st *rendererUIState, spe
 			Border(1, slot.AnimateColor("wheel-slot-bd", bdT, motionModalIn))
 		slot.Children(func() {
 			if revealed {
-				ui.Icon(c, iconSpark).Size(12, 12).TextColor(p.accent)
+				appIcon(c, iconSpark, 12, p.accent)
 				ui.Text(c, T("抽中「")+result+"」").FontSize(13.5).FontWeight(620).
 					TextColor(p.accent).MaxLines(1)
 			} else {
-				ui.Icon(c, iconSpark).Size(12, 12).TextColor(p.faint.Alpha(0.7))
+				appIcon(c, iconSpark, 12, p.faint.Alpha(0.7))
 				label := T("结果将在这里揭晓")
 				if st.wheelSpin {
 					label = T("正在抽取结果…")
@@ -564,7 +564,7 @@ func (a *App) renderCardWord(c *ui.Context, p palette, st *rendererUIState, spec
 		} else {
 			ui.Row(c).Height(26).Padding(0, 11).Radius(13).Background(p.surface).
 				Border(1, p.hairline).AlignItems(ui.Center).Gap(5).Margin(4, 0, 0, 0).Children(func() {
-				ui.Icon(c, iconSpark).Size(11, 11).TextColor(p.accent)
+				appIcon(c, iconSpark, 11, p.accent)
 				ui.Text(c, T("点击卡片查看释义")).FontSize(11.5).TextColor(p.muted)
 			})
 		}
@@ -648,7 +648,7 @@ func (a *App) renderCardTutorial(c *ui.Context, p palette, st *rendererUIState, 
 					if checked {
 						badge.Background(p.accent)
 						badge.Children(func() {
-							ui.Icon(c, iconCheck).Size(12, 12).TextColor(p.inverseText)
+							appIcon(c, iconCheck, 12, p.inverseText)
 						})
 					} else {
 						badge.Children(func() {
@@ -666,7 +666,7 @@ func (a *App) renderCardTutorial(c *ui.Context, p palette, st *rendererUIState, 
 						if strings.TrimSpace(step.Tip) != "" {
 							ui.Row(c).FillWidth().Radius(9).Background(p.accent.Alpha(0.075)).
 								Padding(7, 9, 7, 9).Gap(6).AlignItems(ui.Start).Children(func() {
-								ui.Icon(c, iconSpark).Size(11, 11).TextColor(p.accent).Margin(2, 0, 0, 0)
+								appIcon(c, iconSpark, 11, p.accent).Margin(2, 0, 0, 0)
 								ui.Text(c, step.Tip).FontSize(11.5).LineHeight(1.55).TextColor(p.muted).Grow(1)
 							})
 						}
@@ -686,7 +686,7 @@ func (a *App) renderCardTutorial(c *ui.Context, p palette, st *rendererUIState, 
 			if done == total {
 				ui.Row(c).Height(26).Padding(0, 10).Radius(13).Background(p.ok.Alpha(0.12)).
 					AlignItems(ui.Center).Gap(5).Children(func() {
-					ui.Icon(c, iconCheck).Size(11, 11).TextColor(p.ok)
+					appIcon(c, iconCheck, 11, p.ok)
 					ui.Text(c, T("全部完成")).FontSize(12).FontWeight(580).TextColor(p.ok)
 				})
 			}

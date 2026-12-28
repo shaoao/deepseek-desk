@@ -396,7 +396,7 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 				if copied {
 					icon, label = iconCheck, T("已复制")
 				}
-				ui.Icon(c, icon).Size(13, 13).TextColor(p.muted)
+				appIcon(c, icon, 13, p.muted)
 				ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.muted)
 			})
 			if copyBtn.Clicked() && !b.Open {
@@ -410,7 +410,7 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 				Disabled(b.Open).Label(T("下载代码")).Tooltip(T("下载到「下载」文件夹"))
 			dl.Background(dl.AnimateColor("code-dl-bg", copyHoverColor(dl.Hovered(), p), motionHover))
 			dl.Children(func() {
-				ui.Icon(c, iconDownload).Size(13, 13).TextColor(p.muted)
+				appIcon(c, iconDownload, 13, p.muted)
 				ui.Text(c, T("下载")).FontSize(11.5).FontWeight(500).TextColor(p.muted)
 			})
 			if dl.Clicked() && !b.Open {
@@ -430,7 +430,7 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 					Disabled(b.Open).Label(T("运行 HTML"))
 				run.Background(run.AnimateColor("code-run-bg", copyHoverColor(run.Hovered(), p), motionHover))
 				run.Children(func() {
-					ui.Icon(c, iconPlay).Size(12, 12).TextColor(p.muted)
+					appIcon(c, iconPlay, 12, p.muted)
 					ui.Text(c, T("运行")).FontSize(11.5).FontWeight(500).TextColor(p.muted)
 				})
 				if run.Clicked() && !b.Open && current != nil {

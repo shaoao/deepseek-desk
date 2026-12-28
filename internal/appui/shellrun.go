@@ -372,7 +372,7 @@ func shellRunButton(c *ui.Context, p palette, key, code string, open bool) {
 	}
 	btn.Background(btn.AnimateColor("shell-run-bg", bgT, motionHover))
 	btn.Children(func() {
-		ui.Icon(c, icon).Size(12, 12).TextColor(fg)
+		appIcon(c, icon, 12, fg)
 		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg)
 	})
 	if btn.Clicked() && !open && current != nil {
@@ -405,7 +405,7 @@ func shellRunPanel(c *ui.Context, p palette, key string) {
 				ui.Text(c, T("运行中…")).FontSize(11.5).FontWeight(540).TextColor(p.muted)
 			} else {
 				status, color := shellStatusText(snap, p)
-				ui.Icon(c, shellStatusIcon(snap)).Size(12, 12).TextColor(color)
+				appIcon(c, shellStatusIcon(snap), 12, color)
 				ui.Text(c, status).FontSize(11.5).FontWeight(560).TextColor(color)
 			}
 			if !snap.Running && snap.Dur > 0 {
@@ -417,7 +417,7 @@ func shellRunPanel(c *ui.Context, p palette, key string) {
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(T("复制输出"))
 				cp.Background(cp.AnimateColor("shell-copy-bg", copyHoverColor(cp.Hovered(), p), motionHover))
 				cp.Children(func() {
-					ui.Icon(c, iconCopy).Size(12, 12).TextColor(p.muted)
+					appIcon(c, iconCopy, 12, p.muted)
 					ui.Text(c, T("复制输出")).FontSize(11).FontWeight(500).TextColor(p.muted)
 				})
 				if cp.Clicked() {
@@ -430,7 +430,7 @@ func shellRunPanel(c *ui.Context, p palette, key string) {
 			cl := ui.Row(c).Height(24).Width(24).Radius(6).Center().Cursor(ui.CursorPointer).Label(T("关闭终端输出"))
 			cl.Background(cl.AnimateColor("shell-close-bg", copyHoverColor(cl.Hovered(), p), motionHover))
 			cl.Children(func() {
-				ui.Icon(c, iconX).Size(12, 12).TextColor(p.muted)
+				appIcon(c, iconX, 12, p.muted)
 			})
 			if cl.Clicked() {
 				dismissShellRun(key)
@@ -473,7 +473,7 @@ func shellStatusText(s shellRun, p palette) (string, ui.Color) {
 }
 
 // shellStatusIcon picks the outcome glyph shown beside the status label.
-func shellStatusIcon(s shellRun) *ui.SVG {
+func shellStatusIcon(s shellRun) *iconDef {
 	switch {
 	case s.Stopped:
 		return iconStop
@@ -645,7 +645,7 @@ func shellLineCopyButton(c *ui.Context, p palette, key, line string, visible boo
 		if copied {
 			icon, col = iconCheck, p.ok
 		}
-		ui.Icon(c, icon).Size(11, 11).TextColor(col)
+		appIcon(c, icon, 11, col)
 	})
 	if btn.Clicked() {
 		c.WriteClipboard(line)
@@ -711,7 +711,7 @@ func shellLineRunButton(c *ui.Context, p palette, key, line string, open, visibl
 	btn.Background(btn.AnimateColor("shrun-bg", bgT, motionHover)).
 		Opacity(t).IgnoreInput(t < 0.5)
 	btn.Children(func() {
-		ui.Icon(c, icon).Size(10, 10).TextColor(fg)
+		appIcon(c, icon, 10, fg)
 		ui.Text(c, label).FontSize(10.5).FontWeight(540).TextColor(fg)
 	})
 	if btn.Clicked() && !open && current != nil {

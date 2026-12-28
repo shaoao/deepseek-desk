@@ -124,7 +124,7 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 				}
 				memList.Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Icon(c, iconMemory).Size(12, 12).TextColor(p.faint)
+						appIcon(c, iconMemory, 12, p.faint)
 						ui.Text(c, T("全部记忆保存在本机 · 自动整理的新内容会追加到这里")).FontSize(10.5).TextColor(p.faint)
 						ui.Spacer(c)
 						label, icon := T("编辑"), iconPencil
@@ -229,7 +229,7 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 
 		if !a.settingsSearching() {
 			ui.Row(c).AlignItems(ui.Start).Gap(7).Padding(0, 2).Children(func() {
-				ui.Icon(c, iconInfo).Size(12, 12).TextColor(p.faint).Margin(1, 0, 0, 0)
+				appIcon(c, iconInfo, 12, p.faint).Margin(1, 0, 0, 0)
 				ui.Text(c, T("记忆只保存在本机数据库中，不会上传到服务器；发送消息时作为隐藏指令附带，可在任意一条消息中继续生效。")).
 					FontSize(11).LineHeight(1.5).TextColor(p.faint).Grow(1)
 			})
@@ -238,7 +238,7 @@ func (a *App) settingsMemory(c *ui.Context, p palette, snap service.Snapshot) {
 }
 
 // memoryQuietButton is a borderless pill action used on the memory page.
-func (a *App) memoryQuietButton(c *ui.Context, p palette, key, label string, icon *ui.SVG, danger bool, onClick func()) ui.Element {
+func (a *App) memoryQuietButton(c *ui.Context, p palette, key, label string, icon *iconDef, danger bool, onClick func()) ui.Element {
 	btn := ui.Row(c).Key(key).Height(28).Padding(0, 10).Radius(14).Gap(5).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label).OnClick(onClick)
 	hovered := btn.Hovered()
@@ -255,7 +255,7 @@ func (a *App) memoryQuietButton(c *ui.Context, p palette, key, label string, ico
 	btn.Children(func() {
 		fg := btn.AnimateColor("mq-fg", fgT, motionHover)
 		if icon != nil {
-			ui.Icon(c, icon).Size(12, 12).TextColor(fg)
+			appIcon(c, icon, 12, fg)
 		}
 		ui.Text(c, label).FontSize(12).FontWeight(550).TextColor(fg)
 	})
@@ -267,7 +267,7 @@ func (a *App) memoryEmptyState(c *ui.Context, p palette) {
 	ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(30, 20).Children(func() {
 		tile := ui.Box(c).Size(44, 44).Radius(22).Background(p.sidebarSolid).Center()
 		tile.Children(func() {
-			ui.Icon(c, iconMemory).Size(19, 19).TextColor(p.faint)
+			appIcon(c, iconMemory, 19, p.faint)
 		})
 		ui.Text(c, T("还没有记忆")).FontSize(13).FontWeight(550).TextColor(p.text)
 		ui.Text(c, T("在对话里自然聊到你的偏好、背景或工作习惯，DeepSeek 会自动整理成记忆；也可以点击「添加记忆」手动记录。")).

@@ -684,7 +684,7 @@ func (a *App) renderCommandScriptBlock(c *ui.Context, p palette, script, hash st
 				if copied {
 					icon, label = iconCheck, T("已复制")
 				}
-				ui.Icon(c, icon).Size(13, 13).TextColor(p.muted)
+				appIcon(c, icon, 13, p.muted)
 				ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.muted)
 			})
 			if copyBtn.Clicked() {
@@ -724,12 +724,12 @@ func rendererCardFrame(el ui.Element, p palette, radius float32) ui.Element {
 		Shadow(0, 10, 28, 0, rendererShadow(p)).Clip()
 }
 
-func (a *App) rendererToolButton(c *ui.Context, p palette, icon *ui.SVG, label, tip string, onClick func()) {
+func (a *App) rendererToolButton(c *ui.Context, p palette, icon *iconDef, label, tip string, onClick func()) {
 	btn := ui.Row(c).Key("rtool:"+label).Height(26).Padding(0, 7).Radius(8).Gap(4).
 		AlignItems(ui.Center).Cursor(ui.CursorPointer).Tooltip(tip).Label(tip).OnClick(onClick)
 	bg := btn.AnimateColor("rt-bg", copyHoverColor(btn.Hovered(), p), rendererHoverDur(c))
 	btn.Background(bg).Children(func() {
-		ui.Icon(c, icon).Size(12, 12).TextColor(p.muted)
+		appIcon(c, icon, 12, p.muted)
 		ui.Text(c, label).FontSize(11).FontWeight(500).TextColor(p.muted)
 	})
 }
@@ -750,7 +750,7 @@ func rendererKindLabel(kind string) string {
 
 func rendererLabel(kind string) string { return rendererKindLabel(kind) }
 
-func rendererKindIcon(kind string) *ui.SVG {
+func rendererKindIcon(kind string) *iconDef {
 	switch kind {
 	case rendererKindMermaid:
 		return iconShare
@@ -795,7 +795,7 @@ func (a *App) rendererErrorCard(c *ui.Context, p palette, kind, source, msg stri
 		rendererCardFrame(card, p, 20)
 		card.Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(9).Children(func() {
-				ui.Icon(c, iconAlert).Size(15, 15).TextColor(p.warn)
+				appIcon(c, iconAlert, 15, p.warn)
 				ui.Column(c).Grow(1).Gap(2).Children(func() {
 					ui.Text(c, T("内容暂时无法渲染")).FontSize(13).FontWeight(600).TextColor(p.text)
 					ui.Text(c, msg).FontSize(11.5).LineHeight(1.5).TextColor(p.muted).MaxLines(3)
@@ -1045,7 +1045,7 @@ func (a *App) rendererCanvasOverlay(c *ui.Context, p palette) {
 	panel.Children(func() {
 		// Header.
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(12, 14, 12, 14).Children(func() {
-			ui.Icon(c, rendererKindIcon(ver.kind)).Size(15, 15).TextColor(p.accent)
+			appIcon(c, rendererKindIcon(ver.kind), 15, p.accent)
 			ui.Text(c, ver.label).FontSize(13.5).FontWeight(620).TextColor(p.text)
 			if len(r.canvasVersions) > 1 {
 				for i := range r.canvasVersions {
@@ -1125,7 +1125,7 @@ func (a *App) rendererFullscreenOverlay(c *ui.Context, p palette) {
 		ui.Column(c).Key("fs-card").Absolute().Left(24).Right(24).Top(24).Bottom(24).
 			Background(p.bg).Border(1, p.borderStrong).Radius(18).Clip().Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(10, 12, 10, 12).Children(func() {
-				ui.Icon(c, rendererKindIcon(ver.kind)).Size(15, 15).TextColor(p.accent)
+				appIcon(c, rendererKindIcon(ver.kind), 15, p.accent)
 				ui.Text(c, rendererKindLabel(ver.kind)).FontSize(13.5).FontWeight(620).TextColor(p.text)
 				ui.Spacer(c)
 				ui.Text(c, T("Esc 关闭 · ⌘C 复制 · ⌘S 导出")).FontSize(11).TextColor(p.faint)
@@ -1391,7 +1391,7 @@ func (a *App) rendererCardFallback(c *ui.Context, p palette, source, errMsg stri
 	rendererCardFrame(card, p, 20)
 	card.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Icon(c, iconAlert).Size(14, 14).TextColor(p.warn)
+			appIcon(c, iconAlert, 14, p.warn)
 			ui.Text(c, T("无法识别为已支持的卡片")).FontSize(12.5).FontWeight(560).TextColor(p.text)
 		})
 		if errMsg != "" {

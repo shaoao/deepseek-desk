@@ -78,7 +78,7 @@ func (a *App) renderCardPoll(c *ui.Context, p palette, st *rendererUIState, spec
 				ui.Row(c).Absolute().Left(0).Right(0).Top(0).Bottom(0).
 					AlignItems(ui.Center).Padding(0, 12, 0, 12).Gap(8).IgnoreInput(true).Children(func() {
 					if picked {
-						ui.Icon(c, iconCheck).Size(12, 12).TextColor(p.accent)
+						appIcon(c, iconCheck, 12, p.accent)
 					}
 					ui.Text(c, opt).FontSize(13.5).FontWeight(540).TextColor(p.text).Grow(1).MaxLines(1)
 					if total > 0 {
@@ -167,7 +167,7 @@ func (a *App) renderCardRating(c *ui.Context, p palette, st *rendererUIState, sp
 							if filled {
 								icon, col = iconStarFill, p.warn
 							}
-							ui.Icon(c, icon).Size(14, 14).TextColor(col)
+							appIcon(c, icon, 14, col)
 						})
 					}
 					if it.Note != "" {
@@ -258,11 +258,11 @@ func (a *App) renderCardTimeline(c *ui.Context, p palette, spec *cardSpec) {
 func (a *App) renderCardProsCons(c *ui.Context, p palette, spec *cardSpec) {
 	cardTitleRow(c, p, spec.Title, "")
 	ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(10).Children(func() {
-		col := func(title string, items []string, icon *ui.SVG, tone ui.Color, iconColor ui.Color) {
+		col := func(title string, items []string, icon *iconDef, tone ui.Color, iconColor ui.Color) {
 			ui.Column(c).Grow(1).Background(tone.Alpha(0.08)).Radius(14).
 				Padding(12, 12, 12, 12).Gap(7).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
-					ui.Icon(c, icon).Size(12, 12).TextColor(iconColor)
+					appIcon(c, icon, 12, iconColor)
 					ui.Text(c, title).FontSize(12).FontWeight(600).TextColor(iconColor)
 				})
 				if len(items) == 0 {
@@ -311,12 +311,12 @@ func (a *App) renderCardFaq(c *ui.Context, p palette, st *rendererUIState, spec 
 				hdr.Children(func() {
 					ui.Text(c, it.Q).FontSize(13.5).FontWeight(560).LineHeight(1.5).
 						TextColor(p.text).Grow(1)
-					chev := ui.Icon(c, iconChevron)
+					chev := appIcon(c, iconChevron, 12, p.faint)
 					rot := float32(0)
 					if open {
 						rot = 90
 					}
-					chev.Size(12, 12).TextColor(p.faint).Rotate(chev.AnimateTo("faq-rot", rot, rendererHoverDur(c)))
+					chev.Rotate(chev.AnimateTo("faq-rot", rot, rendererHoverDur(c)))
 				})
 				if open {
 					ui.Text(c, it.A).FontSize(12.5).LineHeight(1.65).TextColor(p.muted).

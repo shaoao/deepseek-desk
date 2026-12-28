@@ -215,7 +215,7 @@ func (a *App) verifyPane(c *ui.Context, p palette, _ service.Snapshot) {
 		ui.Row(c).Height(46).FillWidth().DragWindow().AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(p.hairline).
 			Padding(0, 12, 0, 78).Gap(8).Children(func() {
-			ui.Icon(c, iconAlert).Size(15, 15).TextColor(p.warn)
+			appIcon(c, iconAlert, 15, p.warn)
 			ui.Column(c).Gap(1).Children(func() {
 				ui.Text(c, T("安全验证")).FontSize(13).FontWeight(600).TextColor(p.text)
 				ui.Text(c, T("服务端拒绝了上一条请求，需要完成安全验证")).FontSize(11).TextColor(p.muted)
@@ -236,7 +236,7 @@ func (a *App) verifyPane(c *ui.Context, p palette, _ service.Snapshot) {
 		})
 
 		ui.Row(c).FillWidth().Padding(10, 16, 10, 16).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, iconInfo).Size(14, 14).TextColor(p.muted)
+			appIcon(c, iconInfo, 14, p.muted)
 			ui.Text(c, T("请在下方页面按提示完成安全验证（滑块、点选或人机校验）。验证通过后会自动返回对话，重新发送刚才的消息即可；也可手动点击「我已完成验证」或「返回聊天」。若页面无法显示，可点击右上角地球图标在浏览器中打开验证。")).
 				FontSize(12).LineHeight(1.5).TextColor(p.muted).Grow(1)
 		})

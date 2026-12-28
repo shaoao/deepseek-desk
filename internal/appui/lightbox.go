@@ -259,7 +259,7 @@ func (a *App) lightboxOverlay(c *ui.Context, p palette) {
 	}
 	closeBtn.Background(closeBtn.AnimateColor("lightbox-close-bg", cbgT, motionHover))
 	closeBtn.Children(func() {
-		ui.Icon(c, iconX).Size(14, 14).TextColor(ui.Hex("#ffffff"))
+		appIcon(c, iconX, 14, ui.Hex("#ffffff"))
 	})
 
 	// Zoom toolbar at the bottom center.

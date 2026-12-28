@@ -24,7 +24,7 @@ func (a *App) settingsTonePicker(c *ui.Context, p palette, s model.Settings) {
 		sel.Trigger.Children(func() {
 			ui.Text(c, T(model.ToneOptionByID(a.toneSel).Name)).FontSize(12.5).FontWeight(540).
 				LineHeight(1).TextColor(p.text).MaxLines(1).Grow(1)
-			ui.Icon(c, iconChevronD).Size(12, 12).TextColor(p.faint)
+			appIcon(c, iconChevronD, 12, p.faint)
 		})
 		sel.Popup(func(panel ui.Element) {
 			panel.Padding(4).Gap(1).Radius(12).MinWidth(144).
@@ -47,7 +47,7 @@ func (a *App) settingsTonePicker(c *ui.Context, p palette, s model.Settings) {
 					ui.Text(c, T(opt.Name)).FontSize(12.5).FontWeight(540).
 						LineHeight(1).TextColor(pickColor(active, p.accent, p.text)).Grow(1)
 					if active {
-						ui.Icon(c, iconCheck).Size(12, 12).TextColor(p.accent)
+						appIcon(c, iconCheck, 12, p.accent)
 					}
 				})
 			}

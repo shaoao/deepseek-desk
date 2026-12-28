@@ -94,7 +94,7 @@ func (a *App) rendererDemoOverlay(c *ui.Context, p palette) {
 	layer.Children(func() {
 		ui.Row(c).FillWidth().Height(52).AlignItems(ui.Center).Gap(10).Padding(0, 16, 0, 16).
 			Background(p.surface).Children(func() {
-			ui.Icon(c, iconSpark).Size(16, 16).TextColor(p.accent)
+			appIcon(c, iconSpark, 16, p.accent)
 			ui.Text(c, T("渲染器演示（离线）")).FontSize(14).FontWeight(640).TextColor(p.text)
 			ui.Text(c, T("不消耗对话请求 · 展示全部类型与异常状态")).FontSize(11.5).TextColor(p.faint)
 			ui.Spacer(c)

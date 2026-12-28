@@ -459,7 +459,7 @@ func (a *App) htmlPreviewPane(c *ui.Context, p palette) {
 					}
 				case errMsg != "":
 					ui.Column(c).Fill().Center().Gap(10).Padding(24, 24, 24, 24).Children(func() {
-						ui.Icon(c, iconAlert).Size(20, 20).TextColor(p.warn)
+						appIcon(c, iconAlert, 20, p.warn)
 						ui.Text(c, errMsg).FontSize(12.5).LineHeight(1.5).TextColor(p.muted).
 							TextAlign(ui.Center).MaxWidth(260)
 						softButton(c, p, T("重试"), true, func() {
@@ -558,7 +558,7 @@ func (a *App) htmlPreviewOverlay(c *ui.Context, p palette) {
 	closeBtn.Background(closeBtn.AnimateColor("hp-close-bg", bgT, motionHover)).
 		Border(1, p.border).OnClick(func() { a.closeHTMLPreviewPanel() })
 	closeBtn.Children(func() {
-		ui.Icon(c, iconX).Size(12, 12).TextColor(p.muted)
+		appIcon(c, iconX, 12, p.muted)
 	})
 }
 

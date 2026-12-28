@@ -461,7 +461,7 @@ func (a *App) captchaOverlay(c *ui.Context, p palette) {
 					switch {
 					case errMsg != "":
 						ui.Column(c).Fill().Center().Gap(10).Children(func() {
-							ui.Icon(c, iconAlert).Size(20, 20).TextColor(p.warn)
+							appIcon(c, iconAlert, 20, p.warn)
 							ui.Text(c, errMsg).FontSize(12.5).TextColor(p.muted).
 								TextAlign(ui.Center).MaxWidth(280)
 							softButton(c, p, T("重新加载"), true, func() { a.reloadCaptcha() })

@@ -103,7 +103,7 @@ func (a *App) closeSettings() {
 type settingsTabDef struct {
 	id    string
 	label string
-	icon  *ui.SVG
+	icon  *iconDef
 }
 
 var settingsTabs = []settingsTabDef{
@@ -369,7 +369,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 			a.settingsSnap = false
 		}
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(4, 10, 10, 10).Children(func() {
-			ui.Icon(c, iconGear).Size(15, 15).TextColor(p.muted)
+			appIcon(c, iconGear, 15, p.muted)
 			ui.Text(c, T("设置")).FontSize(14.5).FontWeight(620).TextColor(p.text)
 		})
 
@@ -378,7 +378,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 			AlignItems(ui.Center).Gap(6).
 			Background(p.surface).Border(1, p.hairline)
 		searchWrap.Children(func() {
-			ui.Icon(c, iconSearch).Size(13, 13).TextColor(p.faint).Shrink(0)
+			appIcon(c, iconSearch, 13, p.faint).Shrink(0)
 			inp := ui.TextInputBase(c.Key("settings-search-input"), &a.settingsQuery).Grow(1).Height(26).
 				FontSize(12.5).TextColor(p.text).Placeholder(T("搜索设置")).PlaceholderColor(p.faint).
 				CaretWidth(1.5).CaretColor(p.accent).Label(T("搜索设置"))
@@ -406,7 +406,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 				})
 				clearBtn.Background(pick(clearBtn.Hovered(), p.borderStrong, p.border))
 				clearBtn.Children(func() {
-					ui.Icon(c, iconX).Size(10, 10).TextColor(p.muted)
+					appIcon(c, iconX, 10, p.muted)
 				})
 			}
 		})
@@ -433,7 +433,7 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 				if active {
 					fg = p.accent
 				}
-				ui.Icon(c, tab.icon).Size(16, 16).TextColor(fg)
+				appIcon(c, tab.icon, 16, fg)
 				ui.Text(c, T(tab.label)).FontSize(13).TextColor(fg).Grow(1)
 			})
 			if active {
@@ -506,7 +506,7 @@ func (a *App) settingsSearchResults(c *ui.Context, p palette, snap service.Snaps
 			}
 			ui.Column(c).Key("settings-hit-section:" + tab.id).FillWidth().Gap(9).Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Padding(0, 2).Children(func() {
-					ui.Icon(c, tab.icon).Size(14, 14).TextColor(p.accent)
+					appIcon(c, tab.icon, 14, p.accent)
 					ui.Text(c, T(tab.label)).FontSize(12.5).FontWeight(600).TextColor(p.muted)
 					ui.Text(c, strconv.Itoa(count)+T(" 项")).FontSize(11).TextColor(p.faint)
 				})
@@ -867,7 +867,7 @@ func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
 						if src := a.avatarSource(user.AvatarURL); src != nil {
 							ui.Image(c, src).Size(44, 44).Fit(ui.Cover)
 						} else {
-							ui.Icon(c, iconUser).Size(20, 20).TextColor(p.muted)
+							appIcon(c, iconUser, 20, p.muted)
 						}
 					})
 					ui.Column(c).Grow(1).Gap(3).Clip().Children(func() {
@@ -996,7 +996,7 @@ func (a *App) settingsData(c *ui.Context, p palette, snap service.Snapshot) {
 			}
 			box.Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Icon(c, iconUsage).Size(14, 14).TextColor(p.accent)
+					appIcon(c, iconUsage, 14, p.accent)
 					ui.Text(c, T("本地缓存")).FontSize(12.5).FontWeight(620).TextColor(p.text).Grow(1)
 					ui.Text(c, T("仅存本机")).FontSize(10).TextColor(p.faint)
 				})
@@ -1034,7 +1034,7 @@ func (a *App) dataActionRow(c *ui.Context, p palette, title, desc, action string
 	})
 }
 
-func dataPillButton(c *ui.Context, p palette, key, label string, icon *ui.SVG, disabled bool, onClick func()) ui.Element {
+func dataPillButton(c *ui.Context, p palette, key, label string, icon *iconDef, disabled bool, onClick func()) ui.Element {
 	btn := ui.Row(c).Key(key).Height(30).Padding(0, 13).Radius(15).Border(1, p.borderStrong).
 		AlignItems(ui.Center).Gap(5).Label(label)
 	if disabled {
@@ -1055,7 +1055,7 @@ func dataPillButton(c *ui.Context, p palette, key, label string, icon *ui.SVG, d
 	btn.Background(bg)
 	btn.Children(func() {
 		if icon != nil {
-			ui.Icon(c, icon).Size(12.5, 12.5).TextColor(fg)
+			appIcon(c, icon, 12.5, fg)
 		}
 		ui.Text(c, label).FontSize(12.5).FontWeight(560).TextColor(fg)
 	})
@@ -1493,7 +1493,7 @@ func (a *App) sharedLinksPage(c *ui.Context, p palette) {
 			back := ui.Box(c).Key("shares-back").Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
 				Label(T("返回数据管理")).OnClick(func() { a.closeSharedLinks() })
 			back.Children(func() {
-				ui.Icon(c, iconChevron).Size(15, 15).TextColor(p.muted).Rotate(180)
+				appIcon(c, iconChevron, 15, p.muted).Rotate(180)
 			})
 			ui.Text(c, T("我共享的链接")).FontSize(15).FontWeight(640).TextColor(p.text).Grow(1)
 			if len(a.shares) > 0 {
@@ -1508,7 +1508,7 @@ func (a *App) sharedLinksPage(c *ui.Context, p palette) {
 		switch {
 		case a.sharesErr && len(a.shares) == 0:
 			ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
-				ui.Icon(c, iconAlert).Size(26, 26).TextColor(p.faint)
+				appIcon(c, iconAlert, 26, p.faint)
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 					ui.Text(c, T("加载失败，你可以")).FontSize(12.5).TextColor(p.muted)
 					ui.Text(c, T("重试加载")).FontSize(12.5).TextColor(p.accent).Cursor(ui.CursorPointer).
@@ -1521,7 +1521,7 @@ func (a *App) sharedLinksPage(c *ui.Context, p palette) {
 			})
 		case a.sharesLoaded && len(a.shares) == 0:
 			ui.Column(c).Grow(1).Center().Gap(10).Children(func() {
-				ui.Icon(c, iconShare).Size(26, 26).TextColor(p.faint)
+				appIcon(c, iconShare, 26, p.faint)
 				ui.Text(c, T("暂无共享的链接")).FontSize(13).TextColor(p.muted)
 			})
 		default:
@@ -1547,7 +1547,7 @@ func (a *App) sharedLinkRow(c *ui.Context, p palette, item transport.ShareLinkIt
 	row.Background(bg)
 	deleting := a.shareDeleting == item.ShareID
 	row.Children(func() {
-		ui.Icon(c, iconShare).Size(16, 16).TextColor(p.muted)
+		appIcon(c, iconShare, 16, p.muted)
 		title := strings.TrimSpace(item.Hint)
 		if title == "" {
 			title = T("共享的对话")
@@ -1727,13 +1727,13 @@ func (a *App) voicePicker(c *ui.Context, p palette) {
 		btn.Background(bg).Scale(sc, sc)
 		btn.Children(func() {
 			ui.Text(c, name).FontSize(12.5).FontWeight(540).TextColor(p.text)
-			chev := ui.Icon(c, iconChevronD)
+			chev := appIcon(c, iconChevronD, 12, p.muted)
 			rotTarget := float32(0)
 			if a.voiceMenuOpen {
 				rotTarget = 180
 			}
 			rot := chev.AnimateTo("voice-rot", rotTarget, motionHover)
-			chev.Size(12, 12).TextColor(p.muted).Rotate(rot)
+			chev.Rotate(rot)
 		})
 		if b := btn.Bounds(); b.W > 0 {
 			a.voiceMenuRect = b
@@ -1810,7 +1810,7 @@ func (a *App) voiceMenuOverlay(c *ui.Context, p palette) {
 				}
 				ui.Text(c, label).FontSize(12.5).FontWeight(540).TextColor(p.text).Grow(1)
 				if active {
-					ui.Icon(c, iconCheck).Size(13, 13).TextColor(p.accent)
+					appIcon(c, iconCheck, 13, p.accent)
 				}
 			})
 		}

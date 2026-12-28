@@ -866,7 +866,7 @@ func (a *App) doExport(ids []string, format string) (string, error) {
 	return path, nil
 }
 
-func exportFormatMeta(format string) (title, desc, ext string, icon *ui.SVG) {
+func exportFormatMeta(format string) (title, desc, ext string, icon *iconDef) {
 	switch format {
 	case "md":
 		return "Markdown", T("直接导出排版清晰的 Markdown 文件，可直接用任意编辑器打开"), ".md", iconPage
@@ -900,7 +900,7 @@ func (a *App) exportSheetOverlay(c *ui.Context, p palette, snap service.Snapshot
 			// Header.
 			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(12).Padding(22, 24, 15, 24).Children(func() {
 				tile := ui.Box(c).Size(36, 36).Radius(11).Center().Background(p.accent.Alpha(0.13)).Shrink(0)
-				tile.Children(func() { ui.Icon(c, iconDownload).Size(17, 17).TextColor(p.accent) })
+				tile.Children(func() { appIcon(c, iconDownload, 17, p.accent) })
 				ui.Column(c).Grow(1).Gap(3).Clip().Children(func() {
 					ui.Text(c, T("导出对话")).FontSize(18).FontWeight(680).LetterSpacing(-0.25).TextColor(p.text)
 					summary := fmt.Sprintf(T("已选择 %d 个对话，选择导出格式"), len(a.batchExportIDs))
@@ -937,7 +937,7 @@ func (a *App) exportSheetOverlay(c *ui.Context, p palette, snap service.Snapshot
 				if a.batchExportErr != "" {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Padding(8, 10, 8, 10).Radius(10).
 						Background(p.danger.Alpha(0.08)).Children(func() {
-						ui.Icon(c, iconAlert).Size(13, 13).TextColor(p.danger).Shrink(0)
+						appIcon(c, iconAlert, 13, p.danger).Shrink(0)
 						ui.Text(c, a.batchExportErr).FontSize(11.5).LineHeight(1.4).TextColor(p.danger).Grow(1)
 					})
 				}
@@ -954,7 +954,7 @@ func (a *App) exportSheetOverlay(c *ui.Context, p palette, snap service.Snapshot
 					}
 					row.Children(func() {
 						it := ui.Box(c).Size(36, 36).Radius(11).Center().Background(p.accent.Alpha(0.10)).Shrink(0)
-						it.Children(func() { ui.Icon(c, icon).Size(17, 17).TextColor(p.accent) })
+						it.Children(func() { appIcon(c, icon, 17, p.accent) })
 						ui.Column(c).Grow(1).Gap(3).Clip().Children(func() {
 							ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 								ui.Text(c, title).FontSize(13.5).FontWeight(650).TextColor(p.text)
@@ -964,11 +964,11 @@ func (a *App) exportSheetOverlay(c *ui.Context, p palette, snap service.Snapshot
 							ui.Text(c, desc).FontSize(11).LineHeight(1.42).TextColor(p.muted).MaxLines(2)
 						})
 						chev := ui.Box(c).Size(26, 26).Radius(13).Center().Background(p.accent.Alpha(0.10)).Shrink(0)
-						chev.Children(func() { ui.Icon(c, iconChevron).Size(11, 11).TextColor(p.accent) })
+						chev.Children(func() { appIcon(c, iconChevron, 11, p.accent) })
 					})
 				}
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(2, 2, 0, 2).Children(func() {
-					ui.Icon(c, iconInfo).Size(11, 11).TextColor(p.faint).Shrink(0)
+					appIcon(c, iconInfo, 11, p.faint).Shrink(0)
 					ui.Text(c, T("文件名包含对话名称与导出时间，保存到「下载」文件夹后自动定位")).FontSize(10.5).TextColor(p.faint)
 				})
 			})
@@ -979,7 +979,7 @@ func (a *App) exportSheetOverlay(c *ui.Context, p palette, snap service.Snapshot
 func (a *App) exportDoneView(c *ui.Context, p palette) {
 	ui.Column(c).FillWidth().AlignItems(ui.Center).Gap(8).Padding(10, 6, 6, 6).Children(func() {
 		tile := ui.Box(c).Size(46, 46).Radius(23).Background(p.ok.Alpha(0.14)).Center()
-		tile.Children(func() { ui.Icon(c, iconCheck).Size(20, 20).TextColor(p.ok) })
+		tile.Children(func() { appIcon(c, iconCheck, 20, p.ok) })
 		ui.Text(c, T("导出完成")).FontSize(15).FontWeight(660).TextColor(p.text)
 		ui.Text(c, filepath.Base(a.batchExportPath)).FontSize(12.5).FontWeight(560).TextColor(p.accent).MaxLines(1)
 		ui.Text(c, filepath.Dir(a.batchExportPath)).FontSize(10.5).TextColor(p.faint).MaxLines(1)

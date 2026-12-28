@@ -442,7 +442,7 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 			rendererCardFrame(card, p, 20)
 			card.Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Icon(c, iconAlert).Size(15, 15).TextColor(p.warn)
+					appIcon(c, iconAlert, 15, p.warn)
 					ui.Text(c, T("这张图更适合在交互视图中查看")).FontSize(12.5).LineHeight(1.5).TextColor(p.muted)
 				})
 				ui.Row(c).Gap(8).Children(func() {
@@ -613,7 +613,7 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 			Background(tbBg).Border(1, tbBorder).Shadow(0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.28)).
 			Opacity(clamp01(tbAlpha)).IgnoreInput(tbAlpha < 0.35)
 		toolbar.Children(func() {
-			toolBtn := func(key string, icon *ui.SVG, tip string, active bool, onClick func()) {
+			toolBtn := func(key string, icon *iconDef, tip string, active bool, onClick func()) {
 				b := ui.Box(c).Key("mt:"+key).Size(26, 26).Radius(13).Center().
 					Cursor(ui.CursorPointer).Tooltip(tip).Label(tip).OnClick(onClick)
 				bgT := ui.Transparent
@@ -621,7 +621,7 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 					bgT = tbHover
 				}
 				b.Background(b.AnimateColor("mt-bg", bgT, rendererHoverDur(c))).Children(func() {
-					ui.Icon(c, icon).Size(14, 14).TextColor(tbFg)
+					appIcon(c, icon, 14, tbFg)
 				})
 			}
 			toolBtn("out", iconZoomOut, T("缩小"), false, func() {
@@ -773,7 +773,7 @@ func (a *App) rendererMermaidViewOverlay(c *ui.Context, p palette) {
 		ui.Column(c).Absolute().Left(24).Right(24).Top(24).Bottom(24).Background(p.bg).
 			Border(1, p.borderStrong).Radius(16).Clip().Children(func() {
 			ui.Row(c).FillWidth().Height(44).AlignItems(ui.Center).Padding(0, 12, 0, 12).Gap(8).Children(func() {
-				ui.Icon(c, rendererKindIcon(rendererKindMermaid)).Size(15, 15).TextColor(p.accent)
+				appIcon(c, rendererKindIcon(rendererKindMermaid), 15, p.accent)
 				ui.Text(c, T("Mermaid 交互查看")).FontSize(13).FontWeight(620).TextColor(p.text)
 				ui.Text(c, T("离线沙盒 · 无网络")).FontSize(11).TextColor(p.faint)
 				ui.Spacer(c)

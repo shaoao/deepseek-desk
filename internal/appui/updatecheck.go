@@ -480,7 +480,7 @@ func (a *App) checkUpdateButton(c *ui.Context, p palette) {
 			ui.Text(c, T("检查中…")).FontSize(11.5).FontWeight(600).TextColor(p.accentInk)
 			return
 		}
-		ui.Icon(c, iconRefresh).Size(11, 11).TextColor(p.accentInk)
+		appIcon(c, iconRefresh, 11, p.accentInk)
 		label := T("检查更新")
 		if a.updateRelease != nil {
 			label = T("查看更新")
@@ -534,7 +534,7 @@ func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
 		card.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 				tile := ui.Box(c).Size(32, 32).Radius(9).Center().Background(p.accent).Shrink(0)
-				tile.Children(func() { ui.Icon(c, iconSpark).Size(16, 16).TextColor(p.accentInk) })
+				tile.Children(func() { appIcon(c, iconSpark, 16, p.accentInk) })
 				ui.Column(c).Grow(1).Gap(2).Clip().Children(func() {
 					ui.Text(c, fmt.Sprintf(T("发现新版本 v%s"), info.Version)).FontSize(13).FontWeight(650).TextColor(p.text).MaxLines(1)
 					sub := T("当前版本 v") + Version
@@ -558,7 +558,7 @@ func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
 				}
 				if a.updateDownloadErr != "" {
 					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.Icon(c, iconAlert).Size(11, 11).TextColor(p.danger).Shrink(0)
+						appIcon(c, iconAlert, 11, p.danger).Shrink(0)
 						ui.Text(c, a.updateDownloadErr).FontSize(11).LineHeight(1.35).TextColor(p.danger).Grow(1)
 					})
 				}
@@ -571,7 +571,7 @@ func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
 					}
 					updBtn.Background(updBtn.AnimateColor("updcard-act", bgT, motionHover))
 					updBtn.Children(func() {
-						ui.Icon(c, iconDownload).Size(11, 11).TextColor(p.accentInk)
+						appIcon(c, iconDownload, 11, p.accentInk)
 						ui.Text(c, T("更新并重启")).FontSize(11.5).FontWeight(620).TextColor(p.accentInk)
 					})
 					ui.Spacer(c)
@@ -587,7 +587,7 @@ func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
 		card := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(9).Padding(10, 13, 10, 13).
 			Radius(13).Background(p.sidebarSolid).Border(1, p.hairline)
 		card.Children(func() {
-			ui.Icon(c, iconAlert).Size(13, 13).TextColor(p.warn).Shrink(0)
+			appIcon(c, iconAlert, 13, p.warn).Shrink(0)
 			ui.Column(c).Grow(1).Gap(1).Children(func() {
 				ui.Text(c, T("检查更新失败")).FontSize(12).FontWeight(560).TextColor(p.text)
 				ui.Text(c, a.updateErr).FontSize(10.5).TextColor(p.muted).MaxLines(1)
@@ -600,7 +600,7 @@ func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
 		card := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(9).Padding(10, 13, 10, 13).
 			Radius(13).Background(p.sidebarSolid).Border(1, p.hairline)
 		card.Children(func() {
-			ui.Icon(c, iconCheck).Size(13, 13).TextColor(p.ok).Shrink(0)
+			appIcon(c, iconCheck, 13, p.ok).Shrink(0)
 			ui.Column(c).Grow(1).Gap(1).Children(func() {
 				ui.Text(c, T("当前已是最新版本")).FontSize(12).FontWeight(560).TextColor(p.text)
 				if !a.updateCheckedAt.IsZero() {
@@ -652,7 +652,7 @@ func (a *App) updateModalBanner(c *ui.Context, p palette) {
 		Margin(0, 28, 12, 28).Padding(9, 12, 9, 12).Radius(12).
 		Background(p.accent.Alpha(0.09)).Border(1, p.accent.Alpha(0.24))
 	row.Children(func() {
-		ui.Icon(c, iconSpark).Size(14, 14).TextColor(p.accent).Shrink(0)
+		appIcon(c, iconSpark, 14, p.accent).Shrink(0)
 		ui.Column(c).Grow(1).Gap(1).Clip().Children(func() {
 			ui.Text(c, fmt.Sprintf(T("发现新版本 v%s"), info.Version)).FontSize(12.5).FontWeight(620).TextColor(p.text).MaxLines(1)
 			ui.Text(c, T("当前版本 v")+Version+T("，可下载最新安装包")).FontSize(10.5).TextColor(p.muted).MaxLines(1)
@@ -696,7 +696,7 @@ func (a *App) updateNotesOverlay(c *ui.Context, p palette) {
 			// Hero header.
 			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(12).Padding(22, 22, 12, 22).Children(func() {
 				tile := ui.Box(c).Size(38, 38).Radius(11).Center().Background(p.accent).Shrink(0)
-				tile.Children(func() { ui.Icon(c, iconSpark).Size(19, 19).TextColor(p.accentInk) })
+				tile.Children(func() { appIcon(c, iconSpark, 19, p.accentInk) })
 				ui.Column(c).Grow(1).Gap(3).Clip().Children(func() {
 					ui.Text(c, fmt.Sprintf(T("发现新版本 v%s"), info.Version)).
 						FontSize(18).FontWeight(700).LetterSpacing(-0.3).TextColor(p.text).MaxLines(1)
@@ -749,7 +749,7 @@ func (a *App) updateNotesOverlay(c *ui.Context, p palette) {
 				if a.updateDownloadErr != "" && !a.updateApplying {
 					ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(7).Padding(8, 10, 8, 10).Radius(10).
 						Background(p.danger.Alpha(0.08)).Children(func() {
-						ui.Icon(c, iconAlert).Size(12, 12).TextColor(p.danger).Shrink(0)
+						appIcon(c, iconAlert, 12, p.danger).Shrink(0)
 						ui.Text(c, a.updateDownloadErr).FontSize(11).LineHeight(1.4).TextColor(p.danger).Grow(1)
 					})
 				}
@@ -766,7 +766,7 @@ func (a *App) updateNotesOverlay(c *ui.Context, p palette) {
 						}
 						btn.Background(btn.AnimateColor("updnotes-go", bgT, motionHover))
 						btn.Children(func() {
-							ui.Icon(c, iconDownload).Size(12, 12).TextColor(p.accentInk)
+							appIcon(c, iconDownload, 12, p.accentInk)
 							ui.Text(c, T("更新并重启")).FontSize(12).FontWeight(620).TextColor(p.accentInk)
 						})
 					} else {

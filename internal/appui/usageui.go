@@ -176,13 +176,13 @@ func (a *App) renderUsageLedger(c *ui.Context, p palette) {
 						ui.Text(c, formatUsageThousands(d.Tokens)+" tokens").
 							FontSize(11).TextColor(p.faint).MaxLines(1)
 					})
-					chev := ui.Icon(c, iconChevronD)
+					chev := appIcon(c, iconChevronD, 11, p.faint)
 					rotTarget := float32(0)
 					if open {
 						rotTarget = 180
 					}
 					rot := chev.AnimateTo("uday-rot", rotTarget, motionHover)
-					chev.Size(11, 11).TextColor(p.faint).Rotate(rot)
+					chev.Rotate(rot)
 				})
 				if !open {
 					return

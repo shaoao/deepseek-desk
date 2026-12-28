@@ -28,7 +28,7 @@ var spinFrames = []ui.Keyframe{
 func spinner(c *ui.Context, p palette, size float32) ui.Element {
 	box := ui.Box(c).Size(size, size).Center()
 	box.Children(func() {
-		ic := ui.Icon(c, iconRetry).Size(size, size).TextColor(p.muted)
+		ic := appIcon(c, iconRetry, size, p.muted)
 		v := ic.Keyframes("spin", spinFrames, ui.KeyframeOptions{Repeat: ui.RepeatForever})
 		ic.Rotate(v * 360)
 	})
@@ -66,8 +66,8 @@ func equalizer(c *ui.Context, p palette, size float32) ui.Element {
 
 type actionOpts struct {
 	key        string
-	icon       *ui.SVG
-	activeIcon *ui.SVG // filled icon shown while active
+	icon       *iconDef
+	activeIcon *iconDef // filled icon shown while active
 	tip        string
 	active     bool
 	accent     bool // active state uses the theme color fill instead of gray
@@ -129,7 +129,7 @@ func (a *App) actionButton(c *ui.Context, p palette, o actionOpts) ui.Element {
 			if o.active && o.activeIcon != nil {
 				icon = o.activeIcon
 			}
-			ui.Icon(c, icon).Size(17, 17).TextColor(fgTarget)
+			appIcon(c, icon, 17, fgTarget)
 		}
 	})
 	return btn
@@ -226,14 +226,14 @@ func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m m
 			sc := chip.AnimateTo("web-press", pressScale(pressed), motionPress)
 			chip.Background(bg).Scale(sc, sc)
 			chip.Children(func() {
-				ui.Icon(c, iconGlobe).Size(13, 13).TextColor(fg)
+				appIcon(c, iconGlobe, 13, fg)
 				ui.Text(c, fmt.Sprintf(T("%d 个网页"), n)).FontSize(12).FontWeight(520).TextColor(fg)
 			})
 		}
 	})
 }
 
-func pickIcon(cond bool, a, b *ui.SVG) *ui.SVG {
+func pickIcon(cond bool, a, b *iconDef) *iconDef {
 	if cond {
 		return a
 	}

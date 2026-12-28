@@ -618,16 +618,14 @@ func (a *App) attachButton(c *ui.Context, p palette) {
 		Tooltip(T("上传文件，支持各类文档和图片 最多 20 个，每个 100 MB")).
 		OnClick(func() { a.pickFiles() })
 	hovered, pressed := btn.Hovered(), btn.Pressed()
-	bgTarget := ui.Transparent
 	fgTarget := p.muted
 	if hovered {
-		bgTarget = p.surfaceHov
 		fgTarget = p.text
 	}
 	if len(a.attachments) >= maxAttachCount {
 		fgTarget = p.faint
 	}
-	bg := btn.AnimateColor("attach-bg", bgTarget, motionHover)
+	bg := btn.AnimateColor("attach-bg", ui.Transparent, motionHover)
 	fg := btn.AnimateColor("attach-fg", fgTarget, motionHover)
 	sc := btn.AnimateTo("attach-press", pressScale(pressed), motionPress)
 	btn.Background(bg).Scale(sc, sc)

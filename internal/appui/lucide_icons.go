@@ -50,7 +50,6 @@ const (
 	animSearch
 	animSquarePen
 	animPanelLeft
-	animPanelLeftClose
 	animPanelRight
 	animClock
 	animRefresh
@@ -93,57 +92,56 @@ type iconAnimSpec struct {
 }
 
 var iconAnimSpecs = map[iconAnimKind]iconAnimSpec{
-	animNone:           {},
-	animSpin180:        {420 * time.Millisecond},
-	animPlus:           {380 * time.Millisecond},
-	animCopy:           {420 * time.Millisecond},
-	animDownload:       {520 * time.Millisecond},
-	animCheck:          {420 * time.Millisecond},
-	animX:              {620 * time.Millisecond},
-	animArrowUp:        {400 * time.Millisecond},
-	animArrowDown:      {400 * time.Millisecond},
-	animChevronX:       {500 * time.Millisecond},
-	animChevronY:       {500 * time.Millisecond},
-	animArrowUR:        {500 * time.Millisecond},
-	animSearch:         {1000 * time.Millisecond},
-	animSquarePen:      {520 * time.Millisecond},
-	animPanelLeft:      {500 * time.Millisecond},
-	animPanelLeftClose: {500 * time.Millisecond},
-	animPanelRight:     {500 * time.Millisecond},
-	animClock:          {620 * time.Millisecond},
-	animRefresh:        {480 * time.Millisecond},
-	animRotateCCW:      {480 * time.Millisecond},
-	animFileText:       {1500 * time.Millisecond},
-	animSparkles:       {1000 * time.Millisecond},
-	animMessage:        {520 * time.Millisecond},
-	animPlay:           {500 * time.Millisecond},
-	animBookmark:       {600 * time.Millisecond},
-	animTerminal:       {900 * time.Millisecond},
-	animMaximize:       {440 * time.Millisecond},
-	animAttach:         {500 * time.Millisecond},
-	animUser:           {600 * time.Millisecond},
-	animLogin:          {400 * time.Millisecond},
-	animSliders:        {500 * time.Millisecond},
-	animVolume:         {1000 * time.Millisecond},
-	animKeyboard:       {1500 * time.Millisecond},
-	animPin:            {540 * time.Millisecond},
-	animStar:           {520 * time.Millisecond},
-	animThumbUp:        {460 * time.Millisecond},
-	animThumbDown:      {460 * time.Millisecond},
-	animTrash:          {480 * time.Millisecond},
-	animPencil:         {520 * time.Millisecond},
-	animForward:        {420 * time.Millisecond},
-	animDatabase:       {520 * time.Millisecond},
-	animGlobe:          {560 * time.Millisecond},
-	animInfo:           {420 * time.Millisecond},
-	animAlert:          {500 * time.Millisecond},
-	animEllipsis:       {680 * time.Millisecond},
-	animListChecks:     {560 * time.Millisecond},
-	animMini:           {460 * time.Millisecond},
-	animZoom:           {460 * time.Millisecond},
-	animStop:           {400 * time.Millisecond},
-	animMinus:          {420 * time.Millisecond},
-	animCode:           {460 * time.Millisecond},
+	animNone:       {},
+	animSpin180:    {420 * time.Millisecond},
+	animPlus:       {380 * time.Millisecond},
+	animCopy:       {420 * time.Millisecond},
+	animDownload:   {520 * time.Millisecond},
+	animCheck:      {420 * time.Millisecond},
+	animX:          {620 * time.Millisecond},
+	animArrowUp:    {400 * time.Millisecond},
+	animArrowDown:  {400 * time.Millisecond},
+	animChevronX:   {500 * time.Millisecond},
+	animChevronY:   {500 * time.Millisecond},
+	animArrowUR:    {500 * time.Millisecond},
+	animSearch:     {1000 * time.Millisecond},
+	animSquarePen:  {520 * time.Millisecond},
+	animPanelLeft:  {500 * time.Millisecond},
+	animPanelRight: {500 * time.Millisecond},
+	animClock:      {620 * time.Millisecond},
+	animRefresh:    {480 * time.Millisecond},
+	animRotateCCW:  {480 * time.Millisecond},
+	animFileText:   {1500 * time.Millisecond},
+	animSparkles:   {1000 * time.Millisecond},
+	animMessage:    {520 * time.Millisecond},
+	animPlay:       {500 * time.Millisecond},
+	animBookmark:   {600 * time.Millisecond},
+	animTerminal:   {900 * time.Millisecond},
+	animMaximize:   {440 * time.Millisecond},
+	animAttach:     {500 * time.Millisecond},
+	animUser:       {600 * time.Millisecond},
+	animLogin:      {400 * time.Millisecond},
+	animSliders:    {500 * time.Millisecond},
+	animVolume:     {1000 * time.Millisecond},
+	animKeyboard:   {1500 * time.Millisecond},
+	animPin:        {540 * time.Millisecond},
+	animStar:       {520 * time.Millisecond},
+	animThumbUp:    {460 * time.Millisecond},
+	animThumbDown:  {460 * time.Millisecond},
+	animTrash:      {480 * time.Millisecond},
+	animPencil:     {520 * time.Millisecond},
+	animForward:    {420 * time.Millisecond},
+	animDatabase:   {520 * time.Millisecond},
+	animGlobe:      {560 * time.Millisecond},
+	animInfo:       {420 * time.Millisecond},
+	animAlert:      {500 * time.Millisecond},
+	animEllipsis:   {680 * time.Millisecond},
+	animListChecks: {560 * time.Millisecond},
+	animMini:       {460 * time.Millisecond},
+	animZoom:       {460 * time.Millisecond},
+	animStop:       {400 * time.Millisecond},
+	animMinus:      {420 * time.Millisecond},
+	animCode:       {460 * time.Millisecond},
 }
 
 type iconDef struct {
@@ -808,10 +806,6 @@ func (def *iconDef) computePoses(t float32, ps []iconPose) {
 	case animPanelLeft:
 		if len(ps) > 2 {
 			ps[2].dx = 1.5 * sinPi(t)
-		}
-	case animPanelLeftClose:
-		if len(ps) > 2 {
-			ps[2].dx = -1.5 * sinPi(t)
 		}
 	case animPanelRight:
 		if len(ps) > 2 {

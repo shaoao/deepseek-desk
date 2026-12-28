@@ -362,11 +362,7 @@ func (a *App) miniView(c *ui.Context) {
 					}
 					a.redraw()
 				})
-				pinBg := p.surface
-				if pin.Hovered() || a.miniPinned {
-					pinBg = p.surfaceHov
-				}
-				pin.Background(pin.AnimateColor("mini-pin-bg", pinBg, motionHover))
+				pin.Background(pin.AnimateColor("mini-pin-bg", ui.Transparent, motionHover))
 				pin.Children(func() {
 					ic := iconPin
 					if a.miniPinned {

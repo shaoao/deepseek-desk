@@ -203,7 +203,7 @@ func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m m
 
 		// Usage / cost breakdown
 		a.actionButton(c, p, actionOpts{
-			key: "act-usage", icon: iconCredits, tip: T("本轮消耗额度"),
+			key: "act-usage", icon: iconUsage, tip: T("本轮消耗额度"),
 			active:  a.usageOpenID == m.ID,
 			onClick: func() { a.toggleUsage(m) },
 		})

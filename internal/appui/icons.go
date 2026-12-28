@@ -29,7 +29,6 @@ func newFillableIcon(name string, anim iconAnimKind, fillLayers ...int) *iconDef
 var (
 	iconCompose       = newIcon("square-pen", animSquarePen)
 	iconSidebar       = newIcon("panel-left-open", animPanelLeft)
-	iconSidebarClose  = newIcon("panel-left-close", animPanelLeftClose)
 	iconChevron       = newIcon("chevron-right", animChevronX)
 	iconChevronD      = newIcon("chevron-down", animChevronY)
 	iconArrowUp       = newIcon("arrow-up", animArrowUp)
@@ -68,9 +67,8 @@ var (
 	iconThumbDownFill = newFilledIcon("thumbs-down", animThumbDown)
 	iconPlay          = newIcon("play", animPlay)
 	iconVolume        = newIcon("volume", animVolume)
-	iconShare         = newIcon("share-2", animForward)
+	iconShare         = newIcon("forward", animForward)
 	iconUsage         = newIcon("database", animDatabase)
-	iconCredits       = newIcon("circle-dollar-sign", animDatabase)
 	iconPaperclip     = newIcon("attach-file", animAttach)
 	iconPencil        = newIcon("pencil", animPencil)
 	iconMore          = newIcon("ellipsis", animEllipsis)

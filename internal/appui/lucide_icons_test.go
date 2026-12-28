@@ -10,20 +10,20 @@ import (
 
 func allAppIcons() []*iconDef {
 	return []*iconDef{
-		iconCompose, iconSidebar, iconSidebarClose, iconChevron, iconChevronD, iconArrowUp, iconArrowDown, iconCopy, iconDownload,
+		iconCompose, iconSidebar, iconChevron, iconChevronD, iconArrowUp, iconArrowDown, iconCopy, iconDownload,
 		iconCheck, iconX, iconPlus, iconMinus, iconZoomIn, iconZoomOut, iconPin, iconSpark,
 		iconGlobe, iconMultiSelect, iconSliders, iconGear, iconUser, iconAlert, iconLogin, iconRetry,
 		iconStop, iconTrash, iconSearch, iconCode, iconExpand, iconPanel, iconClock, iconRefresh,
 		iconPage, iconArrowUR, iconThumbUp, iconThumbDown, iconThumbUpFill, iconThumbDownFill, iconPlay, iconVolume,
-		iconShare, iconUsage, iconCredits, iconPaperclip, iconPencil, iconMore, iconChat, iconInfo, iconMemory,
+		iconShare, iconUsage, iconPaperclip, iconPencil, iconMore, iconChat, iconInfo, iconMemory,
 		iconTerminal, iconStar, iconStarFill, iconKeyboard, iconMini, iconPinFill,
 	}
 }
 
 func TestLucideIconGeometryAndAnimations(t *testing.T) {
 	icons := allAppIcons()
-	if len(icons) != 56 {
-		t.Fatalf("expected 56 icons, got %d", len(icons))
+	if len(icons) != 54 {
+		t.Fatalf("expected 54 icons, got %d", len(icons))
 	}
 	seen := map[*iconDef]bool{}
 	for _, def := range icons {

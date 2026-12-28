@@ -90,6 +90,10 @@ func (a *App) view(c *ui.Context) {
 	// A stable stage parent lets the login pane and the native shell animate
 	// out and in as siblings (fade + rise / slight scale) instead of snapping.
 	if a.miniMode {
+		if a.miniTransition {
+			a.miniTransitionView(c, p, snap)
+			return
+		}
 		a.miniView(c)
 		return
 	}
@@ -1454,6 +1458,7 @@ func (a *App) chatHeader(c *ui.Context, p palette, snap service.Snapshot) {
 func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 	a.syncListSession(snap.CurrentID)
 	jumped := false
+	jumpSameSession := false
 	if a.pendingJumpMsg != "" && a.listSession == snap.CurrentID {
 		for i := range snap.Messages {
 			if snap.Messages[i].ID == a.pendingJumpMsg {
@@ -1461,6 +1466,7 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 				a.list.ScrollTo(i, ui.Center)
 				a.pendingJumpMsg = ""
 				jumped = true
+				jumpSameSession = true
 				break
 			}
 		}
@@ -1502,6 +1508,21 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 		} else if a.transcriptPoseArmed && !a.bootPaint {
 			a.transcriptPoseArmed = false
 			viewCol.AnimatePose(ui.Pose{}, ui.Animation{Duration: 320 * time.Millisecond, Ease: ui.EaseOut})
+		}
+		if jumpSameSession && !a.bootPaint {
+			a.jumpPoseStage = 1
+		}
+		switch a.jumpPoseStage {
+		case 1:
+			// First frame after the jump: land invisibly on the target and ask
+			// for one more build, then let the spring rise/fade in paint-only
+			// frames. No hard visual cut hits the eye.
+			a.jumpPoseStage = 2
+			viewCol.AnimatePose(ui.Pose{Y: 8, Fade: 1}, ui.Animation{Duration: time.Millisecond, Ease: ui.Linear})
+			c.Invalidate()
+		case 2:
+			a.jumpPoseStage = 0
+			viewCol.AnimatePose(ui.Pose{}, motionJump)
 		}
 		viewCol.Children(func() {
 			listMax := a.contentColumnMax(snap)

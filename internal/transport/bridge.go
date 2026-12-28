@@ -380,7 +380,7 @@ func (b *BridgeTransport) FetchAvatarBytes(ctx context.Context, rawURL string) (
 	if !r.OK || r.B64 == "" {
 		return nil, &Error{Kind: ErrNetwork, Op: op, Detail: "image unavailable"}
 	}
-	if len(r.B64) > 3<<20 {
+	if len(r.B64) > 6<<20 {
 		return nil, &Error{Kind: ErrProtocol, Op: op, Detail: "image too large"}
 	}
 	data, err := base64.StdEncoding.DecodeString(r.B64)

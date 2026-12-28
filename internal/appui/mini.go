@@ -62,18 +62,24 @@ func (a *App) enterMiniMode() {
 	a.closeHTMLPreviewPanel()
 	a.miniMode = true
 	a.miniPinned = true
+	// While the frame animates, build only the lightweight mini shell (title
+	// bar + composer placeholder). Rendering the full transcript/markdown at
+	// every intermediate window size was what made switching to mini stall
+	// on long conversations; the real reader mounts once at the final 420pt
+	// width and fades in over the compositor-driven shell.
+	a.miniTransition = true
 	a.miniList = ui.ListState{FollowEnd: true}
 	a.miniListSession = ""
 	a.miniNotice = ""
 	a.miniFocus = true
-	// A soft fade in the window background while the frame morphs keeps the
-	// content swap from feeling abrupt.
+	a.usageOpenID = ""
 	w.SetMinimumSize(340, 430)
 	w.SetAlwaysOnTop(true)
 	a.redraw()
-	a.morphWindowBounds(from, target, 260*time.Millisecond, func() {
+	a.morphWindowBounds(from, target, 300*time.Millisecond, func() {
 		w.SetMinimumSize(340, 430)
 		w.SetAlwaysOnTop(a.miniPinned)
+		a.miniTransition = false
 		a.redraw()
 	})
 }
@@ -111,15 +117,19 @@ func (a *App) restoreMainFromMini() {
 			}
 		}
 	}
+	// Restore in one native resize instead of reflowing the full multi-pane
+	// shell at dozens of intermediate sizes. The shell mounts once at its
+	// final size and plays its fade/scale entrance in paint-only frames.
+	a.miniMorphGen.Add(1)
+	a.morphing.Store(false)
+	a.miniTransition = false
 	a.miniMode = false
 	a.miniPinned = false
+	a.pendingJumpMsg = ""
 	w.SetAlwaysOnTop(false)
+	w.SetMinimumSize(780, 560)
+	w.SetBounds(target)
 	a.redraw()
-	a.morphWindowBounds(from, target, 280*time.Millisecond, func() {
-		w.SetMinimumSize(780, 560)
-		w.SetAlwaysOnTop(false)
-		a.redraw()
-	})
 }
 
 func miniTargetBounds(from mygo.Rectangle) mygo.Rectangle {
@@ -262,6 +272,50 @@ func (a *App) submitMini() {
 	a.redraw()
 }
 
+// miniTransitionView paints the compact reader's shell during the window
+// frame morph. It deliberately contains no transcript or markdown so each
+// 120 Hz resize frame stays a tiny layout; once the frame lands, miniView
+// mounts at its final size and its enter transition fades the answer in.
+func (a *App) miniTransitionView(c *ui.Context, p palette, snap service.Snapshot) {
+	root := ui.Column(c).Key("mini-morph").Fill().Background(p.bg)
+	root.Children(func() {
+		header := ui.Column(c).FillWidth().DragWindow().
+			Padding(7, 10, 6, 12).Gap(7).Background(p.bg)
+		header.Children(func() {
+			ui.Row(c).FillWidth().Height(30).AlignItems(ui.Center).Gap(6).Children(func() {
+				ui.Box(c).Width(64).Shrink(0)
+				ui.Column(c).Grow(1).Children(func() {
+					ui.Text(c, miniSessionTitle(snap)).FontSize(13).FontWeight(650).LetterSpacing(-0.15).
+						TextColor(p.text).MaxLines(1)
+				})
+				pin := ui.Box(c).Size(28, 28).Center()
+				pin.Children(func() {
+					ic := iconPin
+					if a.miniPinned {
+						ic = iconPinFill
+					}
+					appIcon(c, ic, 14, pick(a.miniPinned, p.accent, p.muted))
+				})
+				expand := ui.Box(c).Size(28, 28).Center()
+				expand.Children(func() { appIcon(c, iconExpand, 12, p.muted) })
+			})
+		})
+		ui.Box(c).Grow(1).FillWidth()
+		footer := ui.Column(c).FillWidth().Padding(9, 12, 10, 12).Background(p.bg)
+		footer.Children(func() {
+			card := ui.Box(c).FillWidth().Height(42).Radius(18).Background(p.surface).Border(1, p.borderStrong)
+			card.Children(func() {
+				ui.Row(c).FillWidth().Height(42).AlignItems(ui.Center).Padding(0, 12, 0, 14).Gap(8).Children(func() {
+					ui.Text(c, T("继续提问…")).FontSize(12.5).TextColor(p.faint).Grow(1)
+					ui.Box(c).Size(26, 26).Radius(13).Background(p.surfaceHov).Center().Children(func() {
+						appIcon(c, iconArrowUp, 13, p.faint)
+					})
+				})
+			})
+		})
+	})
+}
+
 // miniView is the native content of the 420pt always-on-top reading window:
 // a calm transcript focused on the current conversation, plus a compact
 // composer so you can keep the thread going without leaving the small window.
@@ -317,7 +371,7 @@ func (a *App) miniView(c *ui.Context) {
 	for i, m := range snap.Messages {
 		switch m.Role {
 		case model.RoleUser:
-			if strings.TrimSpace(model.StripToneBlocks(m.Text())) != "" {
+			if strings.TrimSpace(model.StripToneBlocks(m.Text())) != "" || len(messageFiles(m)) > 0 {
 				rows = append(rows, miniRow{idx: i, m: m})
 			}
 		case model.RoleAssistant:
@@ -451,7 +505,12 @@ func (a *App) miniView(c *ui.Context) {
 								bubble.Children(func() {
 									content = ui.Column(c).Key(fmt.Sprintf("mini-ucontent:%d", rowIdx)).FillWidth()
 									content.Children(func() {
-										ui.Text(c, text).FontSize(12.5).LineHeight(1.55).TextColor(p.text)
+										if len(messageFiles(m)) > 0 {
+											a.renderFiles(c, p, m)
+										}
+										if text != "" {
+											ui.Text(c, text).FontSize(12.5).LineHeight(1.55).TextColor(p.text)
+										}
 									})
 								})
 								if enteredFresh {
@@ -492,6 +551,13 @@ func (a *App) miniView(c *ui.Context) {
 								}
 								if live {
 									a.organizingLine(c, p, snap, m, hasAns, hasTr, true)
+								}
+								a.renderAnswerIssue(c, p, snap, m, live)
+								if snap.Settings.ShowStats && (live || hasAns || hasTr) {
+									a.renderStats(c, p, snap, m, live)
+								}
+								if !live && (hasAns || hasTr || m.Status == model.StatusError) {
+									a.renderActions(c, p, snap, m)
 								}
 							})
 						}
@@ -546,6 +612,9 @@ func (a *App) miniView(c *ui.Context) {
 			card := ui.Column(c).Key("mini-composer-card").FillWidth().Radius(18).
 				Background(p.surface).Border(1, p.borderStrong)
 			var inputEl ui.Element
+			var send ui.Element
+			var canSend bool
+			var sendBgAnim ui.Color
 			card.Children(func() {
 				inner := ui.Column(c).Key("mini-composer-inner").FillWidth().Radius(17).
 					Padding(3, 6, 3, 10)
@@ -582,20 +651,21 @@ func (a *App) miniView(c *ui.Context) {
 							a.inputKickAt = time.Now()
 							return false
 						})
-						canSend := strings.TrimSpace(a.input) != "" || len(a.attachments) > 0
-						send := ui.Box(c).Key("mini-send").Size(26, 26).Radius(13).Center().Shrink(0).
+						canSend = strings.TrimSpace(a.input) != "" || len(a.attachments) > 0
+						send = ui.Box(c).Key("mini-send").Size(26, 26).Radius(13).Center().Shrink(0).
 							Cursor(ui.CursorPointer).Label(T("发送")).Tooltip(T("发送")).OnClick(func() { a.submitMini() })
 						sendBg := p.surfaceHov
+						fg := p.faint
 						if canSend {
 							sendBg = p.accent
+							fg = p.accentInk
 						}
-						send.Background(send.AnimateColor("mini-send-bg", sendBg, motionHover))
+						if canSend && send.Hovered() {
+							sendBg = p.accentHover
+						}
+						sendBgAnim = sendBg
 						a.sendBtnRect = send.Bounds()
 						send.Children(func() {
-							fg := p.faint
-							if canSend {
-								fg = p.accentInk
-							}
 							appIcon(c, iconArrowUp, 13, fg)
 						})
 					})
@@ -618,6 +688,16 @@ func (a *App) miniView(c *ui.Context) {
 				kb := card.AnimateTo("mini-kick", kickT, motionInputKick)
 				if rendererReduceMotion(c) {
 					fb, kb = focusT, 0
+				}
+				if send != (ui.Element{}) {
+					// Same tactile send-button pop as the main composer: each
+					// keystroke gives the circular arrow a tiny spring landing
+					// while the text layer stays crisp.
+					sc := send.AnimateTo("mini-send-sc", pressScale(send.Pressed()), motionPress)
+					if canSend && !rendererReduceMotion(c) {
+						sc *= 1 + 0.055*clamp01(kb)
+					}
+					send.Background(send.AnimateColor("mini-send-bg", sendBgAnim, motionHover)).Scale(sc, sc)
 				}
 				tintCol := tint
 				if fb > 0.001 || kb > 0.001 {
@@ -645,6 +725,13 @@ func (a *App) miniView(c *ui.Context) {
 		}
 		a.sendAnimOverlay(c, p, snap, bodyTop)
 	})
+	// The compact window keeps the same overlays as the full shell so every
+	// action below an answer works here too: usage breakdown, image viewer,
+	// web-source drawer and toast feedback.
+	a.usageOverlay(c, p, snap)
+	a.lightboxOverlay(c, p)
+	a.searchPanel(c, p)
+	a.toastLayer(c, p)
 }
 
 // miniAttachmentsRow shows pending pasted images/files as tiny 38pt thumbnails

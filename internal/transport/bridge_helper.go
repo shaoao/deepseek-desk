@@ -6,8 +6,8 @@ package transport
 // returns a JSON string; raw response bodies, cookies and headers are never
 // returned except the parsed API payload the caller needs.
 const bridgeHelperJS = `(function () {
-  if (window.__deepmac && window.__deepmac.v === 12) return "ok";
-  const dm = { v: 12, streams: {}, seq: 0, challengeResponse: "" };
+  if (window.__deepmac && window.__deepmac.v === 13) return "ok";
+  const dm = { v: 13, streams: {}, seq: 0, challengeResponse: "" };
 
   function jstr(x) { return JSON.stringify(x); }
 
@@ -171,16 +171,38 @@ const bridgeHelperJS = `(function () {
     return jstr(out);
   };
 
-  // Fetch an avatar (or any small image) through the page's network stack.
+  // Fetch an avatar or a chat image through the page's network stack.
   // Returns base64 only for known image/* responses; never returns headers.
+  // Large photos are downscaled on a canvas to a crisp preview size so the
+  // bridge payload stays small and history images load quickly after restart.
   dm.image = async function (url) {
     try {
       const r = await fetch(url, { credentials: "include", headers: { Accept: "image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8" } });
       if (!r.ok) return jstr({ ok: false, status: r.status });
       const ct = (r.headers.get("content-type") || "").toLowerCase();
       if (ct && ct.indexOf("image/") !== 0) return jstr({ ok: false, status: r.status, ct: ct });
-      const buf = await r.arrayBuffer();
-      if (buf.byteLength > 2097152) return jstr({ ok: false, status: r.status, big: true });
+      let buf = await r.arrayBuffer();
+      if (buf.byteLength > 1048576) {
+        try {
+          const bmp = await createImageBitmap(new Blob([buf], { type: ct || "image/jpeg" }));
+          const maxSide = 1600;
+          const sc = Math.min(1, maxSide / Math.max(bmp.width || 1, bmp.height || 1));
+          const cw = Math.max(1, Math.round((bmp.width || 1) * sc));
+          const ch = Math.max(1, Math.round((bmp.height || 1) * sc));
+          const cv = document.createElement("canvas");
+          cv.width = cw; cv.height = ch;
+          const ctx = cv.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, cw, ch);
+          ctx.drawImage(bmp, 0, 0, cw, ch);
+          const out = await new Promise(function (res) { cv.toBlob(res, "image/jpeg", 0.9); });
+          if (out) {
+            const ob = await out.arrayBuffer();
+            if (ob.byteLength > 0 && ob.byteLength < buf.byteLength) buf = ob;
+          }
+        } catch (e) {}
+      }
+      if (buf.byteLength > 4194304) return jstr({ ok: false, status: r.status, big: true });
       const bytes = new Uint8Array(buf);
       let bin = "";
       for (let i = 0; i < bytes.length; i += 0x8000) {

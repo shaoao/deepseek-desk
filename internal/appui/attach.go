@@ -19,7 +19,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/netimage"
 )
 
 // attachment is one pending composer attachment. Data stays in memory only
@@ -193,6 +192,12 @@ func (a *App) uploadAttachment(att *attachment) {
 			att.Err = shortErr(err)
 		} else {
 			att.FileID = id
+			if att.IsImage && len(att.Data) > 0 {
+				// Mirror the original image bytes into the local history cache
+				// before dropping them: after restart the transcript can show
+				// the picture immediately (and offline) without re-downloading.
+				storeHistoryImage(id, att.Data)
+			}
 			att.Data = nil // free the bytes once the server accepted them
 			if att.Preview != nil {
 				a.previews[id] = att.Preview
@@ -785,21 +790,17 @@ func messageFiles(m model.Message) []model.FileInfo {
 	return files
 }
 
-// fileImageSource returns a preview image source for an image attachment of
-// a message: local sent previews first, then the server signed path.
-func (a *App) fileImageSource(f model.FileInfo) ui.ImageSource {
-	id := f.ID.String()
-	if src, ok := a.previews[id]; ok {
-		return src
-	}
-	return nil
-}
-
 // fileURL returns an absolute http(s) URL for a signed attachment path.
 func fileURL(f model.FileInfo) string {
 	sp := strings.TrimSpace(f.SignedPath)
 	if sp == "" {
-		return ""
+		// Older cached messages may omit signed_path; the file API still
+		// accepts the plain id when requested with the page's login cookies.
+		id := strings.TrimPrefix(strings.TrimSpace(f.ID.String()), "file-")
+		if id == "" {
+			return ""
+		}
+		sp = chatOrigin + "/file?file_id=" + url.QueryEscape(id)
 	}
 	if strings.HasPrefix(sp, "/") {
 		sp = chatOrigin + sp
@@ -826,23 +827,30 @@ func (a *App) renderFiles(c *ui.Context, p palette, m model.Message) {
 					})
 					continue
 				}
-				if u := fileURL(f); u != "" {
-					a.fileTile(c, p, f, u)
-					continue
-				}
+				a.fileImagePlaceholder(c, p, f)
+				continue
 			}
 			a.fileChip(c, p, f)
 		}
 	})
 }
 
-func (a *App) fileTile(c *ui.Context, p palette, f model.FileInfo, u string) {
+// fileImagePlaceholder reserves the preview tile while a history image is
+// being read from the local cache or fetched through the logged-in page.
+func (a *App) fileImagePlaceholder(c *ui.Context, p palette, f model.FileInfo) {
 	box := ui.Box(c).Key("file:"+f.ID.String()).Size(168, 112).Radius(10).Clip().
-		Background(p.surfaceHov).Cursor(ui.CursorPointer).Label(T("图片附件：") + f.FileName).
-		OnClick(func() { c.OpenURL(u) })
+		Background(p.surfaceHov).Center()
+	if u := fileURL(f); u != "" {
+		box.Cursor(ui.CursorPointer).Label(T("图片附件：") + f.FileName).
+			OnClick(func() { c.OpenURL(u) })
+	}
 	box.Children(func() {
-		netimage.Image(c, u, netimage.Options{MaxSide: 640, Fit: ui.Cover, Placeholder: p.surfaceHov}).
-			Size(168, 112)
+		ui.Column(c).AlignItems(ui.Center).Gap(6).Children(func() {
+			appIcon(c, iconPage, 18, p.faint)
+			if name := strings.TrimSpace(f.FileName); name != "" {
+				ui.Text(c, name).FontSize(10.5).TextColor(p.faint).MaxLines(1)
+			}
+		})
 	})
 }
 

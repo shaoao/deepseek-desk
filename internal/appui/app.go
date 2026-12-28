@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.59"
+const Version = "0.6.60"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -112,19 +112,23 @@ type App struct {
 	// paint-only frames via AnimatePose.
 	transcriptPoseID    string
 	transcriptPoseArmed bool
-	settingsIndY        float32
-	settingsIndH        float32
-	settingsValid       bool
-	settingsSnap        bool
-	settingsPrev        ui.Rect
-	thinkOpen           map[string]bool
-	thinkAll            map[string]bool
-	thinkH              map[string]float32 // measured natural height of each thinking body
-	copiedID            string
-	confirmDelete       string
-	confirmLogout       bool
-	focusInput          bool
-	inputKickAt         time.Time // last typing instant; drives the composer spring micro-bounce
+	// Search/find jump: after the virtual list lands on the target message,
+	// the transcript fades/rises home in paint-only spring frames so the
+	// jump never reads as a hard cut.
+	jumpPoseStage int
+	settingsIndY  float32
+	settingsIndH  float32
+	settingsValid bool
+	settingsSnap  bool
+	settingsPrev  ui.Rect
+	thinkOpen     map[string]bool
+	thinkAll      map[string]bool
+	thinkH        map[string]float32 // measured natural height of each thinking body
+	copiedID      string
+	confirmDelete string
+	confirmLogout bool
+	focusInput    bool
+	inputKickAt   time.Time // last typing instant; drives the composer spring micro-bounce
 	// Freshly sent user bubble: only this row plays the Messages-style
 	// fly-in so session switches and history loads stay calm.
 	sendAnimAt      time.Time
@@ -256,6 +260,7 @@ type App struct {
 	// chat and the compact 420×620 reader).
 	miniMode        bool
 	miniPinned      bool
+	miniTransition  bool // lightweight shell while the window frame morphs
 	miniMorphGen    atomic.Int64
 	morphing        atomic.Bool
 	mainWinBounds   mygo.Rectangle
@@ -377,6 +382,12 @@ type App struct {
 	editFocus       bool
 	previews        map[string]ui.ImageSource
 	editPreviews    map[string]ui.ImageSource
+	// History image loading: sent previews are mirrored to a disk cache so
+	// they stay visible after restart, and older cached messages fetch their
+	// signed image URLs through the logged-in page's own network stack.
+	imgLoading  map[string]bool
+	imgTries    map[string]int
+	imgFailedAt map[string]time.Time
 
 	// Settings → 记忆: library editor state.
 	memNewOpen      bool
@@ -574,6 +585,9 @@ func NewApp() (*App, error) {
 		fbAt:          map[string]time.Time{},
 		previews:      map[string]ui.ImageSource{},
 		editPreviews:  map[string]ui.ImageSource{},
+		imgLoading:    map[string]bool{},
+		imgTries:      map[string]int{},
+		imgFailedAt:   map[string]time.Time{},
 		panelRefs:     map[string]int{},
 		mdSrcCache:    map[string]mdSrcEntry{},
 		mdRefMapCache: map[string]mdRefMapEntry{},
@@ -871,6 +885,9 @@ func (a *App) Shutdown() {
 	a.thinkH = map[string]float32{}
 	a.previews = map[string]ui.ImageSource{}
 	a.editPreviews = map[string]ui.ImageSource{}
+	a.imgLoading = map[string]bool{}
+	a.imgTries = map[string]int{}
+	a.imgFailedAt = map[string]time.Time{}
 	if a.miniMode {
 		if w := a.win; w != nil && !w.IsDestroyed() {
 			if a.mainWinBounds.Width > 0 && a.mainWinBounds.Height > 0 {

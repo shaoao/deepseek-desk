@@ -53,7 +53,10 @@ var (
 	motionIndicator = ui.Animation{Spring: ui.SpringOptions{Duration: 380 * time.Millisecond, Bounce: 0.10}}
 	// Mini reader morph: gentle fade for the compact reader content while the
 	// window frame itself eases down/up.
-	motionMini     = ui.Animation{Duration: 260 * time.Millisecond, Ease: ui.EaseOut}
+	motionMini = ui.Animation{Duration: 260 * time.Millisecond, Ease: ui.EaseOut}
+	// Search/find jump: the transcript dips out, lands on the target message
+	// and springs home, so jumping across a long answer reads as one motion.
+	motionJump     = ui.Animation{Spring: ui.SpringOptions{Duration: 360 * time.Millisecond, Bounce: 0.04}}
 	motionModalIn  = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut}
 	motionModalOut = ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}
 	// Whole-page transitions (login pane ↔ native shell, welcome ↔ transcript).

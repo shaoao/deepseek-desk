@@ -217,6 +217,7 @@ func (a *App) navRow(c *ui.Context, p palette, idx int, it navUser, active bool)
 		OnClick(func() {
 			a.closeUsage()
 			a.list.ScrollTo(it.row, ui.Center)
+			a.jumpPoseStage = 1
 			a.redraw()
 		})
 	hovered, pressed := row.Hovered(), row.Pressed()

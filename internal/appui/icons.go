@@ -67,7 +67,7 @@ var (
 	iconThumbDownFill = newFilledIcon("thumbs-down", animThumbDown)
 	iconPlay          = newIcon("play", animPlay)
 	iconVolume        = newIcon("volume", animVolume)
-	iconShare         = newIcon("forward", animForward)
+	iconShare         = newIcon("external-link", animExternalLink)
 	iconUsage         = newIcon("database", animDatabase)
 	iconPaperclip     = newIcon("attach-file", animAttach)
 	iconPencil        = newIcon("pencil", animPencil)

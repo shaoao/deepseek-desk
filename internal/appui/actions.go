@@ -68,6 +68,7 @@ type actionOpts struct {
 	key        string
 	icon       *iconDef
 	activeIcon *iconDef // filled icon shown while active
+	iconSize   float32  // optional glyph size override (0 uses 13)
 	tip        string
 	active     bool
 	accent     bool // active state uses the theme color fill instead of gray
@@ -129,7 +130,11 @@ func (a *App) actionButton(c *ui.Context, p palette, o actionOpts) ui.Element {
 			if o.active && o.activeIcon != nil {
 				icon = o.activeIcon
 			}
-			appIcon(c, icon, 13, fgTarget)
+			sz := o.iconSize
+			if sz <= 0 {
+				sz = 13
+			}
+			appIcon(c, icon, sz, fgTarget)
 		}
 	})
 	return btn
@@ -186,7 +191,8 @@ func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m m
 		speaking := a.isSpeaking(m.ID)
 		a.actionButton(c, p, actionOpts{
 			key: "act-read", icon: iconVolume, tip: pickText(speaking, T("停止朗读"), T("朗读")),
-			active: speaking, bars: speaking,
+			iconSize: 15,
+			active:   speaking, bars: speaking,
 			disabled: m.Status == model.StatusStream,
 			onClick:  func() { a.toggleRead(snap.CurrentID, m) },
 		})

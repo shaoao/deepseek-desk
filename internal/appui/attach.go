@@ -651,20 +651,23 @@ func (a *App) attachmentChip(c *ui.Context, p palette, att *attachment) {
 		return
 	}
 	key := "att:" + att.Key
-	box := ui.Box(c).Key(key).Size(58, 60).Radius(12).Clip().
+	box := ui.Box(c).Key(key).Size(60, 66).Radius(12).Clip().
 		Background(p.surfaceHov).Border(1, pickColor(att.Err != "", p.danger, p.border))
 	if att.Preview != nil {
 		box = box.Cursor(ui.CursorPointer).Label(T("查看图片 ") + att.Name).OnClick(func() {
 			a.openLightbox(key, att.Preview)
 		})
+	} else {
+		st := fileDocStyle(att.Name, att.Mime)
+		box = box.Tooltip(docTypeLabel(st.kind, att.Name) + " · " + att.Name)
 	}
 	box.Children(func() {
 		if att.Preview != nil {
-			ui.Image(c, att.Preview).Size(58, 60).Fit(ui.Cover)
+			ui.Image(c, att.Preview).Size(60, 66).Fit(ui.Cover)
 		} else {
-			ui.Column(c).Fill().Center().Gap(3).Padding(4).Children(func() {
-				appIcon(c, iconPage, 18, p.muted)
-				ui.Text(c, att.Name).FontSize(9.5).TextColor(p.muted).MaxLines(1)
+			ui.Column(c).Fill().Center().Gap(5).Padding(4, 5, 4, 4).Children(func() {
+				docIcon(c, att.Name, att.Mime, 27, 32)
+				ui.Text(c, att.Name).FontSize(9.2).TextColor(p.muted).MaxLines(1)
 			})
 		}
 		// Images already have their local preview on screen, so they stay
@@ -718,10 +721,7 @@ func (a *App) pastedAttachmentChip(c *ui.Context, p palette, att *attachment) {
 		Radius(12).Gap(10).AlignItems(ui.Center).Background(p.surfaceHov).
 		Border(1, pickColor(att.Err != "", p.danger, p.border))
 	chip.Children(func() {
-		iconBox := ui.Box(c).Size(30, 30).Radius(8).Center().Background(p.accent.Alpha(0.12))
-		iconBox.Children(func() {
-			appIcon(c, iconPage, 15, p.accent)
-		})
+		docIcon(c, "长文本.txt", "text/plain", 24, 28)
 		ui.Column(c).Grow(1).Gap(1).Children(func() {
 			ui.Text(c, T("粘贴的长文本")).FontSize(12.5).FontWeight(560).TextColor(p.text).MaxLines(1)
 			sub := fmt.Sprintf(T("%s 字 · 发送时作为文本附件"), formatCount(att.TextLen))
@@ -840,7 +840,7 @@ func (a *App) fileImagePlaceholder(c *ui.Context, p palette, f model.FileInfo) {
 	}
 	box.Children(func() {
 		ui.Column(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			appIcon(c, iconPage, 18, p.faint)
+			docIcon(c, f.FileName, f.MimeType, 24, 28)
 			if name := strings.TrimSpace(f.FileName); name != "" {
 				ui.Text(c, name).FontSize(10.5).TextColor(p.faint).MaxLines(1)
 			}
@@ -855,18 +855,21 @@ func (a *App) fileChip(c *ui.Context, p palette, f model.FileInfo) {
 	if name == "" {
 		name = T("附件")
 	}
-	row := ui.Row(c).Key("file:"+f.ID.String()).Height(44).MaxWidth(240).Padding(6, 10).Radius(10).
-		Background(p.surfaceHov).Gap(8).AlignItems(ui.Center)
+	st := fileDocStyle(name, f.MimeType)
+	row := ui.Row(c).Key("file:"+f.ID.String()).Height(50).MaxWidth(268).Padding(7, 10).Radius(12).
+		Background(p.surfaceHov).Gap(9).AlignItems(ui.Center)
 	if u := fileURL(f); u != "" {
 		row.Cursor(ui.CursorPointer).Label(T("打开附件：") + name).OnClick(func() { c.OpenURL(u) })
 	}
 	row.Children(func() {
-		appIcon(c, iconPage, 16, p.muted)
-		ui.Column(c).Gap(1).Grow(1).Children(func() {
-			ui.Text(c, name).FontSize(12).FontWeight(540).TextColor(p.text).MaxLines(1)
+		docIcon(c, name, f.MimeType, 27, 32)
+		ui.Column(c).Gap(2).Grow(1).Children(func() {
+			ui.Text(c, name).FontSize(12.5).FontWeight(560).TextColor(p.text).MaxLines(1)
+			sub := docTypeLabel(st.kind, name)
 			if f.FileSize > 0 {
-				ui.Text(c, humanSize(f.FileSize)).FontSize(10.5).TextColor(p.faint)
+				sub += " · " + humanSize(f.FileSize)
 			}
+			ui.Text(c, sub).FontSize(10.5).TextColor(p.faint).MaxLines(1)
 		})
 	})
 }

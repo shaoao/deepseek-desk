@@ -758,14 +758,17 @@ func (a *App) miniAttachmentsRow(c *ui.Context, p palette) {
 		for _, att := range a.attachments {
 			att := att
 			key := "matt:" + att.Key
-			chip := ui.Box(c).Key(key).Size(38, 38).Radius(10).Clip().
+			chip := ui.Box(c).Key(key).Size(42, 46).Radius(10).Clip().
 				Background(p.surface).Border(1, pickColor(att.Err != "", p.danger, p.hairline))
+			if !(att.IsImage && att.Preview != nil) {
+				chip = chip.Tooltip(docTypeLabel(fileDocStyle(att.Name, att.Mime).kind, att.Name) + " · " + att.Name)
+			}
 			chip.Children(func() {
 				if att.IsImage && att.Preview != nil {
-					ui.Image(c, att.Preview).Size(38, 38).Fit(ui.Cover)
+					ui.Image(c, att.Preview).Size(42, 46).Fit(ui.Cover)
 				} else {
 					ui.Column(c).Fill().Center().Children(func() {
-						appIcon(c, iconPage, 15, p.muted)
+						docIcon(c, att.Name, att.Mime, 23, 27)
 					})
 				}
 				// Image previews show instantly with no spinner or dim veil;

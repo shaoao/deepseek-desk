@@ -10,6 +10,13 @@ type releaseNote struct {
 
 var releaseNotes = []releaseNote{
 	{
+		Version: "0.6.62", Date: "2026.12.28",
+		Items: []string{
+			"重新设计文件附件图标：按 PDF、Word、Excel、CSV、PPT、Markdown、TXT、代码、压缩包、图片、音频、视频和未知类型分别显示带折角的彩色文档图标，并标注文件类型与大小",
+			"文件图标在主窗口、迷你阅读窗、输入框附件缩略图和已发送消息附件卡片中统一适配，不再使用通用灰色文件图标",
+		},
+	},
+	{
 		Version: "0.6.61", Date: "2026.12.28",
 		Items: []string{
 			"重启后历史图片不再从本地缓存读取，而是直接从已登录账号（网页请求）逐张拉取恢复，切换含多图的对话也不会因并发下载卡顿或闪退",

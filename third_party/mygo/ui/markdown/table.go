@@ -94,7 +94,21 @@ func (st *viewState) table(c *ui.Context, i int, base spanStyle) ui.Element {
 	outer.Children(func() {
 		scroll := ui.ScrollHorizontal(c).AlignSelf(ui.Stretch)
 		scroll.Children(func() {
-			grid := ui.Column(c).Border(1, th.TableBorder).Radius(th.em(0.3)).Clip().Shrink(0).Role(ui.RoleTable)
+			grid := ui.Column(c).Clip().Shrink(0).Role(ui.RoleTable)
+			if th.Hand {
+				grid.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+					if r.W < 8 || r.H < 8 {
+						return
+					}
+					ins := float32(1.15)
+					handLineH(pt, r.X+ins+3, r.X+r.W-ins-3, r.Y+ins, 1.15, th.TableBorder, 0.95, 0x71A1)
+					handLineH(pt, r.X+ins+3, r.X+r.W-ins-3, r.Y+r.H-ins, 1.15, th.TableBorder, 0.95, 0x71A2)
+					handLineV(pt, r.X+ins, r.Y+ins+3, r.Y+r.H-ins-3, 1.15, th.TableBorder, 0.9, 0x71A3)
+					handLineV(pt, r.X+r.W-ins, r.Y+ins+3, r.Y+r.H-ins-3, 1.15, th.TableBorder, 0.9, 0x71A4)
+				})
+			} else {
+				grid = grid.Border(1, th.TableBorder).Radius(th.em(0.3))
+			}
 			grid.Children(func() {
 				n := 0
 				for r := i + 1; r < d.Block(i).Next; r = d.Block(r).Next {
@@ -106,7 +120,17 @@ func (st *viewState) table(c *ui.Context, i int, base spanStyle) ui.Element {
 						rowEl.Background(th.TableStripe)
 					}
 					if n > 0 {
-						rowEl.BorderWidth(1, 0, 0, 0).BorderColor(th.TableBorder)
+						if th.Hand {
+							seed := uint32(n)*733 + uint32(row.Start)*17
+							rowEl.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+								if r.W < 8 {
+									return
+								}
+								handLineH(pt, r.X+2, r.X+r.W-2, r.Y+0.6, 1.05, th.TableBorder, 0.9, seed)
+							})
+						} else {
+							rowEl.BorderWidth(1, 0, 0, 0).BorderColor(th.TableBorder)
+						}
 					}
 					if st.fade != nil && b.Open {
 						if a := st.fade(row.Start); a < 1 {
@@ -128,7 +152,17 @@ func (st *viewState) table(c *ui.Context, i int, base spanStyle) ui.Element {
 							}
 							box := ui.Column(c).Width(widths[k]).Padding(padY, padX).Role(role)
 							if k > 0 {
-								box.BorderWidth(0, 0, 0, 1).BorderColor(th.TableBorder)
+								if th.Hand {
+									colSeed := uint32(k)*911 + uint32(row.Start)*31
+									box.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+										if r.H < 8 {
+											return
+										}
+										handLineV(pt, r.X+0.4, r.Y+2, r.Y+r.H-2, 1.05, th.TableBorder, 0.85, colSeed)
+									})
+								} else {
+									box.BorderWidth(0, 0, 0, 1).BorderColor(th.TableBorder)
+								}
 							}
 							align := ui.Start
 							switch b.Align[k] {

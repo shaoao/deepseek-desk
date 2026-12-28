@@ -44,6 +44,10 @@ func iconButton(c *ui.Context, p palette, icon *iconDef, size float32, label str
 	fg := btn.AnimateColor("fg", fgTarget, motionHover)
 	sc := btn.AnimateTo("press", pressScale(pressed), motionPress)
 	btn.Background(bg).Scale(sc, sc)
+	if p.paper && hovered {
+		// Pencil circle drawn on hover; quiet until touched.
+		handOutline(btn, p, size*0.48, 0x1C0, handLineSoft)
+	}
 	btn.Children(func() {
 		px := size * 0.56
 		appIcon(c, icon, px, fg)
@@ -63,6 +67,12 @@ func toggleChip(c *ui.Context, p palette, icon *iconDef, label, tip string, on b
 	if on {
 		bgTarget = p.accent
 		fgTarget = ui.Hex("#ffffff")
+		if p.paper {
+			// Hand-drawn tag: a pale marker wash and accent ink instead of a
+			// heavy solid pill, ringed with a wobbly pen outline.
+			bgTarget = p.accent.Alpha(0.15)
+			fgTarget = p.accent
+		}
 	} else if hovered {
 		bgTarget = p.surfaceHov
 		fgTarget = p.text
@@ -76,8 +86,17 @@ func toggleChip(c *ui.Context, p palette, icon *iconDef, label, tip string, on b
 	if on {
 		ring = p.accent.Alpha(0.35)
 	}
-	row.BorderColor(row.AnimateColor("chip-ring", ring, motionHover)).Border(1, ring)
+	if !p.paper {
+		row.BorderColor(row.AnimateColor("chip-ring", ring, motionHover)).Border(1, ring)
+	}
 	row.Background(bg).Scale(sc, sc)
+	if p.paper {
+		if on {
+			handOutline(row, p, 14, 0x7107, handLineAccent)
+		} else if hovered {
+			handOutline(row, p, 14, 0x7107, handLineSoft)
+		}
+	}
 	row.Children(func() {
 		appIcon(c, icon, 13, fg)
 		ui.Text(c, label).FontSize(12.5).FontWeight(520).TextColor(fg)
@@ -142,16 +161,29 @@ func softButton(c *ui.Context, p palette, label string, inverse bool, onClick fu
 	if inverse {
 		bgTarget = p.accent
 		fgTarget = ui.Hex("#ffffff")
+		if p.paper {
+			fgTarget = p.accentInk
+		}
 		if hovered {
 			bgTarget = p.accentHover
 		}
 	} else if hovered {
 		bgTarget = p.borderStrong
+		if p.paper {
+			bgTarget = p.surfaceHov
+		}
 	}
 	bg := btn.AnimateColor("btn-bg", bgTarget, motionHover)
 	fg := btn.AnimateColor("btn-fg", fgTarget, motionHover)
 	sc := btn.AnimateTo("press", pressScale(pressed), motionPress)
 	btn.Background(bg).Scale(sc, sc)
+	if p.paper {
+		if inverse {
+			handOutline(btn, p, 10, 0x50F, handLineStrong)
+		} else {
+			handOutline(btn, p, 10, 0x50F, handLineNormal)
+		}
+	}
 	btn.Children(func() {
 		ui.Text(c, label).FontSize(12.5).FontWeight(560).TextColor(fg)
 	})
@@ -173,8 +205,13 @@ func primaryButton(c *ui.Context, p palette, label string, onClick func()) ui.El
 	bg := btn.AnimateColor("primary-bg", bgTarget, motionHover)
 	sc := btn.AnimateTo("primary-press", pressScale(pressed), motionPress)
 	btn.Background(bg).Scale(sc, sc)
+	ink := ui.Hex("#ffffff")
+	if p.paper {
+		ink = p.accentInk
+		handOutline(btn, p, 16, 0x5F1, handLineStrong)
+	}
 	btn.Children(func() {
-		ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(ui.Hex("#ffffff"))
+		ui.Text(c, label).FontSize(12.5).FontWeight(600).TextColor(ink)
 	})
 	return btn
 }
@@ -184,7 +221,10 @@ func primaryButton(c *ui.Context, p palette, label string, onClick func()) ui.El
 func pillGhostButton(c *ui.Context, p palette, label string, onClick func()) ui.Element {
 	btn := ui.Row(c).Height(32).Padding(0, 15).Radius(16).
 		AlignItems(ui.Center).Justify(ui.Center).Cursor(ui.CursorPointer).
-		Border(1, p.border).Label(label).OnClick(onClick)
+		Label(label).OnClick(onClick)
+	if !p.paper {
+		btn.Border(1, p.border)
+	}
 	hovered, pressed := btn.Hovered(), btn.Pressed()
 	bgTarget := ui.Transparent
 	if hovered {
@@ -194,6 +234,9 @@ func pillGhostButton(c *ui.Context, p palette, label string, onClick func()) ui.
 	fg := btn.AnimateColor("pill-fg", pickColor(hovered, p.text, p.muted), motionHover)
 	sc := btn.AnimateTo("pill-press", pressScale(pressed), motionPress)
 	btn.Background(bg).Scale(sc, sc)
+	if p.paper {
+		handOutline(btn, p, 16, 0x9A1, handLineNormal)
+	}
 	btn.Children(func() {
 		ui.Text(c, label).FontSize(12.5).FontWeight(560).TextColor(fg)
 	})

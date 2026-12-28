@@ -703,6 +703,9 @@ func (a *App) renderCommandScriptBlock(c *ui.Context, p palette, script, hash st
 // rendererSurfaceColor is the quiet raised surface used by rendered charts
 // and cards. It sits one luminance step above the conversation background.
 func rendererSurfaceColor(p palette) ui.Color {
+	if p.paper {
+		return p.bg
+	}
 	if p.dark {
 		return ui.Hex("#151518")
 	}
@@ -720,6 +723,10 @@ func rendererShadow(p palette) ui.Color {
 
 // rendererCardFrame applies the shared continuous-corner surface style.
 func rendererCardFrame(el ui.Element, p palette, radius float32) ui.Element {
+	if p.paper {
+		el = el.Background(p.bg).Radius(radius).Shadow(0, 6, 18, 0, ui.RGBA(70, 46, 28, 0.08)).Clip()
+		return handOutline(el, p, radius, 0xCA4D, handLineNormal)
+	}
 	return el.Background(rendererSurfaceColor(p)).Border(1, p.border).Radius(radius).
 		Shadow(0, 10, 28, 0, rendererShadow(p)).Clip()
 }

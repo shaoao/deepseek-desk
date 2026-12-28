@@ -287,9 +287,11 @@ func buildMDThemeWithPalette(p palette, fontSize, lineHeight float32) *markdown.
 	th.ListIndent = 1.55
 	th.QuoteBar = p.borderStrong
 	if p.paper {
-		th.QuoteBar = p.accent.Alpha(0.55)
+		th.QuoteBar = p.accent.Alpha(0.68)
+		th.QuoteBarWidth = 3
+	} else {
+		th.QuoteBarWidth = 2
 	}
-	th.QuoteBarWidth = 2
 	th.QuoteText = p.muted
 	th.Rule = p.hairline
 	th.CodeBlockBackground = p.codeBg
@@ -306,12 +308,16 @@ func buildMDThemeWithPalette(p palette, fontSize, lineHeight float32) *markdown.
 		th.Mark = ui.RGBA(0, 0, 0, 0.09)
 	}
 	if p.paper {
-		// Warm highlighter / bookmark ink instead of neutral gray.
-		th.Mark = ui.RGBA(203, 158, 72, 0.36)
+		// Warm mustard highlighter over the notebook paper.
+		th.Mark = p.highlighter.Alpha(0.42)
 	}
 	th.Checkbox = p.inverseBg
 	if p.paper {
 		th.Checkbox = p.accent
+		th.TableBorder = p.ink.Alpha(0.34)
+		th.TableHeader = p.noteSage.Alpha(0.55)
+		th.TableStripe = ui.Transparent
+		th.Hand = true
 	}
 	th.Headings = [6]markdown.HeadingStyle{
 		{Size: 1.42, Weight: 700, Color: p.text, Top: 1.4, Bottom: 0.55},
@@ -391,8 +397,13 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 	}
 
 	shellLang := isShellLang(b.Language)
-	box := ui.Column(c).Background(p.codeBg).Border(1, p.border).Radius(14).
+	box := ui.Column(c).Background(p.codeBg).Radius(14).
 		AlignSelf(ui.Stretch).Clip()
+	if p.paper {
+		handOutline(box, p, 13, handSeed("code:"+key), handLineNormal)
+	} else {
+		box.Border(1, p.border)
+	}
 	box.Role(ui.RoleGroup)
 	box.Children(func() {
 		head := ui.Row(c).AlignItems(ui.Center).Padding(7, 8, 7, 14).Background(p.codeBg)
@@ -410,8 +421,9 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 			} else if langLower == "html-app" {
 				lang = "html"
 			}
-			ui.Text(c, strings.ToLower(lang)).FontSize(11.5).FontWeight(600).
+			langText := ui.Text(c, strings.ToLower(lang)).FontSize(11.5).FontWeight(600).
 				LetterSpacing(0.2).TextColor(p.faint)
+			handUnderline(langText, p, 1, handSeed("lang:"+lang+key), p.highlighter.Alpha(0.62))
 			ui.Spacer(c)
 
 			// Copy first, then download; HTML blocks add a hairline separator

@@ -84,6 +84,8 @@ type Theme struct {
 	Mark Color
 	// Checkbox colors the check boxes of task lists that are checked.
 	Checkbox Color
+	// Hand draws rules, table grids and check boxes as wobbly pen strokes.
+	Hand bool
 }
 
 // Color is a color of ui.
@@ -236,6 +238,9 @@ func resolve(th *Theme, def *Theme) Theme {
 	f(&out.TableMaxColumn, def.TableMaxColumn)
 	c(&out.Mark, def.Mark)
 	c(&out.Checkbox, def.Checkbox)
+	if !out.Hand {
+		out.Hand = def.Hand
+	}
 	return out
 }
 

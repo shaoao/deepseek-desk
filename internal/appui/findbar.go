@@ -268,6 +268,9 @@ func (a *App) findOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 			bar := ui.Row(c).Key("find-bar").FillWidth().Height(42).Padding(0, 8, 0, 11).Radius(14).
 				Background(p.surface).Border(1, p.borderStrong).
 				Shadow(0, 10, 28, 0, shadowColor(p, 0.28)).AlignItems(ui.Center).Gap(5)
+			if p.paper {
+				handOutline(bar, p, 13, 0xF1D, handLineNormal)
+			}
 			bar.Children(func() {
 				appIcon(c, iconSearch, 14, p.accent).Shrink(0)
 				inp := ui.TextInputBase(c.Key("find-input"), &a.findQuery).Grow(1).Height(30).
@@ -323,6 +326,9 @@ func (a *App) findOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 			card := ui.Column(c).Key("find-results").FillWidth().MaxHeight(310).
 				Background(p.surface).Border(1, p.borderStrong).Radius(14).
 				Shadow(0, 14, 36, 0, shadowColor(p, 0.26)).Clip()
+			if p.paper {
+				handOutline(card, p, 13, 0xF1E, handLineNormal)
+			}
 			card.Children(func() {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Padding(9, 12, 7, 12).Children(func() {
 					ui.Text(c, T("匹配结果")).FontSize(10.5).FontWeight(650).LetterSpacing(0.3).TextColor(p.faint)

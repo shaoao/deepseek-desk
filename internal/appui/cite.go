@@ -607,17 +607,23 @@ func refPreview(c *ui.Context, dest string) func(tip ui.Element) {
 		if !p.dark {
 			shadowA = 0.16
 		}
-		tip.Width(360).Background(p.surface).Border(1, p.borderStrong).Radius(14).
+		tip.Width(360).Background(p.surface).Radius(14).
 			Padding(12, 14, 12, 14).Gap(7).
-			Shadow(0, 16, 44, 0, ui.RGBA(0, 0, 0, shadowA)).
-			Transition(ui.ElementTransition{
-				Duration:     170 * time.Millisecond,
-				Ease:         ui.EaseOut,
-				Enter:        &ui.Motion{Y: 6, Opacity: 0},
-				Exit:         &ui.Motion{Y: 4, Opacity: 0},
-				ExitDuration: 110 * time.Millisecond,
-				Position:     true,
-			})
+			Shadow(0, 16, 44, 0, ui.RGBA(0, 0, 0, shadowA))
+		if p.paper {
+			tip.Background(p.bg)
+			handOutline(tip, p, 14, 0xC17E, handLineNormal)
+		} else {
+			tip.Border(1, p.borderStrong)
+		}
+		tip.Transition(ui.ElementTransition{
+			Duration:     170 * time.Millisecond,
+			Ease:         ui.EaseOut,
+			Enter:        &ui.Motion{Y: 6, Opacity: 0},
+			Exit:         &ui.Motion{Y: 4, Opacity: 0},
+			ExitDuration: 110 * time.Millisecond,
+			Position:     true,
+		})
 		tip.Children(func() {
 			srcMetaRow(c, p, r, 18)
 			if strings.TrimSpace(r.Title) != "" {
@@ -816,15 +822,25 @@ func (a *App) searchPanel(c *ui.Context, p palette) {
 	panel.OnClick(func() {})
 	panel.Children(func() {
 		col := ui.Column(c).Fill().Background(p.surface).
-			Border(1, p.borderStrong).Radius(14).Clip().
+			Radius(14).Clip().
 			Shadow(-14, 8, 36, 0, shadowColor(p, 0.35*t))
+		if p.paper {
+			handOutline(col, p, 13, 0x5EAC, handLineNormal)
+		} else {
+			col.Border(1, p.borderStrong)
+		}
 		col.Children(func() {
 			// Header
 			ui.Row(c).Height(46).FillWidth().AlignItems(ui.Center).Padding(0, 14, 0, 16).Children(func() {
-				ui.Text(c, T("搜索结果")).FontSize(14).FontWeight(620).TextColor(p.text).Grow(1)
+				st := ui.Text(c, T("搜索结果")).FontSize(14).FontWeight(620).TextColor(p.text).Grow(1)
+				handUnderline(st, p, 1, 0x5EAD, p.highlighter.Alpha(0.66))
 				iconButton(c, p, iconX, 28, T("关闭搜索结果"), func() { a.closeSearchPanel() })
 			})
-			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			if p.paper {
+				handRule(c, p, 0x5EAE)
+			} else {
+				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			}
 			// Results
 			ui.Scroll(c).Key("panel-scroll").Grow(1).FillWidth().TrackScroll(&a.panelScroll).Children(func() {
 				ui.Column(c).FillWidth().Padding(4, 12, 16, 4).Gap(1).Children(func() {

@@ -1000,9 +1000,16 @@ func (a *App) renderCardFlash(c *ui.Context, p palette, st *rendererUIState, spe
 	cardTitleRow(c, p, spec.Title, fmt.Sprintf("%d / %d", idx+1, len(spec.Cards)))
 
 	face := ui.Column(c).Key("flash-face:"+strconv.Itoa(idx)+":"+strconv.Itoa(boolInt(flipped))).
-		FillWidth().MinHeight(float32(ifElseInt(expanded, 220, 168))).Radius(16).Border(1, p.hairline).
+		FillWidth().MinHeight(float32(ifElseInt(expanded, 220, 168))).Radius(16).
 		Background(p.surfaceHov).Padding(22, 24, 22, 24).Center().Gap(10).
-		Cursor(ui.CursorPointer).Label(T("翻转卡片")).OnClick(func() {
+		Cursor(ui.CursorPointer).Label(T("翻转卡片"))
+	if p.paper {
+		face.Background(p.noteButter.Alpha(0.55))
+		handOutline(face, p, 16, 0xCA50, handLineNormal)
+	} else {
+		face.Border(1, p.hairline)
+	}
+	face.OnClick(func() {
 		st.flashFlip[idx] = !st.flashFlip[idx]
 		a.cardStateSave(st.cardHash, st)
 		a.redraw()
@@ -1084,7 +1091,12 @@ func (a *App) renderCardCompare(c *ui.Context, p palette, spec *cardSpec) {
 		labelW, gap, padX = 60, 8, 10
 		headSz, cellSz, labelSz = 11.5, 11.5, 11
 	}
-	table := ui.Column(c).FillWidth().Border(1, p.hairline).Radius(14).Clip()
+	table := ui.Column(c).FillWidth().Radius(14).Clip()
+	if p.paper {
+		handOutline(table, p, 14, 0xCA51, handLineNormal)
+	} else {
+		table.Border(1, p.hairline)
+	}
 	table.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Background(p.surfaceHov).
 			Padding(11, padX, 11, padX).Gap(gap).Children(func() {

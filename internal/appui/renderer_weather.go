@@ -140,8 +140,13 @@ func (a *App) renderCardWeather(c *ui.Context, p palette, st *rendererUIState, e
 	days := spec.WDays
 
 	card := ui.Column(c).Key("card:weather:"+e.key+":"+uiKey).FillWidth().Padding(20, 22, 18, 22).Gap(14).
-		Background(rendererSurfaceColor(p)).Border(1, p.border).Radius(22).
+		Background(rendererSurfaceColor(p)).Radius(22).
 		Shadow(0, 12, 32, 0, rendererShadow(p)).Clip()
+	if p.paper {
+		card = handOutline(card, p, 22, 0xCA4F, handLineNormal)
+	} else {
+		card.Border(1, p.border)
+	}
 	if !rendererReduceMotion(c) {
 		card.Transition(ui.ElementTransition{
 			Duration: 260 * time.Millisecond, Ease: ui.EaseOut,

@@ -898,6 +898,9 @@ func (a *App) exportSheetOverlay(c *ui.Context, p palette, snap service.Snapshot
 		card := ui.Column(c).Key("export-card").Width(556).MaxWidthPercent(92).
 			Background(p.surface).Border(1, p.borderStrong).Radius(24).
 			Shadow(0, 26, 68, 0, shadowColor(p, 0.45)).Clip()
+		if p.paper {
+			handOutline(card, p, 22, 0xE9A, handLineStrong)
+		}
 		card.OnClick(func() {})
 		card.Children(func() {
 			// Header.
@@ -905,7 +908,8 @@ func (a *App) exportSheetOverlay(c *ui.Context, p palette, snap service.Snapshot
 				tile := ui.Box(c).Size(36, 36).Radius(11).Center().Background(p.accent.Alpha(0.13)).Shrink(0)
 				tile.Children(func() { appIcon(c, iconDownload, 17, p.accent) })
 				ui.Column(c).Grow(1).Gap(3).Clip().Children(func() {
-					ui.Text(c, T("导出对话")).FontSize(18).FontWeight(680).LetterSpacing(-0.25).TextColor(p.text)
+					et := ui.Text(c, T("导出对话")).FontSize(18).FontWeight(680).LetterSpacing(-0.25).TextColor(p.text)
+					handUnderline(et, p, 1, 0xE9B, p.highlighter.Alpha(0.68))
 					summary := fmt.Sprintf(T("已选择 %d 个对话，选择导出格式"), len(a.batchExportIDs))
 					if len(a.batchExportIDs) == 1 {
 						for _, s := range snap.Sessions {

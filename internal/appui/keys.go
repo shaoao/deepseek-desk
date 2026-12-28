@@ -900,16 +900,24 @@ func (a *App) shortcutOverviewOverlay(c *ui.Context, p palette) {
 		card := ui.Column(c).Key("keys-overview-card").Width(560).MaxWidthPercent(92).
 			Height(600).MaxHeightPercent(86).Background(p.surface).Border(1, p.borderStrong).
 			Radius(22).Shadow(0, 24, 64, 0, shadowColor(p, 0.45)).Clip()
+		if p.paper {
+			handOutline(card, p, 20, 0x5CE, handLineStrong)
+		}
 		card.OnClick(func() {})
 		card.Children(func() {
 			ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(12).Padding(22, 24, 12, 24).Children(func() {
 				ui.Column(c).Grow(1).Gap(4).Children(func() {
-					ui.Text(c, T("快捷键总览")).FontSize(20).FontWeight(700).LetterSpacing(-0.3).TextColor(p.text)
+					kt := ui.Text(c, T("快捷键总览")).FontSize(20).FontWeight(700).LetterSpacing(-0.3).TextColor(p.text)
+					handUnderline(kt, p, 1, 0x5CF, p.highlighter.Alpha(0.68))
 					ui.Text(c, T("所有快捷键都可以在 设置 → 快捷键 中自定义")).FontSize(12).TextColor(p.muted)
 				})
 				iconButton(c, p, iconX, 28, T("关闭快捷键总览"), func() { a.closeShortcutOverview() })
 			})
-			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			if p.paper {
+				handRule(c, p, 0x5D0)
+			} else {
+				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			}
 			ui.Scroll(c).Key("keys-overview-scroll").Grow(1).FillWidth().TrackScroll(&a.shortcutOverviewScroll).Children(func() {
 				ui.Column(c).FillWidth().Padding(14, 24, 18, 24).Gap(16).Children(func() {
 					for _, group := range []string{"app", "global"} {

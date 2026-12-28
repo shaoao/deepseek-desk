@@ -445,9 +445,14 @@ func (a *App) captchaOverlay(c *ui.Context, p palette) {
 			ui.Text(c, T("请完成真人验证后继续")).FontSize(15).FontWeight(600).
 				TextColor(ui.RGBA(255, 255, 255, 0.94))
 			card := ui.Column(c).Key("captcha-card").Width(372).MaxWidthPercent(92).
-				Background(p.surface).Border(1, p.borderStrong).Radius(20).
+				Background(p.surface).Radius(20).
 				Padding(10, 14, 14, 14).Gap(8).
 				Shadow(0, 26, 68, 0, shadowColor(p, 0.5*t))
+			if p.paper {
+				handOutline(card, p, 20, 0xCA9, handLineStrong)
+			} else {
+				card.Border(1, p.borderStrong)
+			}
 			card.OnClick(func() {})
 			card.Children(func() {
 				ui.Row(c).FillWidth().Height(26).AlignItems(ui.Center).Gap(2).Children(func() {

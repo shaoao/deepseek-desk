@@ -689,8 +689,13 @@ func (a *App) updateNotesOverlay(c *ui.Context, p palette) {
 	})
 	layer.Children(func() {
 		panel := ui.Column(c).Key("update-notes-panel").Width(560).MaxWidthPercent(92).
-			MaxHeightPercent(86).Background(p.surface).Border(1, p.borderStrong).Radius(24).
+			MaxHeightPercent(86).Background(p.surface).Radius(24).
 			Shadow(0, 28, 72, 0, ui.RGBA(0, 0, 0, shadowA)).Clip()
+		if p.paper {
+			handOutline(panel, p, 22, 0x59E, handLineStrong)
+		} else {
+			panel.Border(1, p.borderStrong)
+		}
 		panel.OnClick(func() {})
 		panel.Children(func() {
 			// Hero header.

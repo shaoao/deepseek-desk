@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.63"
+const Version = "0.6.64"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -175,6 +175,7 @@ type App struct {
 
 	// Live generation stats (ShowStats): smoothed animated numbers per message.
 	statAnim    map[string]*statAnimState
+	statTokens  map[string]statTokenCache
 	genStats    map[string]model.GenerationStat
 	compareMode map[string]int // per-message answer comparison mode: 0 new, 1 old, 2 side-by-side
 	statStart   map[string]time.Time
@@ -585,6 +586,7 @@ func NewApp() (*App, error) {
 		readActiveSeg: -1,
 		readSegCache:  map[string]readSegCacheEntry{},
 		statAnim:      map[string]*statAnimState{},
+		statTokens:    map[string]statTokenCache{},
 		compareMode:   map[string]int{},
 		statStart:     map[string]time.Time{},
 		sidebarOpen:   true,
@@ -642,7 +644,7 @@ func NewApp() (*App, error) {
 		a.settingsTheme = 1
 	case model.ThemeDark:
 		a.settingsTheme = 2
-	case model.ThemePaper:
+	case model.ThemeHand:
 		a.settingsTheme = 3
 	default:
 		a.settingsTheme = 0
@@ -889,6 +891,7 @@ func (a *App) Shutdown() {
 	// Release per-message UI caches so a long session does not retain
 	// token samples, highlight segments and markdown rewrites at exit.
 	a.statAnim = map[string]*statAnimState{}
+	a.statTokens = map[string]statTokenCache{}
 	a.statStart = map[string]time.Time{}
 	a.readSegCache = map[string]readSegCacheEntry{}
 	a.mdSrcCache = map[string]mdSrcEntry{}

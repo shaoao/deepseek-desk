@@ -628,6 +628,9 @@ func (a *App) attachButton(c *ui.Context, p palette) {
 	fg := btn.AnimateColor("attach-fg", fgTarget, motionHover)
 	sc := btn.AnimateTo("attach-press", pressScale(pressed), motionPress)
 	btn.Background(bg).Scale(sc, sc)
+	if p.paper && hovered {
+		handOutline(btn, p, 14, 0xA77, handLineAccent)
+	}
 	btn.Children(func() {
 		appIcon(c, iconPaperclip, 16, fg)
 	})
@@ -660,6 +663,9 @@ func (a *App) attachmentChip(c *ui.Context, p palette, att *attachment) {
 	} else {
 		st := fileDocStyle(att.Name, att.Mime)
 		box = box.Tooltip(docTypeLabel(st.kind, att.Name) + " · " + att.Name)
+	}
+	if p.paper {
+		handOutline(box, p, 11, handSeed(key), handLineNormal)
 	}
 	box.Children(func() {
 		if att.Preview != nil {
@@ -858,6 +864,10 @@ func (a *App) fileChip(c *ui.Context, p palette, f model.FileInfo) {
 	st := fileDocStyle(name, f.MimeType)
 	row := ui.Row(c).Key("file:"+f.ID.String()).Height(50).MaxWidth(268).Padding(7, 10).Radius(12).
 		Background(p.surfaceHov).Gap(9).AlignItems(ui.Center)
+	if p.paper {
+		row.Background(p.surface)
+		handOutline(row, p, 11, handSeed("file:"+f.ID.String()), handLineNormal)
+	}
 	if u := fileURL(f); u != "" {
 		row.Cursor(ui.CursorPointer).Label(T("打开附件：") + name).OnClick(func() { c.OpenURL(u) })
 	}

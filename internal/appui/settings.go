@@ -186,19 +186,44 @@ func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 		// The panel itself is the modal's first focus stop, so opening
 		// settings never throws the caret into the search field; the field
 		// only takes focus when the user clicks it.
+		panelBG := p.surface
+		if p.paper {
+			panelBG = p.bg
+		}
 		panel := ui.Row(c).Key("settings-panel").Focusable().
 			Absolute().Left(px).Top(py).Width(pw).Height(ph).
-			Background(p.surface).Border(1, p.borderStrong).Radius(20).
+			Background(panelBG).Radius(20).
 			Shadow(0, 24, 64, 0, ui.RGBA(0, 0, 0, shadowA*t)).
 			Opacity(clamp01((t - 0.12) / 0.88)).Clip()
+		if p.paper {
+			handOutline(panel, p, 20, 0x5E77, handLineStrong)
+		} else {
+			panel.Border(1, p.borderStrong)
+		}
 		// Absorb clicks inside the panel so only the scrim dismisses.
 		panel.OnClick(func() {})
 		panel.Children(func() {
 			a.settingsSidebar(c, p)
-			ui.Box(c).Width(1).FillHeight().Background(p.hairline)
+			if p.paper {
+				// Hand-ruled gutter between the settings index and the page.
+				sep := ui.Box(c).Width(7).FillHeight().IgnoreInput(true)
+				sep.Draw(func(pt *ui.Painter, r ui.Rect) {
+					if r.H < 12 {
+						return
+					}
+					handStrokeV(pt, r.X+3.5, r.Y+4, r.Y+r.H-4, 1.15, p.ink.Alpha(0.26), 0.8, 0x5E71)
+				})
+			} else {
+				ui.Box(c).Width(1).FillHeight().Background(p.hairline)
+			}
 			a.settingsMain(c, p, snap)
 			a.sharedLinksPage(c, p)
 		})
+		if p.paper {
+			// A strip of washi tape over the cover corner of the settings notebook.
+			handTape(c, p, 74, -5).Absolute().Left(px + 34).Top(py - 6).
+				Opacity(clamp01((t - 0.12) / 0.88))
+		}
 		if a.voiceMenuOpen {
 			ui.Box(c).Key("voice-menu-scrim").Absolute().Left(0).Top(0).Right(0).Bottom(0).
 				Cursor(ui.CursorPointer).OnClick(func() {
@@ -236,8 +261,8 @@ var settingsSearchIndex = []settingsSearchItem{
 	{"account", "用量与额度", "用量 额度 次数 剩余 账单 消耗 套餐 usage quota"},
 	{"account", "退出登录", "退出登录 登出 清除缓存 注销 logout signout"},
 	{"appearance", "界面语言", "界面 语言 中文 English 英文 language interface chinese"},
-	{"appearance", "主题模式", "深色 浅色 暗色 夜间 纸质 纸张 护眼 阅读 暖色 跟随系统 外观 paper dark light theme mode"},
-	{"appearance", "主题色", "主题色 强调色 颜色 蓝色 紫色 绿色 橙色 accent color"},
+	{"appearance", "主题模式", "深色 浅色 暗色 夜间 手绘 手账 手写 涂鸦 素描 便签 胶带 暖纸 跟随系统 外观 hand sketch doodle paper dark light theme mode"},
+	{"appearance", "主题色", "主题色 强调色 颜色 蓝色 紫色 绿色 橙色 朱砂 red accent color"},
 	{"appearance", "字体大小", "字体 字号 大小 文字大小 font size text"},
 	{"appearance", "字体样式", "字体 苹方 宋体 黑体 无衬线 衬线 font family"},
 	{"appearance", "行间距", "行距 行间距 间距 排版 line height spacing"},
@@ -323,12 +348,22 @@ func (a *App) settingsItem(c *ui.Context, p palette, title string, render func()
 	}
 	box := ui.Column(c).Key("setting-hit:"+title).FillWidth().
 		Padding(12, 14, 12, 14).Radius(12).
-		Background(p.surface).Border(1, p.hairline)
+		Background(p.surface)
+	if p.paper {
+		handOutline(box, p, 11, handSeed("hit:"+title), handLineSoft)
+	} else {
+		box.Border(1, p.hairline)
+	}
 	box.Children(render)
 }
 
 func (a *App) settingsDivider(c *ui.Context, p palette) {
 	if a.settingsSearching() {
+		return
+	}
+	if p.paper {
+		// A lightly ruled pencil line, with its own little wobble per tab.
+		handRule(c, p, handSeed("divider:"+a.settingsTab))
 		return
 	}
 	ui.Box(c).Height(1).FillWidth().Background(p.hairline)
@@ -373,13 +408,17 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 		}
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Padding(4, 10, 10, 10).Children(func() {
 			appIcon(c, iconGear, 15, p.muted)
-			ui.Text(c, T("设置")).FontSize(14.5).FontWeight(620).TextColor(p.text)
+			t := ui.Text(c, T("设置")).FontSize(14.5).FontWeight(620).TextColor(p.text)
+			handUnderline(t, p, 1, 0x5E7A, p.highlighter.Alpha(0.72))
 		})
 
 		// Apple-style search field above 账号管理, flush with the category rows.
 		searchWrap := ui.Row(c).Height(30).FillWidth().Margin(0, 0, 8, 0).Padding(0, 8).Radius(8).
 			AlignItems(ui.Center).Gap(6).
-			Background(p.surface).Border(1, p.hairline)
+			Background(p.surface)
+		if !p.paper {
+			searchWrap.Border(1, p.hairline)
+		}
 		searchWrap.Children(func() {
 			appIcon(c, iconSearch, 13, p.faint).Shrink(0)
 			inp := ui.TextInputBase(c.Key("settings-search-input"), &a.settingsQuery).Grow(1).Height(26).
@@ -413,6 +452,12 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 				})
 			}
 		})
+		if p.paper {
+			handOutline(searchWrap, p, 8, 0x5EA, handLineSoft)
+			ui.Box(c).Height(4).FillWidth().Margin(0, 2, 6, 2).Children(func() {
+				handRule(c, p, 0x5EB)
+			})
+		}
 
 		// Search results render in the right pane by section; the left pane
 		// always keeps the full category list so navigation never jumps.
@@ -464,10 +509,15 @@ func (a *App) settingsMain(c *ui.Context, p palette, snap service.Snapshot) {
 	}
 	ui.Column(c).Key("settings-main").Grow(1).FillHeight().Children(func() {
 		ui.Row(c).FillWidth().Padding(20, 20, 12, 20).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, title).FontSize(17).FontWeight(640).TextColor(p.text).Grow(1)
+			t := ui.Text(c, title).FontSize(17).FontWeight(640).TextColor(p.text).Grow(1)
+			handUnderline(t, p, 1, 0x5E7C, p.highlighter.Alpha(0.66))
 			iconButton(c, p, iconX, 28, T("关闭设置"), func() { a.closeSettings() })
 		})
-		ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+		if p.paper {
+			handRule(c, p, 0x5E7D)
+		} else {
+			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+		}
 		ui.Scroll(c).Key("settings-main-scroll").FillWidth().Grow(1).
 			TrackScroll(&a.settingsRight).Children(func() {
 			gap := float32(14)
@@ -601,8 +651,7 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 				ui.Text(c, T("界面语言")).FontSize(13.5).FontWeight(500).TextColor(p.text)
 				ui.Text(c, T("仅切换界面文字与菜单，不影响对话内容与功能")).FontSize(11.5).LineHeight(1.4).TextColor(p.muted)
 			})
-			seg := ui.Segmented(c, &a.settingsLang, T("中文"), "English")
-			if seg.Changed() {
+			handSegmented(c, p, &a.settingsLang, "lang", []string{T("中文"), "English"}, func() {
 				en := a.settingsLang == 1
 				a.svc.PatchSettings(func(st *model.Settings) {
 					if en {
@@ -612,7 +661,7 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 					}
 				})
 				a.applyUILanguage(a.svc.Settings())
-			}
+			})
 		})
 	})
 	a.settingsItem(c, p, T("主题模式"), func() {
@@ -620,13 +669,12 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 			ui.Column(c).Grow(1).Gap(2).Children(func() {
 				ui.Text(c, T("主题模式")).FontSize(13.5).FontWeight(500).TextColor(p.text)
 				sub := T("跟随系统随 macOS 外观自动切换")
-				if s.Theme == model.ThemePaper {
-					sub = T("素笺纸质：暖色纸面、可可墨色与朱砂点缀，哑光无模糊，久读不刺眼")
+				if s.Theme == model.ThemeHand {
+					sub = T("手绘手账：暖纸格子、手描墨线、便签胶带与固定朱砂红配色，哑光无模糊")
 				}
 				ui.Text(c, sub).FontSize(11.5).LineHeight(1.4).TextColor(p.muted)
 			})
-			seg := ui.Segmented(c, &a.settingsTheme, T("跟随系统"), T("浅色"), T("深色"), T("纸质"))
-			if seg.Changed() {
+			handSegmented(c, p, &a.settingsTheme, "theme", []string{T("跟随系统"), T("浅色"), T("深色"), T("手绘")}, func() {
 				mode := model.ThemeSystem
 				switch a.settingsTheme {
 				case 1:
@@ -634,20 +682,43 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 				case 2:
 					mode = model.ThemeDark
 				case 3:
-					mode = model.ThemePaper
+					mode = model.ThemeHand
 				}
 				a.svc.PatchSettings(func(st *model.Settings) { st.Theme = mode })
-			}
+			})
 		})
 	})
-	a.settingsItem(c, p, T("主题色"), func() { a.settingsAccentPicker(c, p, s) })
+	a.settingsItem(c, p, T("主题色"), func() {
+		if s.Theme == model.ThemeHand {
+			// The hand-drawn theme uses a fixed, hand-picked palette; keep the
+			// swatches for the other themes untouched.
+			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+				ui.Column(c).Grow(1).Gap(3).Children(func() {
+					ui.Text(c, T("手绘主题色")).FontSize(13.5).FontWeight(500).TextColor(p.text)
+					ui.Text(c, T("固定配色：朱砂红 C9553D · 芥末黄 E8B94F · 暖纸墨色 4A3D2D；切回浅色/深色后仍使用你选择的主题色")).FontSize(11.5).LineHeight(1.45).TextColor(p.muted)
+				})
+				for i, col := range []ui.Color{p.accent, p.highlighter, p.ink, p.noteButter} {
+					sw := ui.Box(c).Size(20, 20).Radius(10).Background(col)
+					if p.paper {
+						handOutline(sw, p, 10, uint32(0x7700+i*17), handLineNormal)
+					}
+				}
+			})
+		} else {
+			a.settingsAccentPicker(c, p, s)
+		}
+	})
 	a.settingsDivider(c, p)
 
 	// Fonts: label + family/weight selectors + a live preview line, no card box.
 	a.settingsItem(c, p, T("字体样式"), func() {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			a.settingsFontRow(c, p, s, false)
-			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			if p.paper {
+				handRule(c, p, 0x5E91)
+			} else {
+				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			}
 			a.settingsFontRow(c, p, s, true)
 		})
 	})
@@ -670,32 +741,29 @@ func (a *App) settingsAppearance(c *ui.Context, p palette, s model.Settings) {
 		a.settingsItem(c, p, T("行间距"), func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
 				ui.Text(c, T("行间距")).FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
-				seg := ui.Segmented(c, &a.settingsLineIdx, T("紧凑"), T("标准"), T("宽松"))
-				if seg.Changed() {
+				handSegmented(c, p, &a.settingsLineIdx, "line", []string{T("紧凑"), T("标准"), T("宽松")}, func() {
 					v := linePresets[a.settingsLineIdx]
 					a.svc.PatchSettings(func(st *model.Settings) { st.LineHeight = v })
-				}
+				})
 			})
 		})
 		a.settingsItem(c, p, T("字间距"), func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
 				ui.Text(c, T("字间距")).FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
-				seg := ui.Segmented(c, &a.settingsSpaceIdx, T("标准"), T("微宽"), T("宽松"))
-				if seg.Changed() {
+				handSegmented(c, p, &a.settingsSpaceIdx, "space", []string{T("标准"), T("微宽"), T("宽松")}, func() {
 					v := spacePresets[a.settingsSpaceIdx]
 					a.svc.PatchSettings(func(st *model.Settings) { st.LetterSpacing = v })
-				}
+				})
 			})
 		})
 		a.settingsItem(c, p, T("内容宽度"), func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
 				ui.Text(c, T("内容宽度")).FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
-				seg := ui.Segmented(c, &a.settingsWidthIdx, T("标准"), T("默认"), T("宽屏"))
-				if seg.Changed() {
+				handSegmented(c, p, &a.settingsWidthIdx, "width", []string{T("标准"), T("默认"), T("宽屏")}, func() {
 					v := widthPresets[a.settingsWidthIdx]
 					a.svc.PatchSettings(func(st *model.Settings) { st.ContentWidth = v })
 					a.redraw()
-				}
+				})
 			})
 		})
 		if !a.settingsSearching() {
@@ -741,8 +809,14 @@ func (a *App) settingsSendAnimPicker(c *ui.Context, p palette) {
 			// a wrapping segmented track: options flow onto a second line
 			// instead of clipping off the right edge, while keeping the same
 			// raised-pill grammar as the native control.
-			ui.Row(c).Key("send-anim-seg").FillWidth().Wrap().AlignItems(ui.Center).Gap(4).
-				Padding(4).Radius(10).Background(p.surface).Border(1, p.border).Children(func() {
+			track := ui.Row(c).Key("send-anim-seg").FillWidth().Wrap().AlignItems(ui.Center).Gap(4).
+				Padding(4).Radius(10).Background(p.surface)
+			if !p.paper {
+				track.Border(1, p.border)
+			} else {
+				handOutline(track, p, 10, 0x5EA9, handLineSoft)
+			}
+			track.Children(func() {
 				for i, label := range labels {
 					idx := i
 					active := a.settingsSendAnimIdx == i
@@ -766,8 +840,7 @@ func (a *App) settingsSendAnimPicker(c *ui.Context, p palette) {
 				}
 			})
 		} else {
-			seg := ui.Segmented(c, &a.settingsSendAnimIdx, labels...)
-			if seg.Changed() {
+			handSegmented(c, p, &a.settingsSendAnimIdx, "send-anim", labels, func() {
 				idx := a.settingsSendAnimIdx
 				if idx < 0 {
 					idx = 0
@@ -777,7 +850,7 @@ func (a *App) settingsSendAnimPicker(c *ui.Context, p palette) {
 				}
 				id := sendAnimStyles[idx].ID
 				a.svc.PatchSettings(func(st *model.Settings) { st.SendAnim = id })
-			}
+			})
 		}
 		cur := sendAnimStyles[0]
 		if a.settingsSendAnimIdx >= 0 && a.settingsSendAnimIdx < len(sendAnimStyles) {
@@ -806,8 +879,13 @@ func (a *App) settingsStepper(c *ui.Context, p palette, key string, value, minV,
 }
 
 func (a *App) stepButton(c *ui.Context, p palette, key, label string, enabled bool, onClick func()) {
-	btn := ui.Box(c).Key(key).Size(30, 30).Center().Radius(8).Border(1, p.border).
+	btn := ui.Box(c).Key(key).Size(30, 30).Center().Radius(8).
 		Cursor(ui.CursorPointer).Label(label)
+	if p.paper {
+		handOutline(btn, p, 8, handSeed("step:"+key), handLineNormal)
+	} else {
+		btn.Border(1, p.border)
+	}
 	if enabled {
 		btn.OnClick(onClick)
 	}
@@ -843,12 +921,11 @@ func (a *App) settingsVoice(c *ui.Context, p palette, s model.Settings) {
 				ui.Text(c, T("朗读倍速")).FontSize(13.5).FontWeight(500).TextColor(p.text)
 				ui.Text(c, T("朗读时保持音调不变的播放速度")).FontSize(11.5).TextColor(p.muted)
 			})
-			seg := ui.Segmented(c, &a.settingsSpeedIdx, "0.75x", "1x", "1.25x", "1.5x", "2x")
-			if seg.Changed() {
+			handSegmented(c, p, &a.settingsSpeedIdx, "speed", []string{"0.75x", "1x", "1.25x", "1.5x", "2x"}, func() {
 				v := speedPresets[a.settingsSpeedIdx]
 				a.setReadSpeed(v)
 				a.svc.PatchSettings(func(st *model.Settings) { st.ReadSpeed = v })
-			}
+			})
 		})
 	})
 	_ = s
@@ -866,7 +943,12 @@ func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
 		a.settingsItem(c, p, T("账号与登录"), func() {
 			card := ui.Column(c).FillWidth().Radius(14).Gap(10)
 			if !a.settingsSearching() {
-				card.Background(p.bg).Border(1, p.border).Padding(14, 16)
+				card.Background(p.bg).Padding(14, 16)
+				if p.paper {
+					handOutline(card, p, 14, 0xACC1, handLineNormal)
+				} else {
+					card.Border(1, p.border)
+				}
 			}
 			card.Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
@@ -887,7 +969,11 @@ func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
 						})
 					})
 				})
-				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+				if p.paper {
+					handRule(c, p, 0xACC2)
+				} else {
+					ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+				}
 				idText := strings.TrimSpace(user.ID)
 				if idText == "" {
 					idText = T("登录后显示")
@@ -919,7 +1005,13 @@ func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
 				label = T("再次点击确认退出登录并清除缓存")
 			}
 			btn := ui.Row(c).Height(36).FillWidth().Radius(10).Center().
-				Border(1, p.border).Cursor(ui.CursorPointer).Label(label).OnClick(func() {
+				Cursor(ui.CursorPointer).Label(label)
+			if p.paper {
+				handOutline(btn, p, 10, 0xACC3, handLineNormal)
+			} else {
+				btn.Border(1, p.border)
+			}
+			btn.OnClick(func() {
 				if a.confirmLogout {
 					a.confirmLogout = false
 					a.settingsOpen = false
@@ -952,7 +1044,13 @@ func (a *App) settingsData(c *ui.Context, p palette, snap service.Snapshot) {
 		}
 		group := ui.Column(c).FillWidth().Radius(14)
 		if !a.settingsSearching() {
-			group.Background(p.surface).Border(1, p.border)
+			group.Background(p.surface)
+			if p.paper {
+				group.Background(p.bg)
+				handOutline(group, p, 14, 0xDA7A, handLineNormal)
+			} else {
+				group.Border(1, p.border)
+			}
 		}
 		group.Children(func() {
 			// 1) 数据用于优化体验：真实读取/更新账号设置，等待时显示呼吸点。
@@ -1001,7 +1099,12 @@ func (a *App) settingsData(c *ui.Context, p palette, snap service.Snapshot) {
 		a.settingsItem(c, p, T("本地缓存"), func() {
 			box := ui.Column(c).FillWidth().Radius(14).Gap(8)
 			if !a.settingsSearching() {
-				box.Background(p.surface).Border(1, p.border).Padding(13, 16)
+				box.Background(p.surface).Padding(13, 16)
+				if p.paper {
+					handOutline(box, p, 14, 0xDA7B, handLineNormal)
+				} else {
+					box.Border(1, p.border)
+				}
 			}
 			box.Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
@@ -1044,8 +1147,13 @@ func (a *App) dataActionRow(c *ui.Context, p palette, title, desc, action string
 }
 
 func dataPillButton(c *ui.Context, p palette, key, label string, icon *iconDef, disabled bool, onClick func()) ui.Element {
-	btn := ui.Row(c).Key(key).Height(30).Padding(0, 13).Radius(15).Border(1, p.borderStrong).
+	btn := ui.Row(c).Key(key).Height(30).Padding(0, 13).Radius(15).
 		AlignItems(ui.Center).Gap(5).Label(label)
+	if p.paper {
+		handOutline(btn, p, 15, handSeed("pill:"+key), handLineNormal)
+	} else {
+		btn.Border(1, p.borderStrong)
+	}
 	if disabled {
 		btn.Disabled(true)
 	} else {
@@ -1601,9 +1709,14 @@ func (a *App) shareDeleteConfirmOverlay(c *ui.Context, p palette) {
 		})
 	layer.Children(func() {
 		card := ui.Column(c).Width(380).MaxWidthPercent(90).
-			Background(p.surface).Border(1, p.borderStrong).Radius(18).
+			Background(p.surface).Radius(18).
 			Padding(20, 20, 16, 20).Gap(12).
 			Shadow(0, 24, 64, 0, shadowColor(p, 0.45))
+		if p.paper {
+			handOutline(card, p, 18, 0x5DC1, handLineStrong)
+		} else {
+			card.Border(1, p.borderStrong)
+		}
 		card.OnClick(func() {})
 		card.Children(func() {
 			ui.Text(c, T("确认删除吗？")).FontSize(16).FontWeight(640).TextColor(p.text)
@@ -1630,8 +1743,12 @@ func (a *App) shareDeleteConfirmOverlay(c *ui.Context, p palette) {
 
 // cacheStat renders one compact local-cache metric in the data panel.
 func (a *App) cacheStat(c *ui.Context, p palette, value, label string) {
-	ui.Column(c).Grow(1).Basis(0).Gap(2).Padding(8, 10).Radius(9).
-		Background(p.surfaceHov).Children(func() {
+	stat := ui.Column(c).Grow(1).Basis(0).Gap(2).Padding(8, 10).Radius(9).
+		Background(p.surfaceHov)
+	if p.paper {
+		handOutline(stat, p, 9, handSeed("cache:"+label), handLineSoft)
+	}
+	stat.Children(func() {
 		ui.Text(c, value).FontSize(14).FontWeight(640).TextColor(p.text).MaxLines(1)
 		ui.Text(c, label).FontSize(10).TextColor(p.faint)
 	})
@@ -1664,7 +1781,12 @@ func (a *App) toggleRow(c *ui.Context, p palette, title, desc string, value bool
 		hl := a.settingsHighlight != "" && a.settingsHighlight == title
 		row := ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 2)
 		if hl {
-			row.Padding(8, 10, 8, 10).Radius(11).Background(p.accent.Alpha(0.09)).Border(1, p.accent.Alpha(0.18))
+			row.Padding(8, 10, 8, 10).Radius(11).Background(p.accent.Alpha(0.09))
+			if p.paper {
+				handOutline(row, p, 11, 0x70A1, handLineAccent)
+			} else {
+				row.Border(1, p.accent.Alpha(0.18))
+			}
 		}
 		row.Children(func() {
 			ui.Column(c).Grow(1).Gap(3).Children(func() {
@@ -1716,16 +1838,16 @@ func (a *App) voicePicker(c *ui.Context, p palette) {
 			name = T("默认")
 		}
 		btn := ui.Row(c).Key("voice-btn").Height(32).Padding(0, 12).Radius(9).
-			Border(1, p.border).Gap(7).AlignItems(ui.Center).
-			Cursor(ui.CursorPointer).Label(T("朗读音色：") + name).
-			OnClick(func() {
-				a.voiceMenuOpen = !a.voiceMenuOpen
-				if a.voiceMenuOpen {
-					a.voiceMenuKey = "voice"
-					a.loadVoices()
-				}
-				a.redraw()
-			})
+			Gap(7).AlignItems(ui.Center).
+			Cursor(ui.CursorPointer).Label(T("朗读音色：") + name)
+		btn.OnClick(func() {
+			a.voiceMenuOpen = !a.voiceMenuOpen
+			if a.voiceMenuOpen {
+				a.voiceMenuKey = "voice"
+				a.loadVoices()
+			}
+			a.redraw()
+		})
 		hovered, pressed := btn.Hovered(), btn.Pressed()
 		bgT := p.bg
 		if hovered || a.voiceMenuOpen {
@@ -1734,6 +1856,15 @@ func (a *App) voicePicker(c *ui.Context, p palette) {
 		bg := btn.AnimateColor("voice-bg", bgT, motionHover)
 		sc := btn.AnimateTo("voice-press", pressScale(pressed), motionPress)
 		btn.Background(bg).Scale(sc, sc)
+		if p.paper {
+			style := handLineNormal
+			if a.voiceMenuOpen {
+				style = handLineAccent
+			}
+			handOutline(btn, p, 9, 0x701C, style)
+		} else {
+			btn.Border(1, p.border)
+		}
 		btn.Children(func() {
 			ui.Text(c, name).FontSize(12.5).FontWeight(540).TextColor(p.text)
 			chev := appIcon(c, iconChevronD, 12, p.muted)
@@ -1758,9 +1889,15 @@ func (a *App) voiceMenuOverlay(c *ui.Context, p palette) {
 		return
 	}
 	menu := ui.Column(c).Key("voice-menu").Width(220).
-		Background(p.surface).Border(1, p.borderStrong).Radius(12).
+		Background(p.surface).Radius(12).
 		Padding(4, 4, 4, 4).Gap(1).
 		Shadow(0, 14, 36, 0, shadowColor(p, 0.4)).Clip()
+	if p.paper {
+		menu.Background(p.bg)
+		handOutline(menu, p, 12, 0x701D, handLineStrong)
+	} else {
+		menu.Border(1, p.borderStrong)
+	}
 	target := float32(0)
 	if a.voiceMenuOpen {
 		target = 1
@@ -1827,16 +1964,26 @@ func (a *App) voiceMenuOverlay(c *ui.Context, p palette) {
 }
 
 func (a *App) settingsRendererPromptEditor(c *ui.Context, p palette) {
-	ui.Column(c).FillWidth().Background(p.bg).Border(1, p.border).Radius(12).
-		Padding(12, 14).Gap(8).Children(func() {
+	box := ui.Column(c).FillWidth().Background(p.bg).Radius(12).Padding(12, 14).Gap(8)
+	if p.paper {
+		handOutline(box, p, 12, 0x9E1, handLineNormal)
+	} else {
+		box.Border(1, p.border)
+	}
+	box.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Column(c).Grow(1).Gap(2).Children(func() {
 				ui.Text(c, T("渲染器提示词（可编辑）")).FontSize(13).FontWeight(580).TextColor(p.text)
 				ui.Text(c, a.rendererPromptFile()).FontSize(10.5).TextColor(p.faint).MaxLines(1)
 			})
 		})
-		ui.TextArea(c, &a.promptDraft).FillWidth().Height(170).FontSize(11.5).
-			Background(p.codeBg).Border(1, p.border).Radius(8).Padding(8, 10)
+		ta := ui.TextArea(c, &a.promptDraft).FillWidth().Height(170).FontSize(11.5).
+			Background(p.codeBg).Radius(8).Padding(8, 10)
+		if p.paper {
+			handOutline(ta, p, 8, 0x9E2, handLineSoft)
+		} else {
+			ta.Border(1, p.border)
+		}
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			softButton(c, p, T("保存提示词"), true, func() {
 				if err := a.saveRendererPromptDraft(a.promptDraft); err != nil {

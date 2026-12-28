@@ -306,8 +306,9 @@ func (a *App) miniTransitionView(c *ui.Context, p palette, snap service.Snapshot
 			ui.Row(c).FillWidth().Height(30).AlignItems(ui.Center).Gap(6).Children(func() {
 				ui.Box(c).Width(64).Shrink(0)
 				ui.Column(c).Grow(1).Children(func() {
-					ui.Text(c, miniSessionTitle(snap)).FontSize(13).FontWeight(650).LetterSpacing(-0.15).
+					t := ui.Text(c, miniSessionTitle(snap)).FontSize(13).FontWeight(650).LetterSpacing(-0.15).
 						TextColor(p.text).MaxLines(1)
+					handUnderline(t, p, 1, 0x319, p.highlighter.Alpha(0.66))
 				})
 				pin := ui.Box(c).Size(28, 28).Center()
 				pin.Children(func() {
@@ -418,8 +419,9 @@ func (a *App) miniView(c *ui.Context) {
 			ui.Row(c).FillWidth().Height(30).AlignItems(ui.Center).Gap(6).Children(func() {
 				ui.Box(c).Width(64).Shrink(0)
 				ui.Column(c).Grow(1).Gap(1).Clip().Children(func() {
-					ui.Text(c, miniSessionTitle(snap)).FontSize(13).FontWeight(650).LetterSpacing(-0.15).
+					t := ui.Text(c, miniSessionTitle(snap)).FontSize(13).FontWeight(650).LetterSpacing(-0.15).
 						TextColor(p.text).MaxLines(1)
+					handUnderline(t, p, 1, 0x319, p.highlighter.Alpha(0.66))
 				})
 				// Pin toggle: neutral tile with an accent glyph when pinned.
 				pin := ui.Box(c).Key("mini-pin").Size(28, 28).Radius(9).Center().
@@ -453,7 +455,11 @@ func (a *App) miniView(c *ui.Context) {
 			// session name is already shown above and must not repeat.
 			if snap.Streaming {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(0, 2).Children(func() {
-					ui.Box(c).Size(5, 5).Radius(2.5).Background(p.accent)
+					if p.paper {
+						handThinkingDoodle(c, p, 20, rendererReduceMotion(c))
+					} else {
+						ui.Box(c).Size(5, 5).Radius(2.5).Background(p.accent)
+					}
 					ui.Text(c, T("正在生成…")).FontSize(10.5).FontWeight(520).TextColor(p.accent)
 				})
 			}
@@ -514,7 +520,10 @@ func (a *App) miniView(c *ui.Context) {
 										sendAnimForeground(pt, r, p, style, t0, dur, text)
 									})
 								} else if p.paper {
-									bubble.Background(p.userBubble).Border(1, p.border).Radius(13)
+									bubble.Background(p.userBubble).Radius(10)
+									seed := uint32(0xB50 + rowIdx*13)
+									handOutline(bubble, p, 9, seed, handLineNormal)
+									handHatch(bubble, p, seed)
 								} else {
 									bubble.Background(p.userBubble)
 								}
@@ -639,13 +648,21 @@ func (a *App) miniView(c *ui.Context) {
 			// The mini composer mirrors the main composer's physical input
 			// feel: a focus spring and a gentle keystroke kick that brighten
 			// the tint, border and halo while glyphs stay pixel-crisp.
-			card := ui.Column(c).Key("mini-composer-card").FillWidth().Radius(18).
-				Background(p.surface).Border(1, p.borderStrong)
+			card := ui.Column(c).Key("mini-composer-card").FillWidth().Radius(17).
+				Background(p.surface)
+			if p.paper {
+				handOutline(card, p, 16, 0xC0D, handLineNormal)
+			} else {
+				card.Border(1, p.borderStrong)
+			}
 			var inputEl ui.Element
 			var send ui.Element
 			var canSend bool
 			var sendBgAnim ui.Color
 			card.Children(func() {
+				if p.paper {
+					handTape(c, p, 34, -4).Absolute().Left(16).Top(-5)
+				}
 				inner := ui.Column(c).Key("mini-composer-inner").FillWidth().Radius(17).
 					Padding(3, 6, 3, 10)
 				inner.Children(func() {
@@ -698,6 +715,9 @@ func (a *App) miniView(c *ui.Context) {
 						send.Children(func() {
 							appIcon(c, iconArrowUp, 13, fg)
 						})
+						if p.paper {
+							handOutline(send, p, 13, 0x5D1, handLineNormal)
+						}
 					})
 				})
 				tint := p.surface
@@ -742,7 +762,14 @@ func (a *App) miniView(c *ui.Context) {
 				ringT := clamp01(fb*0.75 + kb*0.45)
 				if ringT > 0.005 {
 					ring := ui.Box(c).Key("mini-ring").Absolute().Left(0).Top(0).Right(0).Bottom(0).
-						Radius(17).Border(1.5, p.accent.Alpha(0.24*ringT)).IgnoreInput(true)
+						Radius(16).IgnoreInput(true)
+					if p.paper {
+						ring.Draw(func(pt *ui.Painter, r ui.Rect) {
+							handStrokeFrame(pt, r, 16, 0.7, 0xC0E, 1.2, 1.4, p.accent.Alpha(0.55), false)
+						})
+					} else {
+						ring.Border(1.5, p.accent.Alpha(0.24*ringT))
+					}
 					ring.Opacity(ringT)
 				}
 			})
@@ -773,6 +800,9 @@ func (a *App) miniAttachmentsRow(c *ui.Context, p palette) {
 			key := "matt:" + att.Key
 			chip := ui.Box(c).Key(key).Size(42, 46).Radius(10).Clip().
 				Background(p.surface).Border(1, pickColor(att.Err != "", p.danger, p.hairline))
+			if p.paper {
+				handOutline(chip, p, 9, handSeed(key), handLineNormal)
+			}
 			if !(att.IsImage && att.Preview != nil) {
 				chip = chip.Tooltip(docTypeLabel(fileDocStyle(att.Name, att.Mime).kind, att.Name) + " · " + att.Name)
 			}
@@ -814,9 +844,17 @@ func (a *App) miniAttachmentsRow(c *ui.Context, p palette) {
 
 func (a *App) miniEmptyState(c *ui.Context, p palette, snap service.Snapshot) {
 	ui.Column(c).Fill().Center().Gap(10).Padding(28, 24).Children(func() {
+		if p.paper {
+			handDoodlePlane(c, p)
+		}
 		tile := ui.Box(c).Size(48, 48).Radius(15).Background(p.accent.Alpha(0.12)).Center()
+		if p.paper {
+			tile.Radius(14).Background(p.noteButter)
+			handOutline(tile, p, 14, 0xE11, handLineNormal)
+		}
 		tile.Children(func() { appIcon(c, iconMini, 22, p.accent) })
-		ui.Text(c, T("迷你阅读")).FontSize(15).FontWeight(650).TextColor(p.text)
+		title := ui.Text(c, T("迷你阅读")).FontSize(15).FontWeight(650).TextColor(p.text)
+		handUnderline(title, p, 1, 0xE12, p.highlighter.Alpha(0.68))
 		ui.Text(c, T("这里会实时显示当前对话的回答，边看资料边提问，窗口始终置顶。")).
 			FontSize(11.5).LineHeight(1.55).TextColor(p.muted).TextAlign(ui.Center)
 		if snap.Auth.Status != model.AuthAuthenticated {

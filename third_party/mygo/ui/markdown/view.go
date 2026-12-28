@@ -509,10 +509,23 @@ func (st *viewState) defaultBlock(c *ui.Context, i int, tight bool, base spanSty
 		s.weight, s.size, s.color = h.Weight, th.em(h.Size), h.Color
 		el := st.paragraph(c, i, s).Role(ui.RoleHeading).Level(b.Level)
 		if h.Rule {
-			el.BorderWidth(0, 0, 1, 0).BorderColor(th.Rule).Padding(0, 0, th.em(0.3), 0)
+			if th.Hand {
+				el = el.Padding(0, 0, th.em(0.3), 0)
+				el.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+					if r.W < 8 {
+						return
+					}
+					handLineH(pt, r.X+2, r.X+r.W-2, r.Y+r.H-2, 1.0, th.Rule, 0.75, uint32(b.Level)*977+17)
+				})
+			} else {
+				el.BorderWidth(0, 0, 1, 0).BorderColor(th.Rule).Padding(0, 0, th.em(0.3), 0)
+			}
 		}
 		return el
 	case parser.ThematicBreak:
+		if th.Hand {
+			return handRuleElement(c, th.Rule, 5, th.em(0.25), 0, 0x4A7E)
+		}
 		return ui.Box(c).Height(1).Background(th.Rule).AlignSelf(ui.Stretch).Margin(th.em(0.25), 0)
 	case parser.CodeBlock:
 		return st.codeBlock(c, i)
@@ -915,7 +928,21 @@ func (st *viewState) marker(c *ui.Context, list *parser.Block, j, n, depth int, 
 			} else {
 				cb.ReadOnly(true)
 			}
-			if checked {
+			if th.Hand {
+				cb.BorderWidth(0).Draw(func(p *ui.Painter, r ui.Rect) {
+					if checked {
+						p.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, th.Checkbox, 4.5)
+						handCheckStroke(p, r.X+r.W*0.25, r.Y+r.H*0.52, r.X+r.W*0.43, r.Y+r.H*0.70, max(1.7, r.W/8.5), ui.RGB(255, 255, 255))
+						handCheckStroke(p, r.X+r.W*0.43, r.Y+r.H*0.70, r.X+r.W*0.76, r.Y+r.H*0.32, max(1.7, r.W/8.5), ui.RGB(255, 255, 255))
+					} else {
+						ins := float32(1.4)
+						handLineH(p, r.X+ins+1.5, r.X+r.W-ins-1.5, r.Y+ins, 1.25, th.Muted, 0.65, 0xC11)
+						handLineH(p, r.X+ins+1.2, r.X+r.W-ins-1.8, r.Y+r.H-ins, 1.25, th.Muted, 0.65, 0xC12)
+						handLineV(p, r.X+ins, r.Y+ins+1.5, r.Y+r.H-ins-1.5, 1.25, th.Muted, 0.6, 0xC13)
+						handLineV(p, r.X+r.W-ins, r.Y+ins+1.2, r.Y+r.H-ins-1.8, 1.25, th.Muted, 0.6, 0xC14)
+					}
+				})
+			} else if checked {
 				cb.Background(th.Checkbox).Draw(func(p *ui.Painter, r ui.Rect) {
 					path := &ui.Path{}
 					path.MoveTo(r.X+r.W*0.25, r.Y+r.H*0.52)
@@ -1005,7 +1032,11 @@ func (st *viewState) footnotes(c *ui.Context) {
 	}
 	d := st.doc
 	th := &st.th
-	ui.Box(c).Height(1).Background(th.Rule).AlignSelf(ui.Stretch).Margin(th.em(1.2), 0, th.em(0.6), 0)
+	if th.Hand {
+		handRuleElement(c, th.Rule, 5, th.em(1.2), th.em(0.6), 0xF007)
+	} else {
+		ui.Box(c).Height(1).Background(th.Rule).AlignSelf(ui.Stretch).Margin(th.em(1.2), 0, th.em(0.6), 0)
+	}
 	base := spanStyle{color: th.Muted, size: th.em(0.875)}
 	for i := 1; i < d.Len(); i++ {
 		b := d.Block(i)

@@ -55,6 +55,15 @@ type palette struct {
 
 	uiFont   string // selected interface/prose font family
 	codeFont string // selected code font family
+
+	// Hand-drawn sketchbook tokens (used only when paper/hand is true).
+	ink         ui.Color // primary wobbly pen stroke
+	inkSoft     ui.Color // graphite ghost pass / pencil shading
+	highlighter ui.Color // mustard marker wash
+	tape        ui.Color // translucent washi tape
+	noteButter  ui.Color // sticky note variants
+	noteSage    ui.Color
+	notePeach   ui.Color
 }
 
 type accentDef struct {
@@ -190,48 +199,55 @@ func lightPalette() palette {
 	}
 }
 
-// paperPalette is the 「素笺」 paper theme: warm rice-paper ivory, cocoa ink,
-// kraft-note user bubbles and a cinnabar accent. It deliberately uses matte
-// surfaces instead of live blur so scrolling and motion stay as fast as the
-// flat themes.
+// paperPalette is the 「手账」 hand-drawn theme: sketchbook paper, warm
+// charcoal ink, a fixed vermilion accent and sticky-note surfaces. The
+// palette is deliberately matte (no live blur) so all the character comes
+// from wobbly pen strokes and soft paper colours.
 func paperPalette() palette {
 	return palette{
 		dark:              false,
 		paper:             true,
-		bg:                ui.Hex("#F4EDDF"),
-		sidebar:           ui.RGBA(233, 223, 204, 0.84),
-		sidebarSolid:      ui.Hex("#E9DFCC"),
-		surface:           ui.Hex("#FBF7EE"),
-		surfaceHov:        ui.Hex("#F1E7D5"),
-		surfacePress:      ui.Hex("#E6D9C2"),
-		border:            ui.RGBA(95, 72, 42, 0.15),
-		borderStrong:      ui.RGBA(95, 72, 42, 0.27),
-		hairline:          ui.RGBA(95, 72, 42, 0.10),
-		text:              ui.Hex("#2E2820"),
-		muted:             ui.Hex("#796F60"),
-		faint:             ui.Hex("#A79A85"),
-		inverseBg:         ui.Hex("#3B3227"),
-		inverseText:       ui.Hex("#FBF6EB"),
-		selected:          ui.RGBA(157, 92, 52, 0.14),
-		hoverRow:          ui.RGBA(120, 88, 48, 0.07),
-		userBubble:        ui.Hex("#ECE0C9"),
-		codeBg:            ui.Hex("#EDE3CF"),
-		danger:            ui.Hex("#B13D31"),
-		warn:              ui.Hex("#9C651B"),
-		ok:                ui.Hex("#4E7A43"),
-		scrollThumb:       ui.RGBA(92, 70, 44, 0.28),
-		scrollThumbActive: ui.RGBA(92, 70, 44, 0.45),
-		accent:            ui.Hex("#B0513B"),
-		accentHover:       ui.Hex("#C15F46"),
-		accentInk:         ui.Hex("#FFF9F0"),
-		scrimA:            0.34,
-		glassTint:         ui.RGBA(247, 241, 230, 0.92),
+		bg:                ui.Hex("#F7F1E5"),
+		sidebar:           ui.RGBA(241, 232, 215, 0.90),
+		sidebarSolid:      ui.Hex("#F0E6D2"),
+		surface:           ui.Hex("#FFFCF4"),
+		surfaceHov:        ui.Hex("#F6ECD8"),
+		surfacePress:      ui.Hex("#EBDCC0"),
+		border:            ui.RGBA(74, 60, 42, 0.22),
+		borderStrong:      ui.RGBA(74, 60, 42, 0.40),
+		hairline:          ui.RGBA(74, 60, 42, 0.13),
+		text:              ui.Hex("#2F2A22"),
+		muted:             ui.Hex("#776B59"),
+		faint:             ui.Hex("#A49780"),
+		inverseBg:         ui.Hex("#3B3125"),
+		inverseText:       ui.Hex("#FFF9EC"),
+		selected:          ui.RGBA(201, 85, 61, 0.12),
+		hoverRow:          ui.RGBA(120, 88, 48, 0.075),
+		userBubble:        ui.Hex("#FBE9B9"),
+		codeBg:            ui.Hex("#F1E6CE"),
+		danger:            ui.Hex("#B33E30"),
+		warn:              ui.Hex("#A06A17"),
+		ok:                ui.Hex("#55794A"),
+		scrollThumb:       ui.RGBA(84, 66, 42, 0.25),
+		scrollThumbActive: ui.RGBA(84, 66, 42, 0.45),
+		accent:            ui.Hex("#C9553D"),
+		accentHover:       ui.Hex("#D9644A"),
+		accentInk:         ui.Hex("#FFF9EF"),
+		scrimA:            0.36,
+		glassTint:         ui.RGBA(250, 245, 234, 0.94),
+		ink:               ui.Hex("#4A3D2D"),
+		inkSoft:           ui.Hex("#8A7A63"),
+		highlighter:       ui.Hex("#E8B94F"),
+		tape:              ui.RGBA(222, 170, 98, 0.62),
+		noteButter:        ui.Hex("#FCF0C7"),
+		noteSage:          ui.Hex("#E9EFDB"),
+		notePeach:         ui.Hex("#F8E4D4"),
 	}
 }
 
 // paperAccentDefault is the cinnabar/vermillion accent used by the paper
 // theme until the user picks a different theme color.
-const paperAccentDefault = "#B0513B"
+const paperAccentDefault = "#C9553D"
 
 func paletteFor(dark bool) palette {
 	if dark {
@@ -266,11 +282,11 @@ func themeIndex(sysDark bool, mode model.ThemeMode) int {
 	return 0
 }
 
-// effectiveAccent keeps an explicitly chosen accent everywhere, while the
-// paper theme falls back to its cinnabar default when the user never picked
-// a color (the default blue saves for the default themes).
+// effectiveAccent keeps an explicitly chosen accent in light/dark themes.
+// The hand-drawn theme intentionally uses its fixed vermilion palette so the
+// ink + paper + marker combination always stays harmonious.
 func effectiveAccent(s model.Settings, paper bool) string {
-	if paper && !s.AccentChosen {
+	if paper {
 		return paperAccentDefault
 	}
 	if s.Accent == "" {

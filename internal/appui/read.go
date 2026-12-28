@@ -807,8 +807,8 @@ func readingHighlightSpans(base []ui.Span, tokens []readingToken, activeTok int,
 		a := alphas[j]
 		if a > 0.004 && sp.Text != "\n" {
 			if p.paper {
-				// Warm stationery highlighter over the ivory sheet.
-				sp.Background = ui.RGBA(222, 184, 96, 0.52*a).Over(p.bg)
+				// Mustard marker wash over the sketchbook sheet.
+				sp.Background = p.highlighter.Alpha(0.50 * a).Over(p.bg)
 			} else {
 				sp.Background = p.accent.Alpha(0.17 * a).Over(p.bg)
 			}
@@ -885,7 +885,12 @@ func (a *App) renderReadingAnswerSized(c *ui.Context, p palette, m model.Message
 				el := ui.Column(c).Key(fmt.Sprintf("read-seg-%s-%d", m.ID, i)).
 					FillWidth().Padding(5, 10, 5, 10).Radius(10)
 				if seg.code {
-					el.Background(pickColor(p.paper, p.codeBg, p.bg)).Border(1, p.border).Radius(10).Padding(9, 12, 9, 12)
+					el.Background(pickColor(p.paper, p.codeBg, p.bg)).Radius(10).Padding(9, 12, 9, 12)
+					if p.paper {
+						handOutline(el, p, 9, handSeed(fmt.Sprintf("readcode:%s:%d", m.ID, i)), handLineSoft)
+					} else {
+						el.Border(1, p.border)
+					}
 				}
 				el.Children(func() {
 					if seg.math {

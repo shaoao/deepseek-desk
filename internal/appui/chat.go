@@ -341,6 +341,17 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 	col.Children(func() {
 		inner := ui.Column(c).Width(sidebarWidth).FillHeight().Background(innerBG).
 			BorderWidth(0, 1, 0, 0).BorderColor(p.border)
+		if p.paper {
+			// Sketchbook margin: a slightly wobbly graphite rule instead of a
+			// perfectly straight hairline.
+			inner.BorderWidth(0)
+			inner.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+				if r.W < 4 || r.H < 10 {
+					return
+				}
+				handStrokeV(pt, r.X+r.W-1, r.Y+3, r.Y+r.H-3, 1.15, p.ink.Alpha(0.28), 0.85, 0xB0A2)
+			})
+		}
 		if moving {
 			// The sidebar content keeps its fixed 258 pt layout for the whole
 			// slide; caching it as one layer lets each frame just clip that
@@ -840,7 +851,8 @@ func (a *App) brandHeader(c *ui.Context, p palette) {
 				ui.Box(c).Size(30, 30).Background(p.accent)
 			}
 		})
-		ui.Text(c, "DeepMac").FontSize(15).FontWeight(660).LetterSpacing(0.2).TextColor(p.text)
+		name := ui.Text(c, "DeepMac").FontSize(15).FontWeight(660).LetterSpacing(0.2).TextColor(p.text)
+		handUnderline(name, p, 1, 0xB4A7, p.highlighter.Alpha(0.72))
 	})
 }
 
@@ -863,7 +875,11 @@ func (a *App) sidebarIndicatorDraw(c *ui.Context, p palette, visible bool) {
 	ind.Draw(func(pt *ui.Painter, r ui.Rect) {
 		y, alpha, moving := a.stepSidebarIndicator(visible, time.Now())
 		if alpha > 0.002 && r.W > 2 {
-			pt.Fill(ui.Rect{X: r.X, Y: r.Y + y, W: r.W, H: 34}, p.accent.Alpha(0.14*alpha), 9)
+			if p.paper {
+				handHighlighterSwash(pt, p, ui.Rect{X: r.X + 1, Y: r.Y + y, W: r.W - 2, H: 34}, alpha, 0x5E1)
+			} else {
+				pt.Fill(ui.Rect{X: r.X, Y: r.Y + y, W: r.W, H: 34}, p.accent.Alpha(0.14*alpha), 9)
+			}
 		}
 		if moving {
 			pt.AnimationFrame()
@@ -1011,6 +1027,9 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 	if s.Draft {
 		ps := row.AnimateTo("draft-press", pressScale(row.Pressed()), motionPress)
 		row.Scale(ps, ps)
+		if p.paper {
+			handOutline(row, p, 10, 0xD4A7, handLineStrong)
+		}
 	}
 	row.Children(func() {
 		if !s.Draft && !a.selectMode && a.renameID == s.ID {
@@ -1438,8 +1457,9 @@ func (a *App) chatHeader(c *ui.Context, p palette, snap service.Snapshot) {
 		}
 		ui.Row(c).Fill().AlignItems(ui.Center).Justify(ui.Center).Padding(0, 72, 0, 16).IgnoreInput(true).
 			Children(func() {
-				ui.Text(c, title).FontSize(13).FontWeight(560).TextColor(p.text).
+				t := ui.Text(c, title).FontSize(13).FontWeight(560).TextColor(p.text).
 					MaxLines(1).MaxWidthPercent(titleMax)
+				handUnderline(t, p, 1, 0xC4A7, p.highlighter.Alpha(0.62))
 			})
 		btn := ui.Box(c).Key("mini-toggle").Absolute().Right(14).Top(9).Size(26, 26).Radius(8).
 			Center().Cursor(ui.CursorPointer).Label(a.shortcutTip(T("迷你阅读窗"), "toggle_mini")).
@@ -1632,15 +1652,38 @@ func (a *App) banner(c *ui.Context, p palette, kind, text, action string) {
 		tone = p.warn
 	}
 	ui.Column(c).Key("banner-wrap").FillWidth().Padding(2, 20, 0, 20).AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Key("banner:"+kind+":"+text).Transition(ui.ElementTransition{
+		row := ui.Row(c).Key("banner:"+kind+":"+text).Transition(ui.ElementTransition{
 			Duration: 220 * time.Millisecond, Ease: ui.EaseOut,
 			Enter:        &ui.Motion{Y: -10, Opacity: 0},
 			Exit:         &ui.Motion{Y: -8, Opacity: 0},
 			ExitDuration: 130 * time.Millisecond,
 			Position:     true, Size: true,
-		}).MaxWidth(620).Background(p.surface).Border(1, p.borderStrong).Radius(14).
-			Padding(7, 8, 7, 13).Gap(9).AlignItems(ui.Center).Children(func() {
-			appIcon(c, icon, 15, tone)
+		}).MaxWidth(620).Radius(14).Padding(8, 10, 8, 13).Gap(9).AlignItems(ui.Center)
+		if p.paper {
+			// A torn sticky note with a strip of washi tape — notices should
+			// feel like a note someone stuck on the page, not an alert bar.
+			note := p.noteButter
+			switch kind {
+			case "error":
+				note = p.notePeach
+			case "info", "verify":
+				note = p.noteSage
+			}
+			row.Background(note)
+			handOutline(row, p, 12, 0xBA7, handLineStrong)
+			handHatch(row, p, 0xBA7)
+		} else {
+			row.Background(p.surface).Border(1, p.borderStrong)
+		}
+		row.Children(func() {
+			if p.paper {
+				handTape(c, p, 38, -3).Absolute().Left(18).Top(-5)
+			}
+			iconCol := p.muted
+			if p.paper {
+				iconCol = tone
+			}
+			appIcon(c, icon, 15, iconCol)
 			ui.Text(c, text).FontSize(12.5).LineHeight(1.45).TextColor(p.text).Grow(1)
 			if action != "" {
 				inverse := action == "登录" || action == "去验证"
@@ -1836,13 +1879,18 @@ func (a *App) welcome(c *ui.Context, p palette, snap service.Snapshot) {
 					ui.Box(c).Size(64, 64).Background(p.accent)
 				}
 			})
+			if p.paper {
+				handOutline(badge, p, 15, 0xB4D6, handLineStrong)
+				handDoodleWelcome(c, p)
+			}
 			greeting := welcomeGreeting(time.Now(), snap.User.Name)
 			fontSize := float32(30)
 			if len([]rune(greeting)) > 20 {
 				fontSize = 27
 			}
-			ui.Text(c, greeting).FontSize(fontSize).FontWeight(650).
+			g := ui.Text(c, greeting).FontSize(fontSize).FontWeight(650).
 				LetterSpacing(-0.5).TextColor(p.text).MaxWidth(700).TextAlign(ui.Center)
+			handUnderline(g, p, 1, 0x6C3, p.highlighter.Alpha(0.78))
 			ui.Text(c, T("原生 macOS 客户端 · 公式与代码原生排版")).
 				FontSize(13.5).LetterSpacing(0.1).TextColor(p.muted)
 
@@ -1891,25 +1939,55 @@ func (a *App) suggestionCard(c *ui.Context, p palette, q string, idx int, fullWi
 		a.resetInputFocus()
 	})
 	hovered, pressed := card.Hovered(), card.Pressed()
-	bgTarget := p.surface
-	borderTarget := p.border
-	if hovered {
-		bgTarget = p.surfaceHov
-		borderTarget = p.borderStrong
+	notes := []ui.Color{p.noteButter, p.noteSage, p.notePeach}
+	if p.paper {
+		seed := uint32(0xCA00 + idx*37)
+		base := notes[idx%len(notes)]
+		bgTarget := base
+		if hovered {
+			bgTarget = base.Mix(p.highlighter, 0.18)
+		}
+		bg := card.AnimateColor("card-bg", bgTarget, motionHover)
+		dy := card.AnimateTo("card-dy", pickF(hovered && !pressed, -2.5, 0), motionHover)
+		sc := card.AnimateTo("card-sc", pressScale(pressed), motionPress)
+		card.Background(bg).Translate(0, dy).Scale(sc, sc)
+		handOutline(card, p, 13, seed, handLineNormal)
+		handHatch(card, p, seed)
+	} else {
+		bgTarget := p.surface
+		borderTarget := p.border
+		if hovered {
+			bgTarget = p.surfaceHov
+			borderTarget = p.borderStrong
+		}
+		bg := card.AnimateColor("card-bg", bgTarget, motionHover)
+		bd := card.AnimateColor("card-bd", borderTarget, motionHover)
+		dy := card.AnimateTo("card-dy", pickF(hovered && !pressed, -2, 0), motionHover)
+		sc := card.AnimateTo("card-sc", pressScale(pressed), motionPress)
+		card.Background(bg).BorderColor(bd).Translate(0, dy).Scale(sc, sc)
 	}
-	bg := card.AnimateColor("card-bg", bgTarget, motionHover)
-	bd := card.AnimateColor("card-bd", borderTarget, motionHover)
-	dy := card.AnimateTo("card-dy", pickF(hovered && !pressed, -2, 0), motionHover)
-	sc := card.AnimateTo("card-sc", pressScale(pressed), motionPress)
-	card.Background(bg).BorderColor(bd).Translate(0, dy).Scale(sc, sc)
 	card.Children(func() {
+		if p.paper {
+			// washi tape + a little dog-ear cursor at the top-right
+			handTape(c, p, 42, -4+float32(idx%2)*7).Absolute().Left(18).Top(-6)
+			corner := ui.Box(c).Absolute().Right(0).Top(0).Size(16, 16).IgnoreInput(true)
+			corner.Draw(func(pt *ui.Painter, r ui.Rect) {
+				pt.Line(r.X+2, r.Y+1, r.X+r.W-1, r.Y+r.H-2, 1.0, p.ink.Alpha(0.36))
+				pt.Line(r.X+2, r.Y+1, r.X+r.W*0.48, r.Y+1.5, 1.0, p.ink.Alpha(0.30))
+				pt.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 1, W: r.W * 0.45, H: r.H * 0.42}, p.surfacePress.Alpha(0.75), 1)
+			})
+		}
 		ui.Text(c, q).FontSize(13.5).FontWeight(540).LineHeight(1.42).
 			TextColor(p.text).Grow(1).MaxLines(2)
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, T("试试这样问")).FontSize(11).LetterSpacing(0.1).TextColor(p.faint).Grow(1)
 			arrow := ui.Box(c).Size(22, 22).Radius(11).Background(p.surfaceHov).Center()
+			if p.paper {
+				arrow.Background(ui.Transparent)
+				handOutline(arrow, p, 11, 0xA77+uint32(idx)*11, handLineAccent)
+			}
 			arrow.Children(func() {
-				appIcon(c, iconArrowUp, 12, p.muted).Rotate(45)
+				appIcon(c, iconArrowUp, 12, pickColor(p.paper, p.accent, p.muted)).Rotate(45)
 			})
 		})
 	})
@@ -1942,15 +2020,19 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 			}
 		}
 		ui.Column(c).Key("composer-col").Width(composerColW).Gap(8).Children(func() {
-			card := ui.Column(c).Key("composer-card").FillWidth().
-				Border(1, p.borderStrong).Radius(22)
+			card := ui.Column(c).Key("composer-card").FillWidth().Radius(22)
 			if p.paper {
 				card.Background(p.surface)
+				handOutline(card, p, 20, 0xC04, handLineStrong)
 			} else {
-				card.Material(glass.Blur{Radius: 24})
+				card.Border(1, p.borderStrong).Material(glass.Blur{Radius: 24})
 			}
 			a.composerCardRect = card.Bounds()
 			card.Children(func() {
+				if p.paper {
+					// A strip of washi tape holding the writing sheet down.
+					handTape(c, p, 48, -4).Absolute().Left(24).Top(-6)
+				}
 				tint := p.glassTint
 				if p.paper {
 					tint = p.surface
@@ -2108,7 +2190,14 @@ func (a *App) composer(c *ui.Context, p palette, snap service.Snapshot) {
 					ringT := clamp01(fb*0.75 + kb*0.45)
 					if ringT > 0.005 {
 						ring := ui.Box(c).Key("composer-ring").Absolute().Left(0).Top(0).Right(0).Bottom(0).
-							Radius(21).Border(1.5, p.accent.Alpha(0.24*ringT)).IgnoreInput(true)
+							Radius(21).IgnoreInput(true)
+						if p.paper {
+							ring.Draw(func(pt *ui.Painter, r ui.Rect) {
+								handStrokeFrame(pt, r, 20, 0.85, 0xC05, 1.3, 1.5, p.accent.Alpha(0.55), false)
+							})
+						} else {
+							ring.Border(1.5, p.accent.Alpha(0.24*ringT))
+						}
 						ring.Opacity(ringT)
 					}
 					if a.focusInput {
@@ -2278,6 +2367,9 @@ func (a *App) sendControl(c *ui.Context, p palette, snap service.Snapshot, kick 
 			appIcon(c, iconStop, 16, fg)
 		})
 	})
+	if p.paper {
+		handOutline(btn, p, 16, 0x5D0, handLineNormal)
+	}
 }
 
 func pickText(cond bool, a, b string) string {
@@ -2318,6 +2410,7 @@ func (a *App) scrollToEndButton(c *ui.Context, p palette, snap service.Snapshot)
 	_ = bd
 	if p.paper {
 		btn.Background(p.surface)
+		handOutline(btn, p, 17, 0xE0D, handLineNormal)
 	} else {
 		btn.Material(glass.Blur{Radius: 20})
 	}

@@ -479,8 +479,14 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 	}
 
 	box := ui.Box(c).Key("mermaid-view:"+e.key+":"+uiKey).FillWidth().Height(viewportH).
-		Background(rendererSurfaceColor(p)).Border(1, p.border).Radius(16).
+		Background(rendererSurfaceColor(p)).Radius(16).
 		Shadow(0, 8, 24, 0, rendererShadow(p)).Clip()
+	if p.paper {
+		box.BorderWidth(0)
+		box = handOutline(box, p, 16, 0xCA4E, handLineNormal)
+	} else {
+		box.Border(1, p.border)
+	}
 	if !rendererReduceMotion(c) {
 		box.Transition(ui.ElementTransition{
 			Duration: 240 * time.Millisecond, Ease: ui.EaseOut,

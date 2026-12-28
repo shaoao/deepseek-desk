@@ -84,8 +84,15 @@ func (a *App) renderUsageLedger(c *ui.Context, p palette) {
 	}
 
 	// Today summary: a quiet hero card with three evenly centered metrics.
-	ui.Column(c).FillWidth().Background(p.surface).Border(1, p.hairline).Radius(16).
-		Padding(18, 18, 18, 18).Gap(16).Children(func() {
+	todayCard := ui.Column(c).FillWidth().Background(p.surface).Radius(16).
+		Padding(18, 18, 18, 18).Gap(16)
+	if p.paper {
+		todayCard.Background(p.bg)
+		handOutline(todayCard, p, 16, 0x0D1, handLineNormal)
+	} else {
+		todayCard.Border(1, p.hairline)
+	}
+	todayCard.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, T("今日消耗")).FontSize(14).FontWeight(620).TextColor(p.text)
 			ui.Spacer(c)
@@ -120,8 +127,14 @@ func (a *App) renderUsageLedger(c *ui.Context, p palette) {
 	// right insets, a clear two-line hierarchy and nothing else competing for
 	// attention. Expanding reveals one airy line per request, never a dense
 	// nested table.
-	ui.Column(c).FillWidth().Background(p.surface).Border(1, p.hairline).Radius(16).
-		Padding(0).Children(func() {
+	histCard := ui.Column(c).FillWidth().Background(p.surface).Radius(16).Padding(0)
+	if p.paper {
+		histCard.Background(p.bg)
+		handOutline(histCard, p, 16, 0x0D2, handLineNormal)
+	} else {
+		histCard.Border(1, p.hairline)
+	}
+	histCard.Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Padding(18, 18, 12, 18).Children(func() {
 			ui.Text(c, T("每日明细")).FontSize(14).FontWeight(620).TextColor(p.text).Grow(1)
 			if len(a.usageDays) > 0 {

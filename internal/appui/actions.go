@@ -116,6 +116,15 @@ func (a *App) actionButton(c *ui.Context, p palette, o actionOpts) ui.Element {
 	bg := btn.AnimateColor("abg", bgTarget, motionHover)
 	sc := btn.AnimateTo("apress", pressScale(pressed && !o.disabled), motionPress)
 	btn.Background(bg).Scale(sc, sc).Opacity(pickF(o.disabled && !o.active, 0.45, 1))
+	if p.paper && !o.disabled {
+		seed := handSeed(o.key)
+		if o.active {
+			handOutline(btn, p, 14, seed, handLineAccent)
+		} else if hovered {
+			// A lightly sketched circle around the hovered action icon.
+			handOutline(btn, p, 14, seed, handLineSoft)
+		}
+	}
 	if !o.disabled {
 		btn.Tooltip(o.tip)
 	}
@@ -398,8 +407,15 @@ func (a *App) toastLayer(c *ui.Context, p palette) {
 	}
 	box.Opacity(t).Translate(0, (1-t)*8)
 	box.Children(func() {
-		ui.Row(c).Background(p.surface).Border(1, p.borderStrong).Radius(12).
-			Padding(8, 14).Shadow(0, 10, 30, 0, shadowColor(p, 0.4*t)).Children(func() {
+		row := ui.Row(c).Radius(12).Padding(9, 16).
+			Shadow(0, 10, 30, 0, shadowColor(p, 0.4*t))
+		if p.paper {
+			row.Background(p.noteButter)
+			handOutline(row, p, 11, 0x7057, handLineNormal)
+		} else {
+			row.Background(p.surface).Border(1, p.borderStrong)
+		}
+		row.Children(func() {
 			ui.Text(c, a.toastMsg).FontSize(12.5).FontWeight(520).TextColor(p.text).MaxLines(2)
 		})
 	})
@@ -568,6 +584,9 @@ func (a *App) usageOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 			Padding(22, 22, 18, 22).Gap(12).
 			Shadow(0, 24, 64, 0, ui.RGBA(0, 0, 0, shadowA*t)).
 			Opacity(clamp01((t - 0.12) / 0.88))
+		if p.paper {
+			handOutline(card, p, 18, 0xA5E, handLineStrong)
+		}
 		sc := 0.96 + 0.04*t
 		card.Scale(sc, sc)
 		card.OnClick(func() {})

@@ -68,6 +68,9 @@ func (a *App) sessionMenuOverlay(c *ui.Context, p palette, snap service.Snapshot
 			Width(172).Background(p.surface).Border(1, p.borderStrong).Radius(12).
 			Padding(4, 4, 4, 4).Gap(1).
 			Shadow(0, 16, 40, 0, shadowColor(p, 0.45))
+		if p.paper {
+			handOutline(menu, p, 11, 0x5E55, handLineNormal)
+		}
 		t := menu.AnimateTo("sess-menu-open", target, anim)
 		menu.Opacity(clamp01(t)).Scale(0.93+0.07*t, 0.93+0.07*t).
 			Translate(0, (1-t)*-7).IgnoreInput(t < 0.5)
@@ -216,6 +219,10 @@ func (a *App) deleteConfirmOverlay(c *ui.Context, p palette) {
 			Background(p.surface).Border(1, p.borderStrong).Radius(18).
 			Padding(20, 20, 16, 20).Gap(12).
 			Shadow(0, 24, 64, 0, shadowColor(p, 0.45))
+		if p.paper {
+			handOutline(card, p, 17, 0xDE1, handLineStrong)
+			handHatch(card, p, 0xDE1)
+		}
 		card.OnClick(func() {})
 		card.Children(func() {
 			ui.Text(c, title).FontSize(16).FontWeight(640).TextColor(p.text)

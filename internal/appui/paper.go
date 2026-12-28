@@ -22,8 +22,8 @@ func (a *App) activePalette(sysDark bool, st model.Settings) (p palette, di int)
 	p.accentHover = accentHoverFor(acc, p.dark)
 	p.accentInk = accentInkFor(p.accent)
 	if p.paper {
-		// Kraft-paper note: a soft warm wash of the accent over the ivory sheet.
-		p.userBubble = p.accent.Mix(p.bg, 0.85)
+		// Butter-yellow sticky note: friendly against the ivory sketchbook.
+		p.userBubble = p.noteButter
 	} else if p.dark {
 		p.userBubble = p.accent.Alpha(0.16)
 	} else {
@@ -49,10 +49,11 @@ func (a *App) syncWindowBG(p palette) {
 	}
 }
 
-// paperBackdrop paints the paper theme's sheet: a warm ivory base, a very
-// soft daylight falloff and deterministic paper fibres / flecks. It is a
-// single cached layer, so the grain is rasterized once and every later frame
-// just composites one bitmap — no per-frame noise, no blur, no shader.
+// paperBackdrop paints the hand-drawn theme's sketchbook sheet: warm ivory
+// paper, a very soft daylight falloff, a faint dot grid, sparse laid-paper
+// fibres and a few pulp flecks. It is a single cached layer, so the whole
+// sheet is rasterized once and every later frame composites one bitmap — no
+// live noise, no blur, no per-frame shader.
 func (a *App) paperBackdrop(c *ui.Context, p palette) ui.Element {
 	bg := ui.Box(c).Key("paper-backdrop").Absolute().Left(0).Top(0).Right(0).Bottom(0).
 		IgnoreInput(true).ZIndex(-1).Cache()
@@ -66,11 +67,20 @@ func (a *App) paperBackdrop(c *ui.Context, p palette) ui.Element {
 		pt.FillGradient(r, ui.LinearGradient{
 			Angle: 155,
 			Stops: []ui.GradientStop{
-				{Color: ui.RGBA(255, 252, 244, 0.55), At: 0},
+				{Color: ui.RGBA(255, 252, 244, 0.58), At: 0},
 				{Color: ui.RGBA(255, 252, 244, 0.10), At: 0.42},
-				{Color: ui.RGBA(172, 144, 100, 0.07), At: 1},
+				{Color: ui.RGBA(172, 144, 100, 0.075), At: 1},
 			},
 		}, 0)
+		// Sketchbook dot grid: 26 pt pitch, tiny graphite points so written
+		// content still sits on a calm surface. Rasterized once in the cache.
+		const pitch = float32(26)
+		dotCol := p.ink.Alpha(0.085)
+		for yy := r.Y + 15; yy < r.Y+r.H; yy += pitch {
+			for xx := r.X + 15; xx < r.X+r.W; xx += pitch {
+				pt.Fill(ui.Rect{X: xx - 0.85, Y: yy - 0.85, W: 1.7, H: 1.7}, dotCol, 0.85)
+			}
+		}
 		// Sparse laid-paper fibres. Fixed seed keeps the sheet perfectly
 		// stable between launches and sizes.
 		seed := uint32(0x9E3779B9)
@@ -81,41 +91,40 @@ func (a *App) paperBackdrop(c *ui.Context, p palette) ui.Element {
 			return float32(seed&0xFFFF) / 65535
 		}
 		area := r.W * r.H
-		fibres := int(area / 5200)
-		if fibres < 60 {
-			fibres = 60
+		fibres := int(area / 8800)
+		if fibres < 40 {
+			fibres = 40
 		}
-		if fibres > 260 {
-			fibres = 260
+		if fibres > 150 {
+			fibres = 150
 		}
 		for i := 0; i < fibres; i++ {
 			x := r.X + rnd()*r.W
 			y := r.Y + rnd()*r.H
-			ln := 5 + rnd()*22
+			ln := 5 + rnd()*20
 			ang := (rnd() - 0.5) * 0.9
 			dx, dy := ln*ang, ln*(0.78+rnd()*0.22)
 			if rnd() < 0.35 {
-				// a few horizontal fibres from the laid screen
 				dx, dy = ln*(0.8+rnd()*0.5), (rnd()-0.5)*1.2
 			}
-			col := ui.RGBA(126, 99, 62, 0.030+rnd()*0.038)
+			col := ui.RGBA(126, 99, 62, 0.026+rnd()*0.032)
 			if rnd() < 0.42 {
-				col = ui.RGBA(255, 253, 247, 0.30+rnd()*0.30)
+				col = ui.RGBA(255, 253, 247, 0.26+rnd()*0.26)
 			}
 			pt.Line(x, y, x+dx, y+dy, 0.65, col)
 		}
 		// Tiny bark flecks in the pulp: sparse, irregular and slightly darker.
-		flecks := fibres / 3
-		if flecks < 18 {
-			flecks = 18
+		flecks := fibres / 4
+		if flecks < 14 {
+			flecks = 14
 		}
 		for i := 0; i < flecks; i++ {
 			x := r.X + rnd()*r.W
 			y := r.Y + rnd()*r.H
-			w := 1.1 + rnd()*1.8
-			h := 0.8 + rnd()*1.2
+			w := 1.1 + rnd()*1.7
+			h := 0.8 + rnd()*1.1
 			pt.Fill(ui.Rect{X: x, Y: y, W: w, H: h},
-				ui.RGBA(108, 81, 46, 0.035+rnd()*0.055), 0.8)
+				ui.RGBA(108, 81, 46, 0.03+rnd()*0.048), 0.8)
 		}
 	})
 	return bg

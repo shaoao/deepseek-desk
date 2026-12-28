@@ -226,6 +226,9 @@ func (a *App) accentPickerOverlay(c *ui.Context, p palette, s model.Settings) {
 		Background(p.surface).Border(1, p.borderStrong).Radius(16).
 		Padding(14).Gap(10).
 		Shadow(0, 18, 44, 0, shadowColor(p, 0.42)).Clip()
+	if p.paper {
+		handOutline(pop, p, 15, 0xA1A, handLineNormal)
+	}
 	target := float32(0)
 	anim := motionModalOut
 	if a.accentPopOpen {
@@ -337,8 +340,11 @@ func (a *App) accentPickerOverlay(c *ui.Context, p palette, s model.Settings) {
 func (a *App) fontSelectButton(c *ui.Context, p palette, key, menu, label, value string, width float32, grow bool, onClick func(ui.Rect)) ui.Element {
 	open := a.fontMenuOpen == menu
 	btn := ui.Row(c).Key(key).Height(30).AlignItems(ui.Center).Gap(6).
-		Padding(0, 9).Radius(9).Border(1, p.border).Cursor(ui.CursorPointer).
+		Padding(0, 9).Radius(9).Cursor(ui.CursorPointer).
 		Label(label + "：" + value).Tooltip(label)
+	if !p.paper {
+		btn.Border(1, p.border)
+	}
 	if grow {
 		btn.Grow(1)
 	} else {
@@ -352,8 +358,16 @@ func (a *App) fontSelectButton(c *ui.Context, p palette, key, menu, label, value
 	if open || btn.Hovered() {
 		bgT = p.surfaceHov
 	}
-	btn.Background(btn.AnimateColor("fs-bg", bgT, motionHover)).
-		BorderColor(btn.AnimateColor("fs-bd", pickColor(open, p.accent.Alpha(0.55), p.border), motionHover))
+	btn.Background(btn.AnimateColor("fs-bg", bgT, motionHover))
+	if p.paper {
+		style := handLineNormal
+		if open {
+			style = handLineAccent
+		}
+		btn = handOutline(btn, p, 9, handSeed("fsel:"+key), style)
+	} else {
+		btn.BorderColor(btn.AnimateColor("fs-bd", pickColor(open, p.accent.Alpha(0.55), p.border), motionHover))
+	}
 	rot := btn.AnimateTo("fs-rot", pickF(open, 180, 0), motionModalIn)
 	if rendererReduceMotion(c) {
 		rot = pickF(open, 180, 0)
@@ -468,6 +482,9 @@ func (a *App) fontMenuOverlay(c *ui.Context, p palette, s model.Settings) {
 		Background(p.surface).Border(1, p.borderStrong).Radius(13).
 		Padding(6).Gap(5).
 		Shadow(0, 16, 40, 0, shadowColor(p, 0.42)).Clip()
+	if p.paper {
+		handOutline(menu, p, 12, handSeed("fontmenu:"+key), handLineNormal)
+	}
 	target := float32(0)
 	anim := motionModalOut
 	if open {
@@ -752,14 +769,13 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 				a.updateModalBanner(c, p)
 				// Range control + version count.
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(0, 28, 16, 28).Children(func() {
-					seg := ui.Segmented(c, &a.updatesRangeIdx, releaseLabel("全部版本"), releaseLabel("最近 5 版"), releaseLabel("最近 3 版"))
-					if seg.Changed() {
+					handSegmented(c, p, &a.updatesRangeIdx, "updates-range", []string{releaseLabel("全部版本"), releaseLabel("最近 5 版"), releaseLabel("最近 3 版")}, func() {
 						a.updatesRange = []string{"all", "5", "3"}[a.updatesRangeIdx]
 						a.updatesShown = updatesPageVersions
 						a.updatesExpanded = nil
 						a.updatesScroll = ui.ScrollState{}
 						a.redraw()
-					}
+					})
 					ui.Box(c).Grow(1)
 					ui.Text(c, fmt.Sprintf(releaseLabel("共 %d 个版本"), len(filteredReleaseNotes(a.updatesRange)))).
 						FontSize(11.5).FontWeight(500).TextColor(p.faint)

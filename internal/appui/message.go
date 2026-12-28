@@ -107,7 +107,10 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 						sendAnimForeground(pt, r, p, style, t0, dur, text)
 					})
 				} else if p.paper {
-					bubble.Background(p.userBubble).Border(1, p.border).Radius(15)
+					bubble.Background(p.userBubble).Radius(11)
+					seed := uint32(0xB00 + rowKey*13)
+					handOutline(bubble, p, 10, seed, handLineNormal)
+					handHatch(bubble, p, seed)
 				} else {
 					bubble.Background(p.userBubble)
 				}
@@ -169,8 +172,14 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 // Shift+Enter inserts a newline, Esc cancels.
 func (a *App) renderUserEditor(c *ui.Context, p palette, snap service.Snapshot, m model.Message, rowKey int) {
 	box := ui.Column(c).Key(fmt.Sprintf("ueditor-%d", rowKey)).MaxWidth(680).FillWidth().
-		Background(p.surface).Border(1, p.accent).Radius(18).
+		Background(p.surface).Radius(18).
 		Padding(8, 10, 8, 10).Gap(2)
+	if p.paper {
+		box.Background(p.bg)
+		handOutline(box, p, 18, 0xAA72, handLineAccent)
+	} else {
+		box.Border(1, p.accent)
+	}
 	box.Children(func() {
 		a.attachmentsRow(c, p)
 		ta := ui.TextArea(c, &a.editText).
@@ -454,10 +463,18 @@ func (a *App) organizingLine(c *ui.Context, p palette, snap service.Snapshot, m 
 	}
 	row.Children(func() {
 		if memory {
-			appIcon(c, iconMemory, 12, p.accent.Alpha(0.9))
+			if p.paper && state == "remembered" {
+				// A little circled tick stamp for "已记住".
+				handStampCheck(c, p, 14)
+			} else {
+				appIcon(c, iconMemory, 12, p.accent.Alpha(0.9))
+			}
 			if working {
 				breathingDot(c, p, 4, 4, 0, p.accent)
 			}
+		} else if p.paper {
+			// Tiny pencil scribbling a line — the hand-drawn "thinking" state.
+			handThinkingDoodle(c, p, 24, reduce)
 		} else {
 			// Dotted thinking orb (thinking-orbs "solving" state) replaces the
 			// three breathing dots as the leading animation.
@@ -623,8 +640,13 @@ func (a *App) renderComparePane(c *ui.Context, p palette, snap service.Snapshot,
 				TextColor(pick(old, p.muted, p.text)).MaxLines(1)
 			ui.Spacer(c)
 		})
-		box := ui.Column(c).FillWidth().Background(p.bg).Border(1, p.hairline).Radius(12).
+		box := ui.Column(c).FillWidth().Background(p.bg).Radius(12).
 			Padding(10, 12).Gap(6)
+		if p.paper {
+			handOutline(box, p, 12, 0xAA71, handLineSoft)
+		} else {
+			box.Border(1, p.hairline)
+		}
 		box.Children(func() {
 			if source == "" {
 				ui.Text(c, T("（此回答没有正文内容）")).FontSize(12).TextColor(p.faint)
@@ -765,6 +787,48 @@ func formatStatSeconds(sec float64) string {
 // renderStats draws the optional live generation statistics row: output speed,
 // token count and elapsed time. Numbers ease toward their targets so counting
 // feels animated rather than jumping.
+// statTokenCache remembers the token math for a transcript message so a
+// streaming repaint only recomputes the one live answer instead of walking
+// every other message (and re-concatenating its markdown) on each frame.
+type statTokenCache struct {
+	textLen, thinkLen, usageLen int
+	status                      model.Status
+	estOut                      float64
+	exactOut, exactTotal        int64
+}
+
+func (a *App) messageTokenStat(m model.Message, snap service.Snapshot) (estOut float64, exactOut, exactTotal int64) {
+	var textLen, thinkLen int
+	for _, f := range m.Fragments {
+		switch f.Type {
+		case model.FragThink:
+			thinkLen += len(f.Content)
+		case model.FragRequest, model.FragResponse, model.FragTemplate:
+			textLen += len(f.Content)
+		}
+	}
+	var c statTokenCache
+	if a.statTokens != nil {
+		c = a.statTokens[m.ID]
+	}
+	if c.usageLen == len(m.UsageBreakdown) && c.textLen == textLen && c.thinkLen == thinkLen && c.status == m.Status {
+		return c.estOut, c.exactOut, c.exactTotal
+	}
+	estOut = approxTokens(m.Text() + m.Thinking())
+	if su := model.ParseUsageBreakdown(m.UsageBreakdown); su != nil {
+		exactOut = usageOutputTokens(su)
+	}
+	exactTotal = usageTokenTotal(usageBreakdownFor(m, snap))
+	if a.statTokens == nil {
+		a.statTokens = map[string]statTokenCache{}
+	}
+	a.statTokens[m.ID] = statTokenCache{
+		textLen: textLen, thinkLen: thinkLen, usageLen: len(m.UsageBreakdown), status: m.Status,
+		estOut: estOut, exactOut: exactOut, exactTotal: exactTotal,
+	}
+	return estOut, exactOut, exactTotal
+}
+
 func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m model.Message, live bool) {
 	now := time.Now()
 	if live && a.statStart[m.ID].IsZero() {
@@ -796,16 +860,7 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 	// The token count shown in the stats row, however, is the SAME total as
 	// "本轮消耗额度" (all sections summed) and the local usage ledger, so the
 	// three places always agree.
-	estOut := approxTokens(m.Text() + m.Thinking())
-	// The displayed total must use the exact same source as the usage modal
-	// (server breakdown, or its local fallback when the server sent none).
-	exactTotal := usageTokenTotal(usageBreakdownFor(m, snap))
-	// Speed still needs the server's exact OUTPUT count; a local fallback's
-	// accumulated count is not used as an exact output measurement.
-	exactOut := int64(0)
-	if su := model.ParseUsageBreakdown(m.UsageBreakdown); su != nil {
-		exactOut = usageOutputTokens(su)
-	}
+	estOut, exactOut, exactTotal := a.messageTokenStat(m, snap)
 	outTokens := estOut
 	if exactOut > 0 {
 		outTokens = float64(exactOut)

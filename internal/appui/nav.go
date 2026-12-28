@@ -189,9 +189,15 @@ func (a *App) messageNav(c *ui.Context, p palette, snap service.Snapshot) {
 	sc := 0.98 + 0.02*t
 	card.Scale(sc, sc)
 	card.Children(func() {
-		panel := ui.Column(c).FillWidth().Background(p.surface).Border(1, p.borderStrong).
+		panel := ui.Column(c).FillWidth().Background(p.surface).
 			Radius(16).Padding(8, 2, 8, 8).Gap(1).Clip().
 			Shadow(0, 18, 48, 0, shadowColor(p, 0.45*t))
+		if p.paper {
+			panel.Background(p.bg)
+			handOutline(panel, p, 16, 0x0A7, handLineStrong)
+		} else {
+			panel.Border(1, p.borderStrong)
+		}
 		panel.OnClick(func() {})
 		panel.Children(func() {
 			ui.Scroll(c).Key("nav-scroll").FillWidth().MaxHeight(navScrollMaxH).

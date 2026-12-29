@@ -508,6 +508,11 @@ func (a *App) miniView(c *ui.Context) {
 								if animateSend {
 									t0 := a.sendAnimAt
 									dur := sendAnimDuration(style)
+									bubbleRad := float32(14)
+									if p.paper {
+										bubbleRad = 10
+									}
+									seed := uint32(0xB50 + rowIdx*13)
 									bubble.Draw(func(pt *ui.Painter, r ui.Rect) {
 										if sendAnimFromComposer(style) && r.W > 2 && r.H > 2 {
 											// Remember the bubble's full laid-out box (it
@@ -515,8 +520,11 @@ func (a *App) miniView(c *ui.Context) {
 											// so the overlay can land exactly on it.
 											a.sendBubbleRect = r
 										}
-										sendAnimBackground(pt, r, p, style, t0, dur, 14)
+										sendAnimBackground(pt, r, p, style, t0, dur, bubbleRad)
 									}).DrawOver(func(pt *ui.Painter, r ui.Rect) {
+										if p.paper {
+											handPaintBubble(pt, p, r, 10, seed, handLineNormal, sendAnimHandAlpha(style, t0, dur))
+										}
 										sendAnimForeground(pt, r, p, style, t0, dur, text)
 									})
 								} else if p.paper {
@@ -587,7 +595,12 @@ func (a *App) miniView(c *ui.Context) {
 									a.renderStats(c, p, snap, m, live)
 								}
 								if !live && (hasAns || hasTr || m.Status == model.StatusError) {
-									a.renderActions(c, p, snap, m)
+									vs := answerVersions(m)
+									vsel := len(vs) - 1
+									if len(vs) > 1 {
+										vsel = a.answerVersionSel(m.ID, len(vs))
+									}
+									a.renderActions(c, p, snap, m, vsel, len(vs))
 								}
 							})
 						}

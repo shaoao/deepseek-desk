@@ -121,15 +121,15 @@ func docTypeLabel(kind docKind, name string) string {
 	case docText:
 		return "TXT"
 	case docCode:
-		return "代码"
+		return T("代码")
 	case docArchive:
-		return "压缩包"
+		return T("压缩包")
 	case docImage:
-		return "图片"
+		return T("图片")
 	case docAudio:
-		return "音频"
+		return T("音频")
 	case docVideo:
-		return "视频"
+		return T("视频")
 	}
 	if ext := fileExt(name); ext != "" {
 		return strings.ToUpper(ext)

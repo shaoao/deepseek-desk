@@ -14,6 +14,7 @@ import (
 	"github.com/caelyreth/untie/render"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/ui/markdown/parser"
 )
 
 //go:embed assets/NewCMMath-Book.otf
@@ -65,14 +66,32 @@ func Default() (*untiemygo.Renderer, error) {
 }
 
 // Bind installs inline ($...$) and block ($$...$$, \[...\]) math rendering on
-// a markdown.Options value. If the renderer cannot initialise, the markdown
-// view still shows the TeX source (its default without callbacks).
+// a markdown.Options value. The math font and typesetter are loaded lazily on
+// the first formula actually rendered: the OpenType math font costs about
+// 5 MB of parsed tables, and most conversations never contain a single
+// formula, so paying for it at startup (every launch) was pure waste. On a
+// failed load the markdown view keeps showing the TeX source, matching the
+// behaviour when no callbacks are installed at all.
 func Bind(opts *markdown.Options) bool {
-	r, err := Default()
-	if err != nil || r == nil {
+	if opts == nil {
 		return false
 	}
-	r.BindMarkdown(opts)
+	opts.Extensions |= parser.ExtMath | parser.ExtDollarMath
+	opts.Math = func(c *ui.Context, source string) {
+		r, err := Default()
+		if err != nil || r == nil {
+			ui.Text(c, source).FontSize(BaseSize).TextColor(c.Theme().Danger)
+			return
+		}
+		r.DisplayMath(c, source)
+	}
+	opts.InlineMath = func(source string, size float32) (markdown.InlineObject, bool) {
+		r, err := Default()
+		if err != nil || r == nil {
+			return markdown.InlineObject{}, false
+		}
+		return r.InlineMath(source, size)
+	}
 	return true
 }
 

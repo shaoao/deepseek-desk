@@ -25,6 +25,7 @@ func (a *App) applyUILanguage(set model.Settings) {
 		return
 	}
 	i18n.SetEnglish(en)
+	a.SyncNativeLanguage()
 	a.setupMenu()
 	a.redraw()
 }

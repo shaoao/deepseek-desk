@@ -168,14 +168,6 @@ func (a *App) contentColumnMax(snap service.Snapshot) float32 {
 	if snap.Settings.ContentWidth >= 640 && snap.Settings.ContentWidth <= 1040 {
 		colMax = float32(snap.Settings.ContentWidth)
 	}
-	if a.compareMode != nil {
-		for i := range snap.Messages {
-			m := snap.Messages[i]
-			if m.AltAnswer != nil && m.Status != model.StatusStream && a.compareMode[m.ID] == 2 {
-				return 1080
-			}
-		}
-	}
 	return colMax
 }
 
@@ -279,6 +271,7 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	a.usageOverlay(c, p, snap)
 	a.settingsOverlay(c, p, snap)
 	a.shareDeleteConfirmOverlay(c, p)
+	a.deviceRevokeConfirmOverlay(c, p)
 	a.deleteConfirmOverlay(c, p)
 	a.searchOverlay(c, p, snap)
 	a.sendAnimOverlay(c, p, snap, 0)
@@ -316,6 +309,8 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 	col.Width(w)
 	if w < 0.5 {
 		a.sidebarAnimW = 0
+		a.sideHidden = true
+		a.sideScrolling = false
 		return
 	}
 	// Live glass blur re-rasterizes a full-height layer every time its width
@@ -434,6 +429,22 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 						// the right also clears the 5pt overlay scrollbar.
 						listCol := ui.Column(c).Key("sess-list-col").Gap(1).Padding(0, 10, 12, 10)
 						listPrev := listCol.Bounds()
+						if h := listWrap.Bounds().H; h > 0 {
+							a.sideListH = h
+						}
+						// A frame in which the scroll position moved: rows that
+						// enter the window now were always in the list, so they
+						// must not replay their enter motion, and rows leaving it
+						// are offscreen so they skip their exit copy.
+						a.sideScrolling = a.sessScroll.Y != a.sessScrollPrevY
+						a.sessScrollPrevY = a.sessScroll.Y
+						if a.sideSeenNext == nil {
+							a.sideSeenNext = make(map[string]struct{}, len(snap.Sessions))
+						}
+						clear(a.sideSeenNext)
+						for i := range snap.Sessions {
+							a.sideSeenNext[sideRowKey(snap.Sessions[i])] = struct{}{}
+						}
 						a.sessSelPrev = ui.Rect{}
 						// The draft row paints its own solid accent fill; hide
 						// the translucent selection pill underneath it so no
@@ -449,47 +460,63 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 								a.sidebarIndicatorDraw(c, p, indVisible)
 							}
 							a.sessIndSnap = false
-							func() {
-								for i := range snap.Sessions {
-									if snap.Sessions[i].Draft {
+							entries := a.buildSideEntries(snap, selT)
+							first, last, total, topPad, botPad := sideWindow(entries, a.sessScroll.Y, a.sideListH)
+							switch {
+							case total <= 0:
+							case last <= first:
+								// Scroll position beyond a just-shortened list: hold
+								// the height with one spacer until the scroll clamps.
+								ui.Box(c).Key("side-pad-top").Height(total)
+							default:
+								if first > 0 {
+									ui.Box(c).Key("side-pad-top").Height(topPad)
+								}
+								for i := first; i < last; i++ {
+									e := &entries[i]
+									switch e.kind {
+									case sideEntryDraft:
 										// The 新对话 button folds away in selection mode.
 										// Keep the slot mounted for the whole transition so
 										// its row never replays an enter animation on exit;
 										// only its height/opacity animate on the shared clock.
-										slot := ui.Box(c).Key("draft-slot").FillWidth().
-											Height(36 * (1 - selT)).Clip().
+										slot := ui.Box(c).Key("draft-slot:" + e.key).FillWidth().
+											Height(e.h).Clip().
 											Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.25)
 										slot.Children(func() {
-											a.sessionRow(c, p, snap, snap.Sessions[i], selT)
+											a.sessionRow(c, p, snap, *e.sess, selT)
+										})
+									case sideEntryHeader:
+										ui.Row(c).Key(e.key).FillWidth().Height(sideHeaderH).
+											AlignItems(ui.Center).Gap(4).
+											Padding(10, 4, 3, 8).Children(func() {
+											if e.pinned {
+												appIcon(c, iconPin, 10, p.accent)
+											}
+											ui.Text(c, sessionGroupDisplay(e.label)).FontSize(11).FontWeight(600).LetterSpacing(0.4).
+												TextColor(p.faint)
+											if e.label == "今天" {
+												ui.Spacer(c)
+												a.sidebarSelectButton(c, p, clamp01(1-selT*1.6))
+											}
+										})
+									case sideEntrySession:
+										a.sessionRow(c, p, snap, *e.sess, selT)
+									case sideEntryMore:
+										ui.Row(c).Key("side-more").Height(sideMoreH).FillWidth().Center().Gap(5).Children(func() {
+											for i := 0; i < 3; i++ {
+												breathingDot(c, p, 4, 4, time.Duration(i)*150*time.Millisecond, p.faint)
+											}
 										})
 									}
 								}
-								for _, g := range groupSessions(snap.Sessions, time.Now()) {
-									ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(4).
-										Padding(10, 4, 3, 8).Children(func() {
-										if g.Pinned {
-											appIcon(c, iconPin, 10, p.accent)
-										}
-										ui.Text(c, sessionGroupDisplay(g.Label)).FontSize(11).FontWeight(600).LetterSpacing(0.4).
-											TextColor(p.faint)
-										if g.Label == "今天" {
-											ui.Spacer(c)
-											a.sidebarSelectButton(c, p, clamp01(1-selT*1.6))
-										}
-									})
-									for i := range g.Sessions {
-										a.sessionRow(c, p, snap, g.Sessions[i], selT)
-									}
+								if last < len(entries) {
+									ui.Box(c).Key("side-pad-bot").Height(botPad)
 								}
-								if snap.LoadingMore {
-									ui.Row(c).Height(26).FillWidth().Center().Gap(5).Children(func() {
-										for i := 0; i < 3; i++ {
-											breathingDot(c, p, 4, 4, time.Duration(i)*150*time.Millisecond, p.faint)
-										}
-									})
-								}
-							}()
+							}
 						})
+						a.sideSeen, a.sideSeenNext = a.sideSeenNext, a.sideSeen
+						a.sideHidden = false
 						if a.sessSelPrev.H > 0 && listPrev.H > 0 {
 							oldY, oldValid := a.sessIndY, a.sessIndValid
 							newY := a.sessSelPrev.Y - listPrev.Y
@@ -971,6 +998,19 @@ func (a *App) slidingIndicator(c *ui.Context, p palette, key string, top, height
 	ind.Top(y).Height(h).Opacity(al)
 }
 
+// activeSession reports whether s is the session currently generating an
+// answer. A brand-new draft carries the empty session id, so it matches the
+// active id "" while the draft row is shown.
+func activeSession(snap service.Snapshot, s model.Session) bool {
+	if !snap.Generating {
+		return false
+	}
+	if s.Draft {
+		return snap.ActiveID == "" && snap.CurrentID == ""
+	}
+	return snap.ActiveID != "" && snap.ActiveID == s.ID
+}
+
 func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s model.Session, selT float32) {
 	selected := (s.Draft && snap.CurrentID == "") || (!s.Draft && snap.CurrentID == s.ID)
 	key := s.ID
@@ -987,12 +1027,23 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 	// double smoothing was what made exiting selection feel like it stuttered
 	// into place; normal list reorders keep the transition.
 	positionAnim := !a.selectMode && selT <= 0.001
-	row := ui.Row(c).Key(key).Transition(ui.ElementTransition{
+	tr := ui.ElementTransition{
 		Duration: 250 * time.Millisecond, Ease: ui.EaseOut,
 		Position: positionAnim, Size: positionAnim,
-		Enter: &ui.Motion{Collapse: true, Opacity: 0},
-		Exit:  &ui.Motion{Collapse: true, Opacity: 0},
-	}).FillWidth().Height(rowH).Radius(10).AlignItems(ui.Center).Padding(0, rowPad, 0, rowPad)
+	}
+	if !a.sideScrolling {
+		// Rows leaving the virtual window while scrolling sit outside the
+		// viewport anyway; skipping their exit copy keeps a fast scroll from
+		// animating rows nobody can see.
+		tr.Exit = &ui.Motion{Collapse: true, Opacity: 0}
+	}
+	if _, seen := a.sideSeen[key]; !seen && !a.sideHidden && !a.sideScrolling {
+		// Only genuinely new rows (a fresh draft or a just-created session)
+		// arrive with the motion; rows coming into the window because the
+		// list scrolled were always there.
+		tr.Enter = &ui.Motion{Collapse: true, Opacity: 0}
+	}
+	row := ui.Row(c).Key(key).Transition(tr).FillWidth().Height(rowH).Radius(10).AlignItems(ui.Center).Padding(0, rowPad, 0, rowPad)
 	hovered := row.Hovered()
 	checked := !s.Draft && a.selectMode && a.selectIDs != nil && a.selectIDs[s.ID]
 	bgTarget := ui.Transparent
@@ -1119,11 +1170,16 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 			if s.Draft {
 				ui.Text(c, "⌘N").FontSize(11).FontWeight(500).TextColor(col).Opacity(0.55)
 			}
+			if activeSession(snap, s) {
+				a.sessionActivity(c, p, snap.ActiveKind, snap.ActiveLang)
+			}
 			if !s.Draft && s.Pinned && selT < 0.4 {
 				appIcon(c, iconPin, 11, p.accent)
 			}
 		})
-		if !s.Draft && !a.selectMode && (selected || hovered || a.menuSession == s.ID) {
+		// While the row is showing the live activity orb it owns the right
+		// edge: the "..." menu stays hidden so only one indicator shows.
+		if !s.Draft && !a.selectMode && !activeSession(snap, s) && (selected || hovered || a.menuSession == s.ID) {
 			a.sessionMoreButton(c, p, s)
 		}
 	})
@@ -1298,6 +1354,8 @@ func (a *App) syncListSession(sessionID string) {
 	a.md.ClearImageCache()
 	a.mdThink.ClearImageCache()
 	a.listSession = sessionID
+	a.verHoldMsg = ""
+	a.list.HoldTail = false
 	// Keep the citation-source and generation-stat caches across switches:
 	// re-running them for every message was part of the switching stutter,
 	// and the 7-day persisted stats must stay visible right away. Heavy
@@ -1491,6 +1549,12 @@ func (a *App) chatHeader(c *ui.Context, p palette, snap service.Snapshot) {
 
 func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 	a.syncListSession(snap.CurrentID)
+	if snap.Streaming {
+		// A new answer is streaming: follow it again even if an older
+		// version of a message was being read.
+		a.verHoldMsg = ""
+	}
+	a.list.HoldTail = a.verHoldMsg != ""
 	jumped := false
 	jumpSameSession := false
 	if a.pendingJumpMsg != "" && a.listSession == snap.CurrentID {
@@ -1507,7 +1571,8 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 	}
 	// While reading an answer the transcript stays put so the reading card is
 	// never dragged off-screen; the card scrolls the spoken block internally.
-	if !jumped && a.readDemoMsg == "" && !a.readingLocked() {
+	// Viewing an older answer version also keeps the list exactly where it is.
+	if !jumped && a.readDemoMsg == "" && !a.readingLocked() && a.verHoldMsg == "" {
 		a.list.FollowEnd = true
 	}
 	if time.Now().Before(a.listNoGlideUntil) || snap.Streaming {
@@ -2402,6 +2467,8 @@ func (a *App) scrollToEndButton(c *ui.Context, p palette, snap service.Snapshot)
 			if show {
 				// Glide back to the bottom through the list's own follow glide
 				// and resume following new content.
+				a.verHoldMsg = ""
+				a.list.HoldTail = false
 				a.list.FollowEnd = true
 				a.list.ScrollToEndAnimated()
 				a.redraw()

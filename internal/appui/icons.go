@@ -50,6 +50,7 @@ var (
 	iconUser          = newIcon("user", animUser)
 	iconAlert         = newIcon("circle-alert", animAlert)
 	iconLogin         = newIcon("log-in", animLogin)
+	iconLogout        = newIcon("log-out", animLogin)
 	iconRetry         = newIcon("rotate-ccw", animRotateCCW)
 	iconStop          = newFilledOnlyIcon("square", animStop)
 	iconTrash         = newIcon("trash-2", animTrash)

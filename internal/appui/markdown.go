@@ -237,6 +237,8 @@ func applyMDFonts(th *markdown.Theme, s model.Settings, p palette) {
 	}
 	if s.CodeFont != "" {
 		th.CodeFont = s.CodeFont
+	} else {
+		th.CodeFont = defaultCodeFont
 	}
 	if s.FontWeight != 0 {
 		th.Weight = s.FontWeight
@@ -271,6 +273,7 @@ func buildMDThemeWithPalette(p palette, fontSize, lineHeight float32) *markdown.
 	th.LineHeight = lineHeight
 	th.CodeLineHeight = 1.55
 	th.CodeSize = 0.86
+	th.CodeFont = defaultCodeFont
 	th.Text = p.text
 	th.Muted = p.muted
 	th.Link = markdownLinkColor(dark)
@@ -429,7 +432,7 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 			// Copy first, then download; HTML blocks add a hairline separator
 			// and a quiet 运行 button on the far right.
 			copyBtn := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
 				Disabled(b.Open)
 			copyBtn.Background(copyBtn.AnimateColor("code-copy-bg", copyHoverColor(copyBtn.Hovered(), p), motionHover))
 			copyBtn.Label(T("复制代码"))
@@ -439,7 +442,7 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 					icon, label = iconCheck, T("已复制")
 				}
 				appIcon(c, icon, 13, p.muted)
-				ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.muted)
+				ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(p.muted).SingleLine()
 			})
 			if copyBtn.Clicked() && !b.Open {
 				c.WriteClipboard(code)
@@ -448,12 +451,12 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 			}
 
 			dl := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
-				AlignItems(ui.Center).Cursor(ui.CursorPointer).
+				AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
 				Disabled(b.Open).Label(T("下载代码")).Tooltip(T("下载到「下载」文件夹"))
 			dl.Background(dl.AnimateColor("code-dl-bg", copyHoverColor(dl.Hovered(), p), motionHover))
 			dl.Children(func() {
 				appIcon(c, iconDownload, 13, p.muted)
-				ui.Text(c, T("下载")).FontSize(11.5).FontWeight(500).TextColor(p.muted)
+				ui.Text(c, T("下载")).FontSize(11.5).FontWeight(500).TextColor(p.muted).SingleLine()
 			})
 			if dl.Clicked() && !b.Open {
 				if name, err := saveCodeToDownloads(code, b.Language); err == nil {
@@ -468,12 +471,12 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 			if langLower == "html" || langLower == "htm" || langLower == "html-app" {
 				ui.Box(c).Width(1).Height(14).Background(p.border).Margin(2, 3)
 				run := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).
+					AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
 					Disabled(b.Open).Label(T("运行 HTML"))
 				run.Background(run.AnimateColor("code-run-bg", copyHoverColor(run.Hovered(), p), motionHover))
 				run.Children(func() {
 					appIcon(c, iconPlay, 12, p.muted)
-					ui.Text(c, T("运行")).FontSize(11.5).FontWeight(500).TextColor(p.muted)
+					ui.Text(c, T("运行")).FontSize(11.5).FontWeight(500).TextColor(p.muted).SingleLine()
 				})
 				if run.Clicked() && !b.Open && current != nil {
 					if openHTMLPreview(code) {
@@ -497,18 +500,14 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 				b.Body(c)
 				codeToggleRow(c, p, key, T("收起长代码"), true)
 			} else {
-				preview := make([]string, 0, codePreviewLines)
-				for i := 0; i < codePreviewLines && i < len(lines); i++ {
-					line := lines[i]
-					if r := []rune(line); len(r) > codePreviewRunes {
-						line = string(r[:codePreviewRunes]) + " …"
-					}
-					preview = append(preview, line)
-				}
+				// Collapsed previews keep the same syntax colours as the
+				// expanded block; only the first codePreviewLines lines are
+				// tokenized and laid out.
 				body := ui.ScrollHorizontal(c).Direction(ui.LeftToRight).AlignSelf(ui.Stretch)
 				body.Children(func() {
 					ui.Column(c).Padding(7, 14, 8, 14).Shrink(0).Children(func() {
-						ui.Text(c, strings.Join(preview, "\n")).Font(p.codeFont).FontSize(12.8).
+						rt := ui.RichText(c, b.PreviewSpans(codePreviewLines, codePreviewRunes)...)
+						rt.Font(codeFontFor(p)).FontSize(12.8).
 							LineHeight(1.42).TextColor(p.text).NoWrap()
 					})
 				})
@@ -543,6 +542,9 @@ func codeToggleRow(c *ui.Context, p palette, key, label string, expanded bool) {
 		} else {
 			codeExpanded.Store(key, time.Now())
 		}
+		// This pass already chose the layout from the previous state; ask for
+		// a follow-up frame so the new expand/collapse state is rendered.
+		c.Invalidate()
 	}
 }
 

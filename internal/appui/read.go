@@ -655,7 +655,7 @@ func (a *App) buildReadingBaseSpans(cache *readSegCacheEntry, p palette, baseSiz
 				sp.Size = baseSize * 1.18
 				sp.Weight = 660
 			case readingCode:
-				sp.Font = "Menlo"
+				sp.Font = codeFontFor(p)
 				sp.Size = baseSize * 0.88
 				sp.Weight = 430
 			case readingMuted:

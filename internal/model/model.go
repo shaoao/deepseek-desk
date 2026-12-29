@@ -179,6 +179,9 @@ type Message struct {
 	FinishReason string `json:"finish_reason,omitempty"`
 	Issue        string `json:"issue,omitempty"`
 	IssueKind    string `json:"issue_kind,omitempty"`
+	// Completed marks a stream that ended cleanly (no error, not stopped) so
+	// the UI trusts the server's completion instead of guessing from text.
+	Completed bool `json:"completed,omitempty"`
 
 	// Server-reported turn metadata (persisted with the cached transcript).
 	Feedback              string          `json:"feedback,omitempty"` // LIKE | DISLIKE
@@ -194,6 +197,12 @@ type Message struct {
 	// The live message becomes the new answer; AltAnswer stays read-only so
 	// the UI can switch between them or show them side by side.
 	AltAnswer *Message `json:"alt_answer,omitempty"`
+
+	// Previous holds the answers this message replaced when it was
+	// regenerated, oldest first. The live message is always the newest
+	// answer; the action bar's version pager steps through Previous plus the
+	// live answer, keeping every earlier reply read-only.
+	Previous []*Message `json:"previous,omitempty"`
 }
 
 // Text returns the visible answer of an assistant message, or the prompt of a
@@ -279,7 +288,22 @@ func (m Message) Clone() Message {
 	if m.AltAnswer != nil {
 		alt := m.AltAnswer.Clone()
 		alt.AltAnswer = nil
+		alt.Previous = nil
 		out.AltAnswer = &alt
+	}
+	if len(m.Previous) > 0 {
+		out.Previous = make([]*Message, 0, len(m.Previous))
+		for _, p := range m.Previous {
+			if p == nil {
+				continue
+			}
+			cp := p.Clone()
+			cp.AltAnswer = nil
+			cp.Previous = nil
+			out.Previous = append(out.Previous, &cp)
+		}
+	} else {
+		out.Previous = nil
 	}
 	return out
 }

@@ -62,11 +62,17 @@ var (
 	// Whole-page transitions (login pane ↔ native shell, welcome ↔ transcript).
 	motionPage    = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseOut}
 	motionPageOut = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}
-	motionList    = ui.Animation{Duration: 250 * time.Millisecond, Ease: ui.EaseOut}
-	motionMorph   = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}
-	motionFade    = ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
-	motionStream  = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
-	motionReveal  = 160 * time.Millisecond
+	// Answer version switch: a sequential fade — the current page fades out
+	// in place first, then the incoming page fades in. Nothing slides or
+	// bounces, and the two answers never overlap on screen.
+	motionCrossfade    = ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseInOut}
+	motionCrossfadeIn  = ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}
+	motionCrossfadeOut = ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseInOut}
+	motionList         = ui.Animation{Duration: 250 * time.Millisecond, Ease: ui.EaseOut}
+	motionMorph        = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}
+	motionFade         = ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
+	motionStream       = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
+	motionReveal       = 160 * time.Millisecond
 
 	motionFollow = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseOut}
 	// Scroll-to-bottom is deliberately quick: a short glide that lands in

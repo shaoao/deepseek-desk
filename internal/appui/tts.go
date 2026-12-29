@@ -136,7 +136,7 @@ func (a *App) toggleRead(sessionID string, m model.Message) {
 		return
 	}
 	a.stopRead()
-	if m.ID == "" || isLocalMessage(m.ID) {
+	if !isServerBackedID(m.ID) {
 		if m.Status == model.StatusStream {
 			a.showToast(T("回答生成完成后可朗读"))
 		} else {

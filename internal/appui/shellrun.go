@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"time"
 
+	"deepmac/internal/i18n"
+
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 )
@@ -355,7 +357,7 @@ func shellRunButton(c *ui.Context, p palette, key, code string, open bool) {
 		label = T("确认运行")
 	}
 	btn := ui.Row(c).Height(26).Padding(0, 8).Radius(7).Gap(5).
-		AlignItems(ui.Center).Cursor(ui.CursorPointer).
+		AlignItems(ui.Center).Cursor(ui.CursorPointer).Shrink(0).
 		Disabled(open).Label(label)
 	tip := T("在本机终端运行并显示输出")
 	if running {
@@ -373,7 +375,7 @@ func shellRunButton(c *ui.Context, p palette, key, code string, open bool) {
 	btn.Background(btn.AnimateColor("shell-run-bg", bgT, motionHover))
 	btn.Children(func() {
 		appIcon(c, icon, 12, fg)
-		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg)
+		ui.Text(c, label).FontSize(11.5).FontWeight(500).TextColor(fg).MaxLines(1).SingleLine()
 	})
 	if btn.Clicked() && !open && current != nil {
 		switch {
@@ -575,7 +577,12 @@ func shellCodeBody(c *ui.Context, p palette, key, code string, open bool) {
 						ui.RichText(c, shellLineSpans(line, toks, ct)...)
 					}
 				})
-				slot := ui.Row(c).Width(76).Height(22).AlignItems(ui.Center).Justify(ui.End).Gap(2).Shrink(0)
+				slotW := float32(76)
+				if i18n.English() {
+					// "Confirm" / "Failed" are wider than the two CJK glyphs.
+					slotW = 90
+				}
+				slot := ui.Row(c).Width(slotW).Height(22).AlignItems(ui.Center).Justify(ui.End).Gap(2).Shrink(0)
 				slot.Children(func() {
 					if copyable {
 						shellLineCopyButton(c, p, lineKey, line, hovered)

@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"deepmac/internal/i18n"
 	"deepmac/internal/model"
 	"deepmac/internal/service"
 
@@ -73,6 +74,9 @@ func (a *App) shortcutAccel(id string) string {
 func (a *App) shortcutTip(label, actionID string) string {
 	if acc := a.shortcutAccel(actionID); acc != "" {
 		if d := accelDisplay(acc); d != "" {
+			if i18n.English() {
+				return label + " (" + d + ")"
+			}
 			return label + "（" + d + "）"
 		}
 	}

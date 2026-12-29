@@ -59,6 +59,12 @@ type ListState struct {
 	// the line clicked where it is; HoldPlace does that for one layout,
 	// leaving FollowEnd on.
 	FollowEnd bool
+	// HoldTail, when set, keeps the rows where the list shows them when
+	// the content shrinks and its end would rise above the bottom: rather
+	// than shifting the rows down to the end, blank space is left below
+	// them so the view holds its place. The app turns it off once it
+	// follows the end again.
+	HoldTail bool
 	// FollowAnimation, when set, makes a list following its end glide to
 	// it as rows are added or grow, as the animation says (Smooth, a
 	// spring, or a curve), rather than show it at once: what is added
@@ -1658,13 +1664,20 @@ func (e *node) layoutList(w, h float32) {
 		}
 	}
 	shift := func(d float64) { yLo, yHi = yLo+d, yHi+d }
-	end := func() float64 { return yHi + ht(hi) + padBottom }
+	tail := 0.0
+	end := func() float64 { return yHi + ht(hi) + padBottom + tail }
 	cover()
 	// Keep the content's ends at the list's: the end may show above the
 	// bottom after rows went away, the start below the top after rows
 	// above turned out shorter than estimated.
 	for k := 0; k < 4 && !(lo == 0 && hi == n-1); k++ {
 		if hi == n-1 && end() < H {
+			if s.HoldTail {
+				// The view holds its place: leave blank space below the
+				// rows instead of moving them down to the end.
+				tail = H - end()
+				break
+			}
 			shift(H - end())
 		} else if lo == 0 && yLo > padTop {
 			shift(padTop - yLo)
@@ -1704,7 +1717,7 @@ func (e *node) layoutList(w, h float32) {
 
 	// The offset: where the heights known put row lo's top, less where it
 	// shows.
-	content := max(padTop+padBottom+hs.top(n, gap)-gap, H)
+	content := max(padTop+padBottom+tail+hs.top(n, gap)-gap, H)
 	scroll := max(0, min(padTop+hs.top(lo, gap)-yLo, content-H))
 	y := yLo
 	for i := lo; i <= hi; i++ {

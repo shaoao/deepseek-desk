@@ -715,7 +715,7 @@ func cardCodeFont(p palette) string {
 	if p.codeFont != "" {
 		return p.codeFont
 	}
-	return "Menlo"
+	return defaultCodeFont
 }
 
 func ifElseBool(cond bool, a, b float32) float32 {

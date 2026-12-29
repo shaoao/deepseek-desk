@@ -484,7 +484,7 @@ body {
 .md ul, .md ol { margin: 4px 0 8px; padding-left: 20px; }
 .md li { margin: 2px 0; }
 .md blockquote { margin: 8px 0; padding: 4px 12px; border-left: 3px solid #c7d0ff; color: #515154; background: #f8f9ff; border-radius: 0 7px 7px 0; }
-.md code { font-family: "SF Mono", Menlo, Monaco, monospace; font-size: 9pt; background: #f2f2f7; padding: 1px 4px; border-radius: 4px; color: #2c2c2e; }
+.md code { font-family: Monaco, "SF Mono", Menlo, monospace; font-size: 9pt; background: #f2f2f7; padding: 1px 4px; border-radius: 4px; color: #2c2c2e; }
 .md pre { margin: 8px 0; padding: 10px 12px; background: #f6f7fa; border: 1px solid #e7e8ef; border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; page-break-inside: avoid; }
 .md pre code { background: transparent; padding: 0; font-size: 8.6pt; line-height: 1.55; color: #24292f; white-space: pre-wrap; }
 .md table { width: 100%; border-collapse: collapse; margin: 8px 0; font-size: 9.3pt; page-break-inside: avoid; }

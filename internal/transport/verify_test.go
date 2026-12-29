@@ -71,6 +71,10 @@ func TestNeedsVerifyPrompt(t *testing.T) {
 		{"explicit_verify", &Error{Kind: ErrVerify, Verify: true}, true},
 		{"verify_flag", &Error{Kind: ErrRateLimit, Verify: true}, true},
 		{"biz_code_1_protocol", &Error{Kind: ErrProtocol, Code: 1}, true},
+		{"continue_biz_code_1", &Error{Kind: ErrProtocol, Op: "continue", Code: 1}, false},
+		{"regenerate_biz_code_1", &Error{Kind: ErrProtocol, Op: "regenerate", Code: 1}, false},
+		{"edit_biz_code_1", &Error{Kind: ErrProtocol, Op: "edit_message", Code: 1}, false},
+		{"pow_challenge_biz_code_1", &Error{Kind: ErrProtocol, Op: "pow_challenge", Code: 1}, false},
 		{"biz_code_99_protocol", &Error{Kind: ErrProtocol, Code: 99}, false},
 		{"auth_code_40003", &Error{Kind: ErrAuth, Code: 40003}, false},
 		{"plain_rate_limit", &Error{Kind: ErrRateLimit, Code: 1, Status: 429}, false},
@@ -91,5 +95,28 @@ func TestNeedsVerifyPrompt(t *testing.T) {
 	}
 	if NeedsVerifyPrompt(classifyStreamError(jsEvent{T: "error", Status: 200, Code: 2})) {
 		t.Fatal("stream biz code 2 must not request verification prompt")
+	}
+}
+
+func TestEnvelopeErrorKeepsServerMessage(t *testing.T) {
+	err := envelopeError("regenerate", jsReply{Status: 400, Code: 1, Msg: "修改/重新生成过于频繁，请稍后重试"})
+	te, ok := err.(*Error)
+	if !ok {
+		t.Fatalf("err = %T %v", err, err)
+	}
+	if te.Kind != ErrProtocol {
+		t.Fatalf("kind = %s", te.Kind)
+	}
+	if te.ServerMsg != "修改/重新生成过于频繁，请稍后重试" {
+		t.Fatalf("server msg = %q", te.ServerMsg)
+	}
+	if NeedsVerifyPrompt(err) {
+		t.Fatal("rate-limit style protocol refusal must not open verification")
+	}
+	if got := CleanServerMsg("  <b>x</b> "); got != "" {
+		t.Fatalf("markup message should be dropped, got %q", got)
+	}
+	if got := CleanServerMsg("a\nb"); got != "a b" {
+		t.Fatalf("control chars not cleaned: %q", got)
 	}
 }

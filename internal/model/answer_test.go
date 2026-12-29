@@ -55,3 +55,37 @@ func TestNeedsContinue(t *testing.T) {
 		t.Fatal("server busy is incomplete")
 	}
 }
+
+func TestAnswerLooksTruncatedIgnoresNestedFenceMarkers(t *testing.T) {
+	// A four-backtick fence may contain lone triple-backtick lines as code:
+	// counting them toward fence parity flagged complete answers as cut off.
+	nested := "````markdown\n```\nhello\n````"
+	if AnswerLooksTruncated(nested) {
+		t.Fatal("complete answer with nested fence markers flagged truncated")
+	}
+	// A Chinese line ending in an open parenthesis is prose, not a cut call.
+	if AnswerLooksTruncated("调用示例见 foo(") {
+		t.Fatal("Chinese prose line flagged truncated")
+	}
+	if !AnswerLooksTruncated("```js\nconst a = 1") {
+		t.Fatal("really unclosed fence must still be detected")
+	}
+}
+
+func TestCompletedAnswerIsTrustedOverTextHeuristics(t *testing.T) {
+	m := Message{
+		Role:         RoleAssistant,
+		Status:       StatusOK,
+		Completed:    true,
+		Fragments:    []Fragment{{Type: FragResponse, Content: "```go\nfunc f("}},
+		FinishReason: "",
+	}
+	if m.NeedsContinue() {
+		t.Fatal("cleanly completed answer must not be guessed truncated")
+	}
+	// A server-reported incomplete reason still wins over Completed.
+	m.FinishReason = "length"
+	if !m.NeedsContinue() {
+		t.Fatal("explicit incomplete finish reason must still need continue")
+	}
+}

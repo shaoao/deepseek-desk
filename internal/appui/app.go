@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.66"
+const Version = "0.6.73"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -111,6 +111,16 @@ type App struct {
 	sessIndValid bool
 	sessIndSnap  bool
 	sessSelPrev  ui.Rect
+	// Sidebar session-list windowing: only the entries near the viewport are
+	// built each frame; full-height spacers keep the scroll range, the
+	// scrollbar and the selection pill's content coordinates exact.
+	sideEntries     []sideEntry
+	sideSeen        map[string]struct{} // row keys present in the previous frame's data
+	sideSeenNext    map[string]struct{} // scratch set swapped in at the end of each sidebar build
+	sideHidden      bool                // the sidebar was not built last frame
+	sideListH       float32             // measured viewport height of the session list
+	sessScrollPrevY float32
+	sideScrolling   bool
 	// Session-switch enter pose tracking: new transcript nodes first show at
 	// the offset/fade start, then the next build animates them home in
 	// paint-only frames via AnimatePose.
@@ -177,9 +187,33 @@ type App struct {
 	statAnim    map[string]*statAnimState
 	statTokens  map[string]statTokenCache
 	genStats    map[string]model.GenerationStat
-	compareMode map[string]int // per-message answer comparison mode: 0 new, 1 old, 2 side-by-side
 	statStart   map[string]time.Time
 	statsTickAt time.Time
+
+	// Answer version pager: which regenerated version each message shows,
+	// how many versions existed when it was last rendered (a new version
+	// snaps the pager back to the newest answer), and which way the last
+	// switch moved so the crossfade slides in the matching direction.
+	answerVer      map[string]int
+	answerVerTotal map[string]int
+	answerVerDir   map[string]int
+	// verFades tracks an in-flight sequential fade between answer versions:
+	// the old page fades out first, then the new page fades in.
+	verFades   map[string]*versionFade
+	verFadeSeq int
+	// verHoldMsg names the message whose older version is being viewed.
+	// While set, the transcript holds its exact place: it does not follow
+	// the end and does not re-align to the bottom when the older answer is
+	// shorter, so switching versions never moves the content.
+	verHoldMsg string
+
+	// Session activity orb: the ring tint eases from its previous colour to
+	// the new phase's colour instead of snapping when the turn moves from
+	// thinking to writing to code.
+	actTintFrom ui.Color
+	actTintTo   ui.Color
+	actTintAt   time.Time
+	actTintSet  bool
 
 	// Settings → Data management: live server state for the privacy toggle,
 	// the shared-link manager and history export.
@@ -199,13 +233,26 @@ type App struct {
 	shareListScroll ui.ScrollState
 	shareConfirm    string
 	shareDeleting   string
-	exportInfo      transport.ExportInfo
-	exportLoaded    bool
-	exportLoading   bool
-	exportBusy      bool
-	exportErr       bool
-	exportGen       int
-	exportPoll      bool
+	// Settings → Account → 登录设备管理: signed-in devices listed by the
+	// server, the row awaiting a sign-out confirmation, and the queue of
+	// revokes processed one after another like the web client.
+	devices          []transport.LoginDevice
+	devicesOpen      bool
+	devicesLoading   bool
+	devicesLoaded    bool
+	devicesErr       bool
+	devicesSeq       int
+	deviceListScroll ui.ScrollState
+	deviceConfirm    string
+	deviceQueue      []string
+	deviceBusy       bool
+	exportInfo       transport.ExportInfo
+	exportLoaded     bool
+	exportLoading    bool
+	exportBusy       bool
+	exportErr        bool
+	exportGen        int
+	exportPoll       bool
 
 	// Session row "..." menu, inline rename and delete confirmation.
 	menuSession     string
@@ -365,6 +412,8 @@ type App struct {
 	// growth from crashing the app.
 	bridgeLastRecycle time.Time
 	lastPruneAt       time.Time
+	lastScavengeAt    time.Time
+	scavengeGap       time.Duration
 
 	// Right-side search results panel.
 	panelOpen     bool
@@ -587,7 +636,6 @@ func NewApp() (*App, error) {
 		readSegCache:  map[string]readSegCacheEntry{},
 		statAnim:      map[string]*statAnimState{},
 		statTokens:    map[string]statTokenCache{},
-		compareMode:   map[string]int{},
 		statStart:     map[string]time.Time{},
 		sidebarOpen:   true,
 		fbPending:     map[string]string{},
@@ -699,6 +747,9 @@ func (a *App) Start() {
 	if !a.perfMode {
 		time.AfterFunc(1800*time.Millisecond, func() { a.checkUpdates(false) })
 	}
+	// Give back transient startup/stream heap even while no frames are being
+	// built (an idle window does not rebuild on its own).
+	go a.idleReclaimLoop()
 
 	if a.perfMode {
 		// Offline frame-time harness: no WebKit, no network, only the cached
@@ -851,6 +902,8 @@ func (a *App) submit(text string) bool {
 		// follow state and glide to the bottom even if the user had scrolled up.
 		// Only the ListState drives the transcript: a ScrollState.ScrollTo on a
 		// List fights its row anchoring and pulls the view back to the old offset.
+		a.verHoldMsg = ""
+		a.list.HoldTail = false
 		a.list.FollowEnd = true
 		a.list.ScrollToEndAnimated()
 		return true
@@ -1148,6 +1201,31 @@ func (a *App) PlaySendAnimDev(style string) {
 
 func (a *App) SelectSessionDev(id string) {
 	a.svc.SelectSession(id)
+}
+
+// SetAnswerVersionDev moves every multi-version answer to pager index idx
+// (-1 = newest) for layout and action-bar previews (dev preview flag).
+func (a *App) SetAnswerVersionDev(idx int) {
+	snap := a.svc.Snapshot()
+	for _, m := range snap.Messages {
+		n := len(answerVersions(m))
+		if n < 2 {
+			continue
+		}
+		sel := idx
+		if sel < 0 || sel >= n {
+			sel = n - 1
+		}
+		if a.answerVer == nil {
+			a.answerVer = map[string]int{}
+		}
+		if a.answerVerTotal == nil {
+			a.answerVerTotal = map[string]int{}
+		}
+		a.answerVer[m.ID] = sel
+		a.answerVerTotal[m.ID] = n
+	}
+	a.redraw()
 }
 
 // EnterSelectModeDev opens sidebar multi-select before the UI starts (dev preview).

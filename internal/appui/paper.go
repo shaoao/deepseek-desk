@@ -16,6 +16,9 @@ func (a *App) activePalette(sysDark bool, st model.Settings) (p palette, di int)
 	p = a.pals[di]
 	p.uiFont = st.FontFamily
 	p.codeFont = st.CodeFont
+	if p.codeFont == "" {
+		p.codeFont = defaultCodeFont
+	}
 	acc := effectiveAccent(st, p.paper)
 	a.accentID = acc
 	p.accent = accentFor(acc, p.dark)

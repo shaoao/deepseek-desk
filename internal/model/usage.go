@@ -177,7 +177,7 @@ type GenerationStat struct {
 }
 
 // GenerationStatDays is how long speed/token/elapsed samples stay on disk.
-const GenerationStatDays = 7
+const GenerationStatDays = 15
 
 // SharedLink is a locally recorded share created from this app. The server
 // share page is opened in the browser; this record powers the settings list.

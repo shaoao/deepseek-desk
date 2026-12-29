@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"deepmac/internal/i18n"
 	"deepmac/internal/model"
 
 	"github.com/egoist/mygo"
@@ -24,6 +25,16 @@ const updateReleasesPage = "https://github.com/shaoao/deepseek-desk/releases/lat
 
 // updateAPIURL is a variable so tests can point the checker at a local server.
 var updateAPIURL = updateReleasesAPI
+
+// publishedNote renders the release date suffix: "2026-01-02 发布" in Chinese,
+// "Published 2026-01-02" in English.
+func publishedNote(t time.Time) string {
+	date := t.Local().Format("2006-01-02")
+	if i18n.English() {
+		return T("发布") + " " + date
+	}
+	return date + " " + T("发布")
+}
 
 type updateAsset struct {
 	Name string `json:"name"`
@@ -549,7 +560,7 @@ func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
 					ui.Text(c, fmt.Sprintf(T("发现新版本 v%s"), info.Version)).FontSize(13).FontWeight(650).TextColor(p.text).MaxLines(1)
 					sub := T("当前版本 v") + Version
 					if !info.PublishedAt.IsZero() {
-						sub += " · " + info.PublishedAt.Local().Format("2006-01-02") + " " + T("发布")
+						sub += " · " + publishedNote(info.PublishedAt)
 					}
 					ui.Text(c, sub).FontSize(10.5).TextColor(p.muted).MaxLines(1)
 				})
@@ -732,7 +743,7 @@ func (a *App) updateNotesOverlay(c *ui.Context, p palette) {
 						FontSize(18).FontWeight(700).LetterSpacing(-0.3).TextColor(p.text).MaxLines(1)
 					sub := T("当前版本 v") + Version
 					if !info.PublishedAt.IsZero() {
-						sub += " · " + info.PublishedAt.Local().Format("2006-01-02") + " " + T("发布")
+						sub += " · " + publishedNote(info.PublishedAt)
 					}
 					ui.Text(c, sub).FontSize(11).TextColor(p.muted).MaxLines(1)
 				})

@@ -73,6 +73,7 @@ func (a *App) openSettings() {
 	a.settingsScroll = ui.ScrollState{}
 	a.settingsRight = ui.ScrollState{}
 	a.closeSharedLinks()
+	a.closeLoginDevices()
 	a.loadVoices()
 	a.promptDraft = a.readRendererPromptDraft()
 	a.loadUsageLedger()
@@ -97,6 +98,7 @@ func (a *App) closeSettings() {
 	a.fontMenuKey = ""
 	a.updatesOpen = false
 	a.closeSharedLinks()
+	a.closeLoginDevices()
 	a.redraw()
 }
 
@@ -218,6 +220,7 @@ func (a *App) settingsOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 			}
 			a.settingsMain(c, p, snap)
 			a.sharedLinksPage(c, p)
+			a.loginDevicesPage(c, p)
 		})
 		if p.paper {
 			// A strip of washi tape over the cover corner of the settings notebook.
@@ -258,6 +261,7 @@ type settingsSearchItem struct {
 // search hit renders that exact original control, ready to use immediately.
 var settingsSearchIndex = []settingsSearchItem{
 	{"account", "账号与登录", "账号 登录 退出 账户 个人 手机号 头像 account login"},
+	{"account", "登录设备管理", "登录 设备 管理 退出 其他设备 device devices login sessions manage"},
 	{"account", "用量与额度", "用量 额度 次数 剩余 账单 消耗 套餐 usage quota"},
 	{"account", "退出登录", "退出登录 登出 清除缓存 注销 logout signout"},
 	{"appearance", "界面语言", "界面 语言 中文 English 英文 language interface chinese"},
@@ -291,7 +295,7 @@ var settingsSearchIndex = []settingsSearchItem{
 	{"data", "数据用于优化体验", "数据 优化体验 隐私 分享 开关 privacy optimization"},
 	{"data", "我共享的链接", "共享 分享 链接 公开 管理 share shared links"},
 	{"data", "导出所有历史对话", "导出 备份 下载 聊天记录 对话 数据 export backup download"},
-	{"data", "清理缓存", "缓存 清理 存储 占用 清除 cache storage clear"},
+	{"data", "本地缓存", "缓存 清理 存储 占用 清除 cache storage clear"},
 	{"about", "检查更新", "更新 版本 升级 检查更新 新版本 关于 update version release"},
 }
 
@@ -621,10 +625,6 @@ func (a *App) settingsBodyTab(c *ui.Context, p palette, snap service.Snapshot, t
 		a.settingsItem(c, p, T("发送动画"), func() {
 			a.settingsSendAnimPicker(c, p)
 		})
-		a.toggleRow(c, p, T("重新生成时保留对比"), T("重新生成回答时保留旧回答，可在「新回答 / 旧回答 / 并排」之间一眼对比"),
-			s.KeepRegenCompare, func(v bool) {
-				a.svc.PatchSettings(func(st *model.Settings) { st.KeepRegenCompare = v })
-			})
 	case "voice":
 		a.settingsVoice(c, p, s)
 	case "memory":
@@ -992,6 +992,27 @@ func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
 			})
 		})
 
+		a.settingsItem(c, p, T("登录设备管理"), func() {
+			box := ui.Column(c).FillWidth().Radius(14)
+			if !a.settingsSearching() {
+				box.Background(p.bg)
+				if p.paper {
+					handOutline(box, p, 14, 0xACC4, handLineNormal)
+				} else {
+					box.Border(1, p.border)
+				}
+			}
+			box.Children(func() {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).
+					Padding(a.settingsRowPadding(11, 16), a.settingsRowPadding(16, 0)).Children(func() {
+					ui.Text(c, T("登录设备管理")).FontSize(13.5).FontWeight(500).TextColor(p.text).Grow(1)
+					dataPillButton(c, p, "account-act:devices", T("管理"), nil, false, func() {
+						a.openLoginDevices()
+					})
+				})
+			})
+		})
+
 		a.settingsItem(c, p, T("用量与额度"), func() {
 			ui.Column(c).FillWidth().Gap(6).Children(func() {
 				ui.Text(c, T("今日消耗")).FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
@@ -1120,7 +1141,7 @@ func (a *App) settingsData(c *ui.Context, p palette, snap service.Snapshot) {
 			})
 		})
 		if !a.settingsSearching() {
-			ui.Text(c, T("生成速度、Token 用量与用时在本机保留 7 天，到期后自动清除；重启应用仍可查看未过期数据。")).
+			ui.Text(c, T("生成速度、Token 用量与用时在本机保留 15 天，到期后自动清除；重启应用仍可查看未过期数据。")).
 				FontSize(11).LineHeight(1.5).TextColor(p.faint)
 		}
 	})
@@ -1459,6 +1480,9 @@ const shareBaseURL = "https://chat.deepseek.com/share/"
 // openSharedLinks opens the full-panel manager and fetches ALL pages of the
 // account's shared links from /api/v0/share/list.
 func (a *App) openSharedLinks() {
+	if a.devicesOpen {
+		a.closeLoginDevices()
+	}
 	a.sharesOpen = true
 	a.shareListScroll = ui.ScrollState{}
 	a.shareConfirm = ""

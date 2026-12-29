@@ -177,8 +177,15 @@ func (a *App) closeVerify(done bool) {
 	a.verifyGen++
 	a.lmu.Unlock()
 	if done {
-		a.svc.ClearVerify()
-		a.showToast(T("验证已完成，可以重新发送刚才的消息"))
+		// A pending refused turn (send / continue / regenerate) resumes by
+		// itself once verification passes — the user should not have to press
+		// the action button again.
+		if a.svc.RetryAfterVerify() {
+			a.showToast(T("验证通过，已自动继续生成"))
+		} else {
+			a.svc.ClearVerify()
+			a.showToast(T("验证已完成"))
+		}
 	}
 	// The verification pane needed the full DeepSeek app. Once the user is
 	// back in native chat, swap the hidden page back to the tiny shell so its
@@ -237,7 +244,7 @@ func (a *App) verifyPane(c *ui.Context, p palette, _ service.Snapshot) {
 
 		ui.Row(c).FillWidth().Padding(10, 16, 10, 16).Gap(8).AlignItems(ui.Center).Children(func() {
 			appIcon(c, iconInfo, 14, p.muted)
-			ui.Text(c, T("请在下方页面按提示完成安全验证（滑块、点选或人机校验）。验证通过后会自动返回对话，重新发送刚才的消息即可；也可手动点击「我已完成验证」或「返回聊天」。若页面无法显示，可点击右上角地球图标在浏览器中打开验证。")).
+			ui.Text(c, T("请在下方页面按提示完成安全验证（滑块、点选或人机校验）。验证通过后会自动返回对话并继续刚才的请求；也可手动点击「我已完成验证」或「返回聊天」。若页面无法显示，可点击右上角地球图标在浏览器中打开验证。")).
 				FontSize(12).LineHeight(1.5).TextColor(p.muted).Grow(1)
 		})
 

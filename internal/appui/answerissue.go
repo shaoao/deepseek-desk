@@ -43,7 +43,7 @@ func answerIssueText(m model.Message) string {
 	case model.StatusFiltered:
 		return T("内容被安全策略过滤。")
 	}
-	if model.AnswerLooksTruncated(model.VisibleAssistantText(m.Text(), false)) {
+	if !m.Completed && model.AnswerLooksTruncated(model.VisibleAssistantText(m.Text(), false)) {
 		return T("回答似乎没有写完，内容可能不完整。")
 	}
 	return ""
@@ -70,6 +70,8 @@ func (a *App) renderAnswerIssue(c *ui.Context, p palette, snap service.Snapshot,
 	}
 	hasBody := hasVisibleText(model.VisibleAssistantText(m.Text(), false)) || m.Thinking() != ""
 	canAct := m.ID != "" && !isLocalMessage(m.ID) && !snap.Streaming
+	// A refused continue cannot succeed on retry; offer regenerate instead.
+	canContinue := hasBody && m.IssueKind != "cannot_continue"
 	row := ui.Row(c).Key("issue:"+m.ID).FillWidth().Padding(10, 12, 10, 12).Radius(12).
 		Gap(9).AlignItems(ui.Center).Background(accent.Alpha(0.10))
 	if p.paper {
@@ -80,13 +82,13 @@ func (a *App) renderAnswerIssue(c *ui.Context, p palette, snap service.Snapshot,
 	row.Children(func() {
 		appIcon(c, iconAlert, 16, accent)
 		ui.Text(c, text).FontSize(12.5).LineHeight(1.5).TextColor(p.text).Grow(1).Selectable()
-		if canAct && hasBody {
+		if canAct && canContinue {
 			a.issueActionButton(c, p, "issue-continue", T("继续生成"), T("从被中断处继续生成"), func() {
 				if a.svc.ContinueGeneration(snap.CurrentID, m.ID) {
 					a.afterMessageChanged()
 				}
 			})
-		} else if canAct && m.Status == model.StatusError {
+		} else if canAct && (m.Status == model.StatusError || m.IssueKind == "cannot_continue") {
 			a.issueActionButton(c, p, "issue-retry", T("重新生成"), T("重新生成这条回答"), func() {
 				if a.svc.Regenerate(snap.CurrentID, m.ID) {
 					a.afterMessageChanged()

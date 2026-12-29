@@ -1,6 +1,8 @@
 package markdown
 
 import (
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/internal/l10n"
@@ -47,6 +49,10 @@ type codeState struct {
 	chunks   []codeChunk
 	copiedAt time.Time
 	seen     bool
+	// preview cache for CodeBlockView.PreviewSpans: the key encodes the
+	// limits and the lines shown, so streaming growth invalidates it.
+	pvKey   string
+	pvSpans []ui.Span
 }
 
 // codeChunk is chunkLines lines of a code block, laid out as one text, so
@@ -186,6 +192,96 @@ func (b *CodeBlockView) Body(c *ui.Context) ui.Element {
 			}
 		})
 	})
+}
+
+// PreviewSpans returns the highlighted spans of the block's first maxLines
+// lines, each cut at maxRunes runes (with an ellipsis when cut). It is meant
+// for collapsed previews: only the lines shown are tokenized and laid out,
+// while the colours match Body exactly.
+func (b *CodeBlockView) PreviewSpans(maxLines, maxRunes int) []ui.Span {
+	st := b.st
+	th := &st.th
+	cs := st.codeState(b.Index)
+	d := st.doc
+	n := d.LineCount(b.Index)
+	if maxLines > 0 && n > maxLines {
+		n = maxLines
+	}
+	if n <= 0 {
+		return []ui.Span{{Text: " "}}
+	}
+	var kb strings.Builder
+	kb.WriteString(cs.lang)
+	kb.WriteByte(0)
+	kb.WriteString(strconv.Itoa(maxLines))
+	kb.WriteByte('x')
+	kb.WriteString(strconv.Itoa(maxRunes))
+	kb.WriteByte(0)
+	lines := make([]string, n)
+	for l := 0; l < n; l++ {
+		line, _ := d.Line(b.Index, l)
+		lines[l] = line
+		kb.WriteString(line)
+		kb.WriteByte('\n')
+	}
+	key := kb.String()
+	if cs.pvKey == key && cs.pvSpans != nil {
+		return cs.pvSpans
+	}
+	ct := th.CodeColors
+	spans := make([]ui.Span, 0, n*6)
+	state := uint64(0)
+	for l := 0; l < n; l++ {
+		if l > 0 {
+			spans = append(spans, ui.Span{Text: "\n"})
+		}
+		line := lines[l]
+		var toks []editor.Token
+		if cs.tok != nil {
+			toks, state = cs.tok.Tokenize(line, state, nil)
+		}
+		limit := len(line)
+		cut := false
+		if maxRunes > 0 {
+			rs := []rune(line)
+			if len(rs) > maxRunes {
+				limit = len(string(rs[:maxRunes]))
+				cut = true
+			}
+		}
+		start := 0
+		for _, t := range toks {
+			end := min(t.End, len(line))
+			if end > start {
+				if start >= limit {
+					break
+				}
+				e := end
+				if e > limit {
+					e = limit
+				}
+				sp := ui.Span{Text: line[start:e], Color: ct.TokenColor(t.Kind)}
+				if s := ct.Tokens[t.Kind]; s.Bold {
+					sp.Weight = 600
+				} else if s.Italic {
+					sp.Italic = true
+				}
+				spans = append(spans, sp)
+			}
+			start = max(start, end)
+		}
+		if start < limit {
+			spans = append(spans, ui.Span{Text: line[start:limit], Color: ct.Text})
+		}
+		if cut {
+			spans = append(spans, ui.Span{Text: " …", Color: ct.Text})
+		}
+	}
+	if len(spans) == 0 {
+		spans = append(spans, ui.Span{Text: " "})
+	}
+	cs.pvKey, cs.pvSpans = key, spans
+	return spans
 }
 
 // highlight tokenizes the lines of code block i that changed, and makes

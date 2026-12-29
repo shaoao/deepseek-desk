@@ -12,6 +12,7 @@ import (
 	"log"
 	"reflect"
 	"runtime/debug"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -32,27 +33,39 @@ type AuthInfo struct {
 
 // Snapshot is an immutable view for one UI frame.
 type Snapshot struct {
-	Sessions        []model.Session
-	CurrentID       string // "" means the untitled local draft
-	Draft           bool
-	Messages        []model.Message
-	Streaming       bool // current session has an active model turn
-	ActiveID        string
-	Auth            AuthInfo
-	Syncing         bool
-	LoadingMore     bool
-	LoadingHist     bool
-	HasMore         bool
-	Notice          string
-	NoticeKind      string // info | warn | error | auth
-	User            model.User
-	Settings        model.Settings
-	Attached        bool
-	TotalTurns      int
-	LastSyncedAt    time.Time
-	Memories        []model.Memory
-	Shortcuts       []model.Shortcut
-	RecentShortcuts []string
+	Sessions  []model.Session
+	CurrentID string // "" means the untitled local draft
+	Draft     bool
+	Messages  []model.Message
+	Streaming bool // current session has an active model turn
+	ActiveID  string
+	// Generating is true while any session has an active model turn (it may
+	// differ from the conversation on screen). ActiveKind/ActiveLang describe
+	// what the live answer is doing right now for the sidebar indicator.
+	Generating bool
+	ActiveKind string // "thinking" | "writing" | "code"
+	ActiveLang string
+	// Stream timing for the most recent / active turn, used for exact tok/s.
+	StreamStartedAt  time.Time
+	StreamEndedAt    time.Time
+	StreamEndStarted time.Time
+	StreamEndID      string
+	StreamEndSess    string
+	Auth             AuthInfo
+	Syncing          bool
+	LoadingMore      bool
+	LoadingHist      bool
+	HasMore          bool
+	Notice           string
+	NoticeKind       string // info | warn | error | auth
+	User             model.User
+	Settings         model.Settings
+	Attached         bool
+	TotalTurns       int
+	LastSyncedAt     time.Time
+	Memories         []model.Memory
+	Shortcuts        []model.Shortcut
+	RecentShortcuts  []string
 	// MemoryActivity is what the memory system is doing for the live turn:
 	// "reading" while stored memories are injected into the prompt, "writing"
 	// while the background model is distilling new memories. Empty when idle.
@@ -93,16 +106,36 @@ type activeStream struct {
 	stopped       bool
 	created       bool
 	continueMode  bool // appending to an existing stopped answer
-	finishReason  string
+	// contOld keeps the answer's state before /chat/continue was attempted so
+	// a refused continue restores the text and banner instead of overwriting
+	// them with a protocol error.
+	contOld      *continueSnapshot
+	finishReason string
+	startedAt    time.Time
+	// regenOld keeps the answer that Regenerate/EditMessage replaced so a
+	// failed retry can restore it instead of leaving an empty message.
+	regenOld *model.Message
 	// Original send inputs kept so a captcha refusal can be retried once the
 	// challenge is solved (the failed local turn is removed first).
 	retryText string
 	retryAtts []OutAttachment
 }
 
+// continueSnapshot is the pre-continue state of an answer restored when the
+// server refuses to resume it.
+type continueSnapshot struct {
+	status       model.Status
+	err          string
+	finishReason string
+	issue        string
+	issueKind    string
+	completed    bool
+}
+
 // pendingVerifyRetry remembers the failed local turn that should be re-sent
 // automatically after the user completes a captcha.
 type pendingVerifyRetry struct {
+	kind      string // "send" (default) | "continue" | "regenerate"
 	sessionID string
 	userID    string
 	assistID  string
@@ -141,11 +174,17 @@ type Service struct {
 	// if the server sent one; the UI shows the matching captcha widget.
 	verifyChallenge *transport.Challenge
 	// pendingRetry is the failed turn to re-send after the captcha passes.
-	pendingRetry    *pendingVerifyRetry
-	localSeq        int
-	memories        []model.Memory
-	shortcuts       []model.Shortcut
-	recentShortcuts []string
+	pendingRetry *pendingVerifyRetry
+	// Timing of the last finished turn, exposed in the snapshot so the stats
+	// row can show the true wall-clock generation time/speed.
+	lastStreamStartedAt time.Time
+	lastStreamEndedAt   time.Time
+	lastStreamSession   string
+	lastStreamMsgID     string
+	localSeq            int
+	memories            []model.Memory
+	shortcuts           []model.Shortcut
+	recentShortcuts     []string
 
 	// Memory analysis runs in a hidden temporary conversation that never
 	// appears in the session list and is deleted once the analysis finishes.
@@ -538,8 +577,176 @@ func (s *Service) buildSnapshotLocked() Snapshot {
 	if s.active != nil && s.active.running {
 		snap.ActiveID = s.active.sessionID
 		snap.Streaming = s.active.sessionID == s.current || (s.current == "" && s.active.sessionID == "")
+		snap.Generating = true
+		snap.ActiveKind, snap.ActiveLang = s.activeActivityLocked()
+		if !s.active.startedAt.IsZero() {
+			snap.StreamStartedAt = s.active.startedAt
+		}
+	}
+	if !s.lastStreamEndedAt.IsZero() {
+		snap.StreamEndedAt = s.lastStreamEndedAt
+		snap.StreamEndStarted = s.lastStreamStartedAt
+		snap.StreamEndID = s.lastStreamMsgID
+		snap.StreamEndSess = s.lastStreamSession
 	}
 	return snap
+}
+
+// activeActivityLocked describes what the live assistant turn is doing: a
+// language-tagged code block while writing code, a thinking phase, or plain
+// prose. Read on the snapshot path; holds s.mu.
+func (s *Service) activeActivityLocked() (kind, lang string) {
+	a := s.active
+	if a == nil {
+		return "", ""
+	}
+	var m *model.Message
+	if list, ok := s.msgs[a.sessionID]; ok {
+		for i := range list {
+			if list[i].ID == a.assistLocalID {
+				m = &list[i]
+				break
+			}
+		}
+	}
+	if m == nil {
+		for _, list := range s.msgs {
+			for i := range list {
+				if list[i].ID == a.assistLocalID {
+					m = &list[i]
+					break
+				}
+			}
+			if m != nil {
+				break
+			}
+		}
+	}
+	if m == nil {
+		return "thinking", ""
+	}
+	body := m.Text()
+	thinking := m.Thinking()
+	if thinking != "" && strings.TrimSpace(body) == "" {
+		// The model is still working through its reasoning trace. If the
+		// trace itself is writing a code block, mirror that.
+		if l, ok := openCodeFenceLang(thinking); ok {
+			return "code", l
+		}
+		return "thinking", ""
+	}
+	if l, ok := openCodeFenceLang(body); ok {
+		return "code", l
+	}
+	return "writing", ""
+}
+
+// openCodeFenceLang reports the language of the last currently-open fenced
+// code block in text (an odd fence that has not been closed yet).
+func openCodeFenceLang(text string) (string, bool) {
+	if text == "" {
+		return "", false
+	}
+	lines := strings.Split(text, "\n")
+	open := false
+	lang := ""
+	var fenceCh byte
+	fenceLen := 0
+	for _, line := range lines {
+		t := strings.TrimLeft(line, " \t")
+		// Only column-leading fences open/close; indented lines inside code
+		// stay content.
+		if line != t {
+			continue
+		}
+		n := 0
+		for n < len(t) && (t[n] == '`' || t[n] == '~') {
+			n++
+		}
+		if !open {
+			if n >= 3 {
+				open = true
+				fenceCh = t[0]
+				fenceLen = n
+				lang = strings.TrimSpace(t[n:])
+				if i := strings.IndexAny(lang, " \t{:,;"); i >= 0 {
+					lang = lang[:i]
+				}
+			}
+			continue
+		}
+		if n >= fenceLen && t[0] == fenceCh && strings.TrimSpace(t[n:]) == "" {
+			open = false
+			lang = ""
+		}
+	}
+	if !open {
+		return "", false
+	}
+	return normalizeCodeLang(lang), true
+}
+
+// normalizeCodeLang maps common fence info strings onto a canonical badge
+// key used by the sidebar activity indicator.
+func normalizeCodeLang(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "text", "txt", "plain", "plaintext", "output", "log":
+		return "code"
+	case "py", "python", "python3", "py3":
+		return "python"
+	case "html", "htm", "xhtml", "html5", "vue", "svelte":
+		return "html"
+	case "js", "javascript", "jsx", "mjs", "cjs", "node", "nodejs":
+		return "js"
+	case "ts", "typescript", "tsx":
+		return "ts"
+	case "css", "scss", "sass", "less", "stylus":
+		return "css"
+	case "go", "golang":
+		return "go"
+	case "rs", "rust":
+		return "rust"
+	case "java":
+		return "java"
+	case "kt", "kotlin", "kts":
+		return "kotlin"
+	case "c", "h", "objc", "objective-c":
+		return "c"
+	case "cpp", "c++", "cc", "cxx", "hpp", "hh":
+		return "cpp"
+	case "cs", "csharp", "c#":
+		return "csharp"
+	case "swift":
+		return "swift"
+	case "rb", "ruby":
+		return "ruby"
+	case "php":
+		return "php"
+	case "sh", "bash", "zsh", "shell", "fish", "console", "terminal":
+		return "bash"
+	case "sql", "mysql", "postgres", "postgresql", "sqlite":
+		return "sql"
+	case "json", "jsonc", "json5":
+		return "json"
+	case "yaml", "yml":
+		return "yaml"
+	case "md", "markdown":
+		return "markdown"
+	case "xml", "svg":
+		return "xml"
+	case "dart":
+		return "dart"
+	case "lua":
+		return "lua"
+	case "r":
+		return "r"
+	case "toml", "ini", "conf", "dockerfile":
+		return "config"
+	case "diff", "patch":
+		return "diff"
+	default:
+		return "code"
+	}
 }
 
 // settingsDefaultModel returns the model hint used by drafts.
@@ -552,6 +759,267 @@ func normalizeMessages(list []model.Message) []model.Message {
 		}
 	}
 	return list
+}
+
+// messageHasContent reports whether an assistant message produced any visible
+// text or thinking.
+func messageHasContent(m *model.Message) bool {
+	if m == nil {
+		return false
+	}
+	return strings.TrimSpace(m.Text()) != "" || strings.TrimSpace(m.Thinking()) != ""
+}
+
+// usableAssistantParent reports whether m can safely be used as the
+// parent_message_id of the next completion. DeepSeek rejects ids of messages
+// it never persisted ("invalid message id"), which happens for empty
+// placeholders created locally or for stopped/errored turns that produced no
+// content before the server discarded them.
+func usableAssistantParent(m *model.Message) bool {
+	if m == nil || m.Role != model.RoleAssistant || m.ID == "" || isLocalID(m.ID) {
+		return false
+	}
+	if messageHasContent(m) {
+		return true
+	}
+	switch m.Status {
+	case model.StatusError, model.StatusStopped, model.StatusTimeout, model.StatusFiltered:
+		return false
+	}
+	if m.Issue != "" || m.FinishReason != "" {
+		return false
+	}
+	return m.Completed || len(m.Fragments) > 0
+}
+
+// trimDeadTail drops trailing turns that never became a usable answer on the
+// server (empty stopped/errored placeholders and the user prompt that produced
+// them) and returns the trimmed transcript plus the last usable assistant id
+// to use as parent_message_id ("" when none).
+func trimDeadTail(list []model.Message) ([]model.Message, string) {
+	parentID := ""
+	keep := 0
+	for i := len(list) - 1; i >= 0; i-- {
+		if usableAssistantParent(&list[i]) {
+			parentID = list[i].ID
+			keep = i + 1
+			break
+		}
+	}
+	if keep == 0 {
+		// No server-backed assistant yet: only drop a trailing failed turn
+		// (dead assistant placeholder plus the user prompt that produced it).
+		cut := len(list)
+		for cut > 0 {
+			last := &list[cut-1]
+			if !deadAssistantTurn(last) {
+				break
+			}
+			cut--
+			if cut > 0 && list[cut-1].Role == model.RoleUser {
+				cut--
+			}
+		}
+		keep = cut
+	}
+	if keep < len(list) {
+		list = append([]model.Message(nil), list[:keep]...)
+	}
+	return list, parentID
+}
+
+// deadAssistantTurn reports whether an assistant row is an unfinished or
+// failed placeholder that the server never persisted as a usable turn.
+func deadAssistantTurn(m *model.Message) bool {
+	if m == nil || m.Role != model.RoleAssistant || usableAssistantParent(m) {
+		return false
+	}
+	if m.Status == model.StatusOK && m.Error == "" && m.Issue == "" && m.FinishReason == "" &&
+		(m.Completed || messageHasContent(m)) {
+		return false
+	}
+	return true
+}
+
+// messagesNeedHistoryHeal reports whether a cached transcript contains local
+// assistant placeholders that only the server copy can resolve.
+func messagesNeedHistoryHeal(list []model.Message) bool {
+	for i := range list {
+		m := &list[i]
+		if m.Role == model.RoleAssistant && isLocalID(m.ID) {
+			return true
+		}
+	}
+	return false
+}
+
+// messagesNeedContinueHeal reports whether a cached transcript contains an
+// unfinished or failed assistant answer whose authoritative copy lives on the
+// server. Opening such a conversation refreshes it in the background, so a
+// stale partial answer (for example a stream that died mid-reply) is replaced
+// by the completed answer the web shows instead of offering a continue that
+// the server will refuse.
+func messagesNeedContinueHeal(list []model.Message) bool {
+	for i := range list {
+		m := &list[i]
+		if m.Role == model.RoleAssistant && m.NeedsContinue() {
+			return true
+		}
+	}
+	return false
+}
+
+// shouldHealAfterFailure reports whether a failed turn left local error
+// placeholders next to a transcript the server already knows about. A brand
+// new conversation that fails before the server stores anything keeps its
+// local turn so the user can retry; an established conversation resyncs so
+// phantom bubbles never linger.
+func shouldHealAfterFailure(list []model.Message) bool {
+	hasServer, hasLocal := false, false
+	for i := range list {
+		m := &list[i]
+		if m.Role != model.RoleAssistant {
+			continue
+		}
+		if isLocalID(m.ID) {
+			if m.Status != model.StatusStream {
+				hasLocal = true
+			}
+			continue
+		}
+		if usableAssistantParent(m) {
+			hasServer = true
+		}
+	}
+	return hasServer && hasLocal
+}
+
+// collapseServerBranches folds DeepSeek's flat history_messages array into the
+// single branch the web client displays. The server returns every branch
+// (regenerated answers are siblings sharing the same parent), while the web
+// shows only the active branch — the chain ending at currentID — and offers a
+// pager to reach the other answers. Sibling assistant messages become the
+// active answer's Previous versions (oldest first) instead of separate rows.
+func collapseServerBranches(list []model.Message, currentID string) []model.Message {
+	if len(list) < 2 {
+		return list
+	}
+	idIdx := make(map[string]int, len(list))
+	for i := range list {
+		if list[i].ID != "" {
+			idIdx[list[i].ID] = i
+		}
+	}
+	children := make(map[string][]int, len(list))
+	roots := make([]int, 0, 1)
+	for i := range list {
+		pid := list[i].ParentID
+		if pid == "" {
+			roots = append(roots, i)
+			continue
+		}
+		if _, ok := idIdx[pid]; ok {
+			children[pid] = append(children[pid], i)
+		} else {
+			roots = append(roots, i)
+		}
+	}
+	if len(roots) == 0 {
+		return list
+	}
+	latestChild := func(pid string) int {
+		kids := children[pid]
+		if len(kids) == 0 {
+			return -1
+		}
+		best := kids[0]
+		for _, k := range kids[1:] {
+			if list[k].CreatedAt > list[best].CreatedAt {
+				best = k
+			}
+		}
+		return best
+	}
+	// preferred records the child on the path to currentID, so branch points
+	// along that chain keep the web's selected answer while every other branch
+	// point falls back to the newest child.
+	preferred := make(map[string]int, 8)
+	if idx, ok := idIdx[currentID]; ok && currentID != "" {
+		for cur := idx; ; {
+			pid := list[cur].ParentID
+			if pid == "" {
+				break
+			}
+			p, ok := idIdx[pid]
+			if !ok {
+				break
+			}
+			if _, dup := preferred[pid]; !dup {
+				preferred[pid] = cur
+			}
+			cur = p
+		}
+	}
+	path := make([]int, 0, len(list))
+	seen := make(map[int]bool, len(list))
+	for _, root := range roots {
+		if seen[root] {
+			continue
+		}
+		cur := root
+		for cur >= 0 && !seen[cur] {
+			seen[cur] = true
+			path = append(path, cur)
+			next := -1
+			if k, ok := preferred[list[cur].ID]; ok && !seen[k] {
+				next = k
+			} else {
+				next = latestChild(list[cur].ID)
+				if next >= 0 && seen[next] {
+					next = -1
+				}
+			}
+			cur = next
+		}
+	}
+	out := make([]model.Message, 0, len(path))
+	for _, idx := range path {
+		m := list[idx].Clone()
+		if m.Role == model.RoleAssistant && m.ParentID != "" {
+			sibs := make([]int, 0, 2)
+			for _, k := range children[m.ParentID] {
+				if k == idx || list[k].Role != model.RoleAssistant || isLocalID(list[k].ID) {
+					continue
+				}
+				if !messageHasContent(&list[k]) && len(list[k].Fragments) == 0 {
+					continue
+				}
+				sibs = append(sibs, k)
+			}
+			if len(sibs) > 0 {
+				sort.SliceStable(sibs, func(a, b int) bool {
+					ca, cb := list[sibs[a]].CreatedAt, list[sibs[b]].CreatedAt
+					if ca != cb {
+						return ca < cb
+					}
+					return sibs[a] < sibs[b]
+				})
+				prev := make([]*model.Message, 0, len(sibs))
+				for _, k := range sibs {
+					p := list[k].Clone()
+					p.AltAnswer = nil
+					p.Previous = nil
+					prev = append(prev, &p)
+				}
+				if len(prev) > 0 {
+					m.Previous = prev
+					m.AltAnswer = nil
+				}
+			}
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // SetNotice sets a transient banner. kind: info | warn | error | auth.
@@ -637,7 +1105,26 @@ func (s *Service) RetryAfterVerify() bool {
 	if s.noticeKind == "verify" {
 		s.notice, s.noticeKind = "", ""
 	}
-	if pr == nil || s.current != pr.sessionID || (pr.text == "" && len(pr.atts) == 0) {
+	if pr == nil {
+		s.mu.Unlock()
+		s.changed()
+		return false
+	}
+	kind := pr.kind
+	if kind == "" {
+		kind = "send"
+	}
+	if kind == "continue" || kind == "regenerate" {
+		assistID := pr.assistID
+		sess := pr.sessionID
+		s.mu.Unlock()
+		s.changed()
+		if kind == "continue" {
+			return s.ContinueGeneration(sess, assistID)
+		}
+		return s.Regenerate(sess, assistID)
+	}
+	if s.current != pr.sessionID || (pr.text == "" && len(pr.atts) == 0) {
 		s.mu.Unlock()
 		s.changed()
 		return false
@@ -1022,7 +1509,8 @@ func (s *Service) SelectSession(id string) {
 	if id != "" {
 		if _, ok := s.msgs[id]; !ok && s.st != nil {
 			if list, err := s.st.LoadMessages(id); err == nil {
-				s.msgs[id] = normalizeMessages(list)
+				list, _ = trimDeadTail(collapseServerBranches(normalizeMessages(list), ""))
+				s.msgs[id] = list
 				loadedCached = true
 			}
 		}
@@ -1041,7 +1529,8 @@ func (s *Service) SelectSession(id string) {
 		// once in the background (the server copy is complete) so citation
 		// numbering and previews heal without the user re-opening the chat.
 		s.mu.RLock()
-		needsRefs := messagesNeedRefRepair(s.msgs[id])
+		needsRefs := messagesNeedRefRepair(s.msgs[id]) || shouldHealAfterFailure(s.msgs[id]) ||
+			messagesNeedContinueHeal(s.msgs[id])
 		s.mu.RUnlock()
 		if needsRefs {
 			go func() {
@@ -1122,7 +1611,7 @@ func (s *Service) RefreshHistory(ctx context.Context, id string, manual bool) {
 		s.mu.Unlock()
 		return
 	}
-	list := normalizeMessages(h.Messages)
+	list := collapseServerBranches(normalizeMessages(h.Messages), h.CurrentMsgID)
 	// A background history refresh that returns the same visible transcript
 	// must stay completely silent. reflect.DeepEqual also looked at cache-only
 	// metadata (timestamps, usage, fragment ids) that the server omits or
@@ -1166,25 +1655,46 @@ func sameVisibleTranscript(a, b []model.Message) bool {
 		return false
 	}
 	for i := range a {
-		x, y := a[i], b[i]
-		if x.ID != y.ID || x.Role != y.Role || x.Status != y.Status ||
-			x.Error != y.Error || x.FinishReason != y.FinishReason ||
-			x.Issue != y.Issue || x.IssueKind != y.IssueKind ||
-			x.Feedback != y.Feedback || x.BanEdit != y.BanEdit ||
-			x.BanRegenerate != y.BanRegenerate {
+		if !sameVisibleMessage(&a[i], &b[i]) {
 			return false
 		}
-		if len(x.Fragments) != len(y.Fragments) {
-			return false
-		}
-		for j := range x.Fragments {
-			fx, fy := x.Fragments[j], y.Fragments[j]
-			if fx.Type != fy.Type || fx.Content != fy.Content || fx.Status != fy.Status ||
-				fx.ElapsedSecs != fy.ElapsedSecs || !reflect.DeepEqual(fx.Queries, fy.Queries) ||
-				!reflect.DeepEqual(fx.Results, fy.Results) || !reflect.DeepEqual(fx.Result, fy.Result) ||
-				!reflect.DeepEqual(fx.References, fy.References) || !reflect.DeepEqual(fx.Files, fy.Files) {
+	}
+	return true
+}
+
+func sameVisibleMessage(x, y *model.Message) bool {
+	if x.ID != y.ID || x.Role != y.Role || x.Status != y.Status ||
+		x.Error != y.Error || x.FinishReason != y.FinishReason ||
+		x.Issue != y.Issue || x.IssueKind != y.IssueKind ||
+		x.Feedback != y.Feedback || x.BanEdit != y.BanEdit ||
+		x.BanRegenerate != y.BanRegenerate {
+		return false
+	}
+	if len(x.Previous) != len(y.Previous) {
+		return false
+	}
+	for i := range x.Previous {
+		px, py := x.Previous[i], y.Previous[i]
+		if px == nil || py == nil {
+			if px != py {
 				return false
 			}
+			continue
+		}
+		if !sameVisibleMessage(px, py) {
+			return false
+		}
+	}
+	if len(x.Fragments) != len(y.Fragments) {
+		return false
+	}
+	for j := range x.Fragments {
+		fx, fy := x.Fragments[j], y.Fragments[j]
+		if fx.Type != fy.Type || fx.Content != fy.Content || fx.Status != fy.Status ||
+			fx.ElapsedSecs != fy.ElapsedSecs || !reflect.DeepEqual(fx.Queries, fy.Queries) ||
+			!reflect.DeepEqual(fx.Results, fy.Results) || !reflect.DeepEqual(fx.Result, fy.Result) ||
+			!reflect.DeepEqual(fx.References, fy.References) || !reflect.DeepEqual(fx.Files, fy.Files) {
+			return false
 		}
 	}
 	return true
@@ -1341,19 +1851,15 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 		s.active = nil
 	}
 	sessionID := s.current
-	parentID := ""
 	list := s.msgs[sessionID]
 	// DeepSeek validates that parent_message_id belongs to an ASSISTANT message
-	// (otherwise it returns biz_code 2 PARENT_ROLE_NOT_ASSISTANT). Pick the last
-	// server-backed assistant message explicitly instead of trusting slice order
-	// or timestamp ordering in cached transcripts.
-	for i := len(list) - 1; i >= 0; i-- {
-		m := list[i]
-		if m.Role == model.RoleAssistant && m.ID != "" && !isLocalID(m.ID) {
-			parentID = m.ID
-			break
-		}
-	}
+	// the server persisted (otherwise it returns biz_code 2
+	// PARENT_ROLE_NOT_ASSISTANT, or "invalid message id" for a placeholder the
+	// server never stored). Pick the last usable server-backed assistant
+	// explicitly instead of trusting slice order or timestamp ordering, and
+	// drop any trailing local/empty failed turn that cannot be a parent.
+	list, parentID := trimDeadTail(list)
+	s.msgs[sessionID] = list
 	// Tone preset: the first message of a new conversation carries the full
 	// setting; a mid-conversation change injects the new setting (marked as a
 	// replacement) before the next message; repeating the active tone or
@@ -1417,6 +1923,7 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 		assistLocalID: aID,
 		cancel:        cancel,
 		running:       true,
+		startedAt:     time.Now(),
 		retryText:     text,
 		retryAtts:     atts,
 	}
@@ -1463,6 +1970,14 @@ func errText(err error) string {
 	if te.Verify && te.Kind != transport.ErrAuth {
 		return tr("服务端拒绝回答并要求安全验证（验证码），请在软件内完成验证后重试")
 	}
+	// Prefer the server's own user-facing message (rate limits, cooldowns,
+	// refusal reasons) over a generic label when it sent one.
+	if msg := strings.TrimSpace(te.ServerMsg); msg != "" {
+		switch te.Kind {
+		case transport.ErrProtocol, transport.ErrRateLimit, transport.ErrServer, transport.ErrTimeout:
+			return tr(msg)
+		}
+	}
 	switch te.Kind {
 	case transport.ErrNetwork:
 		return tr("网络连接失败，请检查网络后重试（登录状态已保留）")
@@ -1479,6 +1994,18 @@ func errText(err error) string {
 	case transport.ErrVerify:
 		return tr("服务端要求完成安全验证（验证码），请在软件内完成验证后重试")
 	case transport.ErrProtocol:
+		if te.Op == "continue" {
+			// /chat/continue uses biz code 1 (and other protocol codes) for a
+			// message the server will not resume; retrying the same button
+			// would only loop, so point the user at regenerate instead.
+			return tr("这条回答无法继续生成，请点击「重新生成」再试")
+		}
+		if te.Op == "pow_challenge" {
+			return tr("人机验证（PoW）初始化失败，请稍后重试（登录状态已保留）")
+		}
+		if (te.Op == "regenerate" || te.Op == "edit_message") && te.Code == 1 {
+			return tr("当前会话或消息已失效，请刷新对话后重试")
+		}
 		if te.Code == 1 {
 			return tr("请求被服务端拒绝（业务码 1），可能触发了安全验证（验证码），请在软件内完成验证后重试")
 		}
@@ -1497,6 +2024,12 @@ func sanitizeErr(err error) string {
 	if te, ok := err.(*transport.Error); ok {
 		if te.Verify || te.Kind == transport.ErrVerify {
 			return tr("需要安全验证")
+		}
+		if msg := strings.TrimSpace(te.ServerMsg); msg != "" {
+			switch te.Kind {
+			case transport.ErrProtocol, transport.ErrRateLimit, transport.ErrServer, transport.ErrTimeout:
+				return tr(msg)
+			}
 		}
 		if te.Kind == transport.ErrNetwork {
 			return tr("网络连接失败")
@@ -1528,6 +2061,14 @@ func sanitizeErr(err error) string {
 		return tr("已取消")
 	}
 	return tr("请求失败")
+}
+
+// isContinueRejected reports whether turnErr is the server refusing to resume
+// a specific message (for example biz code 1 means INVALID_SESSION_ID on the
+// continue endpoint). Retrying continue would repeat the same refusal.
+func isContinueRejected(err error) bool {
+	var te *transport.Error
+	return errors.As(err, &te) && te.Op == "continue" && te.Kind == transport.ErrProtocol
 }
 
 // runSend creates the session when needed and consumes one completion stream.
@@ -1904,11 +2445,20 @@ func (s *Service) ContinueGeneration(sessionID, assistantID string) bool {
 		return false
 	}
 	m := &list[idx]
+	prev := &continueSnapshot{
+		status:       m.Status,
+		err:          m.Error,
+		finishReason: m.FinishReason,
+		issue:        m.Issue,
+		issueKind:    m.IssueKind,
+		completed:    m.Completed,
+	}
 	m.Status = model.StatusStream
 	m.Error = ""
 	m.FinishReason = ""
 	m.Issue = ""
 	m.IssueKind = ""
+	m.Completed = false
 	ctx, cancel := context.WithCancel(context.Background())
 	active := &activeStream{
 		sessionID:     sessionID,
@@ -1916,6 +2466,8 @@ func (s *Service) ContinueGeneration(sessionID, assistantID string) bool {
 		cancel:        cancel,
 		running:       true,
 		continueMode:  true,
+		contOld:       prev,
+		startedAt:     time.Now(),
 	}
 	s.active = active
 	s.notice, s.noticeKind = "", ""
@@ -2028,6 +2580,12 @@ func (s *Service) finalizeTurn(active *activeStream, sessionID string, turnErr e
 	assistID := active.assistLocalID
 	m := s.findMessageLocked(sessionID, assistID)
 	stopped := active.stopped
+	startedAt := active.startedAt
+	if startedAt.IsZero() {
+		startedAt = time.Now()
+	}
+	rolledBack := false
+	continueRejected := false
 	if m != nil {
 		if stopped {
 			// User stopped or preempted the turn: keep it in the continuable
@@ -2037,13 +2595,54 @@ func (s *Service) finalizeTurn(active *activeStream, sessionID string, turnErr e
 				m.Error = "已停止生成"
 			}
 		} else if turnErr != nil {
-			if m.Status != model.StatusError {
+			if active.continueMode && isContinueRejected(turnErr) {
+				// The server refused to resume this message. Usually it has
+				// already finished the answer there and our local copy was a
+				// stale partial, so keep the text untouched, restore the
+				// pre-continue state and reconcile with server history after
+				// unlocking instead of painting a protocol error over the
+				// answer.
+				continueRejected = true
+				if c := active.contOld; c != nil {
+					m.Status = c.status
+					m.Error = c.err
+					m.FinishReason = c.finishReason
+					m.Issue = c.issue
+					m.IssueKind = c.issueKind
+					m.Completed = c.completed
+				} else {
+					m.Status = model.StatusStopped
+					m.Error = ""
+				}
+			} else if m.Status != model.StatusError {
 				m.Status = model.StatusError
 				m.Error = errText(turnErr)
 			}
+			// A failed regenerate must never discard the answer it replaced:
+			// when no new content arrived, restore the previous one in place.
+			if active.regenOld != nil && strings.TrimSpace(m.Text()) == "" && strings.TrimSpace(m.Thinking()) == "" {
+				old := active.regenOld
+				m.Fragments = old.Fragments
+				m.UsageBreakdown = old.UsageBreakdown
+				m.AccumulatedTokenUsage = old.AccumulatedTokenUsage
+				m.FinishReason = old.FinishReason
+				m.Completed = old.Completed
+				m.Issue = old.Issue
+				m.IssueKind = old.IssueKind
+				m.Status = model.StatusOK
+				m.Error = ""
+				m.AltAnswer = nil
+				m.Previous = old.Previous
+				rolledBack = true
+			}
 			if transport.NeedsVerifyPrompt(turnErr) && !transport.IsAuth(turnErr) {
 				s.markVerifyRequiredLocked(turnErr)
-				if (active.retryText != "" || len(active.retryAtts) > 0) && isLocalID(active.userLocalID) {
+				switch {
+				case active.continueMode:
+					s.pendingRetry = &pendingVerifyRetry{kind: "continue", sessionID: sessionID, assistID: active.assistLocalID}
+				case active.regenOld != nil:
+					s.pendingRetry = &pendingVerifyRetry{kind: "regenerate", sessionID: sessionID, assistID: active.assistLocalID}
+				case (active.retryText != "" || len(active.retryAtts) > 0) && isLocalID(active.userLocalID):
 					s.pendingRetry = &pendingVerifyRetry{
 						sessionID: sessionID,
 						userID:    active.userLocalID,
@@ -2055,6 +2654,8 @@ func (s *Service) finalizeTurn(active *activeStream, sessionID string, turnErr e
 			}
 		} else if m.Status == model.StatusStream {
 			m.Status = model.StatusOK
+			m.Completed = true
+			m.Error = ""
 		}
 		if !stopped && turnErr == nil && m.Status == model.StatusOK && model.FinishReasonIncomplete(active.finishReason) {
 			m.FinishReason = active.finishReason
@@ -2072,6 +2673,14 @@ func (s *Service) finalizeTurn(active *activeStream, sessionID string, turnErr e
 	if s.active == active {
 		s.active.running = false
 	}
+	endedAt := time.Now()
+	s.lastStreamStartedAt = startedAt
+	s.lastStreamEndedAt = endedAt
+	s.lastStreamSession = sessionID
+	s.lastStreamMsgID = ""
+	if m != nil {
+		s.lastStreamMsgID = m.ID
+	}
 	s.memReading = false
 	var memRaw string
 	if turnErr == nil && !stopped && m != nil && m.Status == model.StatusOK {
@@ -2087,6 +2696,13 @@ func (s *Service) finalizeTurn(active *activeStream, sessionID string, turnErr e
 	}
 	stream := active.stream
 	cancel := active.cancel
+	heal := false
+	if m != nil && sessionID != "" && !rolledBack && !stopped && (active.retryText != "" || len(active.retryAtts) > 0) {
+		// A send that ended with local error placeholders next to an
+		// established server transcript should resync so phantom bubbles do
+		// not stay visible (and cannot corrupt later parent ids).
+		heal = shouldHealAfterFailure(s.msgs[sessionID])
+	}
 	s.mu.Unlock()
 	if usageRec != nil && s.st != nil {
 		_ = s.st.UpsertUsageRecord(*usageRec)
@@ -2102,9 +2718,63 @@ func (s *Service) finalizeTurn(active *activeStream, sessionID string, turnErr e
 		s.persistSession(sessionID)
 	}
 	s.changed()
+	if continueRejected {
+		go s.healContinueRejected(sessionID, assistID, turnErr)
+	}
+	if rolledBack {
+		if turnErr != nil && !transport.NeedsVerifyPrompt(turnErr) && !transport.IsAuth(turnErr) {
+			s.SetNotice("warn", errText(turnErr))
+		}
+		return
+	}
+	if heal {
+		go func(id string) {
+			time.Sleep(800 * time.Millisecond)
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			s.RefreshHistory(ctx, id, false)
+		}(sessionID)
+	}
 	if strings.TrimSpace(memRaw) != "" {
 		s.applyAssistantMemoryOps(memRaw)
 	}
+}
+
+// healContinueRejected reconciles a refused /chat/continue with the server
+// transcript. The server frequently rejects continue simply because the
+// answer already finished there (our cached copy was a stale partial): one
+// history fetch then shows the full answer the web shows. If the refreshed
+// answer still needs continuing, it truly cannot be resumed, so the banner
+// explains that and offers 重新生成 rather than a continue action that keeps
+// failing.
+func (s *Service) healContinueRejected(sessionID, assistID string, cause error) {
+	if sessionID == "" || assistID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	s.RefreshHistory(ctx, sessionID, false)
+	cancel()
+	s.mu.Lock()
+	if s.active != nil && s.active.running && s.active.sessionID == sessionID {
+		s.mu.Unlock()
+		return
+	}
+	m := s.findMessageLocked(sessionID, assistID)
+	if m == nil || m.Role != model.RoleAssistant || !m.NeedsContinue() {
+		s.mu.Unlock()
+		return
+	}
+	msg := tr("这条回答当前无法继续生成，请点击「重新生成」再试。")
+	m.Status = model.StatusError
+	m.Error = msg
+	m.Issue = msg
+	m.IssueKind = "cannot_continue"
+	s.mu.Unlock()
+	if s.st != nil {
+		s.persist(sessionID)
+	}
+	s.changed()
+	_ = cause
 }
 
 // CancelMemoryAnalysis stops any in-flight background memory analysis; called

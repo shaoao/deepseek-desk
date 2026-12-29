@@ -185,6 +185,7 @@ type jsReply struct {
 	Status          int             `json:"status"`
 	Net             bool            `json:"net"`
 	Code            int             `json:"code"`
+	Msg             string          `json:"msg"`
 	ID              string          `json:"id"`
 	Name            string          `json:"name"`
 	Picture         string          `json:"picture"`
@@ -212,6 +213,7 @@ type jsEvent struct {
 	Fragments       []model.Fragment `json:"fragments"`
 	Status          int              `json:"status"`
 	Code            int              `json:"code"`
+	Msg             string           `json:"msg"`
 	Net             bool             `json:"net"`
 	Click           string           `json:"click"`
 	Reason          string           `json:"reason"`
@@ -328,9 +330,9 @@ func envelopeError(op string, r jsReply) error {
 		case AuthCodeSet[r.Code]:
 			return &Error{Kind: ErrAuth, Op: op, Status: r.Status, Code: r.Code}
 		case verify:
-			return &Error{Kind: ErrVerify, Op: op, Status: r.Status, Code: r.Code, Verify: true, Challenge: r.VerifyChallenge}
+			return &Error{Kind: ErrVerify, Op: op, Status: r.Status, Code: r.Code, Verify: true, Challenge: r.VerifyChallenge, ServerMsg: CleanServerMsg(r.Msg)}
 		default:
-			return &Error{Kind: ErrProtocol, Op: op, Status: r.Status, Code: r.Code, Detail: "business error"}
+			return &Error{Kind: ErrProtocol, Op: op, Status: r.Status, Code: r.Code, Detail: "business error", ServerMsg: CleanServerMsg(r.Msg)}
 		}
 	}
 	e := ClassifyHTTP(op, r.Status, r.Code)
@@ -338,6 +340,7 @@ func envelopeError(op string, r jsReply) error {
 		e.Verify = true
 		e.Challenge = r.VerifyChallenge
 	}
+	e.ServerMsg = CleanServerMsg(r.Msg)
 	return e
 }
 
@@ -599,8 +602,17 @@ func (b *BridgeTransport) FetchHistory(ctx context.Context, sessionID string) (H
 			role = model.RoleUser
 		}
 		st := model.StatusOK
+		completed := false
 		switch strings.ToUpper(m.Status) {
-		case "WIP", "FINISHED", "OK", "":
+		case "FINISHED", "OK", "":
+			st = model.StatusOK
+			// The server marks a message FINISHED only once the answer is
+			// complete. Remembering that stops the client from mistaking a
+			// finished historical answer for a cut-off one (and from offering
+			// 继续生成 / calling /chat/continue, which answers "invalid message
+			// status").
+			completed = role == model.RoleAssistant
+		case "WIP":
 			st = model.StatusOK
 		case "INCOMPLETE":
 			st = model.StatusStopped
@@ -625,6 +637,7 @@ func (b *BridgeTransport) FetchHistory(ctx context.Context, sessionID string) (H
 			BanEdit:               m.BanEdit,
 			BanRegenerate:         m.BanRegenerate,
 			AccumulatedTokenUsage: int64(m.TokenUsage),
+			Completed:             completed,
 			ThinkingEnabled:       m.Thinking,
 			SearchEnabled:         m.Search,
 			SearchTriggered:       m.SearchTrigger,
@@ -776,7 +789,9 @@ func (b *BridgeTransport) Complete(ctx context.Context, req CompletionRequest) (
 	return b.newStream(ctx, "/api/v0/chat/completion", body, req.SessionID), nil
 }
 
-// newStream starts a page-side SSE stream against path (PoW target == path).
+// newStream starts a page-side SSE stream against path. The PoW challenge is
+// requested only for completion-like endpoints (see streamPowTarget) so callers
+// never need to know about it.
 func (b *BridgeTransport) newStream(ctx context.Context, path string, body []byte, sessionID string) *bridgeStream {
 	sctx, cancel := context.WithCancel(ctx)
 	s := &bridgeStream{
@@ -788,9 +803,41 @@ func (b *BridgeTransport) newStream(ctx context.Context, path string, body []byt
 		body:      body,
 		sessionID: sessionID,
 		path:      path,
+		op:        streamOp(path),
 	}
 	go s.run()
 	return s
+}
+
+// streamPoWTarget mirrors the web client's "completion_like" PoW scene:
+// /chat/completion, /chat/regenerate and /chat/edit_message all solve a
+// challenge whose target_path is /api/v0/chat/completion. The web client sends
+// /chat/continue without an X-DS-PoW-Response header at all, so we do the same
+// instead of asking for a challenge with the continue path as its target.
+func streamPoWTarget(path string) (string, bool) {
+	switch path {
+	case "/api/v0/chat/continue":
+		return "", false
+	case "/api/v0/chat/completion", "/api/v0/chat/regenerate", "/api/v0/chat/edit_message":
+		return "/api/v0/chat/completion", true
+	default:
+		return path, true
+	}
+}
+
+// streamOp names the operation for sanitized errors so the service layer can
+// tell a completion refusal apart from a continue/regenerate rejection.
+func streamOp(path string) string {
+	switch path {
+	case "/api/v0/chat/continue":
+		return "continue"
+	case "/api/v0/chat/regenerate":
+		return "regenerate"
+	case "/api/v0/chat/edit_message":
+		return "edit_message"
+	default:
+		return "stream"
+	}
 }
 
 // StopStream implements Transport: it asks the page to stop generating and
@@ -821,6 +868,7 @@ type bridgeStream struct {
 	body      []byte
 	sessionID string
 	path      string
+	op        string // sanitized error op: stream | continue | regenerate | edit_message
 
 	mu         sync.Mutex
 	jsID       string
@@ -859,29 +907,33 @@ func (s *bridgeStream) run() {
 	if target == "" {
 		target = "/api/v0/chat/completion"
 	}
-	// 1. Challenge (retried with backoff by callAPI).
-	ch, err := s.b.PoWChallenge(s.ctx, target)
-	if err != nil {
-		s.emitError("pow_challenge", err)
-		return
-	}
-	if s.ctx.Err() != nil {
-		return
-	}
-	// 2. Solve locally; cancellable only between attempts because the solver
-	// is a tight loop bounded by difficulty.
-	answer, err := SolvePow(ch)
-	if err != nil {
-		s.emit(StreamEvent{Kind: EvError, Err: &Error{Kind: ErrPoW, Op: "pow_solve", Detail: "no solution"}})
-		return
-	}
-	if s.ctx.Err() != nil {
-		return
-	}
-	header, err := PowHeaderWithAnswer(ch, target, answer)
-	if err != nil {
-		s.emit(StreamEvent{Kind: EvError, Err: &Error{Kind: ErrPoW, Op: "pow_header", Detail: "encode header"}})
-		return
+	powTarget, needPow := streamPoWTarget(target)
+	header := ""
+	if needPow {
+		// 1. Challenge (retried with backoff by callAPI).
+		ch, err := s.b.PoWChallenge(s.ctx, powTarget)
+		if err != nil {
+			s.emitError("pow_challenge", err)
+			return
+		}
+		if s.ctx.Err() != nil {
+			return
+		}
+		// 2. Solve locally; cancellable only between attempts because the solver
+		// is a tight loop bounded by difficulty.
+		answer, err := SolvePow(ch)
+		if err != nil {
+			s.emit(StreamEvent{Kind: EvError, Err: &Error{Kind: ErrPoW, Op: "pow_solve", Detail: "no solution"}})
+			return
+		}
+		if s.ctx.Err() != nil {
+			return
+		}
+		header, err = PowHeaderWithAnswer(ch, powTarget, answer)
+		if err != nil {
+			s.emit(StreamEvent{Kind: EvError, Err: &Error{Kind: ErrPoW, Op: "pow_header", Detail: "encode header"}})
+			return
+		}
 	}
 
 	// 3. Start the page-side SSE fetch.
@@ -1052,7 +1104,11 @@ func (s *bridgeStream) convertEvent(je jsEvent) (StreamEvent, bool) {
 	case "close":
 		return StreamEvent{Kind: EvClose, Reason: je.Click}, true
 	case "error":
-		return StreamEvent{Kind: EvError, Err: classifyStreamError(je)}, true
+		se := classifyStreamError(je)
+		if se != nil && s.op != "" && s.op != "stream" && se.Op == "stream" {
+			se.Op = s.op
+		}
+		return StreamEvent{Kind: EvError, Err: se}, true
 	default:
 		return StreamEvent{}, false
 	}
@@ -1072,15 +1128,16 @@ func classifyStreamError(je jsEvent) *Error {
 			return &Error{Kind: ErrAuth, Op: "stream", Status: je.Status, Code: je.Code}
 		}
 		if verify {
-			return &Error{Kind: ErrVerify, Op: "stream", Status: je.Status, Code: je.Code, Verify: true, Challenge: je.VerifyChallenge, Detail: "verification required"}
+			return &Error{Kind: ErrVerify, Op: "stream", Status: je.Status, Code: je.Code, Verify: true, Challenge: je.VerifyChallenge, Detail: "verification required", ServerMsg: CleanServerMsg(je.Msg)}
 		}
-		return &Error{Kind: ErrProtocol, Op: "stream", Status: je.Status, Code: je.Code, Detail: "request rejected"}
+		return &Error{Kind: ErrProtocol, Op: "stream", Status: je.Status, Code: je.Code, Detail: "request rejected", ServerMsg: CleanServerMsg(je.Msg)}
 	}
 	e := ClassifyHTTP("stream", je.Status, je.Code)
 	if verify {
 		e.Verify = true
 		e.Challenge = je.VerifyChallenge
 	}
+	e.ServerMsg = CleanServerMsg(je.Msg)
 	return e
 }
 

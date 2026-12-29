@@ -449,6 +449,24 @@ func handOutlineHatch(el ui.Element, p palette, radius float32, seed uint32, sty
 	})
 }
 
+// handPaintBubble paints the full hand-drawn bubble treatment (pen outline +
+// corner pencil hatch) at the given opacity. The send animation fades it in
+// together with the bubble fill so a freshly sent note is hand-drawn from its
+// first visible frame instead of turning into pen and ink a second later.
+func handPaintBubble(pt *ui.Painter, p palette, r ui.Rect, radius float32, seed uint32, style handLineStyle, alpha float32) {
+	if !p.paper || alpha <= 0.002 {
+		return
+	}
+	if alpha > 1 {
+		alpha = 1
+	}
+	hp := p
+	hp.ink = p.ink.Alpha(colAlpha(p.ink) * alpha)
+	hp.accent = p.accent.Alpha(colAlpha(p.accent) * alpha)
+	handPaintOutline(pt, hp, r, radius, seed, style)
+	paintHandHatch(pt, hp, r, seed)
+}
+
 // handRule returns an element that paints a wobbly horizontal pencil rule.
 func handRule(c *ui.Context, p palette, seed uint32) ui.Element {
 	box := ui.Box(c).Height(5).FillWidth().IgnoreInput(true)

@@ -133,11 +133,26 @@ const bridgeHelperJS = `(function () {
   //   {code: 0, msg, data: {biz_code: 0, biz_data: {...}}} (wrapped biz envelope)
   // and plain {code: 0, data: {...}} payloads. Raw messages/bodies are never
   // returned — only the numeric code and the parsed payload.
+  function msgOf(j) {
+    if (!j || typeof j !== "object") return "";
+    const pick = function (o) {
+      if (!o || typeof o !== "object") return "";
+      const v = o.biz_msg || o.msg || o.message || o.error_msg || "";
+      return typeof v === "string" ? v : "";
+    };
+    let m = pick(j);
+    if (!m) m = pick(j.data);
+    if (!m && j.error && typeof j.error === "object") m = pick(j.error);
+    return String(m || "").slice(0, 200);
+  }
+
   function bizOf(res) {
     const out = { status: res.status, net: !!res.net, code: -1 };
     const j = res.json;
     if (j && typeof j === "object") {
       if (typeof j.code === "number") out.code = j.code;
+      const msg = msgOf(j);
+      if (msg) out.msg = msg;
       const inner = j.data;
       if (inner && typeof inner === "object") {
         if (typeof inner.biz_code === "number") out.code = inner.biz_code;
@@ -800,11 +815,13 @@ const bridgeHelperJS = `(function () {
     let code = -1;
     let ch = null;
     let traceID = "";
+    let msg = "";
     try {
       const j = JSON.parse(text);
       if (j && j.data && typeof j.data.biz_code === "number") code = j.data.biz_code;
       else if (j && typeof j.code === "number") code = j.code;
       ch = extractChallenge(j);
+      msg = msgOf(j);
       if (j && typeof j === "object") {
         traceID = String(j.trace_id || j.traceId || j.log_id || j.logId || "");
       }
@@ -815,6 +832,7 @@ const bridgeHelperJS = `(function () {
     if (ch && !ch.trace_id && traceID) ch.trace_id = traceID.slice(0, 128);
     const verify = !!(waf || status === 429 || status === 403 || code === 40303 || code === 40304 || ch || looksLikeVerify(text));
     const ev = { t: "error", status: status, code: code, verify: verify };
+    if (msg) ev.msg = msg;
     if (ch) ev.verify_challenge = ch;
     if (waf) ev.waf = waf;
     push(st, ev);

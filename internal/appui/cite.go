@@ -561,10 +561,19 @@ func refLinkIcon(dest string, size float32) (markdown.InlineObject, bool) {
 				ink = ui.Hex("#77777f")
 			}
 			// Three rounded corners and a square bottom-left corner, like a
-			// speech/citation chip anchored to the text baseline.
+			// speech/citation chip anchored to the text baseline. The paper
+			// theme swaps the crisp pill for a hand-painted marker chip: a
+			// soft highlighter wash under a wobbly pencil outline.
 			corners := [4]float32{radius, radius, radius, 0}
-			p.FillRadii(rr, corners, fill)
-			p.StrokeRadii(rr, corners, border, 1)
+			if pal.paper {
+				fill = pal.highlighter.Alpha(0.36)
+				ink = pal.ink
+				p.FillRadii(rr, corners, fill)
+				handPaintOutline(p, pal, rr, radius, handSeed("cite:"+label), handLineSoft)
+			} else {
+				p.FillRadii(rr, corners, fill)
+				p.StrokeRadii(rr, corners, border, 1)
+			}
 			x := rr.X + (rr.W-tw)/2
 			// Put the digit's visual centre (baseline - capH/2) on the badge's
 			// vertical centre, so it reads centered instead of riding high.
@@ -893,7 +902,13 @@ func (a *App) panelRow(c *ui.Context, p palette, idx int, r model.SearchResult) 
 			}
 			if n, ok := a.panelRefs[r.URL]; ok && n > 0 {
 				badge := ui.Box(c).Size(18, 18).Radius(5, 5, 5, 0).Background(p.surfaceHov).
-					Border(1, p.border).Center().Margin(0, 0, 0, 4)
+					Center().Margin(0, 0, 0, 4)
+				if p.paper {
+					badge.Background(p.highlighter.Alpha(0.36))
+					handOutline(badge, p, 5, handSeed("refpanel:"+strconv.Itoa(n)), handLineSoft)
+				} else {
+					badge.Border(1, p.border)
+				}
 				badge.Children(func() {
 					ui.Text(c, strconv.Itoa(n)).FontSize(10.5).FontWeight(600).TextColor(p.muted)
 				})

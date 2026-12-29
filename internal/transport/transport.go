@@ -55,6 +55,10 @@ type Error struct {
 	Verify bool
 	// Challenge carries the captcha challenge when the server sent one.
 	Challenge *Challenge
+	// ServerMsg is the short, user-facing message the server returned (for
+	// example "修改/重新生成过于频繁，请稍后重试"). It is sanitized and
+	// truncated before it is stored here.
+	ServerMsg string
 }
 
 // ChallengeOf returns the captcha challenge attached to err, if any.
@@ -65,6 +69,34 @@ func ChallengeOf(err error) *Challenge {
 		return &c
 	}
 	return nil
+}
+
+// CleanServerMsg trims a server-supplied user message to something safe to
+// show in the UI: no markup, no control characters, bounded length.
+func CleanServerMsg(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range raw {
+		if r == '\n' || r == '\r' || r == '\t' {
+			b.WriteByte(' ')
+			continue
+		}
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		if r == '<' || r == '>' {
+			return ""
+		}
+		b.WriteRune(r)
+	}
+	out := strings.TrimSpace(b.String())
+	if rs := []rune(out); len(rs) > 160 {
+		out = string(rs[:160])
+	}
+	return out
 }
 
 func (e *Error) Error() string {
@@ -117,9 +149,11 @@ func IsVerify(err error) bool {
 
 // NeedsVerifyPrompt reports whether err is a server refusal that should
 // surface the in-app safety verification flow. Besides explicit captcha
-// signals, DeepSeek's business code 1 ("请求被服务端拒绝") is the generic
-// risk-control refusal that the web client answers with a captcha, so it
-// also qualifies. Auth failures stay login problems, never captcha ones.
+// signals, DeepSeek's business code 1 on a completion send is the generic
+// rejection the web client may answer with a captcha, so it also qualifies.
+// The same numeric code means INVALID_SESSION_ID on continue/regenerate/edit
+// streams and a PoW setup refusal on create_pow_challenge, so those ops never
+// open the verification pane. Auth failures stay login problems.
 func NeedsVerifyPrompt(err error) bool {
 	if err == nil {
 		return false
@@ -129,7 +163,17 @@ func NeedsVerifyPrompt(err error) bool {
 	}
 	var te *Error
 	if errors.As(err, &te) {
-		return te.Challenge != nil || (te.Kind == ErrProtocol && te.Code == 1)
+		if te.Challenge != nil {
+			return true
+		}
+		if te.Kind != ErrProtocol || te.Code != 1 {
+			return false
+		}
+		switch te.Op {
+		case "continue", "regenerate", "edit_message", "pow_challenge":
+			return false
+		}
+		return true
 	}
 	return false
 }

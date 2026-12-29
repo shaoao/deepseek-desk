@@ -11,6 +11,19 @@ import (
 // palette is the pure black/gray token set DeepMac uses. No gradients, no
 // glow, no colored borders: hierarchy comes from luminance steps, hairlines
 // and one inverse-solid emphasis per region.
+// defaultCodeFont is the monospace face used for code blocks, inline code
+// and collapsed code previews across every theme (including the hand-drawn
+// paper theme) when the user has not chosen another.
+const defaultCodeFont = "Monaco"
+
+// codeFontFor resolves a palette's code font, falling back to the default.
+func codeFontFor(p palette) string {
+	if p.codeFont != "" {
+		return p.codeFont
+	}
+	return defaultCodeFont
+}
+
 type palette struct {
 	dark  bool
 	paper bool // warm paper theme: matte surfaces, grain backdrop, no live blur

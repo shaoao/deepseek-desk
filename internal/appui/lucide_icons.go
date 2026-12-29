@@ -332,6 +332,7 @@ func newIconPoses(n int) []iconPose {
 
 type iconFxState struct {
 	name       string
+	hovered    bool // read while building; Draw callbacks may replay after the handle expires
 	in         bool
 	done       bool
 	t          float32
@@ -365,15 +366,20 @@ func appIcon(c *ui.Context, def *iconDef, size float32, color ui.Color) ui.Eleme
 		hit := ui.Box(c).Absolute().Left(-pad).Top(-pad).Size(size+2*pad, size+2*pad)
 		st := ui.Local(hit, "lucide-fx", func() iconFxState { return iconFxState{} })
 		reduce := rendererReduceMotion(c)
+		// Read hover while the element is alive: a Draw callback may be
+		// replayed in a later paint pass, when the element handle it captured
+		// has expired. Reading it here also registers the hover dependency so
+		// entering/leaving rebuilds the view and starts/stops the motion.
+		st.hovered = hit.Hovered()
 		hit.Draw(func(pt *ui.Painter, r ui.Rect) {
 			ir := ui.Rect{X: r.X + (r.W-size)/2, Y: r.Y + (r.H-size)/2, W: size, H: size}
 			if reduce || def.anim == animNone || def.dur <= 0 {
 				pt.Icon(def.svg, ir, color)
 				return
 			}
-			hovered := hit.Hovered()
+			hovered := st.hovered
 			if st.name != def.name {
-				*st = iconFxState{name: def.name}
+				*st = iconFxState{name: def.name, hovered: hovered}
 			}
 			now := pt.Now()
 			if hovered {

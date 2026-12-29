@@ -10,6 +10,26 @@ import (
 	"deepmac/internal/transport"
 )
 
+// preservePreviousLocked appends a read-only snapshot of the message's
+// current answer to its version history before it is regenerated. The
+// snapshot carries its own synthetic id so UI state (copied check, keyed
+// transitions) never collides with the live answer. When withAlt is set the
+// legacy AltAnswer mirror is filled as well.
+func (s *Service) preservePreviousLocked(m *model.Message, withAlt bool) {
+	if len(m.Fragments) == 0 {
+		return
+	}
+	snap := m.Clone()
+	snap.AltAnswer = nil
+	snap.Previous = nil
+	snap.ID = fmt.Sprintf("%s:v%d", m.ID, len(m.Previous)+1)
+	m.Previous = append(m.Previous, &snap)
+	if withAlt {
+		alt := snap.Clone()
+		m.AltAnswer = &alt
+	}
+}
+
 // Regenerate asks the server to regenerate the assistant answer assistantID
 // in place, streaming the new answer into the same message row.
 func (s *Service) Regenerate(sessionID, assistantID string) bool {
@@ -39,6 +59,39 @@ func (s *Service) Regenerate(sessionID, assistantID string) bool {
 		return false
 	}
 	m := &list[idx]
+	// A failed or timed-out answer that never produced any content has no
+	// server-side message to regenerate (the server dropped the turn). Retry
+	// it as a fresh send of the same user prompt so retry actually works.
+	if !messageHasContent(m) && (isLocalID(m.ID) || deadAssistantTurn(m)) {
+		uIdx := firstUserIndexBefore(list, idx)
+		if uIdx < 0 {
+			s.mu.Unlock()
+			return false
+		}
+		prompt := model.StripToneBlocks(list[uIdx].Text())
+		var atts []OutAttachment
+		for _, f := range list[uIdx].Fragments {
+			if f.Type != "FILE" {
+				continue
+			}
+			for _, fi := range f.Files {
+				if fi.ID.String() == "" {
+					continue
+				}
+				atts = append(atts, OutAttachment{
+					ID: fi.ID.String(), Name: fi.FileName, Mime: fi.MimeType,
+					Size: fi.FileSize, IsImage: fi.IsImage, Width: fi.Width, Height: fi.Height,
+				})
+			}
+		}
+		if prompt == "" && len(atts) == 0 {
+			s.mu.Unlock()
+			return false
+		}
+		s.msgs[sessionID] = append([]model.Message(nil), list[:uIdx]...)
+		s.mu.Unlock()
+		return s.SendWithAttachments(prompt, atts)
+	}
 	// Regenerating the first answer must keep both hidden tone and renderer
 	// protocol settings. If the first user message predates either feature (or
 	// came from web) and lacks a block that should be present now, re-send it
@@ -56,20 +109,23 @@ func (s *Service) Regenerate(sessionID, assistantID string) bool {
 			}
 		}
 	}
-	if s.settings.KeepRegenCompare && len(m.Fragments) > 0 {
-		// Preserve the previous answer read-only for the comparison UI while
-		// the regenerated answer streams into m.
-		old := m.Clone()
-		old.AltAnswer = nil
-		if old.ID == assistantID {
-			old.ID = assistantID + ":old"
-		}
-		m.AltAnswer = &old
+	old := m.Clone()
+	old.AltAnswer = nil
+	if old.ID == assistantID {
+		old.ID = assistantID + ":old"
 	}
+	// Preserve the previous answer read-only so the version pager in the
+	// action bar can step back to it while the regenerated answer streams
+	// into m.
+	s.preservePreviousLocked(m, s.settings.KeepRegenCompare)
 	m.Fragments = []model.Fragment{}
 	m.Status = model.StatusStream
 	m.Error = ""
+	m.FinishReason = ""
+	m.Issue = ""
+	m.IssueKind = ""
 	m.Feedback = ""
+	m.Completed = false
 	m.UsageBreakdown = nil
 	m.AccumulatedTokenUsage = 0
 	thinking, search := s.settings.Thinking, s.settings.Search
@@ -79,6 +135,8 @@ func (s *Service) Regenerate(sessionID, assistantID string) bool {
 		assistLocalID: assistantID,
 		cancel:        cancel,
 		running:       true,
+		startedAt:     time.Now(),
+		regenOld:      &old,
 	}
 	s.active = active
 	s.notice, s.noticeKind = "", ""
@@ -231,6 +289,7 @@ func (s *Service) editMessageInternal(sessionID, userMsgID, newText string, atts
 
 	// Locate or create the assistant placeholder right after the user turn.
 	aIdx := idx + 1
+	var editOld *model.Message
 	if aIdx >= len(list) || list[aIdx].Role != model.RoleAssistant {
 		s.localSeq++
 		placeholder := model.Message{
@@ -242,19 +301,19 @@ func (s *Service) editMessageInternal(sessionID, userMsgID, newText string, atts
 		s.msgs[sessionID] = list
 	} else {
 		am := &list[aIdx]
-		if keepCompare && s.settings.KeepRegenCompare && len(am.Fragments) > 0 {
-			old := am.Clone()
-			old.AltAnswer = nil
-			if old.ID == am.ID {
-				old.ID = am.ID + ":old"
-			}
-			am.AltAnswer = &old
-		}
+		prior := am.Clone()
+		prior.AltAnswer = nil
+		editOld = &prior
+		s.preservePreviousLocked(am, keepCompare && s.settings.KeepRegenCompare)
 		am.ParentID = userMsgID
 		am.Fragments = []model.Fragment{}
 		am.Status = model.StatusStream
 		am.Error = ""
+		am.FinishReason = ""
+		am.Issue = ""
+		am.IssueKind = ""
 		am.Feedback = ""
+		am.Completed = false
 		am.UsageBreakdown = nil
 		am.AccumulatedTokenUsage = 0
 	}
@@ -267,6 +326,8 @@ func (s *Service) editMessageInternal(sessionID, userMsgID, newText string, atts
 		assistLocalID: assistID,
 		cancel:        cancel,
 		running:       true,
+		startedAt:     time.Now(),
+		regenOld:      editOld,
 	}
 	s.active = active
 	s.notice, s.noticeKind = "", ""

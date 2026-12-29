@@ -19,6 +19,14 @@ import (
 
 func isLocalMessage(id string) bool { return strings.HasPrefix(id, "local-") }
 
+// isServerBackedID reports whether id names a message the server actually
+// stores. Local placeholders (local-…) and locally synthesised version
+// snapshots (id:vN, id:old) exist only on this device, so actions that call
+// the server with the message id cannot target them.
+func isServerBackedID(id string) bool {
+	return id != "" && !isLocalMessage(id) && !strings.Contains(id, ":")
+}
+
 // spinFrames drive the busy spinner on action buttons.
 var spinFrames = []ui.Keyframe{
 	{At: 0, Value: 0},
@@ -149,87 +157,105 @@ func (a *App) actionButton(c *ui.Context, p palette, o actionOpts) ui.Element {
 	return btn
 }
 
-// renderActions draws the per-answer action row: copy, regenerate, like,
-// dislike, read aloud, share, usage cost and the "N web pages" button.
+// renderActions draws the action row for the live answer. It is kept for the
+// compact mini window, which does not page through older versions.
+func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m model.Message, sel, total int) {
+	a.renderActionsFor(c, p, snap, m, m, sel, total)
+}
+
+// renderActionsFor draws the per-answer action row for the version currently
+// shown: the version pager (when the answer was regenerated), copy,
+// regenerate, like, dislike, read aloud, share, usage cost and the "N web
+// pages" button. live carries the current answer identity used by the pager
+// and regenerate; view is the version on screen (equal to live on the newest
+// page, or an earlier version when paging back). Older versions keep every
+// action; server-backed ones are enabled whenever the version carries a real
+// server message id (history siblings do) and disabled for local snapshots.
 // 继续生成 lives in the problem banner above, not here.
-func (a *App) renderActions(c *ui.Context, p palette, snap service.Snapshot, m model.Message) {
+func (a *App) renderActionsFor(c *ui.Context, p palette, snap service.Snapshot, live, view model.Message, sel, total int) {
 	const barH = float32(30)
-	ui.Row(c).Key("actions:" + m.ID).Height(barH).FillWidth().AlignItems(ui.Center).Gap(2).Children(func() {
+	// Shift the row left by the icon button's inner inset ((28-13)/2) so the
+	// first icon's glyph lines up with the answer text above it.
+	ui.Row(c).Key("actions:"+view.ID).Height(barH).FillWidth().AlignItems(ui.Center).Gap(2).
+		Margin(0, 0, 0, -8).Children(func() {
+		a.answerPager(c, p, live.ID, sel, total)
 		// Copy
-		copied := a.copiedID == m.ID && m.ID != ""
+		copied := a.copiedID == view.ID && view.ID != ""
 		a.actionButton(c, p, actionOpts{
 			key: "act-copy", icon: pickIcon(copied, iconCheck, iconCopy), active: copied, tip: pickText(copied, T("已复制"), T("复制")),
-			onClick: func() { a.copyMessage(m) },
+			onClick: func() { a.copyMessage(view) },
 		})
 
-		// Regenerate
-		canRegen := m.ID != "" && !isLocalMessage(m.ID) && !m.BanRegenerate && !snap.Streaming
+		// Regenerate always creates a new branch under the live answer.
+		canRegen := live.ID != "" && isServerBackedID(live.ID) && !live.BanRegenerate && !snap.Streaming
 		a.actionButton(c, p, actionOpts{
 			key: "act-regen", icon: iconRetry, tip: T("重新生成"), disabled: !canRegen,
 			onClick: func() {
-				if a.svc.Regenerate(snap.CurrentID, m.ID) {
+				if a.svc.Regenerate(snap.CurrentID, live.ID) {
 					a.afterMessageChanged()
 				}
 			},
 		})
 
 		// Like / Dislike with pending state.
-		pending, hasPending := a.fbPending[m.ID]
-		if hasPending && m.Feedback == pending {
-			delete(a.fbPending, m.ID)
-			delete(a.fbAt, m.ID)
+		pending, hasPending := a.fbPending[view.ID]
+		if hasPending && view.Feedback == pending {
+			delete(a.fbPending, view.ID)
+			delete(a.fbAt, view.ID)
 			hasPending = false
 		}
-		canFb := m.ID != "" && !isLocalMessage(m.ID)
+		canFb := isServerBackedID(view.ID)
 		likeBusy := hasPending && pending == model.FeedbackLike
 		dislikeBusy := hasPending && pending == model.FeedbackDislike
 		a.actionButton(c, p, actionOpts{
 			key: "act-like", icon: iconThumbUp, activeIcon: iconThumbUpFill, tip: T("喜欢"),
-			active: m.Feedback == model.FeedbackLike, accent: true,
+			active: view.Feedback == model.FeedbackLike, accent: true,
 			disabled: !canFb, busy: likeBusy,
-			onClick: func() { a.toggleFeedback(snap.CurrentID, m, model.FeedbackLike) },
+			onClick: func() { a.toggleFeedback(snap.CurrentID, view, model.FeedbackLike) },
 		})
 		a.actionButton(c, p, actionOpts{
 			key: "act-dislike", icon: iconThumbDown, activeIcon: iconThumbDownFill, tip: T("不喜欢"),
-			active: m.Feedback == model.FeedbackDislike, accent: true,
+			active: view.Feedback == model.FeedbackDislike, accent: true,
 			disabled: !canFb, busy: dislikeBusy,
-			onClick: func() { a.toggleFeedback(snap.CurrentID, m, model.FeedbackDislike) },
+			onClick: func() { a.toggleFeedback(snap.CurrentID, view, model.FeedbackDislike) },
 		})
 
 		// Read aloud: equalizer bars replace the speaker while speaking.
-		speaking := a.isSpeaking(m.ID)
+		speaking := a.isSpeaking(view.ID)
+		canRead := isServerBackedID(view.ID) && view.Status != model.StatusStream
 		a.actionButton(c, p, actionOpts{
 			key: "act-read", icon: iconVolume,
 			tip:      pickText(speaking, T("停止朗读"), a.shortcutTip(T("朗读"), "read_latest")),
 			iconSize: 15,
 			active:   speaking, bars: speaking,
-			disabled: m.Status == model.StatusStream,
-			onClick:  func() { a.toggleRead(snap.CurrentID, m) },
+			disabled: !canRead,
+			onClick:  func() { a.toggleRead(snap.CurrentID, view) },
 		})
 
 		// Share
+		canShare := isServerBackedID(view.ID)
 		a.actionButton(c, p, actionOpts{
-			key: "act-share", icon: pickIcon(a.shareCopied == m.ID && m.ID != "", iconCheck, iconShare),
-			active:   a.shareCopied == m.ID && m.ID != "",
-			tip:      pickText(a.shareCopied == m.ID && m.ID != "", T("链接已复制"), T("分享")),
-			disabled: m.ID == "" || isLocalMessage(m.ID),
-			busy:     a.shareBusy == m.ID,
-			onClick:  func() { a.startShare(snap.CurrentID, m) },
+			key: "act-share", icon: pickIcon(a.shareCopied == view.ID && canShare, iconCheck, iconShare),
+			active:   a.shareCopied == view.ID && canShare,
+			tip:      pickText(a.shareCopied == view.ID && canShare, T("链接已复制"), T("分享")),
+			disabled: !canShare,
+			busy:     a.shareBusy == view.ID,
+			onClick:  func() { a.startShare(snap.CurrentID, view) },
 		})
 
 		// Usage / cost breakdown
 		a.actionButton(c, p, actionOpts{
 			key: "act-usage", icon: iconUsage, tip: T("本轮消耗额度"),
-			active:  a.usageOpenID == m.ID,
-			onClick: func() { a.toggleUsage(m) },
+			active:  a.usageOpenID == view.ID,
+			onClick: func() { a.toggleUsage(view) },
 		})
 
 		// "N web pages" list button
-		if n := webCount(m); n > 0 {
+		if n := webCount(view); n > 0 {
 			ui.Box(c).Width(6)
 			chip := ui.Row(c).Key("act-web").Height(26).Padding(0, 9).Radius(8).Gap(5).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(fmt.Sprintf(T("显示 %d 个网页"), n)).
-				Tooltip(T("查看引用的网页来源")).OnClick(func() { a.openMsgSearchPanel(m) })
+				Tooltip(T("查看引用的网页来源")).OnClick(func() { a.openMsgSearchPanel(view) })
 			hovered, pressed := chip.Hovered(), chip.Pressed()
 			bgT := ui.Transparent
 			fgT := p.muted
@@ -287,7 +313,7 @@ func (a *App) afterMessageChanged() {
 }
 
 func (a *App) toggleFeedback(sessionID string, m model.Message, kind string) {
-	if m.ID == "" || isLocalMessage(m.ID) || m.Feedback == kind {
+	if !isServerBackedID(m.ID) || m.Feedback == kind {
 		return
 	}
 	a.fbPending[m.ID] = kind
@@ -310,7 +336,7 @@ func (a *App) toggleFeedback(sessionID string, m model.Message, kind string) {
 }
 
 func (a *App) startShare(sessionID string, m model.Message) {
-	if a.shareBusy != "" || m.ID == "" || isLocalMessage(m.ID) {
+	if a.shareBusy != "" || !isServerBackedID(m.ID) {
 		return
 	}
 	a.shareBusy = m.ID

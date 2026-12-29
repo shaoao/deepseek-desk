@@ -12,7 +12,7 @@ func allAppIcons() []*iconDef {
 	return []*iconDef{
 		iconCompose, iconSidebar, iconChevron, iconChevronD, iconArrowUp, iconArrowDown, iconCopy, iconDownload,
 		iconCheck, iconX, iconPlus, iconMinus, iconZoomIn, iconZoomOut, iconPin, iconSpark,
-		iconGlobe, iconMultiSelect, iconSliders, iconGear, iconUser, iconAlert, iconLogin, iconRetry,
+		iconGlobe, iconMultiSelect, iconSliders, iconGear, iconUser, iconAlert, iconLogin, iconLogout, iconRetry,
 		iconStop, iconTrash, iconSearch, iconCode, iconExpand, iconPanel, iconClock, iconRefresh,
 		iconPage, iconArrowUR, iconThumbUp, iconThumbDown, iconThumbUpFill, iconThumbDownFill, iconPlay, iconVolume,
 		iconShare, iconUsage, iconPaperclip, iconPencil, iconMore, iconChat, iconInfo, iconMemory,
@@ -22,8 +22,8 @@ func allAppIcons() []*iconDef {
 
 func TestLucideIconGeometryAndAnimations(t *testing.T) {
 	icons := allAppIcons()
-	if len(icons) != 54 {
-		t.Fatalf("expected 54 icons, got %d", len(icons))
+	if len(icons) != 55 {
+		t.Fatalf("expected 55 icons, got %d", len(icons))
 	}
 	seen := map[*iconDef]bool{}
 	for _, def := range icons {
@@ -159,4 +159,78 @@ func TestLucideIconReturnsFromDisplacedHoverPose(t *testing.T) {
 	if mid == 0 {
 		t.Log("copy icon returned before midpoint; still settled at rest")
 	}
+}
+
+func TestLucideIconHoverAnimationSurvivesRebuilds(t *testing.T) {
+	// Reproduces the crash path: while a hover animation is running (its Draw
+	// callback asks for paint-only frames), other UI updates trigger build
+	// passes and retained/faded copies of the icon element are painted again.
+	// The Draw callback must not touch the Element handle captured in the pass
+	// that built it, or the stale handle panics ("element from pass X used in
+	// pass Y"). Keep the state on ui.Local and drive the animation from there.
+	clicks := 0
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(ui.RGB(255, 255, 255))
+		ui.Box(c).Absolute().Left(30).Top(30).Size(120, 90).Opacity(0.86).
+			Transition(ui.ElementTransition{Duration: 180 * time.Millisecond}).Children(func() {
+			appIcon(c, iconDownload, 30, ui.RGB(24, 24, 27))
+		})
+		ui.Box(c).Absolute().Left(30).Top(60).Size(120, 40).
+			Cursor(ui.CursorPointer).OnClick(func() { clicks++ })
+	}, 200, 160)
+	rest := append([]byte(nil), tt.Image().Pix...)
+	// Hover the icon and let the motion start.
+	tt.Move(45, 45)
+	tt.Advance(24 * time.Millisecond)
+	if iconPixelDiff(rest, tt.Image().Pix) == 0 {
+		t.Fatal("hover did not start the icon animation")
+	}
+	// Trigger repeated rebuilds while the motion is in flight.
+	for i := 0; i < 8; i++ {
+		tt.ClickAt(80, 80)
+		tt.Advance(16 * time.Millisecond)
+	}
+	if clicks == 0 {
+		t.Fatal("test setup: rebuild clicks were not delivered")
+	}
+	tt.Advance(900 * time.Millisecond)
+	// Leaving still returns to the resting frame after all those passes.
+	tt.Move(190, 150)
+	tt.Advance(500 * time.Millisecond)
+	if d := iconPixelDiff(rest, tt.Image().Pix); d > 40 {
+		t.Fatalf("icon did not settle back to rest after rebuilds (%d pixels differ)", d)
+	}
+}
+
+func TestLucideIconHoverWithExitTransitionDoesNotPanic(t *testing.T) {
+	// Sending a draft message replaces the draft row with the real one: the
+	// old row exits through a Transition while its hover animation (and its
+	// paint-only Draw frames) may still be running. The exit copy keeps the
+	// old pass's Draw callbacks alive, so they must not touch that pass's
+	// expired Element handle. Mirror that with an icon inside a keyed row
+	// that is removed mid-hover.
+	visible := true
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Fill().Background(ui.RGB(255, 255, 255))
+		if visible {
+			ui.Row(c).Key("draft-row").Absolute().Left(30).Top(30).Size(80, 60).
+				Transition(ui.ElementTransition{Duration: 300 * time.Millisecond,
+					Exit: &ui.Motion{Collapse: true, Opacity: 0}}).Children(func() {
+				appIcon(c, iconArrowUp, 30, ui.RGB(24, 24, 27))
+			})
+		} else {
+			ui.Row(c).Key("sent-row").Absolute().Left(30).Top(30).Size(80, 60).Children(func() {
+				ui.Text(c, "sent").FontSize(12)
+			})
+		}
+		ui.Box(c).Key("send").Absolute().Left(140).Top(30).Size(40, 30).
+			Cursor(ui.CursorPointer).OnClick(func() { visible = false })
+	}, 200, 140)
+	tt.Move(45, 45)
+	tt.Advance(40 * time.Millisecond)
+	tt.ClickAt(160, 45)
+	for i := 0; i < 12; i++ {
+		tt.Advance(16 * time.Millisecond)
+	}
+	tt.Advance(400 * time.Millisecond)
 }

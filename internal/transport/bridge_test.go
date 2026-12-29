@@ -184,6 +184,12 @@ func TestFetchHistoryMappingAndInvalid(t *testing.T) {
 	if h.Messages[3].Status != model.StatusStopped {
 		t.Fatalf("incomplete status = %q", h.Messages[3].Status)
 	}
+	if !h.Messages[1].Completed || h.Messages[3].Completed {
+		t.Fatalf("completed flags: finished=%v incomplete=%v", h.Messages[1].Completed, h.Messages[3].Completed)
+	}
+	if h.Messages[1].NeedsContinue() {
+		t.Fatal("a FINISHED server answer must not ask to continue")
+	}
 	if h.Session.Title != "标题" || h.Session.UpdatedAt != 1700000000000 {
 		t.Fatalf("session = %+v", h.Session)
 	}
@@ -511,5 +517,266 @@ loop:
 	}
 	if got[2].Text != "答案" || got[2].FragTyp != "RESPONSE" {
 		t.Fatalf("frag = %+v", got[2])
+	}
+}
+
+// decodeStartStreamCall parses the arguments of
+// window.__deepmac.startStream(path, body, header) out of an eval expression.
+func decodeStartStreamCall(t *testing.T, code string) (path string, body map[string]any, header string) {
+	t.Helper()
+	i := strings.Index(code, "startStream(") + len("startStream(")
+	rest := code[i:]
+	dec := json.NewDecoder(strings.NewReader(rest))
+	if err := dec.Decode(&path); err != nil {
+		t.Errorf("decode path: %v (%s)", err, rest)
+		return
+	}
+	off := int(dec.InputOffset())
+	tail := strings.TrimSpace(rest[off:])
+	tail = strings.TrimPrefix(tail, ",")
+	rest = strings.TrimSpace(tail)
+	dec = json.NewDecoder(strings.NewReader(rest))
+	if err := dec.Decode(&body); err != nil {
+		t.Errorf("decode body: %v (%s)", err, rest)
+		return
+	}
+	off = int(dec.InputOffset())
+	tail = strings.TrimSpace(rest[off:])
+	if strings.HasPrefix(tail, ",") {
+		dec2 := json.NewDecoder(strings.NewReader(tail[1:]))
+		if err := dec2.Decode(&header); err != nil {
+			t.Errorf("decode header: %v (%s)", err, tail)
+		}
+	}
+	return
+}
+
+// collectStream drains a stream until EvEnd and returns the events.
+func collectStream(t *testing.T, s Stream) []StreamEvent {
+	t.Helper()
+	var got []StreamEvent
+	timeout := time.After(8 * time.Second)
+	for {
+		select {
+		case ev, ok := <-s.Events():
+			if !ok {
+				return got
+			}
+			got = append(got, ev)
+			if ev.Kind == EvEnd {
+				return got
+			}
+		case <-timeout:
+			t.Fatalf("timeout; got %d events: %+v", len(got), got)
+			return got
+		}
+	}
+}
+
+func TestContinueMatchesWebNoPoWHeader(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		path     string
+		body     map[string]any
+		header   string
+		poWAsked bool
+	)
+	tr := NewBridge()
+	tr.Attach(func(ctx context.Context, code string) (any, error) {
+		switch {
+		case strings.HasPrefix(code, "return (function"):
+			return "ok", nil
+		case strings.Contains(code, "powChallenge"):
+			mu.Lock()
+			poWAsked = true
+			mu.Unlock()
+			t.Errorf("continue must not request a PoW challenge: %s", code)
+			return `{"status":400,"net":false,"code":1}`, nil
+		case strings.Contains(code, "startStream("):
+			p, b, h := decodeStartStreamCall(t, code)
+			mu.Lock()
+			path, body, header = p, b, h
+			mu.Unlock()
+			return "7", nil
+		case strings.Contains(code, "pollStream("):
+			return `{"events":[{"t":"close"}],"done":true}`, nil
+		case strings.Contains(code, "stopStream("):
+			return "1", nil
+		default:
+			t.Errorf("unexpected eval code: %.120s", code)
+			return `{}`, nil
+		}
+	})
+	s, err := tr.Continue(context.Background(), ContinueRequest{SessionID: "s1", MessageID: "42"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	events := collectStream(t, s)
+	for _, ev := range events {
+		if ev.Kind == EvError {
+			t.Fatalf("unexpected error event: %+v", ev.Err)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if poWAsked {
+		t.Fatal("continue requested a PoW challenge")
+	}
+	if path != "/api/v0/chat/continue" {
+		t.Fatalf("path = %q", path)
+	}
+	if header != "" {
+		t.Fatalf("continue must not send X-DS-PoW-Response, header = %q", header)
+	}
+	if body["chat_session_id"] != "s1" || body["message_id"] != float64(42) || body["fallback_to_resume"] != true {
+		t.Fatalf("body = %v", body)
+	}
+}
+
+func TestRegenerateAndEditUseCompletionPoWTarget(t *testing.T) {
+	testSeed := deepSeekHashV1([]byte("fixedsalt_1700000000_1137"))
+	testChallenge := hex.EncodeToString(testSeed[:])
+	challengeReply := fmt.Sprintf(`{"status":200,"net":false,"code":0,"challenge":{"algorithm":"DeepSeekHashV1","challenge":"%s","salt":"fixedsalt","signature":"fixedsig","difficulty":200000,"expire_at":1700000000,"expire_after":2}}`, testChallenge)
+
+	cases := []struct {
+		name      string
+		path      string
+		start     func(*BridgeTransport) (Stream, error)
+		bodyCheck func(map[string]any) bool
+	}{
+		{
+			name: "regenerate",
+			path: "/api/v0/chat/regenerate",
+			start: func(b *BridgeTransport) (Stream, error) {
+				return b.Regenerate(context.Background(), RegenerateRequest{SessionID: "s1", ChildMessageID: "55"})
+			},
+			bodyCheck: func(b map[string]any) bool {
+				return b["chat_session_id"] == "s1" && b["child_message_id"] == float64(55)
+			},
+		},
+		{
+			name: "edit_message",
+			path: "/api/v0/chat/edit_message",
+			start: func(b *BridgeTransport) (Stream, error) {
+				return b.EditMessage(context.Background(), EditRequest{SessionID: "s1", MessageID: "12", Prompt: "edited"})
+			},
+			bodyCheck: func(b map[string]any) bool {
+				return b["chat_session_id"] == "s1" && b["message_id"] == float64(12) && b["prompt"] == "edited"
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var (
+				mu         sync.Mutex
+				powTarget  string
+				path       string
+				body       map[string]any
+				header     string
+				powChecked bool
+			)
+			tr := NewBridge()
+			tr.Attach(func(ctx context.Context, code string) (any, error) {
+				switch {
+				case strings.HasPrefix(code, "return (function"):
+					return "ok", nil
+				case strings.Contains(code, "powChallenge"):
+					// The expression carries the requested target path.
+					mu.Lock()
+					powTarget = code
+					mu.Unlock()
+					if !strings.Contains(code, `"/api/v0/chat/completion"`) {
+						t.Errorf("PoW target must be the completion path: %s", code)
+					}
+					return challengeReply, nil
+				case strings.Contains(code, "startStream("):
+					p, b, h := decodeStartStreamCall(t, code)
+					mu.Lock()
+					path, body, header = p, b, h
+					mu.Unlock()
+					return "3", nil
+				case strings.Contains(code, "pollStream("):
+					return `{"events":[],"done":true}`, nil
+				case strings.Contains(code, "stopStream("):
+					return "1", nil
+				default:
+					t.Errorf("unexpected eval code: %.120s", code)
+					return `{}`, nil
+				}
+			})
+			s, err := tc.start(tr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			for _, ev := range collectStream(t, s) {
+				if ev.Kind == EvError {
+					t.Fatalf("unexpected error event: %+v", ev.Err)
+				}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			powChecked = powTarget != ""
+			if !powChecked {
+				t.Fatal("completion-like PoW challenge was not requested")
+			}
+			if path != tc.path {
+				t.Fatalf("path = %q, want %q", path, tc.path)
+			}
+			if !tc.bodyCheck(body) {
+				t.Fatalf("body = %v", body)
+			}
+			raw, err := base64.StdEncoding.DecodeString(header)
+			if err != nil {
+				t.Fatalf("pow header base64: %v (%q)", err, header)
+			}
+			var ph map[string]any
+			if err := json.Unmarshal(raw, &ph); err != nil {
+				t.Fatalf("pow header json: %v", err)
+			}
+			if ph["target_path"] != "/api/v0/chat/completion" || ph["answer"] != float64(1137) {
+				t.Fatalf("pow header = %v", ph)
+			}
+		})
+	}
+}
+
+func TestContinueRefusalIsTaggedAndNotVerification(t *testing.T) {
+	tr := NewBridge()
+	tr.Attach(func(ctx context.Context, code string) (any, error) {
+		switch {
+		case strings.HasPrefix(code, "return (function"):
+			return "ok", nil
+		case strings.Contains(code, "startStream("):
+			return "5", nil
+		case strings.Contains(code, "pollStream("):
+			return `{"events":[{"t":"error","status":200,"code":1}],"done":true}`, nil
+		case strings.Contains(code, "stopStream("):
+			return "1", nil
+		default:
+			t.Errorf("unexpected eval code: %.120s", code)
+			return `{}`, nil
+		}
+	})
+	s, err := tr.Continue(context.Background(), ContinueRequest{SessionID: "s1", MessageID: "42"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var gotErr *Error
+	for _, ev := range collectStream(t, s) {
+		if ev.Kind == EvError && ev.Err != nil {
+			gotErr = ev.Err
+		}
+	}
+	if gotErr == nil {
+		t.Fatal("expected an error event")
+	}
+	if gotErr.Op != "continue" || gotErr.Kind != ErrProtocol || gotErr.Code != 1 {
+		t.Fatalf("err = %+v", gotErr)
+	}
+	if NeedsVerifyPrompt(gotErr) {
+		t.Fatal("continue biz code 1 must not open the verification pane")
 	}
 }

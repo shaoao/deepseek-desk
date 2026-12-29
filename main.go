@@ -22,10 +22,12 @@ import (
 
 func main() {
 	// Soft heap cap: keep long sessions lean and return memory to macOS
-	// promptly after large previews or Mermaid diagrams are released. 48 MiB
-	// held the live heap (~23 MiB) with the same frame-build times as 64 MiB
-	// while cutting the resident heap by about 20 MB.
-	debug.SetMemoryLimit(48 << 20)
+	// promptly after large previews or Mermaid diagrams are released. With
+	// the eager math font and full-size brand icon gone the live heap sits
+	// near 15-20 MiB, so 32 MiB leaves enough GC headroom for smooth 60 fps
+	// streaming rebuilds while cutting resident heap well below the old
+	// 48 MiB cap. Idle moments also run debug.FreeOSMemory (memory.go).
+	debug.SetMemoryLimit(32 << 20)
 	version := flag.Bool("version", false, "print version and quit")
 	diag := flag.Bool("diag", false, "print local diagnostics directory and quit")
 	shot := flag.String("shot", "", "capture the main window to this PNG after -shot-delay")
@@ -39,6 +41,7 @@ func main() {
 	newChat := flag.Bool("new-chat", false, "open the empty new-chat state at launch (dev preview)")
 	settingsPop := flag.String("settings-pop", "", "appearance popover or updates sheet to open (dev preview)")
 	previewSession := flag.String("preview-session", "", "select this cached session at launch (dev preview)")
+	answerVersion := flag.Int("answer-version", -1, "show this 0-based answer version in previews (dev preview, -1 = newest)")
 	selectMode := flag.String("select-mode", "", "enter sidebar multi-select at launch (dev preview: empty|session id)")
 	openUsage := flag.Bool("open-usage", false, "open the usage modal for the latest assistant message (dev preview)")
 	openSearch := flag.Bool("open-search", false, "open the search modal with sample results (dev preview)")
@@ -112,6 +115,9 @@ func main() {
 		log.Printf("deepmac: %v", err)
 		os.Exit(1)
 	}
+	// Native system panels follow the interface language; set this before
+	// AppKit first resolves any localization in this process.
+	app.SyncNativeLanguage()
 	if *perfOut != "" {
 		app.SetPerfModeDev(true)
 	}
@@ -121,6 +127,9 @@ func main() {
 	mygo.App.WhenReady(func() {
 		if *previewSession != "" {
 			app.SelectSessionDev(*previewSession)
+		}
+		if *answerVersion >= 0 {
+			app.SetAnswerVersionDev(*answerVersion)
 		}
 		if *selectMode != "" {
 			seed := *selectMode

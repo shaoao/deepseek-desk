@@ -339,9 +339,13 @@ func (a *App) accentPickerOverlay(c *ui.Context, p palette, s model.Settings) {
 // and weight. Clicking records its bounds and opens the animated overlay.
 func (a *App) fontSelectButton(c *ui.Context, p palette, key, menu, label, value string, width float32, grow bool, onClick func(ui.Rect)) ui.Element {
 	open := a.fontMenuOpen == menu
+	sep := "："
+	if i18n.English() {
+		sep = ": "
+	}
 	btn := ui.Row(c).Key(key).Height(30).AlignItems(ui.Center).Gap(6).
 		Padding(0, 9).Radius(9).Cursor(ui.CursorPointer).
-		Label(label + "：" + value).Tooltip(label)
+		Label(label + sep + value).Tooltip(label)
 	if !p.paper {
 		btn.Border(1, p.border)
 	}
@@ -414,6 +418,9 @@ func (a *App) settingsFontRow(c *ui.Context, p palette, s model.Settings, code b
 		famKey, wKey = "font-code", "font-code-w"
 	}
 	famLabel := T("系统默认")
+	if code {
+		famLabel = T("Monaco（默认）")
+	}
 	if family != "" {
 		famLabel = family
 	}
@@ -625,7 +632,7 @@ func (a *App) fontMenuOverlay(c *ui.Context, p palette, s model.Settings) {
 					label := o.name
 					if label == "" {
 						if code {
-							label = T("系统等宽")
+							label = T("Monaco（默认）")
 						} else {
 							label = T("系统默认")
 						}
@@ -682,8 +689,9 @@ func (a *App) resetUpdatesSheet() {
 // set as a bold headline with the detail underneath, the way Apple's release
 // notes read: short title first, one quiet explanatory sentence second. Lines
 // without a short "：" prefix stay as a single paragraph.
-// releaseLabel keeps the release notes sheet in Chinese regardless of UI language.
-func releaseLabel(zh string) string { return zh }
+// releaseLabel translates the release-notes sheet chrome. Release note items
+// themselves stay as written; T falls back to the original text for them.
+func releaseLabel(zh string) string { return T(zh) }
 
 func releaseItemHead(item string) (head, body string) {
 	item = strings.TrimSpace(item)

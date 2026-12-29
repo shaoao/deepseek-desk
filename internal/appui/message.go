@@ -95,6 +95,11 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 					// springs so no frame rebuilds the full transcript view.
 					t0 := a.sendAnimAt
 					dur := sendAnimDuration(style)
+					bubbleRad := float32(18)
+					if p.paper {
+						bubbleRad = 11
+					}
+					seed := uint32(0xB00 + rowKey*13)
 					bubble.Draw(func(pt *ui.Painter, r ui.Rect) {
 						if sendAnimFromComposer(style) && r.W > 2 && r.H > 2 {
 							// Remember the bubble's full laid-out box (a tall bubble
@@ -102,8 +107,15 @@ func (a *App) renderUser(c *ui.Context, p palette, snap service.Snapshot, m mode
 							// overlay can land exactly on it.
 							a.sendBubbleRect = r
 						}
-						sendAnimBackground(pt, r, p, style, t0, dur, 18)
+						sendAnimBackground(pt, r, p, style, t0, dur, bubbleRad)
 					}).DrawOver(func(pt *ui.Painter, r ui.Rect) {
+						if p.paper {
+							// Paint the hand-drawn note treatment throughout the
+							// send animation, fading in with the fill, so the
+							// fresh bubble is hand-drawn from its first frame
+							// instead of turning into pen and ink ~1s later.
+							handPaintBubble(pt, p, r, 11, seed, handLineNormal, sendAnimHandAlpha(style, t0, dur))
+						}
 						sendAnimForeground(pt, r, p, style, t0, dur, text)
 					})
 				} else if p.paper {
@@ -249,27 +261,59 @@ func (a *App) submitEditText(snap service.Snapshot, m model.Message, text string
 }
 
 func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m model.Message, rowKey int) {
+	a.preservePreviousStats(m)
 	trace := hasTrace(m)
 	raw := model.VisibleAssistantText(m.Text(), m.Status == model.StatusStream)
 	hasText := hasVisibleText(raw)
 	live := m.Status == model.StatusStream && snap.Streaming
 	ls := float32(snap.Settings.LetterSpacing)
 
-	compareMode := 0
-	if m.AltAnswer != nil && !live {
-		compareMode = a.compareMode[m.ID]
+	// Every regenerated answer stays reachable through the version pager at
+	// the left of the action bar: Previous (oldest first) followed by the
+	// live answer. While streaming, the live answer is always the one shown.
+	vers := answerVersions(m)
+	sel := len(vers) - 1
+	latest := true
+	if !live && len(vers) > 1 {
+		sel = a.answerVersionSel(m.ID, len(vers))
+		latest = sel == len(vers)-1
+	} else if live && len(vers) > 1 {
+		// While a (re)generated answer streams, the newest version is shown;
+		// record that choice so the pager stays on the newest once the stream
+		// finishes instead of snapping back to an older version the user was
+		// looking at before regenerating.
+		if a.answerVer == nil {
+			a.answerVer = map[string]int{}
+		}
+		if a.answerVerTotal == nil {
+			a.answerVerTotal = map[string]int{}
+		}
+		a.answerVer[m.ID] = sel
+		a.answerVerTotal[m.ID] = len(vers)
+		if a.verFades != nil {
+			delete(a.verFades, m.ID)
+		}
 	}
-	maxW := float32(760)
-	if compareMode == 2 {
-		maxW = 1080
+	// Sequential version fade: while the outgoing page is still fading out,
+	// keep drawing it; the new version replaces it only once it is gone.
+	fadeOut := false
+	dispSel := sel
+	if !live && len(vers) > 1 {
+		if st := a.verFades[m.ID]; st != nil && st.phase == 1 && st.from >= 0 && st.from < len(vers) {
+			dispSel = st.from
+			fadeOut = true
+			latest = dispSel == len(vers)-1
+		}
 	}
+	view := vers[dispSel]
+
 	ui.Row(c).Key(fmt.Sprintf("arow-%d", rowKey)).FillWidth().Justify(ui.Center).Children(func() {
-		ui.Column(c).Grow(1).MaxWidth(maxW).Gap(9).Children(func() {
+		ui.Column(c).Grow(1).MaxWidth(760).Gap(9).Children(func() {
 			// The status capsule is intentionally omitted for a calmer,
 			// minimal transcript. The copy action stays on the 已思考 line
 			// when there is a trace, and on a slim right-aligned row when the
 			// answer has no thinking block.
-			if !trace && (hasText || trace) {
+			if latest && !trace && hasText {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
 					ui.Spacer(c)
 					copied := a.copiedID == m.ID && m.ID != ""
@@ -281,56 +325,351 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 				})
 			}
 
-			if m.AltAnswer != nil && !live {
-				a.renderCompareBar(c, p, snap, m)
-				if mode := a.compareMode[m.ID]; mode == 1 {
-					a.renderAltAnswer(c, p, snap, m, m.AltAnswer, 0)
-					return
-				} else if mode == 2 {
-					ui.Row(c).FillWidth().Gap(16).AlignItems(ui.Start).Children(func() {
-						a.renderComparePane(c, p, snap, m, false)
-						a.renderComparePane(c, p, snap, m, true)
-					})
-					return
+			renderBody := func() {
+				if trace {
+					a.renderTrace(c, p, snap, m, live, hasText, rowKey)
 				}
-			}
-			if trace {
-				a.renderTrace(c, p, snap, m, live, hasText, rowKey)
-			}
-			if hasText {
-				a.mdRefMsg = m
-				a.mdCtx = c
-				if live {
-					src := trimPartialRef(streamingSafeSource(raw))
-					md := markdown.Stream(c, a.refSource(m.ID, src), &a.md)
-					if ls != 0 {
-						md.LetterSpacing(ls)
-					}
-				} else if a.isSpeaking(m.ID) || (a.readDemoMsg == m.ID && !a.readDemoAt.IsZero()) {
-					a.renderReadingAnswer(c, p, m, ls)
-				} else {
-					md := markdown.View(c, a.refSource(m.ID, raw), &a.md)
-					if ls != 0 {
-						md.LetterSpacing(ls)
+				if hasText {
+					a.mdRefMsg = m
+					a.mdCtx = c
+					if live {
+						src := trimPartialRef(streamingSafeSource(raw))
+						md := markdown.Stream(c, a.refSource(m.ID, src), &a.md)
+						if ls != 0 {
+							md.LetterSpacing(ls)
+						}
+					} else if a.isSpeaking(m.ID) || (a.readDemoMsg == m.ID && !a.readDemoAt.IsZero()) {
+						a.renderReadingAnswer(c, p, m, ls)
+					} else {
+						md := markdown.View(c, a.refSource(m.ID, raw), &a.md)
+						if ls != 0 {
+							md.LetterSpacing(ls)
+						}
 					}
 				}
-			}
-			if live && !a.isSpeaking(m.ID) {
-				a.organizingLine(c, p, snap, m, hasText, trace, true)
-			} else if !live && !snap.Streaming && latestAssistantID(snap) == m.ID &&
-				(snap.MemoryActivity == "writing" || hasMemoryNotice(snap)) {
-				a.organizingLine(c, p, snap, m, hasText, trace, false)
-			}
-			a.renderAnswerIssue(c, p, snap, m, live)
+				if live && !a.isSpeaking(m.ID) {
+					a.organizingLine(c, p, snap, m, hasText, trace, true)
+				} else if !live && !snap.Streaming && latestAssistantID(snap) == m.ID &&
+					(snap.MemoryActivity == "writing" || hasMemoryNotice(snap)) {
+					a.organizingLine(c, p, snap, m, hasText, trace, false)
+				}
+				a.renderAnswerIssue(c, p, snap, m, live)
 
-			if snap.Settings.ShowStats && (live || hasText || trace) {
-				a.renderStats(c, p, snap, m, live)
+				if snap.Settings.ShowStats && (live || hasText || trace) {
+					a.renderStats(c, p, snap, m, live)
+				}
+				if !live && (hasText || trace || m.Status == model.StatusError) {
+					a.renderActionsFor(c, p, snap, m, m, sel, len(vers))
+				}
 			}
-			if !live && (hasText || trace || m.Status == model.StatusError) {
-				a.renderActions(c, p, snap, m)
+			// renderPrevBody shows an earlier version with the same action
+			// bar as the live answer (pager, copy, like/dislike, read aloud,
+			// share, usage, sources). Only actions that need a server message
+			// id are disabled for locally synthesised history snapshots.
+			renderPrevBody := func() {
+				src := model.VisibleAssistantText(view.Text(), false)
+				hasPrevText := hasVisibleText(src)
+				if hasTrace(*view) {
+					a.renderTrace(c, p, snap, *view, false, hasPrevText, rowKey)
+				}
+				if hasPrevText {
+					a.mdRefMsg = *view
+					a.mdCtx = c
+					if a.isSpeaking(view.ID) || (a.readDemoMsg == view.ID && !a.readDemoAt.IsZero()) {
+						a.renderReadingAnswer(c, p, *view, ls)
+					} else {
+						md := markdown.View(c, a.refSource(view.ID, src), &a.md)
+						if ls != 0 {
+							md.LetterSpacing(ls)
+						}
+					}
+				} else {
+					ui.Text(c, T("（此回答没有正文内容）")).FontSize(12).TextColor(p.faint)
+				}
+				if snap.Settings.ShowStats && (hasPrevText || hasTrace(*view)) {
+					a.renderStats(c, p, snap, *view, false)
+				}
+				a.renderActionsFor(c, p, snap, m, *view, sel, len(vers))
+			}
+			if len(vers) <= 1 {
+				renderBody()
+				return
+			}
+			// The outer container keeps one identity across versions so the
+			// answer's top edge never moves. The page node keeps a stable key
+			// too: its opacity fades the old content out completely first, and
+			// only then is the new version swapped in and faded back up, so the
+			// two answers never overlap on screen.
+			ui.Column(c).Key("ansv:" + m.ID).FillWidth().Gap(9).Children(func() {
+				page := ui.Column(c).Key("ansv-page:" + m.ID).FillWidth().Gap(9)
+				target := float32(1)
+				anim := motionCrossfadeIn
+				if fadeOut {
+					target = 0
+					anim = motionCrossfadeOut
+				}
+				page.Opacity(page.AnimateTo("ver-fade", target, anim))
+				page.Children(func() {
+					if latest {
+						renderBody()
+					} else {
+						renderPrevBody()
+					}
+				})
+			})
+		})
+	})
+}
+
+// answerVersions lists a message's regenerated answers oldest first, with
+// the live message last. Previous is the current history; AltAnswer keeps
+// old cached transcripts (written before version history existed) readable.
+func answerVersions(m model.Message) []*model.Message {
+	cur := m
+	cur.AltAnswer = nil
+	cur.Previous = nil
+	if len(m.Previous) > 0 {
+		out := make([]*model.Message, 0, len(m.Previous)+1)
+		for _, p := range m.Previous {
+			if p != nil {
+				out = append(out, p)
+			}
+		}
+		if len(out) == 0 {
+			return []*model.Message{&cur}
+		}
+		return append(out, &cur)
+	}
+	if m.AltAnswer != nil {
+		return []*model.Message{m.AltAnswer, &cur}
+	}
+	return []*model.Message{&cur}
+}
+
+// preservePreviousStats carries the finished generation sample (speed,
+// tokens, elapsed) of the live answer onto its newest archived version
+// snapshot as soon as a regeneration starts. The live id's sample is
+// overwritten when the new answer finishes, so without this copy paging back
+// to an earlier version would lose its token stats. Snapshots created by
+// collapsing server branches keep their own server ids (no ":vN" suffix);
+// they already carry their usage breakdown and are left alone here.
+func (a *App) preservePreviousStats(m model.Message) {
+	if m.Status != model.StatusStream || len(m.Previous) == 0 {
+		return
+	}
+	snap := m.Previous[len(m.Previous)-1]
+	if snap == nil || snap.ID == "" {
+		return
+	}
+	if !strings.HasSuffix(snap.ID, fmt.Sprintf(":v%d", len(m.Previous))) {
+		return
+	}
+	if _, ok := a.genStats[snap.ID]; ok {
+		return
+	}
+	g, ok := a.genStats[m.ID]
+	if !ok || g.Speed <= 0 || g.Elapsed <= 0 {
+		return
+	}
+	g.MessageID = snap.ID
+	if a.genStats == nil {
+		a.genStats = map[string]model.GenerationStat{}
+	}
+	a.genStats[snap.ID] = g
+	if a.store != nil {
+		_ = a.store.UpsertGenerationStat(g)
+	}
+}
+
+// answerVersionSel returns the version index shown for a message. A changed
+// version count (a fresh regeneration appended or finished) snaps back to
+// the newest answer; otherwise the user's last choice sticks.
+func (a *App) answerVersionSel(id string, total int) int {
+	if a.answerVer == nil {
+		a.answerVer = map[string]int{}
+	}
+	if a.answerVerTotal == nil {
+		a.answerVerTotal = map[string]int{}
+	}
+	sel, ok := a.answerVer[id]
+	if !ok || a.answerVerTotal[id] != total {
+		sel = total - 1
+		a.answerVer[id] = sel
+		a.answerVerTotal[id] = total
+		if a.verFades != nil {
+			delete(a.verFades, id)
+		}
+	}
+	if sel < 0 {
+		sel = 0
+	}
+	if sel >= total {
+		sel = total - 1
+		a.answerVer[id] = sel
+	}
+	return sel
+}
+
+// answerSwitchDir reports which way the pager last moved for a message:
+// +1 forward (toward newer answers), -1 back, 0 when never moved.
+func (a *App) answerSwitchDir(id string) int {
+	if a.answerVerDir == nil {
+		return 0
+	}
+	return a.answerVerDir[id]
+}
+
+// versionFade tracks one sequential version switch: phase 1 renders the
+// outgoing version (from) while its opacity animates down to zero; once that
+// finishes phase 2 swaps to the new version (to) and fades it in.
+type versionFade struct {
+	from, to int
+	phase    int
+	token    int
+}
+
+// setAnswerVersion switches a message to another answer version. The switch
+// runs a sequential fade: the current page fades out in place, then the
+// chosen version fades in. Viewing an earlier version never scrolls the chat
+// list: it holds the exact place it was at.
+func (a *App) setAnswerVersion(id string, idx, dir int) {
+	if a.answerVer == nil {
+		a.answerVer = map[string]int{}
+	}
+	if a.answerVerDir == nil {
+		a.answerVerDir = map[string]int{}
+	}
+	from := a.answerVer[id]
+	if st := a.verFades[id]; st != nil {
+		if st.phase == 1 {
+			from = st.from
+		} else {
+			from = st.to
+		}
+	}
+	a.answerVer[id] = idx
+	a.answerVerDir[id] = dir
+	if from != idx {
+		a.beginVersionFade(id, from, idx)
+	} else if a.verFades != nil {
+		// Back on the version already on screen: cancel any pending fade.
+		delete(a.verFades, id)
+	}
+	// Switching versions — in either direction — freezes the transcript in
+	// place: no follow-the-end and no bottom re-alignment, so the pager never
+	// moves the content. Following resumes on sending, streaming, or 回到底部.
+	a.listNoGlideUntil = time.Now().Add(motionCrossfadeOut.Duration + motionCrossfadeIn.Duration + 60*time.Millisecond)
+	a.list.FollowAnimation = nil
+	a.holdTranscriptVersion(id)
+	a.redraw()
+}
+
+// holdTranscriptVersion freezes the transcript where it is while the user
+// browses answer versions: FollowEnd off so it never re-pins the bottom,
+// and HoldTail so a shorter version leaves blank space below instead of
+// shifting the rows down.
+func (a *App) holdTranscriptVersion(id string) {
+	a.verHoldMsg = id
+	a.list.FollowEnd = false
+	a.list.HoldTail = true
+	a.list.HoldPlace()
+}
+
+// beginVersionFade starts the fade-out phase for id and schedules the swap to
+// the incoming version once the outgoing page has fully faded out.
+func (a *App) beginVersionFade(id string, from, to int) {
+	if a.verFades == nil {
+		a.verFades = map[string]*versionFade{}
+	}
+	a.verFadeSeq++
+	st := &versionFade{from: from, to: to, phase: 1, token: a.verFadeSeq}
+	a.verFades[id] = st
+	tok := st.token
+	time.AfterFunc(motionCrossfadeOut.Duration, func() { a.versionFadeSwapIn(id, tok) })
+}
+
+// versionFadeSwapIn runs on the UI thread when the fade-out finished: it
+// swaps the page to the target version, holds the list in place for earlier
+// versions (or pins it to the end for the newest one), and starts fade-in.
+func (a *App) versionFadeSwapIn(id string, token int) {
+	a.runOnUI(func() { a.applyVersionFadeSwap(id, token) })
+}
+
+// applyVersionFadeSwap is the UI-thread half of versionFadeSwapIn.
+func (a *App) applyVersionFadeSwap(id string, token int) {
+	st := a.verFades[id]
+	if st == nil || st.token != token || st.phase != 1 {
+		return
+	}
+	st.phase = 2
+	a.listNoGlideUntil = time.Now().Add(motionCrossfadeIn.Duration + 60*time.Millisecond)
+	a.list.FollowAnimation = nil
+	a.holdTranscriptVersion(id)
+	a.redraw()
+	time.AfterFunc(motionCrossfadeIn.Duration, func() {
+		a.runOnUI(func() {
+			if cur := a.verFades[id]; cur != nil && cur.token == token && cur.phase == 2 {
+				delete(a.verFades, id)
 			}
 		})
 	})
+}
+
+// answerPager draws the compact "‹ 2 / 2 ›" version pager that sits at the
+// far left of the action bar whenever an answer has earlier regenerations.
+func (a *App) answerPager(c *ui.Context, p palette, id string, sel, total int) {
+	if total < 2 {
+		return
+	}
+	ui.Row(c).Key("anspager:" + id).Height(26).Shrink(0).AlignItems(ui.Center).Gap(0).Children(func() {
+		a.versionArrow(c, p, "ver-prev:"+id, true, sel <= 0, func() {
+			a.setAnswerVersion(id, sel-1, -1)
+		})
+		ui.Text(c, fmt.Sprintf("%d / %d", sel+1, total)).FontSize(12).FontWeight(540).
+			LineHeight(1).TextColor(p.muted).MaxLines(1).Padding(0, 7)
+		a.versionArrow(c, p, "ver-next:"+id, false, sel >= total-1, func() {
+			a.setAnswerVersion(id, sel+1, 1)
+		})
+		ui.Box(c).Width(4)
+	})
+}
+
+// versionArrow is the small chevron button flanking the version counter.
+func (a *App) versionArrow(c *ui.Context, p palette, key string, left, disabled bool, onClick func()) ui.Element {
+	tip := T("下一个回答")
+	if left {
+		tip = T("上一个回答")
+	}
+	btn := ui.Box(c).Key(key).Size(22, 24).Radius(6).Center().
+		Cursor(ui.CursorPointer).Label(tip)
+	if disabled {
+		btn.Disabled(true)
+	} else {
+		btn.Tooltip(tip).OnClick(onClick)
+	}
+	hovered, pressed := btn.Hovered(), btn.Pressed()
+	bgT := ui.Transparent
+	fgT := p.muted
+	if disabled {
+		fgT = p.faint
+	} else if hovered {
+		bgT = p.surfaceHov
+		fgT = p.text
+	}
+	bg := btn.AnimateColor("vbg", bgT, motionHover)
+	fg := btn.AnimateColor("vfg", fgT, motionHover)
+	sc := btn.AnimateTo("vpress", pressScale(pressed && !disabled), motionPress)
+	btn.Background(bg).Scale(sc, sc).Opacity(pickF(disabled, 0.42, 1))
+	if p.paper && hovered && !disabled {
+		handOutline(btn, p, 8, handSeed(key), handLineSoft)
+	}
+	btn.Children(func() {
+		ic := appIcon(c, iconChevron, 14, fg)
+		if left {
+			ic.Rotate(180)
+		}
+	})
+	return btn
 }
 
 // latestAssistantID returns the id of the newest assistant message in snap.
@@ -545,120 +884,6 @@ func shimmeringStatusText(c *ui.Context, p palette, label string) {
 	})
 }
 
-// renderCompareBar shows the 新回答 / 旧回答 / 并排 switch above a
-// regenerated answer when "重新生成时保留对比" preserved the previous answer.
-func (a *App) renderCompareBar(c *ui.Context, p palette, snap service.Snapshot, m model.Message) {
-	mode := a.compareMode[m.ID]
-	ui.Row(c).Key("cmp-bar:" + m.ID).AlignItems(ui.Center).Gap(8).Height(26).Children(func() {
-		ui.Row(c).Height(24).Padding(0, 8).Radius(7).Background(p.surfaceHov).
-			AlignItems(ui.Center).Justify(ui.Center).Gap(4).Children(func() {
-			appIcon(c, iconSpark, 11, p.accent)
-			ui.Text(c, T("重新生成对比")).FontSize(11.5).FontWeight(560).
-				LineHeight(1).TextColor(p.muted).MaxLines(1)
-		})
-		labels := []string{T("新回答"), T("旧回答"), T("并排")}
-		for i, label := range labels {
-			idx := i
-			active := mode == idx
-			// Row (not Box) keeps the label on one line, vertically centered
-			// inside the 24pt pill and clipped to the same height as 并排.
-			btn := ui.Row(c).Key(fmt.Sprintf("cmp-%s-%d", m.ID, idx)).Height(24).
-				Padding(0, 10).Radius(7).AlignItems(ui.Center).Justify(ui.Center).
-				Cursor(ui.CursorPointer).Label(label).OnClick(func() {
-				if a.compareMode == nil {
-					a.compareMode = map[string]int{}
-				}
-				a.compareMode[m.ID] = idx
-				a.redraw()
-			})
-			bgT := ui.Transparent
-			fgT := p.muted
-			if active {
-				bgT = p.accent
-				fgT = ui.Hex("#ffffff")
-			} else if btn.Hovered() {
-				bgT = p.surfaceHov
-				fgT = p.text
-			}
-			btn.Background(btn.AnimateColor("cmp-bg", bgT, motionHover))
-			fg := btn.AnimateColor("cmp-fg", fgT, motionHover)
-			btn.Children(func() {
-				ui.Text(c, label).FontSize(11.5).FontWeight(540).LineHeight(1).
-					TextColor(fg).MaxLines(1)
-			})
-		}
-		ui.Spacer(c)
-		ui.Text(c, T("旧回答为只读快照，可随时切回新回答继续操作")).FontSize(10.5).
-			LineHeight(1).TextColor(p.faint).MaxLines(1)
-	})
-}
-
-func (a *App) renderAltAnswer(c *ui.Context, p palette, snap service.Snapshot, m model.Message, alt *model.Message, rowKey int) {
-	if alt == nil {
-		return
-	}
-	ui.Column(c).Key(fmt.Sprintf("alt-%s", m.ID)).FillWidth().Gap(6).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.Text(c, T("旧回答")).FontSize(11.5).FontWeight(600).TextColor(p.muted)
-			ui.Spacer(c)
-			copied := a.copiedID == alt.ID && alt.ID != ""
-			a.actionButton(c, p, actionOpts{
-				key: fmt.Sprintf("alt-copy-%d", rowKey), icon: pickIcon(copied, iconCheck, iconCopy),
-				active: copied, tip: pickText(copied, T("已复制旧回答"), T("复制旧回答")),
-				onClick: func() {
-					ac := alt.Clone()
-					if ac.ID == "" {
-						ac.ID = m.ID + ":old"
-					}
-					a.copyMessage(ac)
-				},
-			})
-		})
-		a.mdRefMsg = *alt
-		a.mdCtx = c
-		md := markdown.View(c, a.refSource(m.ID+":alt", model.VisibleAssistantText(alt.Text(), false)), &a.md)
-		md.LetterSpacing(float32(snap.Settings.LetterSpacing))
-	})
-}
-
-func (a *App) renderComparePane(c *ui.Context, p palette, snap service.Snapshot, m model.Message, old bool) {
-	ui.Column(c).Grow(1).Gap(8).Children(func() {
-		tag := T("新回答")
-		body := m
-		key := m.ID
-		source := model.VisibleAssistantText(m.Text(), false)
-		if old && m.AltAnswer != nil {
-			tag = T("旧回答")
-			body = *m.AltAnswer
-			key = m.ID + ":old"
-			source = model.VisibleAssistantText(m.AltAnswer.Text(), false)
-		}
-		ui.Row(c).AlignItems(ui.Center).Height(18).Gap(6).Children(func() {
-			ui.Box(c).Size(6, 6).Radius(3).Background(pick(old, p.faint, p.accent))
-			ui.Text(c, tag).FontSize(12).FontWeight(620).LineHeight(1).
-				TextColor(pick(old, p.muted, p.text)).MaxLines(1)
-			ui.Spacer(c)
-		})
-		box := ui.Column(c).FillWidth().Background(p.bg).Radius(12).
-			Padding(10, 12).Gap(6)
-		if p.paper {
-			handOutline(box, p, 12, 0xAA71, handLineSoft)
-		} else {
-			box.Border(1, p.hairline)
-		}
-		box.Children(func() {
-			if source == "" {
-				ui.Text(c, T("（此回答没有正文内容）")).FontSize(12).TextColor(p.faint)
-				return
-			}
-			a.mdRefMsg = body
-			a.mdCtx = c
-			md := markdown.View(c, a.refSource(key, source), &a.md)
-			md.LetterSpacing(float32(snap.Settings.LetterSpacing))
-		})
-	})
-}
-
 type statAnimState struct {
 	tokens  float32
 	speed   float32
@@ -678,11 +903,11 @@ type statAnimState struct {
 	live         bool
 	saved        bool // final numbers already written to the 7-day local store
 
-	// clock accumulates only active generation time. Wall-clock gaps from
-	// macOS sleep or the app being suspended are ignored, so a short reply
-	// can never come back showing 1362 seconds.
-	clock   float64
-	clockAt time.Time
+	// idleContentLen records the answer's content length while idle so a
+	// later change (server history healing a stale partial, or a fresh
+	// version being selected) discards measurements from other content.
+	idleContentLen int
+	idleContentSet bool
 }
 
 type statSample struct {
@@ -835,10 +1060,13 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 	}
 	st := a.statAnim[m.ID]
 	if st == nil {
-		// Rehydrate a persisted sample (kept on disk for 7 days) so switching
+		// Rehydrate a persisted sample (kept on disk for 15 days) so switching
 		// conversations or restarting still shows the original speed, tokens
 		// and elapsed time for that answer.
-		if g, ok := a.genStats[m.ID]; ok && g.Speed > 0 && g.Elapsed > 0 &&
+		// Samples written by older builds used a UI frame clock that
+		// under-counted elapsed time (showing 500-3000 tok/s); ignore those
+		// impossible speeds instead of resurrecting them.
+		if g, ok := a.genStats[m.ID]; ok && g.Speed > 0 && g.Elapsed > 0 && g.Speed <= 250 &&
 			time.Since(time.UnixMilli(g.CreatedAt)) <= model.GenerationStatDays*24*time.Hour {
 			st = &statAnimState{
 				tokens: float32(g.Tokens), speed: float32(g.Speed), elapsed: float32(g.Elapsed),
@@ -872,6 +1100,27 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 	if totalTokens <= 0 && !live {
 		return
 	}
+	contentLen := 0
+	for _, f := range m.Fragments {
+		switch f.Type {
+		case model.FragThink, model.FragRequest, model.FragResponse, model.FragTemplate:
+			contentLen += len(f.Content)
+		}
+	}
+	if !live && st.idleContentSet && st.idleContentLen != contentLen {
+		// The answer changed while sitting idle (a stale partial answer was
+		// healed from server history): drop the previous stream's speed and
+		// elapsed instead of showing them over different content.
+		st.tokens, st.speed, st.elapsed = 0, 0, 0
+		st.hasRate, st.live, st.saved = false, false, false
+		st.finalSpeed, st.finalElapsed, st.finalExact = 0, 0, false
+		st.rateWindow, st.rateEMA = nil, 0
+	}
+	if live {
+		st.idleContentSet = false
+	} else {
+		st.idleContentLen, st.idleContentSet = contentLen, true
+	}
 	saveStat := func(tokens int64) {
 		if m.ID == "" || isLocalMessage(m.ID) || a.store == nil {
 			return
@@ -891,53 +1140,46 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 	}
 	targetElapsed := float64(0)
 	targetSpeed := float64(0)
+	streamEndedHere := snap.StreamEndID != "" && snap.StreamEndID == m.ID
 	if live {
-		if !st.live {
-			st.clock = 0
-			st.clockAt = time.Time{}
+		if !st.live && st.saved {
+			// Regenerating streams the new answer into the same message id:
+			// drop the replaced answer's saved sample so the fresh stream is
+			// measured and persisted under that id instead of inheriting it.
+			// preservePreviousStats already copied the old sample to the
+			// archived version snapshot earlier in this frame.
+			st.tokens, st.speed, st.elapsed = 0, 0, 0
+			st.hasRate, st.saved = false, false
+			st.finalSpeed, st.finalElapsed, st.finalExact = 0, 0, false
+			st.rateWindow, st.rateEMA = nil, 0
 		}
-		if st.clockAt.IsZero() {
-			st.clockAt = now
-		} else if dtc := now.Sub(st.clockAt).Seconds(); dtc > 0 {
-			st.clockAt = now
-			// Normal frames are milliseconds apart; a multi-second gap is a
-			// sleep/suspend. Count only a small tick for it so the timer stays
-			// an honest measure of active generation time.
-			if dtc > 3 {
-				dtc = 0.25
+		// Elapsed time is the real wall-clock duration of the stream, the
+		// same basis the server used, instead of a sum of UI frame gaps
+		// (which collapsed long replies into a fraction of their time and
+		// produced bogus 1,000+ tok/s speeds).
+		start := snap.StreamStartedAt
+		if start.IsZero() {
+			if s0 := a.statStart[m.ID]; !s0.IsZero() {
+				start = s0
+			} else {
+				a.statStart[m.ID] = now
+				start = now
 			}
-			st.clock += dtc
 		}
-		targetElapsed = st.clock
+		targetElapsed = now.Sub(start).Seconds()
 		if targetElapsed < 0.1 {
 			targetElapsed = 0.1
 		}
-		// Record a token sample only when the count actually changes, plus a
-		// trailing sample so a stall ages old samples out of the window.
-		n := len(st.rateWindow)
-		if n == 0 || outTokens > st.rateWindow[n-1].tokens || now.Sub(st.rateWindow[n-1].at) > 250*time.Millisecond {
-			st.rateWindow = append(st.rateWindow, statSample{at: now, tokens: outTokens})
-			cutoff := now.Add(-statRateWindow - 500*time.Millisecond)
-			drop := 0
-			for drop < len(st.rateWindow)-2 && st.rateWindow[drop].at.Before(cutoff) {
-				drop++
-			}
-			if drop > 0 {
-				st.rateWindow = append(st.rateWindow[:0], st.rateWindow[drop:]...)
-			}
-		}
-		targetSpeed = measureTokenRate(st.rateWindow, now)
-		if targetSpeed <= 0 && targetElapsed > 0.2 && outTokens > 0 {
+		// Honest average output rate: output tokens over true elapsed time.
+		// The final exact usage count replaces the streaming estimate when
+		// the usage breakdown lands.
+		if outTokens > 0 {
 			targetSpeed = outTokens / targetElapsed
 		}
+		st.finalElapsed = targetElapsed
 		if targetSpeed > 0 {
-			if st.rateEMA <= 0 {
-				st.rateEMA = targetSpeed
-			} else {
-				st.rateEMA = st.rateEMA*0.55 + targetSpeed*0.45
-			}
-			targetSpeed = st.rateEMA
 			st.finalSpeed = targetSpeed
+			st.finalExact = exactOut > 0
 			st.hasRate = true
 		}
 		st.live = true
@@ -945,18 +1187,19 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 		if st.live {
 			st.live = false
 			st.rateWindow = nil
-			// Freeze the active elapsed time and report a consistent average:
-			// exact output tokens divided by the measured generation time.
-			st.clockAt = time.Time{}
-			if st.clock > 0.05 {
-				st.finalElapsed = st.clock
-			} else if start := a.statStart[m.ID]; !start.IsZero() {
-				st.finalElapsed = now.Sub(start).Seconds()
-			} else if st.elapsed > 0 {
-				st.finalElapsed = float64(st.elapsed)
+			elapsed := st.finalElapsed
+			if streamEndedHere && !snap.StreamEndedAt.IsZero() && !snap.StreamEndStarted.IsZero() {
+				if d := snap.StreamEndedAt.Sub(snap.StreamEndStarted).Seconds(); d > 0.05 {
+					elapsed = d
+				}
+			} else if s0 := a.statStart[m.ID]; !s0.IsZero() {
+				if d := now.Sub(s0).Seconds(); d > 0.05 {
+					elapsed = d
+				}
 			}
-			if st.finalElapsed > 0.15 && outTokens > 0 {
-				st.finalSpeed = outTokens / st.finalElapsed
+			st.finalElapsed = elapsed
+			if elapsed > 0.15 && outTokens > 0 {
+				st.finalSpeed = outTokens / elapsed
 				st.finalExact = exactOut > 0
 			}
 		}
@@ -970,26 +1213,13 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 				saveStat(int64(math.Round(targetTokens)))
 			}
 		}
-		if st.finalSpeed > 0.1 && outTokens > 0 {
-			// A previously persisted sample from an older build could contain
-			// wall-clock time inflated by sleep/stale streaming. An elapsed time
-			// far beyond output-tokens ÷ speed cannot be real; clamp it back to
-			// the plausible active duration.
-			plausible := outTokens / st.finalSpeed
-			if plausible > 0.15 && st.finalElapsed > plausible*1.7+3 {
-				st.finalElapsed = plausible
-				st.elapsed = float32(plausible)
-				if st.saved && !a.statStart[m.ID].IsZero() {
-					st.saved = false
-				}
-			}
-		}
 		if st.finalSpeed > 0 {
 			targetSpeed = st.finalSpeed
 			st.hasRate = true
 		}
 		targetElapsed = st.finalElapsed
-		if !st.saved && !a.statStart[m.ID].IsZero() && m.ID != "" && !isLocalMessage(m.ID) && a.store != nil {
+		if !st.saved && st.finalSpeed > 0 && (streamEndedHere || !a.statStart[m.ID].IsZero()) &&
+			m.ID != "" && !isLocalMessage(m.ID) && a.store != nil {
 			saveStat(int64(math.Round(targetTokens)))
 			st.saved = true
 		}
@@ -1054,7 +1284,10 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 		// shown. Keep one decimal extra of precision while live.
 		if live && targetElapsed > 0.2 && outTokens > 0 {
 			sep()
-			speed := targetSpeed
+			speed := float64(st.speed)
+			if speed <= 0 {
+				speed = targetSpeed
+			}
 			if speed <= 0 {
 				speed = outTokens / targetElapsed
 			}

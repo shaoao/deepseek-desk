@@ -320,7 +320,7 @@ func (a *App) finishCaptcha(gen int, token string) {
 		}
 		win.Update(func() {
 			if err == nil && a.svc.RetryAfterVerify() {
-				a.showToast(T("验证通过，已重新发送刚才的消息"))
+				a.showToast(T("验证通过，已自动继续生成"))
 				return
 			}
 			a.svc.ClearVerify()

@@ -3,6 +3,7 @@ package model
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // openCallRe matches a line that ends inside a call expression, like
@@ -41,6 +42,11 @@ func (m Message) NeedsContinue() bool {
 	if strings.TrimSpace(m.Issue) != "" {
 		return true
 	}
+	// A stream that ended cleanly is authoritative: never second-guess it from
+	// the text (code answers can contain lone triple-backtick runs, etc.).
+	if m.Completed {
+		return false
+	}
 	return AnswerLooksTruncated(m.Text())
 }
 
@@ -53,17 +59,34 @@ func AnswerLooksTruncated(text string) bool {
 	if t == "" {
 		return false
 	}
-	fences := 0
-	for _, line := range strings.Split(t, "\n") {
+	lines := strings.Split(t, "\n")
+	// Track the fence delimiter properly: a fence only closes with at least
+	// as many of the same character as opened it, so triple backticks inside
+	// a longer (or differently marked) code fence no longer flip the parity.
+	inFence := false
+	var fenceChar byte
+	fenceLen := 0
+	for _, line := range lines {
 		s := strings.TrimSpace(line)
-		if strings.HasPrefix(s, "```") || strings.HasPrefix(s, "~~~") {
-			fences++
+		n := 0
+		for n < len(s) && (s[n] == '`' || s[n] == '~') {
+			n++
+		}
+		if !inFence {
+			if n >= 3 {
+				inFence = true
+				fenceChar = s[0]
+				fenceLen = n
+			}
+			continue
+		}
+		if n >= fenceLen && s[0] == fenceChar && strings.TrimSpace(s[n:]) == "" {
+			inFence = false
 		}
 	}
-	if fences%2 == 1 {
+	if inFence {
 		return true
 	}
-	lines := strings.Split(t, "\n")
 	last := strings.TrimSpace(lines[len(lines)-1])
 	if last == "" {
 		return false
@@ -71,6 +94,13 @@ func AnswerLooksTruncated(text string) bool {
 	for _, suf := range []string{"=", "=>", "->", "&&", "||"} {
 		if strings.HasSuffix(last, suf) {
 			return true
+		}
+	}
+	// Only treat a dangling call as truncation on an ASCII code tail; prose
+	// lines (CJK, full-width punctuation, inline code quotes) are complete.
+	for _, r := range last {
+		if r >= utf8.RuneSelf {
+			return false
 		}
 	}
 	return openCallRe.MatchString(last)

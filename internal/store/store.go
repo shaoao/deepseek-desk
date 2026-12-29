@@ -134,18 +134,20 @@ func migrate(db *sql.DB) error {
 // messageMeta is the extra per-message metadata persisted alongside the
 // fragments (server feedback, regeneration/edit permissions, usage).
 type messageMeta struct {
-	Feedback              string          `json:"feedback,omitempty"`
-	BanEdit               bool            `json:"ban_edit,omitempty"`
-	BanRegenerate         bool            `json:"ban_regenerate,omitempty"`
-	AccumulatedTokenUsage int64           `json:"accumulated_token_usage,omitempty"`
-	UsageBreakdown        json.RawMessage `json:"usage_breakdown,omitempty"`
-	ThinkingEnabled       bool            `json:"thinking_enabled,omitempty"`
-	SearchEnabled         bool            `json:"search_enabled,omitempty"`
-	SearchTriggered       bool            `json:"search_triggered,omitempty"`
-	FinishReason          string          `json:"finish_reason,omitempty"`
-	Issue                 string          `json:"issue,omitempty"`
-	IssueKind             string          `json:"issue_kind,omitempty"`
-	AltAnswer             *model.Message  `json:"alt_answer,omitempty"`
+	Feedback              string           `json:"feedback,omitempty"`
+	BanEdit               bool             `json:"ban_edit,omitempty"`
+	BanRegenerate         bool             `json:"ban_regenerate,omitempty"`
+	AccumulatedTokenUsage int64            `json:"accumulated_token_usage,omitempty"`
+	UsageBreakdown        json.RawMessage  `json:"usage_breakdown,omitempty"`
+	ThinkingEnabled       bool             `json:"thinking_enabled,omitempty"`
+	SearchEnabled         bool             `json:"search_enabled,omitempty"`
+	SearchTriggered       bool             `json:"search_triggered,omitempty"`
+	FinishReason          string           `json:"finish_reason,omitempty"`
+	Issue                 string           `json:"issue,omitempty"`
+	IssueKind             string           `json:"issue_kind,omitempty"`
+	Completed             bool             `json:"completed,omitempty"`
+	AltAnswer             *model.Message   `json:"alt_answer,omitempty"`
+	Previous              []*model.Message `json:"previous,omitempty"`
 }
 
 func encodeMeta(m model.Message) string {
@@ -153,13 +155,13 @@ func encodeMeta(m model.Message) string {
 		Feedback: m.Feedback, BanEdit: m.BanEdit, BanRegenerate: m.BanRegenerate,
 		AccumulatedTokenUsage: m.AccumulatedTokenUsage, UsageBreakdown: m.UsageBreakdown,
 		ThinkingEnabled: m.ThinkingEnabled, SearchEnabled: m.SearchEnabled, SearchTriggered: m.SearchTriggered,
-		FinishReason: m.FinishReason, Issue: m.Issue, IssueKind: m.IssueKind,
-		AltAnswer: m.AltAnswer,
+		FinishReason: m.FinishReason, Issue: m.Issue, IssueKind: m.IssueKind, Completed: m.Completed,
+		AltAnswer: m.AltAnswer, Previous: m.Previous,
 	}
 	if mm.Feedback == "" && !mm.BanEdit && !mm.BanRegenerate && mm.AccumulatedTokenUsage == 0 &&
 		len(mm.UsageBreakdown) == 0 && !mm.ThinkingEnabled && !mm.SearchEnabled && !mm.SearchTriggered &&
-		mm.FinishReason == "" && mm.Issue == "" && mm.IssueKind == "" &&
-		mm.AltAnswer == nil {
+		mm.FinishReason == "" && mm.Issue == "" && mm.IssueKind == "" && !mm.Completed &&
+		mm.AltAnswer == nil && len(mm.Previous) == 0 {
 		return ""
 	}
 	b, err := json.Marshal(mm)
@@ -188,7 +190,9 @@ func decodeMeta(raw string, m *model.Message) {
 	m.FinishReason = mm.FinishReason
 	m.Issue = mm.Issue
 	m.IssueKind = mm.IssueKind
+	m.Completed = mm.Completed
 	m.AltAnswer = mm.AltAnswer
+	m.Previous = mm.Previous
 }
 
 // Close closes the database.

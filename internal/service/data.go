@@ -64,3 +64,22 @@ func (s *Service) HistoryExportStatus(ctx context.Context) (transport.ExportInfo
 	}
 	return dm.ExportStatus(ctx)
 }
+
+// LoginDevices lists the devices currently signed in to the account.
+func (s *Service) LoginDevices(ctx context.Context) ([]transport.LoginDevice, error) {
+	dm, ok := s.tr.(transport.DeviceManager)
+	if !ok {
+		return nil, errDataUnsupported
+	}
+	return dm.ListLoginDevices(ctx)
+}
+
+// RevokeLoginDevice signs one device out remotely and returns the server's
+// AuthTokenRevokeErrorCode (0 OK, 1 current device, 2 protected).
+func (s *Service) RevokeLoginDevice(ctx context.Context, tokenID string) (int, error) {
+	dm, ok := s.tr.(transport.DeviceManager)
+	if !ok {
+		return -1, errDataUnsupported
+	}
+	return dm.RevokeLoginDevice(ctx, tokenID)
+}

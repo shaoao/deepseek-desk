@@ -320,3 +320,61 @@ func TestIncompleteStreamKeepsServerIssueAndContinueClearsIt(t *testing.T) {
 		t.Fatalf("continued text = %q", got.Text())
 	}
 }
+
+func TestContinueRefusalShowsCannotContinueWithoutVerifyLoop(t *testing.T) {
+	ft := &fakeTransport{user: model.User{ID: "u1"}}
+	ftr := &featureTransport{fakeTransport: ft}
+	svc, _ := newTestService(t, ft)
+	svc = New(svc.st, ftr)
+	seedSession(svc, "s1",
+		model.Message{ID: "10", Role: model.RoleUser, Status: model.StatusOK, Fragments: []model.Fragment{{Type: model.FragRequest, Content: "hi"}}},
+		model.Message{ID: "11", ParentID: "10", Role: model.RoleAssistant, Status: model.StatusStopped, Error: "已停止生成",
+			Fragments: []model.Fragment{{Type: model.FragResponse, Content: "前半段"}}},
+	)
+	if !svc.ContinueGeneration("s1", "11") {
+		t.Fatal("ContinueGeneration returned false")
+	}
+	waitFor(t, "continue stream", func() bool {
+		ftr.mu.Lock()
+		defer ftr.mu.Unlock()
+		return len(ftr.streams) == 1
+	})
+	ftr.mu.Lock()
+	stream := ftr.streams[0]
+	ftr.mu.Unlock()
+	stream.ch <- transport.StreamEvent{Kind: transport.EvError, Err: &transport.Error{Kind: transport.ErrProtocol, Op: "continue", Status: 200, Code: 1}}
+	stream.ch <- transport.StreamEvent{Kind: transport.EvEnd}
+	waitFor(t, "continue refusal reconciled", func() bool {
+		msgs := svc.MessagesFor("s1")
+		return len(msgs) == 2 && msgs[1].IssueKind == "cannot_continue" && !svc.Streaming()
+	})
+
+	snap := svc.Snapshot()
+	if snap.VerifyRequired || snap.NoticeKind == "verify" || strings.Contains(snap.Notice, "安全验证") {
+		t.Fatalf("continue refusal must not raise the verification prompt: %+v", snap)
+	}
+	msgs := svc.MessagesFor("s1")
+	m := msgs[1]
+	if m.Status != model.StatusError || m.IssueKind != "cannot_continue" {
+		t.Fatalf("continue refusal message = status:%s issueKind:%s err:%q issue:%q", m.Status, m.IssueKind, m.Error, m.Issue)
+	}
+	if !strings.Contains(m.Issue, "无法继续生成") || m.Issue != m.Error {
+		t.Fatalf("issue/error text = issue:%q error:%q", m.Issue, m.Error)
+	}
+	if !m.NeedsContinue() {
+		t.Fatal("refused answer should still render the problem banner")
+	}
+	// The banner swaps to 重新生成 based on IssueKind; a fresh continue clears it.
+	if !svc.ContinueGeneration("s1", "11") {
+		t.Fatal("second ContinueGeneration returned false")
+	}
+	waitFor(t, "second continue stream", func() bool {
+		ftr.mu.Lock()
+		defer ftr.mu.Unlock()
+		return len(ftr.streams) == 2
+	})
+	msgs = svc.MessagesFor("s1")
+	if msgs[1].IssueKind != "" || msgs[1].Status != model.StatusStream {
+		t.Fatalf("retry did not clear the refusal: %+v", msgs[1])
+	}
+}

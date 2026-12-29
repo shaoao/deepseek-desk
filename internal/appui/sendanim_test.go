@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestSendAnimStylesAreCompleteAndUnique(t *testing.T) {
@@ -199,4 +201,69 @@ func TestSendPathClampsOverlappingSource(t *testing.T) {
 func saDist(a, b saPoint) float32 {
 	dx, dy := a.x-b.x, a.y-b.y
 	return float32(math.Sqrt(float64(dx*dx + dy*dy)))
+}
+
+func TestSendAnimHandDrawFadesInWithFill(t *testing.T) {
+	// The hand-drawn pencil outline must ride the same fade as the bubble
+	// fill so a freshly sent note is drawn by hand from its first visible
+	// frame, instead of showing a plain rounded fill and switching over a
+	// second later.
+	for _, st := range sendAnimStyles {
+		if st.ID == noneSendAnimID || st.ID == randomSendAnimID {
+			continue
+		}
+		dur := sendAnimDuration(st.ID)
+		// Before the fill starts, neither fill nor ink should show.
+		if a := sendAnimFillAlpha(st.ID, 0); a != 0 {
+			t.Errorf("%s: fill alpha at t=0 = %v, want 0", st.ID, a)
+		}
+		// At the end of the animation both are fully present.
+		if a := sendAnimFillAlpha(st.ID, 1); a != 1 {
+			t.Errorf("%s: fill alpha at t=1 = %v, want 1", st.ID, a)
+		}
+		t0 := time.Now().Add(-dur - 10*time.Millisecond)
+		if a := sendAnimHandAlpha(st.ID, t0, dur); a != 1 {
+			t.Errorf("%s: hand alpha after finish = %v, want 1", st.ID, a)
+		}
+		// Find where the fill is half faded in; the ink fades on the same curve.
+		midT := float32(-1)
+		for step := 1; step < 1000; step++ {
+			p := float32(step) / 1000
+			if a := sendAnimFillAlpha(st.ID, p); a >= 0.25 && a <= 0.75 {
+				midT = p
+				break
+			}
+		}
+		if midT < 0 {
+			t.Fatalf("%s: fill alpha never passes through a partial fade", st.ID)
+		}
+		mid := time.Now().Add(-time.Duration(float64(dur) * float64(midT)))
+		got := sendAnimHandAlpha(st.ID, mid, dur)
+		if got <= 0.05 || got >= 0.95 {
+			t.Errorf("%s: hand alpha mid-fade = %v, want a partial fade", st.ID, got)
+		}
+	}
+}
+
+func TestHandPaintBubbleDrawsAtPartialAlpha(t *testing.T) {
+	p := paperPalette()
+	render := func(alpha float32) []byte {
+		tt := ui.NewTester(func(c *ui.Context) {
+			ui.Box(c).Fill().Background(p.bg)
+			ui.Box(c).Absolute().Left(20).Top(20).Size(180, 64).Draw(func(pt *ui.Painter, r ui.Rect) {
+				handPaintBubble(pt, p, r, 11, 0xB00, handLineNormal, alpha)
+			})
+		}, 220, 110)
+		return append([]byte(nil), tt.Image().Pix...)
+	}
+	none, half, full := render(0), render(0.5), render(1)
+	if iconPixelDiff(none, half) == 0 {
+		t.Fatal("hand-drawn outline did not show at half opacity")
+	}
+	if iconPixelDiff(half, full) == 0 {
+		t.Fatal("hand-drawn outline did not deepen from half to full opacity")
+	}
+	if iconPixelDiff(none, full) == 0 {
+		t.Fatal("hand-drawn outline never painted")
+	}
 }

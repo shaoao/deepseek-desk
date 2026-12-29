@@ -404,6 +404,24 @@ func sendAnimElapsed(t0 time.Time, dur time.Duration) (float32, bool) {
 	return float32(elapsed) / float32(dur), true
 }
 
+// sendAnimFillAlpha is how visible the bubble's own fill is at progress t.
+// The hand-drawn outline fades in on the same curve.
+func sendAnimFillAlpha(style string, t float32) float32 {
+	switch normalizeSendAnim(style) {
+	case "lift":
+		return saSmoothstep(0.66, 0.76, t)
+	case "beam":
+		return saSmoothstep(0.44, 0.64, t)
+	case "ribbon":
+		return saSmoothstep(0.78, 0.86, t)
+	case "feather":
+		return saSmoothstep(0, 0.24, t)
+	case "confetti":
+		return saSmoothstep(0, 0.10, t)
+	}
+	return 1
+}
+
 // sendAnimBackground paints the bubble's own fill and any behind-bubble glow.
 // The bubble element itself is background-less while its animation is running,
 // giving exact frame-by-frame control over alpha and scale.
@@ -423,32 +441,30 @@ func sendAnimBackground(pt *ui.Painter, r ui.Rect, p palette, style string, t0 t
 		// The travelling bubble/wipe is painted by the window-level overlay
 		// directly above the real bubble; hand off to this element fill at
 		// the exact handoff beat so the switch is invisible.
-		var a, tint float32
+		a := sendAnimFillAlpha(style, t)
+		var tint float32
 		switch style {
 		case "lift":
 			// Element fill is complete before the overlay's flying bubble
 			// starts fading out, so the crossfade reveals the same colour.
-			a = saSmoothstep(0.66, 0.76, t)
 			tint = 0.10 * (1 - saSmoothstep(0.46, 0.72, t))
 		case "beam":
-			a = saSmoothstep(0.44, 0.64, t)
 			tint = 0.20 * (1 - saSmoothstep(0.44, 0.76, t))
 		case "ribbon":
-			a = saSmoothstep(0.78, 0.86, t)
 			tint = 0.16 * (1 - saSmoothstep(0.52, 0.82, t))
 		}
 		if a > 0.002 {
 			pt.Fill(r, p.userBubble.Mix(p.accent, tint).Alpha(a), rad)
 		}
 	case "feather":
-		a := saSmoothstep(0, 0.24, t)
+		a := sendAnimFillAlpha(style, t)
 		tint := 0.10 * (1 - saSmoothstep(0, 0.55, t))
 		pt.Fill(r, p.userBubble.Mix(p.accent, tint).Alpha(a), rad)
 		if sa := (1 - saSmoothstep(0, 0.45, t)) * 0.22; sa > 0.002 {
 			pt.Stroke(r, p.accent.Alpha(sa), rad, 1.1)
 		}
 	case "confetti":
-		a := saSmoothstep(0, 0.10, t)
+		a := sendAnimFillAlpha(style, t)
 		tint := 0.20 * (1 - saSmoothstep(0, 0.36, t))
 		pt.Fill(r, p.userBubble.Mix(p.accent, tint).Alpha(a), rad)
 		if t < 0.32 {
@@ -459,6 +475,18 @@ func sendAnimBackground(pt *ui.Painter, r ui.Rect, p palette, style string, t0 t
 	default:
 		pt.Fill(r, p.userBubble, rad)
 	}
+}
+
+// sendAnimHandAlpha returns how strongly the hand-drawn bubble treatment
+// should be painted at the current moment. It shares the fill's fade-in so
+// the pen outline appears together with the bubble and stays at full ink
+// once the animation has finished.
+func sendAnimHandAlpha(style string, t0 time.Time, dur time.Duration) float32 {
+	t, running := sendAnimElapsed(t0, dur)
+	if !running {
+		return 1
+	}
+	return sendAnimFillAlpha(style, t)
 }
 
 // sendAnimForeground paints effects that sit on the bubble around it

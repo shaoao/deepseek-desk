@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.73"
+const Version = "0.6.74"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -242,6 +242,7 @@ type App struct {
 	devicesLoaded    bool
 	devicesErr       bool
 	devicesSeq       int
+	deviceQueueGen   int
 	deviceListScroll ui.ScrollState
 	deviceConfirm    string
 	deviceQueue      []string

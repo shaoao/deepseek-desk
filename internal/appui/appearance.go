@@ -793,7 +793,11 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 					ui.Text(c, fmt.Sprintf(releaseLabel("共 %d 个版本"), len(filteredReleaseNotes(a.updatesRange)))).
 						FontSize(11.5).FontWeight(500).TextColor(p.faint)
 				})
-				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+				if p.paper {
+					handRule(c, p, 0xA1C)
+				} else {
+					ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+				}
 
 				// Timeline list, lazily paged by version.
 				ui.Scroll(c).Key("updates-scroll").FillWidth().Grow(1).TrackScroll(&a.updatesScroll).Children(func() {
@@ -890,7 +894,11 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 								}
 							})
 							if i < len(notes)-1 || a.updatesShown < len(allNotes) {
-								ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+								if p.paper {
+									handRule(c, p, 0xA1D+uint32(i))
+								} else {
+									ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+								}
 							}
 						}
 

@@ -475,9 +475,14 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 		}
 		panel := ui.Column(c).Key("search-card").Width(680).MaxWidthPercent(92).
 			Height(h).MaxHeightPercent(84).Background(p.surface).
-			Border(1, p.borderStrong).Radius(14).Clip().
+			Radius(14).Clip().
 			Shadow(0, 24, 64, 0, shadowColor(p, 0.45*t)).
 			Opacity(clamp01((t - 0.12) / 0.88))
+		if p.paper {
+			handOutline(panel, p, 14, 0x5EA0, handLineStrong)
+		} else {
+			panel.Border(1, p.borderStrong)
+		}
 		sc := 0.97 + 0.03*t
 		panel.Scale(sc, sc)
 		panel.OnClick(func() {})
@@ -488,7 +493,12 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 				Padding(0, 12, 0, 12).Children(func() {
 				field := ui.Row(c).Key("search-field").Grow(1).Height(38).
 					AlignItems(ui.Center).Gap(8).Padding(0, 10, 0, 10).
-					Border(1, p.border).Radius(10)
+					Radius(10)
+				if p.paper {
+					handOutline(field, p, 10, 0x5EA1, handLineSoft)
+				} else {
+					field.Border(1, p.border)
+				}
 				field.Children(func() {
 					appIcon(c, iconSearch, 16, p.muted).Shrink(0)
 					input := ui.TextInputBase(c, &a.searchQuery).Grow(1).Height(26).
@@ -546,15 +556,21 @@ func (a *App) searchOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 						tintCol = p.bg.Mix(p.accent, clamp01(kb*0.025))
 					}
 					field.Background(field.AnimateColor("search-tint", tintCol, motionInputFocus))
-					borderTarget := p.border
-					if field.Hovered() || kb > 0.001 {
-						borderTarget = p.accent.Alpha(clamp01(0.28 + 0.10*kb))
+					if !p.paper {
+						borderTarget := p.border
+						if field.Hovered() || kb > 0.001 {
+							borderTarget = p.accent.Alpha(clamp01(0.28 + 0.10*kb))
+						}
+						field.BorderColor(field.AnimateColor("search-border", borderTarget, motionInputFocus))
 					}
-					field.BorderColor(field.AnimateColor("search-border", borderTarget, motionInputFocus))
 					iconButton(c, p, iconX, 26, T("关闭搜索"), func() { a.closeSearch() })
 				})
 			})
-			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			if p.paper {
+				handRule(c, p, 0x5EA2)
+			} else {
+				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			}
 			// Trigger a debounced query when the input text changes.
 			if a.searchOpen && a.searchQuery != a.searchLast {
 				a.searchLast = a.searchQuery

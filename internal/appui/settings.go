@@ -1014,10 +1014,7 @@ func (a *App) settingsAccount(c *ui.Context, p palette, snap service.Snapshot) {
 		})
 
 		a.settingsItem(c, p, T("用量与额度"), func() {
-			ui.Column(c).FillWidth().Gap(6).Children(func() {
-				ui.Text(c, T("今日消耗")).FontSize(12).FontWeight(620).LetterSpacing(0.3).TextColor(p.faint)
-				a.renderUsageLedger(c, p)
-			})
+			a.renderUsageLedger(c, p)
 		})
 
 		a.settingsItem(c, p, T("退出登录"), func() {

@@ -1355,6 +1355,7 @@ func (a *App) syncListSession(sessionID string) {
 	a.mdThink.ClearImageCache()
 	a.listSession = sessionID
 	a.verHoldMsg = ""
+	a.cancelVersionFades()
 	a.list.HoldTail = false
 	// Keep the citation-source and generation-stat caches across switches:
 	// re-running them for every message was part of the switching stutter,

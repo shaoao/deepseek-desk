@@ -60,6 +60,9 @@ func (a *App) enterMiniMode() {
 	a.batchExportOpen = false
 	a.lightboxOpen = false
 	a.closeHTMLPreviewPanel()
+	a.cancelVersionFades()
+	a.verHoldMsg = ""
+	a.list.HoldTail = false
 	a.miniMode = true
 	a.miniPinned = true
 	// While the frame animates, build only the lightweight mini shell (title
@@ -126,6 +129,8 @@ func (a *App) restoreMainFromMini() {
 	// half-open drawer, TTS session or stale mini list after restoring used to
 	// leave the next conversation switch in an inconsistent state.
 	a.stopRead()
+	a.cancelVersionFades()
+	a.verHoldMsg = ""
 	a.clearLightbox()
 	a.panelOpen = false
 	a.panelItems = nil
@@ -556,51 +561,70 @@ func (a *App) miniView(c *ui.Context) {
 							})
 						} else {
 							ui.Column(c).FillWidth().Gap(7).Children(func() {
-								live := m.Status == model.StatusStream
-								raw := model.VisibleAssistantText(m.Text(), live)
+								live := m.Status == model.StatusStream && snap.Streaming
+								vers := answerVersions(m)
+								curIdx := answerVersionCurrentIdx(vers, m.ID)
+								vsel := curIdx
+								if len(vers) > 1 {
+									if !live {
+										vsel = a.answerVersionSel(m.ID, len(vers), curIdx)
+									} else {
+										if a.answerVer == nil {
+											a.answerVer = map[string]int{}
+										}
+										if a.answerVerTotal == nil {
+											a.answerVerTotal = map[string]int{}
+										}
+										a.answerVer[m.ID] = curIdx
+										a.answerVerTotal[m.ID] = len(vers)
+										if a.verFades != nil {
+											delete(a.verFades, m.ID)
+										}
+									}
+								}
+								view := vers[vsel]
+								latest := vsel == curIdx
+								raw := model.VisibleAssistantText(view.Text(), live && latest)
 								hasAns := strings.TrimSpace(raw) != ""
-								hasTr := hasTrace(m)
+								hasTr := hasTrace(*view)
 								// The mini reader reuses the main transcript's full
 								// reasoning trace: collapsible header, left rail,
 								// search/open-page steps, memory status and copy
 								// action, without any heavy card background.
 								if hasTr {
-									a.renderTrace(c, p, snap, m, live, hasAns, rowIdx)
+									a.renderTrace(c, p, snap, *view, live && latest, hasAns, rowIdx)
 								}
 								if hasAns {
 									ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 										ui.Box(c).Size(5, 5).Radius(2.5).Background(p.accent)
 										ui.Text(c, T("DeepSeek")).FontSize(10.5).FontWeight(620).TextColor(p.muted)
-										if live {
+										if live && latest {
 											ui.Text(c, T("生成中")).FontSize(10).TextColor(p.accent)
 										}
 									})
-									a.mdRefMsg = m
+									a.mdRefMsg = *view
 									a.mdCtx = c
 									ls := float32(snap.Settings.LetterSpacing)
-									if a.isSpeaking(m.ID) || (a.readDemoMsg == m.ID && !a.readDemoAt.IsZero()) {
-										a.renderReadingAnswerSized(c, p, m, ls, 300)
+									if a.isSpeaking(view.ID) || (a.readDemoMsg == view.ID && !a.readDemoAt.IsZero()) {
+										a.renderReadingAnswerSized(c, p, *view, ls, 300)
 									} else {
-										md := markdown.View(c, a.refSource(m.ID, raw), &a.md)
+										md := markdown.View(c, a.refSource(view.ID, raw), &a.md)
 										if ls != 0 {
 											md.LetterSpacing(ls)
 										}
 									}
 								}
-								if live {
+								if live && latest {
 									a.organizingLine(c, p, snap, m, hasAns, hasTr, true)
 								}
-								a.renderAnswerIssue(c, p, snap, m, live)
-								if snap.Settings.ShowStats && (live || hasAns || hasTr) {
-									a.renderStats(c, p, snap, m, live)
+								if latest {
+									a.renderAnswerIssue(c, p, snap, m, live)
 								}
-								if !live && (hasAns || hasTr || m.Status == model.StatusError) {
-									vs := answerVersions(m)
-									vsel := len(vs) - 1
-									if len(vs) > 1 {
-										vsel = a.answerVersionSel(m.ID, len(vs))
-									}
-									a.renderActions(c, p, snap, m, vsel, len(vs))
+								if snap.Settings.ShowStats && (live || hasAns || hasTr) {
+									a.renderStats(c, p, snap, *view, live && latest)
+								}
+								if !live && (hasAns || hasTr || view.Status == model.StatusError) {
+									a.renderActionsFor(c, p, snap, m, *view, vsel, len(vers))
 								}
 							})
 						}

@@ -5,6 +5,7 @@ import (
 	"log"
 	"math"
 	"runtime/debug"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -269,26 +270,26 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 	ls := float32(snap.Settings.LetterSpacing)
 
 	// Every regenerated answer stays reachable through the version pager at
-	// the left of the action bar: Previous (oldest first) followed by the
-	// live answer. While streaming, the live answer is always the one shown.
+	// the left of the action bar. Versions are chronological (oldest first),
+	// and the server-selected current answer may be any of them when the
+	// current_message_id points at an older branch. While streaming, the live
+	// answer is always the one shown.
 	vers := answerVersions(m)
-	sel := len(vers) - 1
-	latest := true
+	curIdx := answerVersionCurrentIdx(vers, m.ID)
+	sel := curIdx
 	if !live && len(vers) > 1 {
-		sel = a.answerVersionSel(m.ID, len(vers))
-		latest = sel == len(vers)-1
+		sel = a.answerVersionSel(m.ID, len(vers), curIdx)
 	} else if live && len(vers) > 1 {
-		// While a (re)generated answer streams, the newest version is shown;
-		// record that choice so the pager stays on the newest once the stream
-		// finishes instead of snapping back to an older version the user was
-		// looking at before regenerating.
+		// While a (re)generated answer streams, the live answer is shown;
+		// record that choice so the pager stays on it once the stream
+		// finishes instead of snapping to something else.
 		if a.answerVer == nil {
 			a.answerVer = map[string]int{}
 		}
 		if a.answerVerTotal == nil {
 			a.answerVerTotal = map[string]int{}
 		}
-		a.answerVer[m.ID] = sel
+		a.answerVer[m.ID] = curIdx
 		a.answerVerTotal[m.ID] = len(vers)
 		if a.verFades != nil {
 			delete(a.verFades, m.ID)
@@ -302,10 +303,10 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 		if st := a.verFades[m.ID]; st != nil && st.phase == 1 && st.from >= 0 && st.from < len(vers) {
 			dispSel = st.from
 			fadeOut = true
-			latest = dispSel == len(vers)-1
 		}
 	}
 	view := vers[dispSel]
+	latest := dispSel == curIdx
 
 	ui.Row(c).Key(fmt.Sprintf("arow-%d", rowKey)).FillWidth().Justify(ui.Center).Children(func() {
 		ui.Column(c).Grow(1).MaxWidth(760).Gap(9).Children(func() {
@@ -421,15 +422,17 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 	})
 }
 
-// answerVersions lists a message's regenerated answers oldest first, with
-// the live message last. Previous is the current history; AltAnswer keeps
+// answerVersions lists a message's regenerated answers oldest first,
+// including the live message at its chronological position. Previous holds
+// the other branches from the server (or local snapshots); AltAnswer keeps
 // old cached transcripts (written before version history existed) readable.
 func answerVersions(m model.Message) []*model.Message {
 	cur := m
 	cur.AltAnswer = nil
 	cur.Previous = nil
+	var out []*model.Message
 	if len(m.Previous) > 0 {
-		out := make([]*model.Message, 0, len(m.Previous)+1)
+		out = make([]*model.Message, 0, len(m.Previous)+1)
 		for _, p := range m.Previous {
 			if p != nil {
 				out = append(out, p)
@@ -438,12 +441,34 @@ func answerVersions(m model.Message) []*model.Message {
 		if len(out) == 0 {
 			return []*model.Message{&cur}
 		}
-		return append(out, &cur)
+		out = append(out, &cur)
+	} else if m.AltAnswer != nil {
+		out = []*model.Message{m.AltAnswer, &cur}
+	} else {
+		return []*model.Message{&cur}
 	}
-	if m.AltAnswer != nil {
-		return []*model.Message{m.AltAnswer, &cur}
+	// Server siblings carry their real creation times. Local snapshots and
+	// legacy AltAnswer messages often share a timestamp (or have none), so a
+	// stable sort preserves their original order.
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].CreatedAt < out[j].CreatedAt
+	})
+	return out
+}
+
+// answerVersionCurrentIdx finds the live message's index in the chronological
+// version list. It is the server-selected answer, which is not necessarily
+// the newest one when current_message_id points at an older branch.
+func answerVersionCurrentIdx(vers []*model.Message, liveID string) int {
+	for i, v := range vers {
+		if v != nil && v.ID == liveID {
+			return i
+		}
 	}
-	return []*model.Message{&cur}
+	if len(vers) == 0 {
+		return 0
+	}
+	return len(vers) - 1
 }
 
 // preservePreviousStats carries the finished generation sample (speed,
@@ -481,19 +506,26 @@ func (a *App) preservePreviousStats(m model.Message) {
 	}
 }
 
-// answerVersionSel returns the version index shown for a message. A changed
-// version count (a fresh regeneration appended or finished) snaps back to
-// the newest answer; otherwise the user's last choice sticks.
-func (a *App) answerVersionSel(id string, total int) int {
+// answerVersionSel returns the version index shown for a message. current is
+// the index of the live/server-selected answer; a changed version count (a
+// fresh regeneration appended or finished) snaps back to the current answer,
+// otherwise the user's last choice sticks.
+func (a *App) answerVersionSel(id string, total, current int) int {
 	if a.answerVer == nil {
 		a.answerVer = map[string]int{}
 	}
 	if a.answerVerTotal == nil {
 		a.answerVerTotal = map[string]int{}
 	}
+	if current < 0 {
+		current = 0
+	}
+	if current >= total {
+		current = total - 1
+	}
 	sel, ok := a.answerVer[id]
 	if !ok || a.answerVerTotal[id] != total {
-		sel = total - 1
+		sel = current
 		a.answerVer[id] = sel
 		a.answerVerTotal[id] = total
 		if a.verFades != nil {
@@ -526,6 +558,17 @@ type versionFade struct {
 	from, to int
 	phase    int
 	token    int
+	session  string
+}
+
+// cancelVersionFades invalidates every pending fade callback. Call it when
+// the visible conversation changes (or the mini reader opens) so a timer
+// started in one session can never hold or scroll another session's list.
+func (a *App) cancelVersionFades() {
+	if len(a.verFades) > 0 {
+		a.verFades = map[string]*versionFade{}
+	}
+	a.verFadeSeq++
 }
 
 // setAnswerVersion switches a message to another answer version. The switch
@@ -549,6 +592,20 @@ func (a *App) setAnswerVersion(id string, idx, dir int) {
 	}
 	a.answerVer[id] = idx
 	a.answerVerDir[id] = dir
+	if from != idx {
+		// Switching pages while a voice answer is playing would leave audio
+		// running behind a page that no longer shows its stop control.
+		a.stopRead()
+	}
+	if a.miniMode {
+		// The mini reader renders its own list; switching versions there must
+		// not freeze or touch the main transcript behind it.
+		if a.verFades != nil {
+			delete(a.verFades, id)
+		}
+		a.redraw()
+		return
+	}
 	if from != idx {
 		a.beginVersionFade(id, from, idx)
 	} else if a.verFades != nil {
@@ -582,7 +639,7 @@ func (a *App) beginVersionFade(id string, from, to int) {
 		a.verFades = map[string]*versionFade{}
 	}
 	a.verFadeSeq++
-	st := &versionFade{from: from, to: to, phase: 1, token: a.verFadeSeq}
+	st := &versionFade{from: from, to: to, phase: 1, token: a.verFadeSeq, session: a.listSession}
 	a.verFades[id] = st
 	tok := st.token
 	time.AfterFunc(motionCrossfadeOut.Duration, func() { a.versionFadeSwapIn(id, tok) })
@@ -599,6 +656,10 @@ func (a *App) versionFadeSwapIn(id string, token int) {
 func (a *App) applyVersionFadeSwap(id string, token int) {
 	st := a.verFades[id]
 	if st == nil || st.token != token || st.phase != 1 {
+		return
+	}
+	if a.miniMode || st.session != a.listSession {
+		delete(a.verFades, id)
 		return
 	}
 	st.phase = 2

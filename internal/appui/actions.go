@@ -606,12 +606,14 @@ func (a *App) usageOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 			shadowA = 0.18
 		}
 		card := ui.Column(c).Key("usage-card").Width(460).MaxWidthPercent(90).
-			Background(p.surface).Border(1, p.borderStrong).Radius(20).
+			Background(p.surface).Radius(20).
 			Padding(22, 22, 18, 22).Gap(12).
 			Shadow(0, 24, 64, 0, ui.RGBA(0, 0, 0, shadowA*t)).
 			Opacity(clamp01((t - 0.12) / 0.88))
 		if p.paper {
 			handOutline(card, p, 18, 0xA5E, handLineStrong)
+		} else {
+			card.Border(1, p.borderStrong)
 		}
 		sc := 0.96 + 0.04*t
 		card.Scale(sc, sc)
@@ -656,7 +658,11 @@ func (a *App) usageOverlay(c *ui.Context, p palette, snap service.Snapshot) {
 					}
 				})
 			}
-			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			if p.paper {
+				handRule(c, p, 0xA5D)
+			} else {
+				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			}
 			ui.Column(c).FillWidth().Padding(0, 2, 0, 0).Gap(14).Children(func() {
 				a.usageBody(c, p, m, snap)
 			})
@@ -877,7 +883,11 @@ func (a *App) usageBody(c *ui.Context, p palette, m model.Message, snap service.
 	// Sections: each item is a compact 3-column metric row.
 	for si, sec := range u.Sections {
 		if si > 0 {
-			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			if p.paper {
+				handRule(c, p, 0xA5C+uint32(si))
+			} else {
+				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+			}
 		}
 		secTitle := strings.TrimSpace(sec.Title)
 		single := len(sec.Items) == 1 && secTitle != ""

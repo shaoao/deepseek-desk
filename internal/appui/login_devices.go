@@ -25,6 +25,7 @@ func (a *App) openLoginDevices() {
 	a.devicesOpen = true
 	a.deviceListScroll = ui.ScrollState{}
 	a.deviceConfirm = ""
+	a.deviceQueueGen++
 	a.deviceQueue = nil
 	a.deviceBusy = false
 	a.devices = nil
@@ -41,6 +42,7 @@ func (a *App) closeLoginDevices() {
 	}
 	a.devicesOpen = false
 	a.deviceConfirm = ""
+	a.deviceQueueGen++
 	a.deviceQueue = nil
 	a.deviceBusy = false
 	a.devicesSeq++
@@ -137,6 +139,7 @@ func (a *App) runDeviceQueue() {
 		return
 	}
 	id := a.deviceQueue[0]
+	gen := a.deviceQueueGen
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		code, err := a.svc.RevokeLoginDevice(ctx, id)
@@ -160,6 +163,16 @@ func (a *App) runDeviceQueue() {
 			return
 		}
 		win.Update(func() {
+			if a.deviceQueueGen != gen {
+				// The device manager was closed (or reopened) while the
+				// request was in flight. Never let this stale completion
+				// touch the new queue/list; if the panel is open again, a
+				// fresh list fetch will reflect the revoke if it finished.
+				if a.devicesOpen {
+					a.fetchLoginDevices()
+				}
+				return
+			}
 			out := a.deviceQueue[:0]
 			for _, q := range a.deviceQueue {
 				if q != id {

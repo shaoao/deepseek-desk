@@ -29,25 +29,31 @@ var (
 // citations are on screen at once.
 func refDestFor(msgID string, n int) string {
 	tok := base64.RawURLEncoding.EncodeToString([]byte(msgID))
-	return refDestPrefix + tok + "|" + strconv.Itoa(n)
+	return refDestPrefix + tok + "." + strconv.Itoa(n)
 }
 
 // parseRefDest decodes a synthetic citation destination into its message ID
-// and zero-based reference index.
+// and zero-based reference index. The separator is "." because "|" is a
+// Markdown table column delimiter: a pipe inside the link destination split
+// the cell and leaked the raw "deepmac-ref:" text into tables. A legacy "|"
+// form is still accepted for older in-memory sources.
 func parseRefDest(dest string) (msgID string, n int, ok bool) {
 	if !strings.HasPrefix(dest, refDestPrefix) {
 		return "", 0, false
 	}
 	rest := strings.TrimPrefix(dest, refDestPrefix)
-	bar := strings.LastIndexByte(rest, '|')
-	if bar < 0 {
+	sep := strings.LastIndexByte(rest, '.')
+	if sep < 0 {
+		sep = strings.LastIndexByte(rest, '|')
+	}
+	if sep < 0 {
 		return "", 0, false
 	}
-	v, err := strconv.Atoi(rest[bar+1:])
+	v, err := strconv.Atoi(rest[sep+1:])
 	if err != nil || v < 0 {
 		return "", 0, false
 	}
-	if b, err := base64.RawURLEncoding.DecodeString(rest[:bar]); err == nil {
+	if b, err := base64.RawURLEncoding.DecodeString(rest[:sep]); err == nil {
 		msgID = string(b)
 	}
 	return msgID, v, true
@@ -65,8 +71,17 @@ func rewriteCiteMarkers(msgID, src string) string {
 	if !hasCiteMarker(src) {
 		return src
 	}
-	tok := base64.RawURLEncoding.EncodeToString([]byte(msgID))
-	src = reRefMarker.ReplaceAllString(src, "[​]("+refDestPrefix+tok+"|$1)")
+	src = reRefMarker.ReplaceAllStringFunc(src, func(m string) string {
+		sub := reRefMarker.FindStringSubmatch(m)
+		if len(sub) != 2 {
+			return m
+		}
+		n, err := strconv.Atoi(sub[1])
+		if err != nil || n < 0 {
+			return m
+		}
+		return "[​](" + refDestFor(msgID, n) + ")"
+	})
 	if strings.Contains(src, "[citation:") {
 		src = reCiteMarker.ReplaceAllStringFunc(src, func(m string) string {
 			sub := reCiteMarker.FindStringSubmatch(m)
@@ -77,7 +92,7 @@ func rewriteCiteMarkers(msgID, src string) string {
 			if err != nil || n <= 0 {
 				return m
 			}
-			return "[​](" + refDestPrefix + tok + "|" + strconv.Itoa(n-1) + ")"
+			return "[​](" + refDestFor(msgID, n-1) + ")"
 		})
 	}
 	return src

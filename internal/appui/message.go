@@ -1331,7 +1331,7 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 	}
 
 	ui.Row(c).Key("stats:" + m.ID).AlignItems(ui.Center).Gap(6).Height(18).Children(func() {
-		appIcon(c, iconSpark, 11, p.muted)
+		appIcon(c, iconGauge, 11, p.muted)
 		first := true
 		sep := func() {
 			if !first {

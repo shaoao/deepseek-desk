@@ -48,6 +48,11 @@ func (a *App) syncSettingsIndices(s model.Settings) {
 	a.settingsSpeedIdx = nearestIdx(s.ReadSpeed, speedPresets)
 	a.settingsWidthIdx = nearestIdx(s.ContentWidth, widthPresets)
 	a.settingsSendAnimIdx = sendAnimIndex(s.SendAnim)
+	if s.StartupPage == model.StartupPageLast {
+		a.settingsStartup = 1
+	} else {
+		a.settingsStartup = 0
+	}
 }
 
 func (a *App) openSettings() {
@@ -272,6 +277,7 @@ var settingsSearchIndex = []settingsSearchItem{
 	{"appearance", "行间距", "行距 行间距 间距 排版 line height spacing"},
 	{"appearance", "字间距", "字距 字间距 字符间距 letter spacing tracking"},
 	{"appearance", "内容宽度", "宽度 边距 对话宽度 页面宽度 content width padding"},
+	{"chat", "启动页面", "启动 打开 首页 默认 页面 新对话 上次 恢复 startup launch open start page last new chat"},
 	{"chat", "回答语气", "语气 风格 吐槽 专业 幽默 温柔 tone style"},
 	{"chat", "内容渲染器", "渲染 卡片 图表 流程图 mermaid chart card 代码块 可视化 renderer"},
 	{"chat", "渲染器演示", "演示 示例 预览 renderer demo preview"},
@@ -581,6 +587,21 @@ func (a *App) settingsBodyTab(c *ui.Context, p palette, snap service.Snapshot, t
 	s := snap.Settings
 	switch tabID {
 	case "chat":
+		a.settingsItem(c, p, T("启动页面"), func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+				ui.Column(c).Grow(1).Gap(2).Children(func() {
+					ui.Text(c, T("启动页面")).FontSize(13.5).FontWeight(500).TextColor(p.text)
+					ui.Text(c, T("打开 DeepMac 时进入新对话，或回到上次关闭前所在的页面")).FontSize(11.5).LineHeight(1.4).TextColor(p.muted)
+				})
+				handSegmented(c, p, &a.settingsStartup, "startup", []string{T("新对话"), T("上次页面")}, func() {
+					page := model.StartupPageNew
+					if a.settingsStartup == 1 {
+						page = model.StartupPageLast
+					}
+					a.svc.PatchSettings(func(st *model.Settings) { st.StartupPage = page })
+				})
+			})
+		})
 		a.settingsItem(c, p, T("回答语气"), func() { a.settingsTonePicker(c, p, s) })
 		a.toggleRow(c, p, T("内容渲染器"), T("开启后将 mermaid / chart / card 代码块直接渲染为图表与交互卡片；html 代码块不受此开关影响，始终显示代码并可在点击「运行」后于默认浏览器打开预览（可联网、可交互）。"),
 			s.ContentRenderers, func(v bool) {

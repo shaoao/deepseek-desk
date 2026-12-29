@@ -11,7 +11,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-VERSION="0.6.74"
+VERSION="0.6.75"
 APP_VERSION="$(sed -n 's/^const Version = "\([^"]*\)"/\1/p' internal/appui/app.go | head -1)"
 PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' resources/Info.plist 2>/dev/null || true)"
 if [ "$APP_VERSION" != "$VERSION" ] || [ "$PLIST_VERSION" != "$VERSION" ]; then

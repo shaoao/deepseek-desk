@@ -144,8 +144,10 @@ func TestStartupShowsCacheAndKeepsLoginOnNetworkError(t *testing.T) {
 	if len(snap.Sessions) != 2 || !snap.Sessions[0].Draft || snap.Sessions[1].ID != "s1" {
 		t.Fatalf("sessions = %+v", snap.Sessions)
 	}
-	if snap.CurrentID != "s1" || len(snap.Messages) != 2 || snap.Messages[1].Text() != "旧回答" {
-		t.Fatalf("cached messages not shown: %+v", snap)
+	// Default startup page is the new-chat draft; cached sessions stay in
+	// the sidebar until the user opens one.
+	if snap.CurrentID != "" || len(snap.Messages) != 0 || !snap.Draft {
+		t.Fatalf("default startup should be a new chat: %+v", snap)
 	}
 	if snap.Auth.Status != model.AuthUnknown {
 		t.Fatalf("initial auth = %v", snap.Auth.Status)
@@ -155,8 +157,13 @@ func TestStartupShowsCacheAndKeepsLoginOnNetworkError(t *testing.T) {
 		t.Fatalf("auth = %v, want offline", got)
 	}
 	snap = svc.Snapshot()
-	if snap.Auth.Status != model.AuthOffline || len(snap.Messages) != 2 || snap.CurrentID != "s1" {
-		t.Fatalf("cache lost after offline check: %+v", snap)
+	if snap.Auth.Status != model.AuthOffline || snap.CurrentID != "" || !snap.Draft {
+		t.Fatalf("offline check changed startup page: %+v", snap)
+	}
+	svc.SelectSession("s1")
+	snap = svc.Snapshot()
+	if snap.CurrentID != "s1" || len(snap.Messages) != 2 || snap.Messages[1].Text() != "旧回答" {
+		t.Fatalf("cached messages not shown: %+v", snap)
 	}
 	if snap.NoticeKind != "warn" || !strings.Contains(snap.Notice, "本地缓存") {
 		t.Fatalf("notice = %q/%q", snap.NoticeKind, snap.Notice)
@@ -622,4 +629,39 @@ func TestFollowUpParentIgnoresReorderedTranscript(t *testing.T) {
 	// Drain the fake stream so the test does not leave a goroutine active.
 	close(fs.ch)
 	waitFor(t, "turn finalized", func() bool { return !svc.Streaming() })
+}
+
+func TestStartupPageLastRestoresLastPage(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "cache.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	_ = st.UpsertSessions([]model.Session{
+		{ID: "s1", Title: "上上次", UpdatedAt: 1700000000000},
+		{ID: "s2", Title: "最新", UpdatedAt: 1700000002000},
+	})
+	_ = st.ReplaceMessages("s1", []model.Message{
+		{ID: "m1", Role: model.RoleUser, Status: model.StatusOK, Fragments: []model.Fragment{{Type: model.FragRequest, Content: "旧问题"}}, CreatedAt: 1},
+		{ID: "m2", ParentID: "m1", Role: model.RoleAssistant, Status: model.StatusOK, Fragments: []model.Fragment{{Type: model.FragResponse, Content: "旧回答"}}, CreatedAt: 2},
+	})
+	set := model.DefaultSettings()
+	set.StartupPage = model.StartupPageLast
+	if err := st.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	_ = st.SetMeta("last_session_id", "s1")
+	svc := New(st, &fakeTransport{})
+	snap := svc.Snapshot()
+	if snap.CurrentID != "s1" || len(snap.Messages) != 2 || snap.Messages[1].Text() != "旧回答" {
+		t.Fatalf("last page not restored: id=%q msgs=%d", snap.CurrentID, len(snap.Messages))
+	}
+	svc.SelectSession("s2")
+	if got := st.GetMeta("last_session_id"); got != "s2" {
+		t.Fatalf("last_session_id after select = %q", got)
+	}
+	svc.NewChat()
+	if got := st.GetMeta("last_session_id"); got != "" {
+		t.Fatalf("last_session_id after new chat = %q", got)
+	}
 }

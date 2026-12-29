@@ -589,8 +589,15 @@ type Settings struct {
 	MemoryAuto              bool              `json:"memory_auto"`                         // extract new memories from what the user types
 	SendAnim                string            `json:"send_anim,omitempty"`                 // send-message animation style id
 	Language                string            `json:"language,omitempty"`                  // interface language: "" zh, "en" English
+	StartupPage             string            `json:"startup_page,omitempty"`              // launch view: "new" new chat (default), "last" last viewed page
 	Shortcuts               map[string]string `json:"shortcuts,omitempty"`                 // action id -> custom accelerator ("none" disables)
 }
+
+// StartupPage values select what the app shows when it launches.
+const (
+	StartupPageNew  = "new"
+	StartupPageLast = "last"
+)
 
 // Typography defaults and bounds for the reading-style settings.
 const (
@@ -612,6 +619,7 @@ func DefaultSettings() Settings {
 		FontSize: DefaultFontSize, LineHeight: DefaultLineHeight,
 		LetterSpacing: DefaultLetterSpacing, ReadSpeed: DefaultReadSpeed,
 		Accent: DefaultAccent, ContentWidth: DefaultContentWidth,
+		StartupPage:   StartupPageNew,
 		MemoryEnabled: true, MemoryAuto: true,
 	}
 }
@@ -679,6 +687,9 @@ func (s *Settings) Normalize() {
 		} else {
 			s.LetterSpacing = 2
 		}
+	}
+	if s.StartupPage != StartupPageNew && s.StartupPage != StartupPageLast {
+		s.StartupPage = StartupPageNew
 	}
 	if !IsValidTone(s.Tone) {
 		s.Tone = ""

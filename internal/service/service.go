@@ -315,16 +315,39 @@ func New(st *store.Store, tr transport.Transport) *Service {
 			}
 		}
 	}
-	if len(s.sessions) > 0 {
-		s.current = s.sessions[0].ID
-		if st != nil {
-			if list, err := st.LoadMessages(s.current); err == nil {
-				s.msgs[s.current] = normalizeMessages(list)
+	if st != nil {
+		if s.settings.StartupPage == model.StartupPageLast {
+			last := strings.TrimSpace(st.GetMeta("last_session_id"))
+			if last != "" {
+				for _, x := range s.sessions {
+					if x.ID == last {
+						s.current = last
+						break
+					}
+				}
 			}
+		}
+		// Record the page that is actually about to be shown (an empty id is
+		// the new-chat page), so switching to "last" later always restores
+		// the real last page rather than a stale session id.
+		_ = st.SetMeta("last_session_id", s.current)
+	}
+	if s.current != "" && st != nil {
+		if list, err := st.LoadMessages(s.current); err == nil {
+			s.msgs[s.current] = normalizeMessages(list)
 		}
 		s.backfillUsageFromMessages(s.current)
 	}
 	return s
+}
+
+// rememberLastSessionLocked persists the page currently on screen so the
+// optional "last page" startup mode can restore it on the next launch. Must
+// be called with s.mu held.
+func (s *Service) rememberLastSessionLocked() {
+	if s.st != nil {
+		_ = s.st.SetMeta("last_session_id", s.current)
+	}
 }
 
 // SetRendererPromptProvider installs the provider for the editable renderer
@@ -1320,21 +1343,12 @@ func (s *Service) MarkAuthenticated(user model.User) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		s.SyncSessions(ctx)
+		// Never jump away from the new-chat page after login/sync: the
+		// startup page is decided by the startup-page setting in New().
 		if id := s.Current(); id != "" {
 			s.RefreshHistory(ctx, id, false)
-		} else if st := s.snapshotFirstSession(); st != "" {
-			s.SelectSession(st)
 		}
 	}()
-}
-
-func (s *Service) snapshotFirstSession() string {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if len(s.sessions) > 0 {
-		return s.sessions[0].ID
-	}
-	return ""
 }
 
 // SyncNow re-checks auth and syncs sessions; used by manual refresh.
@@ -1505,6 +1519,7 @@ func (s *Service) SelectSession(id string) {
 		return
 	}
 	s.current = id
+	s.rememberLastSessionLocked()
 	loadedCached := false
 	if id != "" {
 		if _, ok := s.msgs[id]; !ok && s.st != nil {
@@ -1561,6 +1576,7 @@ func (s *Service) NewChat() {
 	s.mu.Lock()
 	s.current = ""
 	s.msgs[""] = nil
+	s.rememberLastSessionLocked()
 	s.mu.Unlock()
 	s.changed()
 }
@@ -1715,6 +1731,7 @@ func (s *Service) removeSessionLocked(id string) {
 		} else {
 			s.current = ""
 		}
+		s.rememberLastSessionLocked()
 	}
 }
 
@@ -2105,6 +2122,7 @@ func (s *Service) runSend(ctx context.Context, active *activeStream, prompt, par
 		// navigate elsewhere while it was being created.
 		if s.current == "" {
 			s.current = sessionID
+			s.rememberLastSessionLocked()
 		}
 		if !s.hasSessionLocked(sessionID) {
 			s.sessions = append([]model.Session{sess}, s.sessions...)

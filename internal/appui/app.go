@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.74"
+const Version = "0.6.75"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -158,6 +158,7 @@ type App struct {
 	toneSel         string  // live dropdown value for Settings → 回答语气
 	settingsTheme   int     // 0 system, 1 light, 2 dark
 	settingsLang    int     // 0 中文, 1 English
+	settingsStartup int     // 0 new chat, 1 last page
 	accentID        string  // current theme accent id (also read by markdown paint callbacks)
 
 	// Settings → Appearance popovers, local font catalogue and About updates.

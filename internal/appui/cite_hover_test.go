@@ -2,6 +2,7 @@ package appui
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -85,5 +86,37 @@ func TestPlainLinkStillUnderlinesOnHover(t *testing.T) {
 	tt.Frame()
 	if bytes.Equal(before, snapshotRGBA(tt)) {
 		t.Fatal("plain link did not react to hover")
+	}
+}
+
+func TestRewriteCiteMarkersTableSafe(t *testing.T) {
+	const msgID = "msg-table-1"
+	src := "| 地点 | 备注 |\n| --- | --- |\n| 南京 | 门店[citation:1]已确认[reference:2] |"
+	got := rewriteCiteMarkers(msgID, src)
+	if strings.Contains(got, "|0)") || strings.Contains(got, "|1)") || strings.Contains(got, "|2)") {
+		t.Fatalf("synthetic citation destination still contains a table-breaking pipe: %q", got)
+	}
+	id, n, ok := parseRefDest(refDestFor(msgID, 3))
+	if !ok || id != msgID || n != 3 {
+		t.Fatalf("parseRefDest = %q %d %v", id, n, ok)
+	}
+	opts := &markdown.Options{Theme: mdLight, LinkIcon: refLinkIcon}
+	opts.LinkNoHoverUnderline = func(dest string) bool {
+		_, _, ok := parseRefDest(dest)
+		return ok
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		markdown.View(c, got, opts)
+	}, 600, 220)
+	tt.Frame()
+	joined := strings.Join(tt.Texts(), " ")
+	if strings.Contains(joined, "deepmac-ref") || strings.Contains(joined, "[](deepmac") {
+		t.Fatalf("raw citation link leaked in table: %q", joined)
+	}
+	if !strings.Contains(joined, "门店") || !strings.Contains(joined, "已确认") {
+		t.Fatalf("table cell text missing: %q", joined)
+	}
+	if _, _, ok := linkCenter(tt); !ok {
+		t.Fatalf("citation link not rendered inside table: %q", joined)
 	}
 }

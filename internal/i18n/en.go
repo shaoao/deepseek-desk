@@ -1275,7 +1275,10 @@ var enText = map[string]string{
 	"登录时间：未知":           "Login time: Unknown",
 	"是否在该设备上退出登录？":      "Log out of this device?",
 	"获取登录设备失败，":         "Couldn’t load devices. ",
-	"当前设备登录未满 12 小时，暂时无法退出其他设备的登录": "You can't log out other devices within 12 hours of signing in on this device.",
-	"请使用退出登录功能退出当前设备":              "Use Log out to sign out of this device.",
-	"退出登录失败，请稍后重试":                 "Couldn’t log out. Please try again later.",
+	"当前设备登录未满 12 小时，暂时无法退出其他设备的登录":    "You can't log out other devices within 12 hours of signing in on this device.",
+	"请使用退出登录功能退出当前设备":                 "Use Log out to sign out of this device.",
+	"退出登录失败，请稍后重试":                    "Couldn’t log out. Please try again later.",
+	"启动页面":                            "Startup page",
+	"打开 DeepMac 时进入新对话，或回到上次关闭前所在的页面": "Open a new chat when DeepMac launches, or return to the page you were on when it last closed",
+	"上次页面": "Last page",
 }

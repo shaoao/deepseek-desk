@@ -22,12 +22,6 @@ import (
 // sidebar that steals space from the conversation.
 const sidebarWidth = float32(258)
 
-var suggestions = []string{
-	"用一句话解释递归",
-	"证明勾股定理，带公式",
-	"用表格对比 TCP 和 UDP",
-}
-
 // view is the single native frame builder for the main window.
 func (a *App) view(c *ui.Context) {
 	// A rendering bug in one frame must never take the whole app down: log it
@@ -1966,103 +1960,6 @@ func (a *App) welcome(c *ui.Context, p palette, snap service.Snapshot) {
 			g := ui.Text(c, greeting).FontSize(fontSize).FontWeight(650).
 				LetterSpacing(-0.5).TextColor(p.text).MaxWidth(700).TextAlign(ui.Center)
 			handUnderline(g, p, 1, 0x6C3, p.highlighter.Alpha(0.78))
-			ui.Text(c, T("原生 macOS 客户端 · 公式与代码原生排版")).
-				FontSize(13.5).LetterSpacing(0.1).TextColor(p.muted)
-
-			if a.mainW > 0 && a.mainW < 720 {
-				// Narrow conversation pane: stack the prompt cards so three
-				// fixed-width cards can never overflow the window. The stack
-				// needs an explicit width: inside the centered column a bare
-				// FillWidth() collapses to the text and loses the card face.
-				stackW := float32(420)
-				if a.contentPaneW > 0 {
-					stackW = minF(420, maxF(a.contentPaneW-48, 240))
-				}
-				ui.Column(c).Gap(8).Margin(14, 0, 0, 0).Width(stackW).Children(func() {
-					for i, q := range suggestions {
-						a.suggestionCard(c, p, T(q), i, true)
-					}
-				})
-			} else {
-				ui.Row(c).Gap(10).Margin(18, 0, 0, 0).AlignItems(ui.Stretch).Children(func() {
-					for i, q := range suggestions {
-						a.suggestionCard(c, p, T(q), i, false)
-					}
-				})
-			}
-		})
-	})
-}
-
-func (a *App) suggestionCard(c *ui.Context, p palette, q string, idx int, fullWidth bool) {
-	card := ui.Column(c).Key(idx)
-	if !a.bootPaint {
-		card.Transition(ui.ElementTransition{
-			Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.12},
-				Delay: time.Duration(idx) * 55 * time.Millisecond},
-			Enter:    &ui.Motion{Y: 12, Opacity: 0},
-			Position: true, Size: true, Colors: true,
-		})
-	}
-	if fullWidth {
-		card.FillWidth().Height(72).Padding(14, 14, 12, 14).Radius(16).Gap(6)
-	} else {
-		card.Width(204).Height(96).Padding(14).Radius(16).Gap(6)
-	}
-	card.Cursor(ui.CursorPointer).Label(q).OnClick(func() {
-		a.input = q
-		a.resetInputFocus()
-	})
-	hovered, pressed := card.Hovered(), card.Pressed()
-	notes := []ui.Color{p.noteButter, p.noteSage, p.notePeach}
-	if p.paper {
-		seed := uint32(0xCA00 + idx*37)
-		base := notes[idx%len(notes)]
-		bgTarget := base
-		if hovered {
-			bgTarget = base.Mix(p.highlighter, 0.18)
-		}
-		bg := card.AnimateColor("card-bg", bgTarget, motionHover)
-		dy := card.AnimateTo("card-dy", pickF(hovered && !pressed, -2.5, 0), motionHover)
-		sc := card.AnimateTo("card-sc", pressScale(pressed), motionPress)
-		card.Background(bg).Translate(0, dy).Scale(sc, sc)
-		handOutlineHatch(card, p, 13, seed, handLineNormal)
-	} else {
-		bgTarget := p.surface
-		borderTarget := p.border
-		if hovered {
-			bgTarget = p.surfaceHov
-			borderTarget = p.borderStrong
-		}
-		bg := card.AnimateColor("card-bg", bgTarget, motionHover)
-		bd := card.AnimateColor("card-bd", borderTarget, motionHover)
-		dy := card.AnimateTo("card-dy", pickF(hovered && !pressed, -2, 0), motionHover)
-		sc := card.AnimateTo("card-sc", pressScale(pressed), motionPress)
-		card.Background(bg).BorderColor(bd).Translate(0, dy).Scale(sc, sc)
-	}
-	card.Children(func() {
-		if p.paper {
-			// washi tape + a little dog-ear cursor at the top-right
-			handTape(c, p, 42, -4+float32(idx%2)*7).Absolute().Left(18).Top(-6)
-			corner := ui.Box(c).Absolute().Right(0).Top(0).Size(16, 16).IgnoreInput(true)
-			corner.Draw(func(pt *ui.Painter, r ui.Rect) {
-				pt.Line(r.X+2, r.Y+1, r.X+r.W-1, r.Y+r.H-2, 1.0, p.ink.Alpha(0.36))
-				pt.Line(r.X+2, r.Y+1, r.X+r.W*0.48, r.Y+1.5, 1.0, p.ink.Alpha(0.30))
-				pt.Fill(ui.Rect{X: r.X + 2, Y: r.Y + 1, W: r.W * 0.45, H: r.H * 0.42}, p.surfacePress.Alpha(0.75), 1)
-			})
-		}
-		ui.Text(c, q).FontSize(13.5).FontWeight(540).LineHeight(1.42).
-			TextColor(p.text).Grow(1).MaxLines(2)
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, T("试试这样问")).FontSize(11).LetterSpacing(0.1).TextColor(p.faint).Grow(1)
-			arrow := ui.Box(c).Size(22, 22).Radius(11).Background(p.surfaceHov).Center()
-			if p.paper {
-				arrow.Background(ui.Transparent)
-				handOutline(arrow, p, 11, 0xA77+uint32(idx)*11, handLineAccent)
-			}
-			arrow.Children(func() {
-				appIcon(c, iconArrowUp, 12, pickColor(p.paper, p.accent, p.muted)).Rotate(45)
-			})
 		})
 	})
 }

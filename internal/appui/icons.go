@@ -59,7 +59,6 @@ var (
 	iconExpand        = newIcon("maximize", animMaximize)
 	iconPanel         = newIcon("panel-right-open", animPanelRight)
 	iconClock         = newIcon("clock", animClock)
-	iconGauge         = newIcon("gauge", animNone)
 	iconRefresh       = newIcon("refresh-cw", animRefresh)
 	iconPage          = newIcon("file-text", animFileText)
 	iconArrowUR       = newIcon("arrow-up-right", animArrowUR)

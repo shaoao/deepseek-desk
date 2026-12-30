@@ -403,12 +403,16 @@ func shortErr(err error) string {
 // ---- toast ------------------------------------------------------------------
 
 func (a *App) showToast(text string) {
+	a.showToastFor(text, 2200*time.Millisecond)
+}
+
+func (a *App) showToastFor(text string, dur time.Duration) {
 	a.toastMsg = text
 	a.toastAt = time.Now()
 	a.toastToken++
 	tok := a.toastToken
 	win := a.win
-	time.AfterFunc(2200*time.Millisecond, func() {
+	time.AfterFunc(dur, func() {
 		if win == nil || win.IsDestroyed() {
 			return
 		}

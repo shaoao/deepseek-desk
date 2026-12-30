@@ -12,10 +12,15 @@ import (
 )
 
 // updateCDNPrefixes are mirror/CDN gateways that accelerate GitHub release
-// downloads. The original GitHub URL is always kept as the last fallback.
+// downloads. Every prefix plus the original GitHub URL is probed in parallel
+// and the fastest healthy channel wins, so the order here is only a tiebreak.
 var updateCDNPrefixes = []string{
+	"https://ghfast.top/",
 	"https://gh-proxy.com/",
 	"https://ghproxy.net/",
+	"https://ghproxy.cc/",
+	"https://gh.llkk.cc/",
+	"https://github.moeyy.xyz/",
 }
 
 // acceleratedUpdateURLs returns the ordered download candidates for a release

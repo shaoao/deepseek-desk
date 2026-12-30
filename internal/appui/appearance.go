@@ -837,7 +837,7 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 
 								preview := 4
 								if latest {
-									preview = 5
+									preview = 8
 								}
 								expanded := a.updatesExpanded[rel.Version]
 								items := rel.Items

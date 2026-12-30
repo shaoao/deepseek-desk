@@ -102,6 +102,7 @@ func (a *App) closeSettings() {
 	a.fontMenuOpen = ""
 	a.fontMenuKey = ""
 	a.updatesOpen = false
+	a.updateNotesOpen = false
 	a.closeSharedLinks()
 	a.closeLoginDevices()
 	a.redraw()

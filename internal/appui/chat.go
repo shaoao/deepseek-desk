@@ -1704,6 +1704,9 @@ func (a *App) bannerFor(snap service.Snapshot) (kind, text, action string) {
 			return "info", snap.Notice, T("关闭")
 		}
 	}
+	if a.updateReady && a.updateRelease != nil {
+		return "info", fmt.Sprintf(T("更新已就绪 v%s，重启后生效。"), a.updateRelease.Version), T("立即重启")
+	}
 	return "", "", ""
 }
 
@@ -1755,16 +1758,18 @@ func (a *App) banner(c *ui.Context, p palette, kind, text, action string) {
 			appIcon(c, icon, 15, iconCol)
 			ui.Text(c, text).FontSize(12.5).LineHeight(1.45).TextColor(p.text).Grow(1)
 			if action != "" {
-				inverse := action == "登录" || action == "去验证"
+				inverse := action == T("登录") || action == T("去验证") || action == T("立即重启")
 				act := action
 				softButton(c, p, action, inverse, func() {
 					switch act {
-					case "登录":
+					case T("登录"):
 						a.OpenLogin()
-					case "去验证":
+					case T("去验证"):
 						a.openVerificationFlow(p)
-					case "重试":
+					case T("重试"):
 						a.svc.SyncNow()
+					case T("立即重启"):
+						a.applyUpdateAndRestart()
 					default:
 						a.svc.ClearNotice()
 					}

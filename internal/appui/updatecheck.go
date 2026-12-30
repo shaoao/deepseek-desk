@@ -1,7 +1,6 @@
 package appui
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -19,7 +17,6 @@ import (
 	"deepmac/internal/i18n"
 	"deepmac/internal/model"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -305,7 +302,7 @@ func (a *App) checkUpdates(manual bool) {
 	if w == nil || w.IsDestroyed() {
 		return
 	}
-	if a.updateApplying {
+	if a.updateApplying || a.updateReady {
 		return
 	}
 	if !a.updateCheckInFlight.CompareAndSwap(false, true) {
@@ -331,12 +328,18 @@ func (a *App) checkUpdates(manual bool) {
 			if isNewerVersion(info.Version, Version) {
 				a.updateRelease = info
 				a.updateCurrent = false
-				a.updateDownloaded = ""
 				a.updateDownloadErr = ""
 				a.updateDownloadProgress = 0
+				a.updateDownloadSpeed = 0
+				a.updateDownloadedBytes = 0
+				a.updateTotalBytes = 0
+				a.updateReady = false
+				a.updateStage = ""
+				a.updateRestarting = false
+				a.updateJob = nil
 				if manual {
 					// Show the full release notes right away so the user can
-					// review what changed and then choose 更新并重启.
+					// review what changed and then choose to update.
 					a.updateNotesOpen = true
 					a.updateNotesScroll = ui.ScrollState{}
 					a.showToast(fmt.Sprintf(T("发现新版本 v%s"), info.Version))
@@ -365,132 +368,40 @@ func (a *App) openUpdateNotes() {
 }
 
 func (a *App) closeUpdateNotes() {
-	if a.updateApplying {
-		return
-	}
+	// Closing the sheet never cancels a background download: the update
+	// keeps running and its progress remains visible in Settings → About.
 	a.updateNotesOpen = false
 	a.redraw()
 }
 
-// updateStageLabel returns the current progress line for the apply flow.
+// updateStageLabel returns the current progress line for the update flow.
 func (a *App) updateStageLabel() string {
 	switch a.updateStage {
 	case "download":
-		return T("正在通过加速通道下载更新…")
+		return T("正在后台下载更新…")
 	case "install":
 		return T("正在安装更新…")
 	case "restart":
 		return T("即将重启并启用新版本…")
+	case "ready":
+		return T("更新已就绪，重启后生效")
 	default:
 		return T("准备更新…")
 	}
 }
 
-// applyUpdateAndRestart is the one-click update path: download the dmg via a
-// CDN-accelerated link, verify and swap the app bundle, then relaunch after
-// the current process exits so the user lands directly on the new version.
+// applyUpdateAndRestart is the update action: the first click starts the
+// download/install in the background (never automatically), and once the new
+// bundle is ready the next click relaunches into it.
 func (a *App) applyUpdateAndRestart() {
-	if a.updateApplying {
+	if a.updateReady {
+		a.restartIntoUpdate()
 		return
 	}
-	info := a.updateRelease
-	if info == nil {
+	if a.updateApplying || a.updateRelease == nil {
 		return
 	}
-	asset := info.preferredUpdateAsset()
-	if asset == nil || strings.TrimSpace(asset.URL) == "" {
-		_ = mygo.Shell.OpenExternal(info.URL)
-		return
-	}
-	w := a.win
-	if w == nil || w.IsDestroyed() {
-		return
-	}
-	if !a.updateDownloadInFlight.CompareAndSwap(false, true) {
-		return
-	}
-	w.Update(func() {
-		a.updateApplying = true
-		a.updateDownloading = true
-		a.updateStage = "download"
-		a.updateDownloadErr = ""
-		a.updateDownloadProgress = 0
-		a.updateNotesOpen = true
-		a.redraw()
-	})
-	go func() {
-		tmpDir, derr := os.MkdirTemp("", "deepmac-update-*")
-		if derr != nil {
-			w.Update(func() {
-				a.updateDownloadInFlight.Store(false)
-				a.updateApplying = false
-				a.updateDownloading = false
-				a.updateStage = ""
-				a.updateDownloadErr = derr.Error()
-				a.redraw()
-			})
-			return
-		}
-		defer os.RemoveAll(tmpDir)
-		path, err := downloadUpdatePackage(info, asset, tmpDir, func(progress float64) {
-			w.Update(func() {
-				a.updateDownloadProgress = progress
-				a.redraw()
-			})
-		})
-		if err != nil {
-			w.Update(func() {
-				a.updateDownloadInFlight.Store(false)
-				a.updateApplying = false
-				a.updateDownloading = false
-				a.updateStage = ""
-				a.updateDownloadProgress = 0
-				a.updateDownloadErr = err.Error()
-				a.redraw()
-			})
-			return
-		}
-		w.Update(func() {
-			a.updateDownloadProgress = 1
-			a.updateStage = "install"
-			a.redraw()
-		})
-		dest, backup, ierr := installUpdateFromDMG(path)
-		if ierr != nil {
-			w.Update(func() {
-				a.updateDownloadInFlight.Store(false)
-				a.updateApplying = false
-				a.updateDownloading = false
-				a.updateStage = ""
-				a.updateDownloadErr = ierr.Error()
-				a.redraw()
-			})
-			return
-		}
-		w.Update(func() {
-			a.updateStage = "restart"
-			a.updateDownloadErr = ""
-			a.redraw()
-		})
-		if lerr := launchAfterQuit(dest, backup); lerr != nil {
-			w.Update(func() {
-				a.updateDownloadInFlight.Store(false)
-				a.updateApplying = false
-				a.updateDownloading = false
-				a.updateStage = ""
-				a.updateDownloadErr = lerr.Error()
-				a.redraw()
-			})
-			return
-		}
-		// Give the main loop a beat to paint the "即将重启" state, then quit;
-		// the detached helper opens the newly installed bundle as we exit.
-		time.Sleep(360 * time.Millisecond)
-		mygo.RunOnMain(func() {
-			a.updateDownloadInFlight.Store(false)
-			mygo.App.Quit()
-		})
-	}()
+	a.startBackgroundUpdate()
 }
 
 // verifyUpdatePackage checks a downloaded dmg before installing it: the
@@ -539,145 +450,15 @@ func verifyUpdatePackage(path string, asset *updateAsset) error {
 	return nil
 }
 
-// downloadUpdatePackage downloads the release dmg into dir, trying the
-// CDN-accelerated URLs first and falling back to GitHub direct.
-func downloadUpdatePackage(info *updateInfo, asset *updateAsset, dir string, onProgress func(float64)) (string, error) {
-	name := filepath.Base(strings.TrimSpace(asset.Name))
-	if !strings.HasSuffix(strings.ToLower(name), ".dmg") || name == "." || name == "" || strings.ContainsAny(name, `/\`) {
-		name = fmt.Sprintf("DeepMac-%s-%s.dmg", info.Version, runtime.GOARCH)
-	}
-	finalPath := filepath.Join(dir, name)
-	var lastErr error
-	for _, candidate := range acceleratedUpdateURLs(asset.URL) {
-		_ = os.Remove(finalPath)
-		_ = os.Remove(finalPath + ".part")
-		if onProgress != nil {
-			onProgress(0)
-		}
-		if err := downloadUpdateURL(candidate, finalPath, asset.Size, onProgress); err == nil {
-			if verr := verifyUpdatePackage(finalPath, asset); verr == nil {
-				return finalPath, nil
-			} else {
-				lastErr = verr
-			}
-		} else {
-			lastErr = err
-		}
-	}
-	_ = os.Remove(finalPath)
-	_ = os.Remove(finalPath + ".part")
-	if lastErr == nil {
-		lastErr = errors.New(T("下载失败，请检查网络后重试"))
-	}
-	return "", lastErr
-}
-
-// updateDownloadStall is how long a download may go without receiving any
-// bytes before it is aborted and the next mirror is tried.
-const updateDownloadStall = 20 * time.Second
-
-func downloadUpdateURL(url, finalPath string, fallbackSize int64, onProgress func(float64)) error {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("User-Agent", "DeepMac/"+Version)
-	transport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		ResponseHeaderTimeout: 15 * time.Second,
-		TLSHandshakeTimeout:   10 * time.Second,
-	}
-	defer transport.CloseIdleConnections()
-	// Slow mirrors are fine as long as data keeps flowing from the network;
-	// only a stall aborts the attempt. The overall cap stops runaway reads.
-	client := &http.Client{Timeout: 30 * time.Minute, Transport: transport}
-	stall := time.AfterFunc(updateDownloadStall, cancel)
-	defer stall.Stop()
-	resp, err := client.Do(req)
-	if err != nil {
-		if ctx.Err() != nil {
-			return errors.New(T("下载超时，请稍后重试"))
-		}
-		return errors.New(T("下载失败，请检查网络后重试"))
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf(T("下载失败（HTTP %d）"), resp.StatusCode)
-	}
-	tmpPath := finalPath + ".part"
-	f, err := os.Create(tmpPath)
-	if err != nil {
-		return err
-	}
-	total := resp.ContentLength
-	if total <= 0 {
-		total = fallbackSize
-	}
-	buf := make([]byte, 64*1024)
-	var done int64
-	last := time.Now()
-	stall.Reset(updateDownloadStall)
-	for {
-		n, rerr := resp.Body.Read(buf)
-		if n > 0 {
-			stall.Reset(updateDownloadStall)
-			if _, werr := f.Write(buf[:n]); werr != nil {
-				f.Close()
-				os.Remove(tmpPath)
-				return werr
-			}
-			done += int64(n)
-			if time.Since(last) > 140*time.Millisecond {
-				last = time.Now()
-				progress := float64(0)
-				if total > 0 {
-					progress = float64(done) / float64(total)
-					if progress > 1 {
-						progress = 1
-					}
-				}
-				if onProgress != nil {
-					onProgress(progress)
-				}
-			}
-		}
-		if rerr == io.EOF {
-			break
-		}
-		if rerr != nil {
-			f.Close()
-			os.Remove(tmpPath)
-			if ctx.Err() != nil {
-				return errors.New(T("下载超时，请稍后重试"))
-			}
-			return errors.New(T("下载中断，请稍后重试"))
-		}
-	}
-	if err := f.Close(); err != nil {
-		os.Remove(tmpPath)
-		return err
-	}
-	if total > 0 && done < total {
-		os.Remove(tmpPath)
-		return errors.New(T("下载不完整，请重试"))
-	}
-	if err := os.Rename(tmpPath, finalPath); err != nil {
-		os.Remove(tmpPath)
-		return err
-	}
-	if onProgress != nil {
-		onProgress(1)
-	}
-	return nil
-}
-
-// checkUpdateButton renders the compact 检查更新 / 查看更新 button pair used in
-// the About hero.
+// checkUpdateButton renders the compact 检查更新 / 查看更新 / 立即重启 button
+// used in the About hero.
 func (a *App) checkUpdateButton(c *ui.Context, p palette) {
 	btn := ui.Row(c).Height(28).Padding(0, 12).Radius(14).AlignItems(ui.Center).Gap(5).
 		Cursor(ui.CursorPointer).Label(T("检查更新")).OnClick(func() {
+		if a.updateReady {
+			a.restartIntoUpdate()
+			return
+		}
 		if a.updateRelease != nil {
 			a.openUpdateNotes()
 			return
@@ -699,12 +480,68 @@ func (a *App) checkUpdateButton(c *ui.Context, p palette) {
 			ui.Text(c, T("检查中…")).FontSize(11.5).FontWeight(600).TextColor(p.accentInk)
 			return
 		}
-		appIcon(c, iconRefresh, 11, p.accentInk)
+		icon := iconRefresh
 		label := T("检查更新")
-		if a.updateRelease != nil {
+		switch {
+		case a.updateReady:
+			icon = iconDownload
+			label = T("立即重启")
+		case a.updateApplying:
+			icon = iconDownload
+			label = T("查看进度")
+		case a.updateRelease != nil:
 			label = T("查看更新")
 		}
+		appIcon(c, icon, 11, p.accentInk)
 		ui.Text(c, label).FontSize(11.5).FontWeight(600).TextColor(p.accentInk)
+	})
+}
+
+func updateSpeedLabel(bytesPerSec float64) string {
+	if bytesPerSec <= 0 {
+		return ""
+	}
+	if bytesPerSec >= 1024*1024 {
+		return fmt.Sprintf("%.1f MB/s", bytesPerSec/(1024*1024))
+	}
+	return fmt.Sprintf("%.0f KB/s", bytesPerSec/1024)
+}
+
+func updateSizeLabel(n int64) string {
+	if n <= 0 {
+		return "0 KB"
+	}
+	if n >= 1024*1024 {
+		return fmt.Sprintf("%.1f MB", float64(n)/(1024*1024))
+	}
+	return fmt.Sprintf("%.0f KB", float64(n)/1024)
+}
+
+func (a *App) updatePrimaryButton(c *ui.Context, p palette, key, label string, onClick func()) {
+	btn := ui.Row(c).Height(30).Padding(0, 14).Radius(15).AlignItems(ui.Center).Gap(6).
+		Cursor(ui.CursorPointer).Label(label).OnClick(onClick)
+	bgT := p.accent
+	if btn.Hovered() {
+		bgT = p.accentHover
+	}
+	btn.Background(btn.AnimateColor(key, bgT, motionHover))
+	btn.Children(func() {
+		appIcon(c, iconDownload, 11, p.accentInk)
+		ui.Text(c, label).FontSize(11.5).FontWeight(620).TextColor(p.accentInk)
+	})
+}
+
+func (a *App) updateNotesPrimary(c *ui.Context, p palette, label string, onClick func()) {
+	btn := ui.Row(c).Height(32).Padding(0, 15).Radius(16).AlignItems(ui.Center).Gap(6).
+		Cursor(ui.CursorPointer).Label(label).OnClick(onClick)
+	bgT := p.accent
+	if btn.Hovered() {
+		bgT = p.accentHover
+	}
+	btn.Background(btn.AnimateColor("updnotes-go", bgT, motionHover))
+	btn.Children(func() {
+		appIcon(c, iconDownload, 12, p.accentInk)
+		ui.Text(c, label).FontSize(12).FontWeight(620).TextColor(p.accentInk)
 	})
 }
 
@@ -719,9 +556,14 @@ func (a *App) updateProgressBlock(c *ui.Context, p palette) {
 				spinner(c, p, 11)
 			}
 			ui.Text(c, a.updateStageLabel()).FontSize(11.5).TextColor(p.muted).Grow(1)
-			if a.updateStage == "download" && a.updateDownloadProgress > 0 {
-				ui.Text(c, fmt.Sprintf("%d%%", int(clamp01(float32(a.updateDownloadProgress))*100))).
-					FontSize(11).FontWeight(620).TextColor(p.accent)
+			if a.updateStage == "download" {
+				if sp := updateSpeedLabel(a.updateDownloadSpeed); sp != "" && a.updateDownloadProgress > 0 {
+					ui.Text(c, sp).FontSize(10.5).FontWeight(520).TextColor(p.muted)
+				}
+				if a.updateDownloadProgress > 0 {
+					ui.Text(c, fmt.Sprintf("%d%%", int(clamp01(float32(a.updateDownloadProgress))*100))).
+						FontSize(11).FontWeight(620).TextColor(p.accent)
+				}
 			}
 		})
 		if a.updateStage == "download" {
@@ -730,6 +572,10 @@ func (a *App) updateProgressBlock(c *ui.Context, p palette) {
 			track.Children(func() {
 				ui.Box(c).Height(4).Radius(2).Background(p.accent).WidthPercent(prog * 100)
 			})
+			if a.updateTotalBytes > 0 {
+				detail := T("已下载 ") + updateSizeLabel(a.updateDownloadedBytes) + " / " + updateSizeLabel(a.updateTotalBytes)
+				ui.Text(c, detail).FontSize(10.5).TextColor(p.faint)
+			}
 		}
 	})
 }
@@ -765,20 +611,65 @@ func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
 				tile := ui.Box(c).Size(32, 32).Radius(9).Center().Background(p.accent).Shrink(0)
 				tile.Children(func() { appIcon(c, iconSpark, 16, p.accentInk) })
 				ui.Column(c).Grow(1).Gap(2).Clip().Children(func() {
-					ui.Text(c, fmt.Sprintf(T("发现新版本 v%s"), info.Version)).FontSize(13).FontWeight(650).TextColor(p.text).MaxLines(1)
+					title := fmt.Sprintf(T("发现新版本 v%s"), info.Version)
 					sub := T("当前版本 v") + Version
 					if !info.PublishedAt.IsZero() {
 						sub += " · " + publishedNote(info.PublishedAt)
 					}
+					switch {
+					case a.updateReady:
+						title = fmt.Sprintf(T("更新已就绪 v%s"), info.Version)
+						sub = T("已下载并安装，重启后自动进入新版本")
+					case a.updateApplying && a.updateStage == "install":
+						title = fmt.Sprintf(T("正在安装更新 v%s"), info.Version)
+						sub = T("安装完成后会提示重启，不影响当前使用")
+					case a.updateApplying && a.updateStage == "restart":
+						title = fmt.Sprintf(T("正在更新到 v%s"), info.Version)
+						sub = T("即将重启并启用新版本…")
+					case a.updateApplying:
+						title = fmt.Sprintf(T("正在后台下载 v%s"), info.Version)
+						sub = T("可继续使用，关闭窗口也会继续下载")
+					}
+					ui.Text(c, title).FontSize(13).FontWeight(650).TextColor(p.text).MaxLines(1)
 					ui.Text(c, sub).FontSize(10.5).TextColor(p.muted).MaxLines(1)
 				})
-				if !a.updateApplying {
+				switch {
+				case a.updateReady:
+					softButton(c, p, T("查看更新内容"), false, func() { a.openUpdateNotes() })
+				case a.updateApplying:
+					softButton(c, p, T("查看进度"), false, func() { a.openUpdateNotes() })
+				default:
 					softButton(c, p, T("查看更新内容"), false, func() { a.openUpdateNotes() })
 				}
 			})
-			if a.updateApplying {
+			switch {
+			case a.updateReady:
+				if a.updateDownloadErr != "" {
+					ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(6).Children(func() {
+						appIcon(c, iconAlert, 11, p.danger).Shrink(0)
+						ui.Text(c, a.updateDownloadErr).FontSize(11).LineHeight(1.35).TextColor(p.danger).Grow(1)
+					})
+				}
+				ui.Text(c, T("更新已在后台完成下载与安装，当前可以继续使用；点击「立即重启」即可进入新版本。")).
+					FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					a.updatePrimaryButton(c, p, "updcard-restart", T("立即重启"), func() { a.applyUpdateAndRestart() })
+					ui.Spacer(c)
+					ghost := ui.Text(c, T("查看更新日志")).FontSize(11).TextColor(p.muted).
+						Cursor(ui.CursorPointer).OnClick(openUpdates)
+					_ = ghost
+				})
+			case a.updateApplying:
 				a.updateProgressBlock(c, p)
-			} else {
+				hint := T("更新正在后台下载，可继续聊天或使用其他功能；关闭此界面、设置页或主窗口都会继续下载。")
+				switch a.updateStage {
+				case "install":
+					hint = T("正在后台安装更新，完成后会提示重启，不影响当前使用。")
+				case "restart":
+					hint = T("即将重启并启用新版本…")
+				}
+				ui.Text(c, hint).FontSize(10.5).LineHeight(1.5).TextColor(p.faint)
+			default:
 				if info.Body != "" {
 					notes := cleanReleaseExcerpt(info.Body, 3)
 					if notes != "" {
@@ -786,28 +677,24 @@ func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
 					}
 				}
 				if a.updateDownloadErr != "" {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+					ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(6).Children(func() {
 						appIcon(c, iconAlert, 11, p.danger).Shrink(0)
 						ui.Text(c, a.updateDownloadErr).FontSize(11).LineHeight(1.35).TextColor(p.danger).Grow(1)
 					})
 				}
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-					updBtn := ui.Row(c).Height(30).Padding(0, 14).Radius(15).AlignItems(ui.Center).Gap(6).
-						Cursor(ui.CursorPointer).Label(T("更新并重启")).OnClick(func() { a.applyUpdateAndRestart() })
-					bgT := p.accent
-					if updBtn.Hovered() {
-						bgT = p.accentHover
+					label := T("立即更新")
+					if a.updateDownloadErr != "" {
+						label = T("重新更新")
 					}
-					updBtn.Background(updBtn.AnimateColor("updcard-act", bgT, motionHover))
-					updBtn.Children(func() {
-						appIcon(c, iconDownload, 11, p.accentInk)
-						ui.Text(c, T("更新并重启")).FontSize(11.5).FontWeight(620).TextColor(p.accentInk)
-					})
+					a.updatePrimaryButton(c, p, "updcard-act", label, func() { a.applyUpdateAndRestart() })
 					ui.Spacer(c)
 					ghost := ui.Text(c, T("查看更新日志")).FontSize(11).TextColor(p.muted).
 						Cursor(ui.CursorPointer).OnClick(openUpdates)
 					_ = ghost
 				})
+				ui.Text(c, T("点击后才开始下载；支持后台静默下载，可关闭窗口，完成后会提示一键重启。")).
+					FontSize(10.5).LineHeight(1.5).TextColor(p.faint)
 			}
 		})
 		return
@@ -897,11 +784,32 @@ func (a *App) updateModalBanner(c *ui.Context, p palette) {
 	}
 	row.Children(func() {
 		appIcon(c, iconSpark, 14, p.accent).Shrink(0)
+		title := fmt.Sprintf(T("发现新版本 v%s"), info.Version)
+		sub := T("当前版本 v") + Version + T("，可下载最新安装包")
+		btnLabel := T("查看更新")
+		switch {
+		case a.updateReady:
+			title = fmt.Sprintf(T("更新已就绪 v%s"), info.Version)
+			sub = T("已下载并安装，重启后生效")
+			btnLabel = T("立即重启")
+		case a.updateApplying:
+			if a.updateDownloadProgress > 0 {
+				title = fmt.Sprintf(T("正在后台下载 v%s · %d%%"), info.Version, int(clamp01(float32(a.updateDownloadProgress))*100))
+			} else {
+				title = fmt.Sprintf(T("正在后台下载 v%s"), info.Version)
+			}
+			sub = T("可继续使用，关闭窗口也会继续下载")
+			btnLabel = T("查看进度")
+		}
 		ui.Column(c).Grow(1).Gap(1).Clip().Children(func() {
-			ui.Text(c, fmt.Sprintf(T("发现新版本 v%s"), info.Version)).FontSize(12.5).FontWeight(620).TextColor(p.text).MaxLines(1)
-			ui.Text(c, T("当前版本 v")+Version+T("，可下载最新安装包")).FontSize(10.5).TextColor(p.muted).MaxLines(1)
+			ui.Text(c, title).FontSize(12.5).FontWeight(620).TextColor(p.text).MaxLines(1)
+			ui.Text(c, sub).FontSize(10.5).TextColor(p.muted).MaxLines(1)
 		})
-		softButton(c, p, T("查看更新"), true, func() {
+		softButton(c, p, btnLabel, true, func() {
+			if a.updateReady {
+				a.restartIntoUpdate()
+				return
+			}
 			a.openUpdateNotes()
 		})
 	})
@@ -947,7 +855,13 @@ func (a *App) updateNotesOverlay(c *ui.Context, p palette) {
 				tile := ui.Box(c).Size(38, 38).Radius(11).Center().Background(p.accent).Shrink(0)
 				tile.Children(func() { appIcon(c, iconSpark, 19, p.accentInk) })
 				ui.Column(c).Grow(1).Gap(3).Clip().Children(func() {
-					ui.Text(c, fmt.Sprintf(T("发现新版本 v%s"), info.Version)).
+					title := fmt.Sprintf(T("发现新版本 v%s"), info.Version)
+					if a.updateReady {
+						title = fmt.Sprintf(T("更新已就绪 v%s"), info.Version)
+					} else if a.updateApplying {
+						title = fmt.Sprintf(T("正在更新到 v%s"), info.Version)
+					}
+					ui.Text(c, title).
 						FontSize(18).FontWeight(700).LetterSpacing(-0.3).TextColor(p.text).MaxLines(1)
 					sub := T("当前版本 v") + Version
 					if !info.PublishedAt.IsZero() {
@@ -955,9 +869,7 @@ func (a *App) updateNotesOverlay(c *ui.Context, p palette) {
 					}
 					ui.Text(c, sub).FontSize(11).TextColor(p.muted).MaxLines(1)
 				})
-				if !a.updateApplying {
-					iconButton(c, p, iconX, 28, T("稍后"), func() { a.closeUpdateNotes() })
-				}
+				iconButton(c, p, iconX, 28, T("稍后"), func() { a.closeUpdateNotes() })
 			})
 			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 
@@ -1003,24 +915,34 @@ func (a *App) updateNotesOverlay(c *ui.Context, p palette) {
 					})
 				}
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
-					ui.Text(c, T("更新完成后会自动重启并直接进入新版本")).FontSize(10.5).
-						TextColor(p.faint).Grow(1).MaxLines(2)
-					if !a.updateApplying {
-						softButton(c, p, T("稍后"), false, func() { a.closeUpdateNotes() })
-						btn := ui.Row(c).Height(32).Padding(0, 15).Radius(16).AlignItems(ui.Center).Gap(6).
-							Cursor(ui.CursorPointer).Label(T("更新并重启")).OnClick(func() { a.applyUpdateAndRestart() })
-						bgT := p.accent
-						if btn.Hovered() {
-							bgT = p.accentHover
+					switch {
+					case a.updateApplying:
+						hint := T("更新正在后台下载，可关闭此窗口继续使用；关闭主窗口也会继续下载。")
+						switch a.updateStage {
+						case "install":
+							hint = T("正在后台安装更新，完成后会提示重启。")
+						case "restart":
+							hint = T("即将重启并启用新版本…")
 						}
-						btn.Background(btn.AnimateColor("updnotes-go", bgT, motionHover))
-						btn.Children(func() {
-							appIcon(c, iconDownload, 12, p.accentInk)
-							ui.Text(c, T("更新并重启")).FontSize(12).FontWeight(620).TextColor(p.accentInk)
-						})
-					} else {
-						ui.Text(c, a.updateStageLabel()).FontSize(11.5).FontWeight(560).
-							TextColor(p.accent).Shrink(0)
+						ui.Text(c, hint).FontSize(10.5).LineHeight(1.45).
+							TextColor(p.faint).Grow(1).MaxLines(2)
+						if a.updateStage != "restart" {
+							softButton(c, p, T("后台运行"), false, func() { a.closeUpdateNotes() })
+						}
+					case a.updateReady:
+						ui.Text(c, T("更新已下载并安装完成，重启后直接进入新版本")).FontSize(10.5).
+							LineHeight(1.45).TextColor(p.faint).Grow(1).MaxLines(2)
+						softButton(c, p, T("稍后"), false, func() { a.closeUpdateNotes() })
+						a.updateNotesPrimary(c, p, T("立即重启"), func() { a.applyUpdateAndRestart() })
+					default:
+						ui.Text(c, T("点击后才开始下载；后台下载不影响使用，可关闭窗口，完成后会提示重启。")).
+							FontSize(10.5).LineHeight(1.45).TextColor(p.faint).Grow(1).MaxLines(2)
+						softButton(c, p, T("稍后"), false, func() { a.closeUpdateNotes() })
+						label := T("立即更新")
+						if a.updateDownloadErr != "" {
+							label = T("重新更新")
+						}
+						a.updateNotesPrimary(c, p, label, func() { a.applyUpdateAndRestart() })
 					}
 				})
 			})

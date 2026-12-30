@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.77"
+const Version = "0.6.78"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -344,11 +344,21 @@ type App struct {
 	updateStage            string
 	updateNotesOpen        bool
 	updateNotesScroll      ui.ScrollState
-	updateDownloading      bool
-	updateDownloaded       string
 	updateDownloadProgress float64
+	updateDownloadSpeed    float64
+	updateDownloadedBytes  int64
+	updateTotalBytes       int64
 	updateDownloadErr      string
-	updateGen              int
+	// Background update job: state shared with the download/install
+	// goroutine. updateJob survives closing the update sheet and the main
+	// window; updateReady means the new bundle is installed and only needs
+	// a relaunch.
+	updateJob              *updateJob
+	updateReady            bool
+	updateRestarting       bool
+	updateHiddenByClose    bool
+	appQuitting            bool
+	winVisible             atomic.Bool
 	updateCheckInFlight    atomic.Bool
 	updateDownloadInFlight atomic.Bool
 
@@ -719,6 +729,7 @@ func (a *App) Start() {
 	})
 	a.win = win
 	current = a
+	a.setupUpdateWindowHooks()
 	a.svc.SetOnChange(func() {
 		// While the window is morphing into/out of the mini reader, the
 		// native resize already drives a frame at display refresh rate; skip

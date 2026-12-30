@@ -45,7 +45,9 @@ func (a *App) settingsAbout(c *ui.Context, p palette) {
 				})
 				btn := ui.Row(c).Height(28).Padding(0, 12).Radius(14).AlignItems(ui.Center).Gap(5).
 					Cursor(ui.CursorPointer).Label(T("检查更新")).OnClick(func() {
-					if a.updateRelease != nil {
+					if a.updateReady {
+						a.restartIntoUpdate()
+					} else if a.updateRelease != nil {
 						a.openUpdateNotes()
 					} else {
 						a.checkUpdates(true)

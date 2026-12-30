@@ -1,6 +1,9 @@
 package appui
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,11 +23,17 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const updateRepoURL = "https://github.com/shaoao/deepseek-desk"
 const updateReleasesAPI = "https://api.github.com/repos/shaoao/deepseek-desk/releases/latest"
+const updateReleasesListAPI = "https://api.github.com/repos/shaoao/deepseek-desk/releases?per_page=30"
 const updateReleasesPage = "https://github.com/shaoao/deepseek-desk/releases/latest"
 
-// updateAPIURL is a variable so tests can point the checker at a local server.
-var updateAPIURL = updateReleasesAPI
+// These URLs are variables so tests can point the checker at a local server.
+var (
+	updateAPIURL     = updateReleasesAPI
+	updateListAPIURL = updateReleasesListAPI
+	updatePageURL    = updateReleasesPage
+)
 
 // publishedNote renders the release date suffix: "2026-01-02 发布" in Chinese,
 // "Published 2026-01-02" in English.
@@ -37,9 +46,10 @@ func publishedNote(t time.Time) string {
 }
 
 type updateAsset struct {
-	Name string `json:"name"`
-	URL  string `json:"browser_download_url"`
-	Size int64  `json:"size"`
+	Name   string `json:"name"`
+	URL    string `json:"browser_download_url"`
+	Size   int64  `json:"size"`
+	Digest string `json:"digest"`
 }
 
 type updateInfo struct {
@@ -48,6 +58,8 @@ type updateInfo struct {
 	Name        string        `json:"name"`
 	URL         string        `json:"html_url"`
 	Body        string        `json:"body"`
+	Draft       bool          `json:"draft"`
+	Prerelease  bool          `json:"prerelease"`
 	PublishedAt time.Time     `json:"published_at"`
 	Assets      []updateAsset `json:"assets"`
 }
@@ -113,30 +125,152 @@ func parseUpdateRelease(data []byte) (*updateInfo, error) {
 	return &info, nil
 }
 
-func fetchLatestRelease() (*updateInfo, error) {
-	req, err := http.NewRequest(http.MethodGet, updateAPIURL, nil)
+// githubGet fetches a GitHub URL with the updater's headers.
+func githubGet(url string, timeout time.Duration) ([]byte, http.Header, int, error) {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, 0, err
 	}
 	req.Header.Set("User-Agent", "DeepMac/"+Version)
 	req.Header.Set("Accept", "application/vnd.github+json")
-	client := &http.Client{Timeout: 12 * time.Second}
+	client := &http.Client{Timeout: timeout}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, 0, errors.New(T("无法连接更新服务，请检查网络后重试"))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusTooManyRequests {
-		return nil, errors.New(T("GitHub 接口暂时不可用，请稍后重试"))
+		return nil, resp.Header, resp.StatusCode, errors.New(T("GitHub 接口暂时不可用，请稍后重试"))
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf(T("检查更新失败（HTTP %d）"), resp.StatusCode)
+		return nil, resp.Header, resp.StatusCode, fmt.Errorf(T("检查更新失败（HTTP %d）"), resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, resp.Header, resp.StatusCode, err
+	}
+	return body, resp.Header, resp.StatusCode, nil
+}
+
+// fetchReleaseList reads recent releases and picks the highest version, so a
+// release published out of order (or a draft left behind) can never hide the
+// real newest version.
+func fetchReleaseList() (*updateInfo, error) {
+	body, _, _, err := githubGet(updateListAPIURL, 8*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	var list []updateInfo
+	if err := json.Unmarshal(body, &list); err != nil {
+		return nil, err
+	}
+	var best *updateInfo
+	for i := range list {
+		info := &list[i]
+		if info.Draft || info.Prerelease {
+			continue
+		}
+		info.Version = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(info.Tag), "v"), "V")
+		if strings.TrimSpace(info.Tag) == "" || parseVersion(info.Version) == nil {
+			continue
+		}
+		hasDMG := false
+		for _, as := range info.Assets {
+			if strings.HasSuffix(strings.ToLower(as.Name), ".dmg") && strings.TrimSpace(as.URL) != "" {
+				hasDMG = true
+				break
+			}
+		}
+		if !hasDMG {
+			continue
+		}
+		if best == nil || compareVersions(info.Version, best.Version) > 0 {
+			best = info
+		}
+	}
+	if best == nil {
+		return nil, errors.New(T("暂未找到可用的发布版本"))
+	}
+	return best, nil
+}
+
+func fetchLatestReleaseAPI() (*updateInfo, error) {
+	body, _, _, err := githubGet(updateAPIURL, 8*time.Second)
 	if err != nil {
 		return nil, err
 	}
 	return parseUpdateRelease(body)
+}
+
+// fetchLatestReleaseRedirect is the last-resort check used when the GitHub
+// API is rate-limited or blocked: github.com/releases/latest redirects to
+// /releases/tag/vX.Y.Z, and our release assets follow a fixed name pattern.
+func fetchLatestReleaseRedirect() (*updateInfo, error) {
+	req, err := http.NewRequest(http.MethodGet, updatePageURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "DeepMac/"+Version)
+	client := &http.Client{
+		Timeout: 8 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, errors.New(T("无法连接更新服务，请检查网络后重试"))
+	}
+	defer resp.Body.Close()
+	loc := resp.Header.Get("Location")
+	if loc == "" {
+		return nil, fmt.Errorf(T("检查更新失败（HTTP %d）"), resp.StatusCode)
+	}
+	i := strings.LastIndex(loc, "/tag/")
+	if i < 0 {
+		return nil, errors.New(T("暂未找到可用的发布版本"))
+	}
+	tag := strings.Trim(strings.TrimSpace(loc[i+len("/tag/"):]), "/")
+	if q := strings.IndexAny(tag, "?#"); q >= 0 {
+		tag = tag[:q]
+	}
+	ver := strings.TrimPrefix(strings.TrimPrefix(tag, "v"), "V")
+	if strings.TrimSpace(tag) == "" || parseVersion(ver) == nil {
+		return nil, errors.New(T("暂未找到可用的发布版本"))
+	}
+	assetName := fmt.Sprintf("DeepMac-%s-%s.dmg", ver, runtime.GOARCH)
+	return &updateInfo{
+		Version: ver,
+		Tag:     "v" + ver,
+		Name:    "DeepMac " + ver,
+		URL:     updateRepoURL + "/releases/tag/v" + ver,
+		Assets: []updateAsset{{
+			Name: assetName,
+			URL:  fmt.Sprintf("%s/releases/download/v%s/%s", updateRepoURL, ver, assetName),
+		}},
+	}, nil
+}
+
+// fetchLatestRelease checks the release list first, then the latest-release
+// endpoint, then the releases page redirect, so one blocked or stale API
+// response does not masquerade as "already up to date".
+func fetchLatestRelease() (*updateInfo, error) {
+	var firstErr error
+	if info, err := fetchReleaseList(); err == nil {
+		return info, nil
+	} else {
+		firstErr = err
+	}
+	if info, err := fetchLatestReleaseAPI(); err == nil {
+		return info, nil
+	}
+	if info, err := fetchLatestReleaseRedirect(); err == nil {
+		return info, nil
+	}
+	if firstErr != nil {
+		return nil, firstErr
+	}
+	return nil, errors.New(T("检查更新失败，请稍后重试"))
 }
 
 // preferredUpdateAsset picks the dmg matching this Mac's architecture.
@@ -359,6 +493,52 @@ func (a *App) applyUpdateAndRestart() {
 	}()
 }
 
+// verifyUpdatePackage checks a downloaded dmg before installing it: the
+// size matches the release asset, the file ends with the UDIF "koly" trailer,
+// and its SHA-256 matches the digest GitHub publishes when available. A
+// mirror serving an error page or a truncated file fails here so the next
+// candidate is tried.
+func verifyUpdatePackage(path string, asset *updateAsset) error {
+	st, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if st.Size() < 512 {
+		return errors.New(T("下载文件损坏，请重试"))
+	}
+	if asset != nil && asset.Size > 0 && st.Size() != asset.Size {
+		return errors.New(T("下载不完整，请重试"))
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	// UDIF images end with a 512-byte trailer whose first four bytes are
+	// "koly".
+	var tail [4]byte
+	if _, err := f.ReadAt(tail[:], st.Size()-512); err != nil || string(tail[:]) != "koly" {
+		return errors.New(T("下载文件损坏，请重试"))
+	}
+	if asset != nil {
+		digest := strings.ToLower(strings.TrimSpace(asset.Digest))
+		if strings.HasPrefix(digest, "sha256:") {
+			want := strings.TrimPrefix(digest, "sha256:")
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				return err
+			}
+			h := sha256.New()
+			if _, err := io.Copy(h, f); err != nil {
+				return err
+			}
+			if hex.EncodeToString(h.Sum(nil)) != want {
+				return errors.New(T("更新包校验失败，请重试"))
+			}
+		}
+	}
+	return nil
+}
+
 // downloadUpdatePackage downloads the release dmg into dir, trying the
 // CDN-accelerated URLs first and falling back to GitHub direct.
 func downloadUpdatePackage(info *updateInfo, asset *updateAsset, dir string, onProgress func(float64)) (string, error) {
@@ -375,7 +555,11 @@ func downloadUpdatePackage(info *updateInfo, asset *updateAsset, dir string, onP
 			onProgress(0)
 		}
 		if err := downloadUpdateURL(candidate, finalPath, asset.Size, onProgress); err == nil {
-			return finalPath, nil
+			if verr := verifyUpdatePackage(finalPath, asset); verr == nil {
+				return finalPath, nil
+			} else {
+				lastErr = verr
+			}
 		} else {
 			lastErr = err
 		}
@@ -388,15 +572,34 @@ func downloadUpdatePackage(info *updateInfo, asset *updateAsset, dir string, onP
 	return "", lastErr
 }
 
+// updateDownloadStall is how long a download may go without receiving any
+// bytes before it is aborted and the next mirror is tried.
+const updateDownloadStall = 20 * time.Second
+
 func downloadUpdateURL(url, finalPath string, fallbackSize int64, onProgress func(float64)) error {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
 	req.Header.Set("User-Agent", "DeepMac/"+Version)
-	client := &http.Client{Timeout: 30 * time.Minute}
+	transport := &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		ResponseHeaderTimeout: 15 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+	}
+	defer transport.CloseIdleConnections()
+	// Slow mirrors are fine as long as data keeps flowing from the network;
+	// only a stall aborts the attempt. The overall cap stops runaway reads.
+	client := &http.Client{Timeout: 30 * time.Minute, Transport: transport}
+	stall := time.AfterFunc(updateDownloadStall, cancel)
+	defer stall.Stop()
 	resp, err := client.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			return errors.New(T("下载超时，请稍后重试"))
+		}
 		return errors.New(T("下载失败，请检查网络后重试"))
 	}
 	defer resp.Body.Close()
@@ -415,9 +618,11 @@ func downloadUpdateURL(url, finalPath string, fallbackSize int64, onProgress fun
 	buf := make([]byte, 64*1024)
 	var done int64
 	last := time.Now()
+	stall.Reset(updateDownloadStall)
 	for {
 		n, rerr := resp.Body.Read(buf)
 		if n > 0 {
+			stall.Reset(updateDownloadStall)
 			if _, werr := f.Write(buf[:n]); werr != nil {
 				f.Close()
 				os.Remove(tmpPath)
@@ -444,6 +649,9 @@ func downloadUpdateURL(url, finalPath string, fallbackSize int64, onProgress fun
 		if rerr != nil {
 			f.Close()
 			os.Remove(tmpPath)
+			if ctx.Err() != nil {
+				return errors.New(T("下载超时，请稍后重试"))
+			}
 			return errors.New(T("下载中断，请稍后重试"))
 		}
 	}

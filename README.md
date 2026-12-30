@@ -30,10 +30,11 @@ go build -o bin/deepmac .
 ```bash
 go test ./...
 go vet ./...
-./scripts/package.sh
+./scripts/package.sh            # 仅本地打包
+./scripts/package.sh --release  # 打包并发布 GitHub Release（需 gh 已登录且工作区干净、与 origin/main 同步）
 ```
 
-产物：`dist/DeepMac.app`、`dist/DeepMac-0.6.43-arm64.dmg`。脚本使用 ad-hoc 签名，未公证；跨机器分发需开发者证书重签并公证。
+产物：`dist/DeepMac.app`、`dist/DeepMac-<版本>-<架构>.dmg`。更新检查读取 GitHub Releases 的最新版本，所以发版时请用 `--release`，否则应用内检查更新看不到新版本。脚本使用 ad-hoc 签名，未公证；跨机器分发需开发者证书重签并公证。
 
 ## 文档
 

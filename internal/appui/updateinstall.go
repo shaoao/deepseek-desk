@@ -57,12 +57,25 @@ func currentAppBundlePath() string {
 	return ""
 }
 
+// dirWritable reports whether dir accepts new files, so an update can be
+// installed there (the bundle may be running from a read-only mounted dmg).
+func dirWritable(dir string) bool {
+	f, err := os.CreateTemp(dir, ".deepmac-write-*")
+	if err != nil {
+		return false
+	}
+	name := f.Name()
+	f.Close()
+	os.Remove(name)
+	return true
+}
+
 // updateInstallDestination decides which DeepMac.app to replace. When running
-// from an installed bundle we update that bundle in place; otherwise we fall
-// back to /Applications (or ~/Applications) so the relaunched app is the new
-// version.
+// from a writable installed bundle we update that bundle in place; otherwise
+// (read-only volume, Translocation, `go run`) we fall back to /Applications
+// (or ~/Applications) so the relaunched app is the new version.
 func updateInstallDestination() (string, error) {
-	if p := currentAppBundlePath(); p != "" {
+	if p := currentAppBundlePath(); p != "" && dirWritable(filepath.Dir(p)) {
 		return p, nil
 	}
 	home, _ := os.UserHomeDir()
@@ -72,13 +85,9 @@ func updateInstallDestination() (string, error) {
 		if err != nil || !st.IsDir() {
 			continue
 		}
-		f, err := os.CreateTemp(dir, ".deepmac-write-*")
-		if err != nil {
+		if !dirWritable(dir) {
 			continue
 		}
-		name := f.Name()
-		f.Close()
-		os.Remove(name)
 		return filepath.Join(dir, "DeepMac.app"), nil
 	}
 	return "", errors.New(T("找不到可写入的应用程序目录，请手动安装更新"))

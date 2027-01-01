@@ -335,14 +335,42 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 					a.mdCtx = c
 					if live {
 						src := trimPartialRef(streamingSafeSource(raw))
-						md := markdown.Stream(c, a.refSource(m.ID, src), &a.md)
+						full := a.refSource(m.ID, src)
+						cfg := outputReveal(snap.Settings)
+						var rs *markdown.RevealState
+						if outputAnimEnabled(snap.Settings) {
+							// Keep the frontier per generation/row on the App so a
+							// virtualized remount never replays revealed words,
+							// while every other turn's queue is dropped.
+							rs = a.revealSessionFor(revealKey(snap, rowKey), full)
+						} else {
+							a.revealDropAll()
+						}
+						a.md.Reveal = cfg
+						a.md.RevealState = rs
+						md := markdown.Stream(c, full, &a.md)
+						a.md.RevealState = nil
 						if ls != 0 {
 							md.LetterSpacing(ls)
 						}
 					} else if a.isSpeaking(m.ID) || (a.readDemoMsg == m.ID && !a.readDemoAt.IsZero()) {
+						a.md.RevealState = nil
 						a.renderReadingAnswer(c, p, m, ls)
 					} else {
-						md := markdown.View(c, a.refSource(m.ID, raw), &a.md)
+						full := a.refSource(m.ID, raw)
+						key := revealKey(snap, rowKey)
+						// A normally finished answer lets the tail queued at the
+						// end of the stream drain over View, within about a
+						// second. Stopped, failed or rewritten answers drop
+						// their queue: everything shown turns crisp at once.
+						rs := a.revealResume(key, full, m.Status, snap.Settings)
+						a.md.Reveal = outputReveal(snap.Settings)
+						a.md.RevealState = rs
+						md := markdown.View(c, full, &a.md)
+						a.md.RevealState = nil
+						if rs != nil && markdown.Revealed(md) {
+							a.revealDrop(key)
+						}
 						if ls != 0 {
 							md.LetterSpacing(ls)
 						}
@@ -382,8 +410,10 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 					a.mdRefMsg = *view
 					a.mdCtx = c
 					if a.isSpeaking(view.ID) || (a.readDemoMsg == view.ID && !a.readDemoAt.IsZero()) {
+						a.md.RevealState = nil
 						a.renderReadingAnswer(c, p, *view, ls)
 					} else {
+						a.md.RevealState = nil
 						md := markdown.View(c, a.refSource(view.ID, src), &a.md)
 						if ls != 0 {
 							md.LetterSpacing(ls)

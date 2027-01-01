@@ -48,6 +48,7 @@ func (a *App) syncSettingsIndices(s model.Settings) {
 	a.settingsSpeedIdx = nearestIdx(s.ReadSpeed, speedPresets)
 	a.settingsWidthIdx = nearestIdx(s.ContentWidth, widthPresets)
 	a.settingsSendAnimIdx = sendAnimIndex(s.SendAnim)
+	a.settingsOutputAnimIdx = outputAnimIndex(s.OutputAnim)
 	if s.StartupPage == model.StartupPageLast {
 		a.settingsStartup = 1
 	} else {
@@ -288,6 +289,7 @@ var settingsSearchIndex = []settingsSearchItem{
 	{"chat", "默认开启深度思考", "深度思考 思考 推理 默认 think reasoning default"},
 	{"chat", "默认开启联网搜索", "联网 搜索 上网 网页 搜索网络 web search online"},
 	{"chat", "显示生成统计", "速度 token 统计 生成速度 用时 耗时 tokens speed stats"},
+	{"chat", "输出动画", "输出 流式 回答 动画 模糊 模糊前沿 淡入 文字 清晰 关闭 streaming output animation blur fade"},
 	{"chat", "发送动画", "发送 动画 消息 气泡 升起 流光 丝带 羽毛 礼花 默认 随机 send animation"},
 	{"chat", "重新生成时保留对比", "重新生成 对比 保留 旧回答 并排 regenerate compare"},
 	{"memory", "启用长期记忆", "记忆 长期记忆 开启 关闭 memory enable"},
@@ -693,6 +695,10 @@ func (a *App) settingsBodyTab(c *ui.Context, p palette, snap service.Snapshot, t
 			a.settingsItem(c, p, T("发送动画"), func() {
 				a.settingsSendAnimPicker(c, p)
 			})
+			a.settingsDivider(c, p)
+			a.settingsItem(c, p, T("输出动画"), func() {
+				a.settingsOutputAnimPicker(c, p)
+			})
 		})
 	case "voice":
 		a.settingsVoice(c, p, s)
@@ -925,6 +931,67 @@ func (a *App) settingsSendAnimPicker(c *ui.Context, p palette) {
 		if a.settingsSendAnimIdx >= 0 && a.settingsSendAnimIdx < len(sendAnimStyles) {
 			cur = sendAnimStyles[a.settingsSendAnimIdx]
 		}
+		ui.Text(c, T(cur.Desc)).FontSize(11.5).LineHeight(1.5).TextColor(p.muted).FillWidth()
+	})
+}
+
+// settingsOutputAnimPicker lets the user choose how streamed reply text
+// enters: the moving blur frontier, the original word fade, or no animation.
+func (a *App) settingsOutputAnimPicker(c *ui.Context, p palette) {
+	labels := make([]string, len(outputAnimStyles))
+	for i, st := range outputAnimStyles {
+		labels[i] = T(st.Name)
+	}
+	ui.Column(c).FillWidth().Gap(8).Children(func() {
+		ui.Column(c).Grow(1).Gap(3).Children(func() {
+			ui.Text(c, T("输出动画")).FontSize(13.5).FontWeight(500).TextColor(p.text)
+			ui.Text(c, T("回复输出时文字出现的动画方式，可保留经典淡入或关闭动画")).FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+		})
+		if i18n.English() {
+			track := ui.Row(c).Key("output-anim-seg").FillWidth().Wrap().AlignItems(ui.Center).Gap(4).
+				Padding(4).Radius(10).Background(p.surface)
+			if !p.paper {
+				track.Border(1, p.border)
+			} else {
+				handOutline(track, p, 10, 0x5EAF, handLineSoft)
+			}
+			track.Children(func() {
+				for i, label := range labels {
+					idx := i
+					active := a.settingsOutputAnimIdx == i
+					opt := ui.Row(c).Key(fmt.Sprintf("output-anim-opt-%d", i)).Height(28).
+						Padding(0, 12).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+					opt.OnClick(func() {
+						a.settingsOutputAnimIdx = idx
+						id := outputAnimStyles[idx].ID
+						a.svc.PatchSettings(func(st *model.Settings) { st.OutputAnim = id })
+						a.redraw()
+					})
+					if active {
+						opt.Background(p.bg).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.12))
+					} else if opt.Hovered() {
+						opt.Background(p.surfaceHov)
+					}
+					opt.Children(func() {
+						ui.Text(c, label).FontSize(12.5).FontWeight(500).
+							TextColor(pick(active, p.text, p.muted))
+					})
+				}
+			})
+		} else {
+			handSegmented(c, p, &a.settingsOutputAnimIdx, "output-anim", labels, func() {
+				idx := a.settingsOutputAnimIdx
+				if idx < 0 {
+					idx = 0
+				}
+				if idx >= len(outputAnimStyles) {
+					idx = len(outputAnimStyles) - 1
+				}
+				id := outputAnimStyles[idx].ID
+				a.svc.PatchSettings(func(st *model.Settings) { st.OutputAnim = id })
+			})
+		}
+		cur := outputAnimStyles[outputAnimIndex(a.svc.Settings().OutputAnim)]
 		ui.Text(c, T(cur.Desc)).FontSize(11.5).LineHeight(1.5).TextColor(p.muted).FillWidth()
 	})
 }

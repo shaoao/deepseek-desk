@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.81"
+const Version = "0.6.82"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -81,6 +81,13 @@ type App struct {
 	favoritesPulseID    string
 	favoritesPulseAt    time.Time
 	mdSrcCache          map[string]mdSrcEntry
+	// revealSessions holds the live streaming reveal frontier per answer in
+	// this window, so remounting a row never replays revealed words.
+	revealSessions map[string]*revealSession
+	// thinkRevealSessions holds the independent reveal frontier of each
+	// streamed reasoning fragment, so reasoning never shares a queue with
+	// the answer body.
+	thinkRevealSessions map[string]*revealSession
 	mdRefMapCache       map[string]mdRefMapEntry
 	settingsOpen        bool
 	settingsScroll      ui.ScrollState
@@ -91,17 +98,18 @@ type App struct {
 	// skipped for that frame so launch paints the UI at rest instead of
 	// churning offscreen surfaces through a 60 fps entrance, which keeps
 	// the startup memory peak low.
-	bootFrame           bool
-	bootPaint           bool
-	settingsQuery       string // settings search keyword
-	settingsSearchFocus bool   // keep keyboard focus in the settings search field while typing
-	settingsHighlight   string // setting row title to emphasize after jumping
-	settingsLineIdx     int    // line-height preset index
-	settingsSpaceIdx    int    // letter-spacing preset index
-	settingsSpeedIdx    int    // read-aloud speed preset index
-	settingsWidthIdx    int    // content width preset index
-	settingsSendAnimIdx int    // send-message animation preset index
-	sidebarOpen         bool
+	bootFrame             bool
+	bootPaint             bool
+	settingsQuery         string // settings search keyword
+	settingsSearchFocus   bool   // keep keyboard focus in the settings search field while typing
+	settingsHighlight     string // setting row title to emphasize after jumping
+	settingsLineIdx       int    // line-height preset index
+	settingsSpaceIdx      int    // letter-spacing preset index
+	settingsSpeedIdx      int    // read-aloud speed preset index
+	settingsWidthIdx      int    // content width preset index
+	settingsSendAnimIdx   int    // send-message animation preset index
+	settingsOutputAnimIdx int    // streamed-reply output animation preset index
+	sidebarOpen           bool
 	// Responsive shell state: below collapseWidth the sidebar retracts on its
 	// own (and comes back above expandWidth unless the user changed it);
 	// mainW is the current conversation pane width for adaptive spacing.
@@ -1158,6 +1166,12 @@ func (a *App) StartReadDemoDev() {
 			return
 		}
 	}
+}
+
+// SettingsQueryDev prefills the settings search box (dev preview flag).
+func (a *App) SettingsQueryDev(query string) {
+	a.settingsQuery = query
+	a.redraw()
 }
 
 // SettingsTabDev selects a settings section (dev preview flag).

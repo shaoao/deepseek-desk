@@ -46,7 +46,7 @@ type para struct {
 	// build's own, which the view's drawing keeps.
 	objects []mathObject
 	runes   int
-	fading  bool // its spans fade in: build them anew next frame
+	fading  bool // its spans fade/blur in: build them anew next frame
 	// refs are the inlines of its mentions, references and code, and
 	// resolved where each went, "" for those left text, as Options.Resolve
 	// and CodeLink, which resolvers says were set, answered: it builds anew
@@ -80,7 +80,7 @@ type spanBuilder struct {
 	in    []parser.Inline
 	p     *para
 	cur   *piece
-	fade  func(src int) float32 // the opacity of text at a source offset, while revealing
+	look  func(src int) revealLook // how text at a source offset paints while revealing
 	style spanStyle
 	// html is the stack of inline HTML tags open, as <b>.
 	html []string
@@ -127,14 +127,14 @@ func (sb *spanBuilder) add(text string, src, end int, exact bool, s spanStyle, l
 	if text == "" {
 		return
 	}
-	if sb.fade != nil && exact {
-		// Text revealed at different times fades in on its own: cut it
-		// where its opacity changes.
+	if sb.look != nil && exact {
+		// Text revealed at different times (or through different stages of
+		// the blur frontier) paints on its own: cut it where its look changes.
 		for len(text) > 0 {
-			a := sb.fade(src)
+			look := sb.look(src)
 			n := len(text)
 			for k := 1; k < len(text); k++ {
-				if sb.fade(src+k) != a {
+				if sb.look(src+k) != look {
 					n = k
 					break
 				}
@@ -142,16 +142,16 @@ func (sb *spanBuilder) add(text string, src, end int, exact bool, s spanStyle, l
 			for n < len(text) && !utf8.RuneStart(text[n]) {
 				n++
 			}
-			sb.addSpan(text[:n], src, src+n, exact, s, link, a)
+			sb.addSpan(text[:n], src, src+n, exact, s, link, look)
 			text, src = text[n:], src+n
 		}
 		return
 	}
-	a := float32(1)
-	if sb.fade != nil {
-		a = sb.fade(src)
+	look := revealLook{alpha: 1}
+	if sb.look != nil {
+		look = sb.look(src)
 	}
-	sb.addSpan(text, src, end, exact, s, link, a)
+	sb.addSpan(text, src, end, exact, s, link, look)
 }
 
 // addAligned adds text that comes from the source's [src, end) written
@@ -208,7 +208,7 @@ func entityAt(source string, i int, text string) int {
 	return n
 }
 
-func (sb *spanBuilder) addSpan(text string, src, end int, exact bool, s spanStyle, link int, alpha float32) {
+func (sb *spanBuilder) addSpan(text string, src, end int, exact bool, s spanStyle, link int, look revealLook) {
 	th := sb.th
 	w := s.weight
 	if w == 0 {
@@ -251,20 +251,28 @@ func (sb *spanBuilder) addSpan(text string, src, end int, exact bool, s spanStyl
 	if s.color.A > 0 {
 		sp.Color = s.color
 	}
-	if alpha < 1 {
+	if !look.clear() {
 		// Not quite transparent: a color of alpha 0 is none, the text's.
-		alpha = max(alpha, 0.02)
-		if sp.Color.A == 0 {
-			sp.Color = th.Text
+		// Keep a little fill (>= 0.03) so the glyph shadow paints: MyGo's
+		// text shadow skips glyphs whose fill alpha is zero.
+		a := min(max(look.alpha, 0.03), 1)
+		base := sp.Color
+		if base.A == 0 {
+			base = th.Text
 			if s.inLink {
-				sp.Color = th.Link
+				base = th.Link
 			}
 		}
-		sp.Color = sp.Color.Alpha(alpha)
-		sp.Background = sp.Background.Alpha(alpha)
+		sp.Color = base.Alpha(a)
+		sp.Background = sp.Background.Alpha(a)
+		if look.blur > 0 && look.shadow > 0 {
+			// The blurred shadow is a Gaussian copy of the glyphs under their
+			// faint fill: TextShadow's blur is twice its sigma, as CSS's.
+			sp.Shadow = ui.NewTextShadow(0, 0, look.blur*2, base.Alpha(min(1, look.shadow)))
+		}
 	}
-	if sb.fade != nil {
-		sb.p.fading = sb.p.fading || alpha < 1
+	if sb.look != nil {
+		sb.p.fading = sb.p.fading || !look.clear()
 	}
 	pc := sb.piece(link)
 	pc.spans = append(pc.spans, sp)
@@ -442,14 +450,14 @@ func (sb *spanBuilder) addLinkIcon(n *parser.Inline, s spanStyle, k int) {
 	p := sb.p
 	p.objects = append(p.objects, mathObject{rune: p.runes, src: n.Start, end: n.Start, draw: o.Draw})
 	sp := ui.Span{Text: "\uFFFC", Size: size, ObjectWidth: o.Width, ObjectHeight: max(o.Height, 0), ObjectDescent: max(o.Depth, 0)}
-	if sb.fade != nil {
-		p.fading = p.fading || sb.fade(n.Start) < 1
+	if sb.look != nil {
+		p.fading = p.fading || !sb.look(n.Start).clear()
 	}
 	pc := sb.piece(k)
 	pc.spans = append(pc.spans, sp)
 	p.marks = append(p.marks, runMark{rune: p.runes, src: n.Start, end: n.Start})
 	p.runes++
-	sb.addSpan(string(linkIconJoiner), n.Start, n.Start, false, s, k, 1)
+	sb.addSpan(string(linkIconJoiner), n.Start, n.Start, false, s, k, revealLook{alpha: 1})
 }
 
 // mathObject adds math n, within text of style s, as the object
@@ -472,8 +480,8 @@ func (sb *spanBuilder) mathObject(n *parser.Inline, s spanStyle, link int) bool 
 	p := sb.p
 	p.objects = append(p.objects, mathObject{rune: p.runes, src: n.Start, end: n.End, draw: o.Draw})
 	sp := ui.Span{Text: "\uFFFC", Size: size, ObjectWidth: o.Width, ObjectHeight: max(o.Height, 0), ObjectDescent: max(o.Depth, 0)}
-	if sb.fade != nil {
-		sb.p.fading = sb.p.fading || sb.fade(n.Start) < 1
+	if sb.look != nil {
+		sb.p.fading = sb.p.fading || !sb.look(n.Start).clear()
 	}
 	pc := sb.piece(link)
 	pc.spans = append(pc.spans, sp)

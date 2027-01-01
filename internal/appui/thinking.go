@@ -311,7 +311,21 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 								// thinking the same card + copy/run actions.
 								a.mdRefMsg = m
 								a.mdCtx = c
+								a.mdThink.Reveal = outputReveal(snap.Settings)
+								thinkGen := fmt.Sprintf("%s|%s|%d", snap.CurrentID, id, snap.StreamStartedAt.UnixNano())
+								thinkKey := fmt.Sprintf("%s|%d", thinkGen, fi)
+								var thinkRS *markdown.RevealState
+								if live && outputAnimEnabled(snap.Settings) {
+									thinkRS = a.thinkRevealFor(thinkGen, fi, mdContent)
+								} else {
+									a.thinkRevealDrop(thinkKey)
+								}
+								a.mdThink.RevealState = thinkRS
 								md := markdown.View(c, mdContent, &a.mdThink)
+								a.mdThink.RevealState = nil
+								if thinkRS != nil && markdown.Revealed(md) {
+									a.thinkRevealDrop(thinkKey)
+								}
 								md.Key(fmt.Sprintf("think-md-%s-%d", id, fi))
 								if ls != 0 {
 									md.LetterSpacing(ls)

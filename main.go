@@ -37,6 +37,7 @@ func main() {
 	// Development helpers for visual previews and frame-time evidence.
 	openSettings := flag.Bool("open-settings", false, "open the settings panel at launch (dev preview)")
 	settingsTab := flag.String("settings-tab", "", "settings section to show with -open-settings (dev preview)")
+	settingsQuery := flag.String("settings-query", "", "prefill the settings search box with -open-settings (dev preview)")
 	winSize := flag.String("win-size", "", "resize the main window to WxH for responsive previews (dev preview)")
 	newChat := flag.Bool("new-chat", false, "open the empty new-chat state at launch (dev preview)")
 	settingsPop := flag.String("settings-pop", "", "appearance popover or updates sheet to open (dev preview)")
@@ -148,6 +149,9 @@ func main() {
 		}
 		if *settingsTab != "" {
 			app.SettingsTabDev(*settingsTab)
+		}
+		if *settingsQuery != "" {
+			app.SettingsQueryDev(*settingsQuery)
 		}
 		if *openUsage {
 			app.OpenUsageDev()

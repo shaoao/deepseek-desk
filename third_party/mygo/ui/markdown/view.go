@@ -129,6 +129,10 @@ type Options struct {
 
 	// Reveal is how Stream shows text as it comes: DefaultReveal when nil.
 	Reveal *Reveal
+	// RevealState keeps a stream's reveal frontier across remounts, as a
+	// virtualized list or a reopened window needs so revealed words never
+	// replay. When nil the view keeps its own.
+	RevealState *RevealState
 	// ShareSelection leaves the selection to a Selectable container around
 	// the view, as one across a chat's messages, rather than giving the
 	// view one of its own. Within another view, as a block Block builds,
@@ -227,17 +231,18 @@ type viewState struct {
 	tasks []taskLabel
 	// elems notes, for copying, the block each paragraph's element shows,
 	// and, for a code block's, its first line.
-	elems  []elemInfo
-	reveal revealState
-	codes  map[int]*codeState
-	tables map[int]*tableState
+	elems     []elemInfo
+	reveal    *RevealState
+	ownReveal *RevealState
+	codes     map[int]*codeState
+	tables    map[int]*tableState
 	// scrollTo is a block to scroll into view, -1 for none.
 	scrollTo      int
 	anchor        string
 	anchorVersion uint64
 	notes         map[string]int
 	sb            spanBuilder
-	fade          func(src int) float32
+	look          func(src int) revealLook
 	// nested are the views with ShareSelection built within this one's
 	// blocks, whose text this one's selection holds, for copying it as
 	// Markdown; cur is the block being built, which a nested view is
@@ -300,7 +305,10 @@ type elemInfo struct {
 	line  int
 }
 
-func newState() *viewState { return &viewState{scrollTo: -1} }
+func newState() *viewState {
+	rs := &RevealState{}
+	return &viewState{scrollTo: -1, reveal: rs, ownReveal: rs}
+}
 
 // ClearImageCache drops every loaded image and releases bitmap pixels. Call it
 // when the surrounding document changes wholesale (e.g. switching chats) so
@@ -331,6 +339,14 @@ func build(c *ui.Context, src string, o *Options, streaming bool) ui.Element {
 	root := ui.Column(c)
 	st := *ui.Local(root, stateKey{}, newState)
 	st.o = o
+	if o.RevealState != nil {
+		st.reveal = o.RevealState
+	} else {
+		if st.ownReveal == nil {
+			st.ownReveal = &RevealState{}
+		}
+		st.reveal = st.ownReveal
+	}
 	ext := o.Extensions
 	if ext == 0 {
 		ext = parser.Default
@@ -356,7 +372,7 @@ func build(c *ui.Context, src string, o *Options, streaming bool) ui.Element {
 		st.scrollTo = st.anchorNamed(strings.TrimPrefix(o.Anchor, "#"))
 	}
 	st.anchor, st.anchorVersion = o.Anchor, o.AnchorVersion
-	st.fade = st.reveal.fader(c, o.Reveal)
+	st.look = st.reveal.lookAt(c.Now(), c.Preferences().ReduceMotion, o.Reveal)
 
 	root.FontSize(th.FontSize).LineHeight(th.LineHeight).TextColor(th.Text)
 	if th.Font != "" {
@@ -588,15 +604,15 @@ func (st *viewState) alert(c *ui.Context, i int, a parser.Alert, base spanStyle)
 // spans, and the rest of blocks, as a code block's box or a table's
 // lines, by their opacity.
 func (st *viewState) fadeIn(el ui.Element, b *parser.Block) {
-	if st.fade == nil {
+	if st.look == nil {
 		return
 	}
 	switch b.Kind {
 	case parser.Paragraph, parser.Heading, parser.List:
 		return
 	}
-	if a := st.fade(b.Start); a < 1 {
-		el.Opacity(a)
+	if look := st.look(b.Start); look.alpha < 1 {
+		el.Opacity(look.alpha)
 	}
 }
 
@@ -609,14 +625,14 @@ func (st *viewState) para(i int, base spanStyle) *para {
 	b := st.doc.Block(i)
 	st.doc.Inlines(i) // their revision
 	pc := &st.paras[i]
-	fading := st.fade != nil && st.fade(max(b.End-1, b.Start)) < 1
+	fading := st.look != nil && !st.look(max(b.End-1, b.Start)).clear()
 	if pc.ok && pc.start == b.Start && pc.end == b.End && pc.kind == b.Kind && pc.rev == b.Revision() && pc.base == base && !pc.p.fading && !fading && !b.Healed() && st.sameResolved(i, &pc.p) {
 		return &pc.p
 	}
 	pc.start, pc.end, pc.kind, pc.rev, pc.base, pc.ok = b.Start, b.End, b.Kind, b.Revision(), base, true
 	sb := &st.sb
 	sb.block = i
-	sb.fade = st.fade
+	sb.look = st.look
 	sb.notes = st.noteNumber
 	sb.math = st.o.InlineMath
 	sb.linkIcon = st.o.LinkIcon
@@ -906,9 +922,9 @@ func (st *viewState) marker(c *ui.Context, list *parser.Block, j, n, depth int, 
 	th := &st.th
 	item := st.doc.Block(j)
 	box := ui.Row(c).Width(width).Shrink(0).Unselectable()
-	if st.fade != nil {
-		if a := st.fade(item.Start); a < 1 {
-			box.Opacity(a)
+	if st.look != nil {
+		if look := st.look(item.Start); look.alpha < 1 {
+			box.Opacity(look.alpha)
 		}
 	}
 	box.Children(func() {

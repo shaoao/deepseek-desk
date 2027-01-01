@@ -589,6 +589,7 @@ type Settings struct {
 	MemoryEnabled           bool              `json:"memory_enabled"`                      // inject and store long-term memories
 	MemoryAuto              bool              `json:"memory_auto"`                         // extract new memories from what the user types
 	SendAnim                string            `json:"send_anim,omitempty"`                 // send-message animation style id
+	OutputAnim              string            `json:"output_anim,omitempty"`               // streamed-reply reveal style: blur | fade | none
 	Language                string            `json:"language,omitempty"`                  // interface language: "" zh, "en" English
 	StartupPage             string            `json:"startup_page,omitempty"`              // launch view: "new" new chat (default), "last" last viewed page
 	Shortcuts               map[string]string `json:"shortcuts,omitempty"`                 // action id -> custom accelerator ("none" disables)
@@ -614,6 +615,12 @@ const (
 var AccentIDs = []string{"blue", "teal", "green", "orange", "pink"}
 
 // DefaultSettings are the startup preferences.
+const (
+	OutputAnimBlur = "blur" // moving blur frontier (default)
+	OutputAnimFade = "fade" // original opacity-only fade
+	OutputAnimNone = "none" // text appears crisp immediately
+)
+
 func DefaultSettings() Settings {
 	return Settings{
 		Theme: ThemeSystem, Thinking: false, Search: false, ShowThink: true,
@@ -622,6 +629,7 @@ func DefaultSettings() Settings {
 		Accent: DefaultAccent, ContentWidth: DefaultContentWidth,
 		StartupPage:   StartupPageNew,
 		MemoryEnabled: true, MemoryAuto: true,
+		OutputAnim: OutputAnimBlur,
 	}
 }
 
@@ -660,6 +668,11 @@ func IsAccentValue(v string) bool {
 
 // Normalize fills defaults and clamps reading-style values.
 func (s *Settings) Normalize() {
+	switch s.OutputAnim {
+	case OutputAnimBlur, OutputAnimFade, OutputAnimNone:
+	default:
+		s.OutputAnim = OutputAnimBlur
+	}
 	if s.Theme == "paper" {
 		s.Theme = ThemeHand // migrate the 0.6.63 paper theme to hand-drawn
 	}

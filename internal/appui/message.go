@@ -361,6 +361,11 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 				}
 				if !live && (hasText || trace || m.Status == model.StatusError) {
 					a.renderActionsFor(c, p, snap, m, m, sel, len(vers))
+					if latest && hasText && snap.Settings.FollowUps {
+						if sugs := model.ParseFollowups(m.Text()); len(sugs) > 0 {
+							a.renderFollowups(c, p, snap, m.ID, sugs, rowKey)
+						}
+					}
 				}
 			}
 			// renderPrevBody shows an earlier version with the same action
@@ -1422,3 +1427,129 @@ func (a *App) copyButton(c *ui.Context, p palette, m model.Message) {
 }
 
 var _ = fmt.Sprintf
+
+// renderFollowups draws up to three clickable next-step chips under a
+// completed answer. Chips wrap into rows based on an estimated text width,
+// enter with a short stagger, and on click flash into an accent state for a
+// beat before sending so the tap has visible, interruptible feedback.
+func (a *App) renderFollowups(c *ui.Context, p palette, snap service.Snapshot, msgID string, sugs []string, rowKey int) {
+	if len(sugs) == 0 {
+		return
+	}
+	avail := a.contentPaneW - 80
+	if avail <= 0 || avail > 720 {
+		avail = 720
+	}
+	if avail < 280 {
+		avail = 280
+	}
+	ui.Column(c).Key(fmt.Sprintf("followups:%s:%d", msgID, rowKey)).FillWidth().Gap(8).
+		Margin(6, 0, 2, 0).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+			appIcon(c, iconSpark, 12, p.accent)
+			ui.Text(c, T("继续追问")).FontSize(11.5).FontWeight(580).LetterSpacing(0.2).TextColor(p.muted)
+		})
+		var cur []string
+		curIdx := []int{}
+		curW := float32(0)
+		flush := func() {
+			if len(cur) == 0 {
+				return
+			}
+			row := cur
+			idxs := curIdx
+			ui.Row(c).FillWidth().Gap(8).Children(func() {
+				for j := range row {
+					a.renderFollowupChip(c, p, snap, msgID, row[j], idxs[j], rowKey)
+				}
+			})
+			cur = nil
+			curIdx = nil
+			curW = 0
+		}
+		for i, s := range sugs {
+			w := float32(len([]rune(s)))*15 + 58
+			if w > avail {
+				w = avail
+			}
+			if len(cur) > 0 && curW+8+w > avail {
+				flush()
+			}
+			cur = append(cur, s)
+			curIdx = append(curIdx, i)
+			if len(cur) > 1 {
+				curW += 8
+			}
+			curW += w
+		}
+		flush()
+	})
+}
+
+func (a *App) renderFollowupChip(c *ui.Context, p palette, snap service.Snapshot, msgID, text string, idx, rowKey int) {
+	key := fmt.Sprintf("followup:%d:%s:%d:%s", rowKey, msgID, idx, text)
+	delay := time.Duration(idx) * 55 * time.Millisecond
+	if delay > 165*time.Millisecond {
+		delay = 165 * time.Millisecond
+	}
+	picked := a.followupPick == key
+	chip := ui.Row(c).Key("fup-chip:"+key).Height(36).Padding(0, 14).Radius(18).
+		AlignItems(ui.Center).Gap(7).Cursor(ui.CursorPointer).Label(T("追问：") + text).
+		Transition(ui.ElementTransition{
+			Animation: &ui.Animation{Duration: 320 * time.Millisecond, Ease: ui.EaseOut, Delay: delay},
+			Enter:     &ui.Motion{Y: 8, Opacity: 0, Scale: 0.96},
+			Position:  true,
+		})
+	hovered, pressed := chip.Hovered(), chip.Pressed()
+	bgT := p.surface
+	borderT := p.border
+	fgT := p.text
+	if hovered {
+		bgT = p.surfaceHov
+		borderT = p.accent.Alpha(0.42)
+	}
+	if pressed || picked {
+		bgT = p.accent.Alpha(0.13)
+		borderT = p.accent.Alpha(0.72)
+		fgT = p.accent
+	}
+	bg := chip.AnimateColor("fup-bg", bgT, motionHover)
+	sc := chip.AnimateTo("fup-press", pressScale(pressed || picked), motionPress)
+	chip.Background(bg).Scale(sc, sc)
+	if p.paper {
+		handOutline(chip, p, 18, handSeed("fup:"+key), handLineSoft)
+	} else {
+		chip.Border(1, borderT)
+	}
+	chip.OnClick(func() {
+		if a.followupPick != "" && a.followupPick != key {
+			return
+		}
+		a.followupPick = key
+		a.followupPickAt = time.Now()
+		a.redraw()
+		win := a.win
+		sess := snap.CurrentID
+		time.AfterFunc(130*time.Millisecond, func() {
+			if win == nil || win.IsDestroyed() {
+				return
+			}
+			win.Update(func() {
+				if a.followupPick != key {
+					return
+				}
+				a.followupPick = ""
+				a.followupPickAt = time.Time{}
+				st := a.svc.Snapshot()
+				if st.CurrentID == sess && !st.Streaming {
+					a.submit(text)
+				}
+				a.redraw()
+			})
+		})
+	})
+	chip.Children(func() {
+		appIcon(c, iconSpark, 13, pick(picked || hovered, p.accent, p.muted))
+		ui.Text(c, text).FontSize(13).FontWeight(540).TextColor(fgT).MaxLines(1)
+	})
+}

@@ -117,7 +117,7 @@ type settingsTabDef struct {
 var settingsTabs = []settingsTabDef{
 	{"account", "账号管理", iconUser},
 	{"appearance", "外观", iconGear},
-	{"chat", "对话", iconSpark},
+	{"chat", "通用", iconSpark},
 	{"memory", "记忆", iconMemory},
 	{"shortcuts", "指令", iconSliders},
 	{"keys", "快捷键", iconKeyboard},
@@ -282,6 +282,7 @@ var settingsSearchIndex = []settingsSearchItem{
 	{"chat", "回答语气", "语气 风格 吐槽 专业 幽默 温柔 tone style"},
 	{"chat", "内容渲染器", "渲染 卡片 图表 流程图 mermaid chart card 代码块 可视化 renderer"},
 	{"chat", "渲染器演示", "演示 示例 预览 renderer demo preview"},
+	{"chat", "追问建议", "追问 建议 推荐问题 关联问题 接下来 follow up suggestions"},
 	{"chat", "流式时展开思考过程", "思考 推理 深度思考 展开 思维 think reasoning expand"},
 	{"chat", "回答结束后自动折叠思考", "思考 折叠 自动收起 收起思考 collapse think"},
 	{"chat", "默认开启深度思考", "深度思考 思考 推理 默认 think reasoning default"},
@@ -366,6 +367,30 @@ func (a *App) settingsItem(c *ui.Context, p palette, title string, render func()
 		box.Border(1, p.hairline)
 	}
 	box.Children(render)
+}
+
+// settingsGroup wraps closely related settings in a quiet Apple-style card
+// with a small section heading. While searching it renders children directly
+// so each hit keeps its own uniform search-result card.
+func (a *App) settingsGroup(c *ui.Context, p palette, title string, render func()) {
+	if a.settingsSearching() {
+		render()
+		return
+	}
+	ui.Column(c).Key("settings-group:" + title).FillWidth().Gap(8).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(7).Padding(0, 3).Children(func() {
+			ui.Box(c).Size(5, 5).Radius(2.5).Background(p.accent.Alpha(0.85)).Shrink(0)
+			ui.Text(c, T(title)).FontSize(12).FontWeight(600).LetterSpacing(0.2).TextColor(p.muted)
+		})
+		card := ui.Column(c).Key("settings-group-card:"+title).FillWidth().
+			Padding(13, 15, 13, 15).Gap(12).Radius(14).Background(p.surface)
+		if p.paper {
+			handOutline(card, p, 14, handSeed("settings-group:"+title), handLineSoft)
+		} else {
+			card.Border(1, p.hairline)
+		}
+		card.Children(render)
+	})
 }
 
 func (a *App) settingsDivider(c *ui.Context, p palette) {
@@ -592,64 +617,82 @@ func (a *App) settingsBodyTab(c *ui.Context, p palette, snap service.Snapshot, t
 	s := snap.Settings
 	switch tabID {
 	case "chat":
-		a.settingsItem(c, p, T("启动页面"), func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-				ui.Column(c).Grow(1).Gap(2).Children(func() {
-					ui.Text(c, T("启动页面")).FontSize(13.5).FontWeight(500).TextColor(p.text)
-					ui.Text(c, T("打开 DeepMac 时进入新对话，或回到上次关闭前所在的页面")).FontSize(11.5).LineHeight(1.4).TextColor(p.muted)
-				})
-				handSegmented(c, p, &a.settingsStartup, "startup", []string{T("新对话"), T("上次页面")}, func() {
-					page := model.StartupPageNew
-					if a.settingsStartup == 1 {
-						page = model.StartupPageLast
-					}
-					a.svc.PatchSettings(func(st *model.Settings) { st.StartupPage = page })
-				})
-			})
-		})
-		a.settingsItem(c, p, T("回答语气"), func() { a.settingsTonePicker(c, p, s) })
-		a.toggleRow(c, p, T("内容渲染器"), T("开启后将 mermaid / chart / card 代码块直接渲染为图表与交互卡片；html 代码块不受此开关影响，始终显示代码并可在点击「运行」后于默认浏览器打开预览（可联网、可交互）。"),
-			s.ContentRenderers, func(v bool) {
-				a.svc.PatchSettings(func(st *model.Settings) {
-					st.ContentRenderers = v
-					st.DisableRendererPrompt = false
-				})
-			})
-		a.settingsItem(c, p, T("渲染器演示"), func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-				ui.Column(c).Grow(1).Gap(3).Children(func() {
-					ui.Text(c, T("渲染器演示")).FontSize(13.5).FontWeight(500).TextColor(p.text)
-					ui.Text(c, T("离线展示全部类型与异常、流式占位状态，不消耗对话请求")).FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
-				})
-				softButton(c, p, T("打开演示"), false, func() {
-					a.closeSettings()
-					a.openRendererDemo()
+		a.settingsGroup(c, p, "启动与首页", func() {
+			a.settingsItem(c, p, T("启动页面"), func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+					ui.Column(c).Grow(1).Gap(2).Children(func() {
+						ui.Text(c, T("启动页面")).FontSize(13.5).FontWeight(500).TextColor(p.text)
+						ui.Text(c, T("打开 DeepMac 时进入新对话，或回到上次关闭前所在的页面")).FontSize(11.5).LineHeight(1.4).TextColor(p.muted)
+					})
+					handSegmented(c, p, &a.settingsStartup, "startup", []string{T("新对话"), T("上次页面")}, func() {
+						page := model.StartupPageNew
+						if a.settingsStartup == 1 {
+							page = model.StartupPageLast
+						}
+						a.svc.PatchSettings(func(st *model.Settings) { st.StartupPage = page })
+					})
 				})
 			})
 		})
-		a.settingsDivider(c, p)
-		a.toggleRow(c, p, T("流式时展开思考过程"), T("深度思考的回复在生成中自动展开思考内容"),
-			s.ShowThink, func(v bool) {
-				a.svc.PatchSettings(func(st *model.Settings) { st.ShowThink = v })
+		a.settingsGroup(c, p, "对话与内容", func() {
+			a.settingsItem(c, p, T("回答语气"), func() { a.settingsTonePicker(c, p, s) })
+			a.settingsDivider(c, p)
+			a.toggleRow(c, p, T("内容渲染器"), T("开启后将 mermaid / chart / card 代码块直接渲染为图表与交互卡片；html 代码块不受此开关影响，始终显示代码并可在点击「运行」后于默认浏览器打开预览（可联网、可交互）。"),
+				s.ContentRenderers, func(v bool) {
+					a.svc.PatchSettings(func(st *model.Settings) {
+						st.ContentRenderers = v
+						st.DisableRendererPrompt = false
+					})
+				})
+			a.settingsDivider(c, p)
+			a.settingsItem(c, p, T("渲染器演示"), func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+					ui.Column(c).Grow(1).Gap(3).Children(func() {
+						ui.Text(c, T("渲染器演示")).FontSize(13.5).FontWeight(500).TextColor(p.text)
+						ui.Text(c, T("离线展示全部类型与异常、流式占位状态，不消耗对话请求")).FontSize(11.5).LineHeight(1.5).TextColor(p.muted)
+					})
+					softButton(c, p, T("打开演示"), false, func() {
+						a.closeSettings()
+						a.openRendererDemo()
+					})
+				})
 			})
-		a.toggleRow(c, p, T("回答结束后自动折叠思考"), T("默认关闭：回答完成时保留思考内容展开，避免答案区跳动；开启后才在回答结束时自动折叠"),
-			s.AutoCollapseThink, func(v bool) {
-				a.svc.PatchSettings(func(st *model.Settings) { st.AutoCollapseThink = v })
+			a.settingsDivider(c, p)
+			a.toggleRow(c, p, T("追问建议"), T("默认关闭：回答结束后在下方显示 3 个可点击的追问标签，点击会带着过渡动画直接发送；开启后新回复生效"),
+				s.FollowUps, func(v bool) {
+					a.svc.PatchSettings(func(st *model.Settings) { st.FollowUps = v })
+				})
+		})
+		a.settingsGroup(c, p, "思考与联网", func() {
+			a.toggleRow(c, p, T("流式时展开思考过程"), T("深度思考的回复在生成中自动展开思考内容"),
+				s.ShowThink, func(v bool) {
+					a.svc.PatchSettings(func(st *model.Settings) { st.ShowThink = v })
+				})
+			a.settingsDivider(c, p)
+			a.toggleRow(c, p, T("回答结束后自动折叠思考"), T("默认关闭：回答完成时保留思考内容展开，避免答案区跳动；开启后才在回答结束时自动折叠"),
+				s.AutoCollapseThink, func(v bool) {
+					a.svc.PatchSettings(func(st *model.Settings) { st.AutoCollapseThink = v })
+				})
+			a.settingsDivider(c, p)
+			a.toggleRow(c, p, T("默认开启深度思考"), T("新消息默认打开输入框下方的“深度思考”"),
+				s.Thinking, func(v bool) {
+					a.svc.PatchSettings(func(st *model.Settings) { st.Thinking = v })
+				})
+			a.settingsDivider(c, p)
+			a.toggleRow(c, p, T("默认开启联网搜索"), T("新消息默认打开“联网搜索”"),
+				s.Search, func(v bool) {
+					a.svc.PatchSettings(func(st *model.Settings) { st.Search = v })
+				})
+		})
+		a.settingsGroup(c, p, "回答显示", func() {
+			a.toggleRow(c, p, T("显示生成统计"), T("在回答下方显示输出速度、Token 用量与用时，数字变化带平滑动画"),
+				s.ShowStats, func(v bool) {
+					a.svc.PatchSettings(func(st *model.Settings) { st.ShowStats = v })
+				})
+			a.settingsDivider(c, p)
+			a.settingsItem(c, p, T("发送动画"), func() {
+				a.settingsSendAnimPicker(c, p)
 			})
-		a.toggleRow(c, p, T("默认开启深度思考"), T("新消息默认打开输入框下方的“深度思考”"),
-			s.Thinking, func(v bool) {
-				a.svc.PatchSettings(func(st *model.Settings) { st.Thinking = v })
-			})
-		a.toggleRow(c, p, T("默认开启联网搜索"), T("新消息默认打开“联网搜索”"),
-			s.Search, func(v bool) {
-				a.svc.PatchSettings(func(st *model.Settings) { st.Search = v })
-			})
-		a.toggleRow(c, p, T("显示生成统计"), T("在回答下方显示输出速度、Token 用量与用时，数字变化带平滑动画"),
-			s.ShowStats, func(v bool) {
-				a.svc.PatchSettings(func(st *model.Settings) { st.ShowStats = v })
-			})
-		a.settingsItem(c, p, T("发送动画"), func() {
-			a.settingsSendAnimPicker(c, p)
 		})
 	case "voice":
 		a.settingsVoice(c, p, s)

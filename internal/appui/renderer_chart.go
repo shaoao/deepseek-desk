@@ -315,6 +315,7 @@ func (a *App) renderChartPreview(c *ui.Context, p palette, st *rendererUIState, 
 					})
 				}
 			}
+			a.favoriteIconButton(c, p, rendererKindChart, e.source, 26, false, "chart:"+e.key)
 			exp := ui.Box(c).Key("chart-expand:"+e.key).Size(28, 28).Radius(8).Center().
 				Cursor(ui.CursorPointer).Tooltip(T("放大查看")).Label(T("放大查看")).
 				OnClick(func() { a.openChartLightbox(e.key, spec, activeType, st.legendOff) })

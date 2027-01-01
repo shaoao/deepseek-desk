@@ -76,6 +76,8 @@ var (
 	iconChat          = newIcon("message-circle", animMessage)
 	iconInfo          = newIcon("info", animInfo)
 	iconMemory        = newIcon("bookmark", animBookmark)
+	iconBookmark      = newIcon("bookmark", animBookmark)
+	iconBookmarkFill  = newFilledIcon("bookmark", animBookmark)
 	iconTerminal      = newIcon("terminal", animTerminal)
 	iconStar          = newIcon("star", animStar)
 	iconStarFill      = newFilledIcon("star", animStar)

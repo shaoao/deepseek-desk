@@ -165,7 +165,7 @@ func (a *App) renderCardWeather(c *ui.Context, p palette, st *rendererUIState, e
 	}})
 	card.Children(func() {
 		// Hero row: location + condition on the left, big temperature and glyph.
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Padding(0, 30, 0, 0).Children(func() {
 			ui.Column(c).Grow(1).Gap(3).Children(func() {
 				ui.Text(c, spec.Location).FontSize(17).FontWeight(640).LetterSpacing(-0.25).TextColor(p.text).MaxLines(1)
 				if region := strings.TrimSpace(spec.Region); region != "" && !strings.EqualFold(region, strings.TrimSpace(spec.Location)) {

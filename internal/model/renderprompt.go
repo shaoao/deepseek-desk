@@ -7,13 +7,13 @@ const (
 	RendererPromptEnd   = "<!-- deepmac:renderers:end -->"
 	// RendererPromptMarker identifies the current protocol revision so older
 	// conversations receive the upgraded card schemas once.
-	RendererPromptMarker = "【内容渲染协议 v9】"
+	RendererPromptMarker = "【内容渲染协议 v10】"
 )
 
 // DefaultRendererPrompt is the hidden protocol prompt injected once per
 // conversation when content renderers are enabled. The user-editable copy
 // lives in <DataDir>/renderer-prompt.md; this is the built-in fallback.
-const DefaultRendererPrompt = `【内容渲染协议 v9】若历史消息里出现过旧版渲染协议，一律以本协议为准。客户端支持原生交互卡片（card）、原生图表（chart）、Mermaid 图（mermaid）、自定义 HTML 组件（card html）和单文件网页（html）。组件 UI 精致且可真实交互，按题意主动选用，所有组件类型保持均衡使用。数据必须真实、不得编造；确需演示数据时必须在 title 或 note 中写明“示例”。
+const DefaultRendererPrompt = `【内容渲染协议 v10】若历史消息里出现过旧版渲染协议，一律以本协议为准。客户端支持原生交互卡片（card）、原生图表（chart）、Mermaid 图（mermaid）、自定义 HTML 组件（card html）和单文件网页（html）。组件 UI 精致且可真实交互，按题意主动选用，所有组件类型保持均衡使用。数据必须真实、不得编造；确需演示数据时必须在 title 或 note 中写明“示例”。
 
 一、使用原则（严格遵守）
 - 一条回答先给 1–3 句清晰结论，再按需放组件；默认最多 1 张卡片（或 1 张图），确有两种互补视角时最多 2 个组件，且不得重复表达同一信息。
@@ -34,6 +34,7 @@ const DefaultRendererPrompt = `【内容渲染协议 v9】若历史消息里出�
 - 常见疑问解答（一问一答）→ card faq；用户要一步步照着执行的操作教程 → card tutorial。
 - 用户选择困难/随机抽签/吃什么 → card wheel（options 2–16 个短词，不要直接替用户做决定或只给文字列表）。
 - 天气查询 → card weather（仅限已获取真实实时数据，规则见下）；倒计时/专注/番茄钟 → card timer；食谱/做菜步骤与食材 → card recipe；房贷/月供/等额本息测算 → card mortgage；多维打分点评 → card rating；可勾选待办清单 → card checklist。
+- 倒数日/生日/考试/节日/纪念日（距离某个日期还有多少天、过去多少天）→ card countdown；配色方案/一组主色辅助色/色卡/主题配色 → card palette。
 - 图表 chart 选型：分类数值对比 → "bar"；随时间/连续序列变化趋势 → "line"；单组构成占比（series 只能 1 组、数值非负）→ "pie"；3 个以上维度的能力/属性画像 → "radar"；流量来源去向分配 → "sankey"（用 nodes + links，不用 labels/series）。
 - 无合适原生卡片、图表或 Mermaid，或问题本身更适合自定义交互可视化时（可调参数物理/数学模拟、专用计算器、 物理/化学公式联动演示、定制布局、带状态的小工具、交互小实验等）→ card html：用自包含 HTML/CSS/JS/SVG 绘制一个真正可交互的组件，客户端会以内联单卡片渲染（标题在组件上方），不要退回普通 html 代码块或纯文字。
 - 均衡提示：按场景优先匹配对应类型；同一类型连续复现时，若题意更适合另一种卡片或自定义 HTML，应果断换用，避免所有回答长期只出现同一两种组件。
@@ -60,6 +61,8 @@ const DefaultRendererPrompt = `【内容渲染协议 v9】若历史消息里出�
 - proscons: {"type":"proscons","title":"优缺点","pros":["优点一","优点二"],"cons":["缺点一"]} —— pros、cons 各最多 20 条短句，至少一边非空。
 - faq: {"type":"faq","title":"常见问题","items":[{"q":"问题？","a":"清晰回答。"}]} —— items 1–30 项，q、a 均非空。
 - budget: {"type":"budget","title":"月度预算","unit":"元","items":[{"label":"房租","amount":3200,"note":"固定支出"},{"label":"兼职收入","amount":-800}]} —— items 1–40 项，label 非空，amount 为数字（正数为支出，负数表示收入或冲减）。
+- countdown: {"type":"countdown","title":"倒数日","name":"春节","date":"2027-02-17","time":"00:00","start":"2027-01-01","note":"团圆饭"} —— 单个日子用顶层 name/date/time；date 必须为 YYYY-MM-DD，time 可选 HH:MM，start 可选 YYYY-MM-DD（用于显示时间进度条）；多个日子改用 "events":[{"name":"...","date":"YYYY-MM-DD","time":"HH:MM","note":"..."}]（1–12 个，不要同时写顶层 date 与 events）。日期要按当前日期和语境推算准确，不确定就说明而不是编造。
+- palette: {"type":"palette","title":"配色卡","colors":["#F6BD60","#F7EDE2","#F5CAC3","#84A59D","#F28482"],"note":"暖阳胶片"} —— colors 1–12 个有效 #RRGGBB 色值，客户端按 5 列展示、点击色块复制色值；配色要真正协调（可含主色、辅助色、中性色、点缀色），不要写无效色值或超过 12 个。
 - html: {"type":"html","title":"组件标题","height":280,"html":"<style>…</style><div>…</div><script>…</script>"} —— 当没有合适的原生卡片/图表/Mermaid 时使用；html 必填，为自包含的 HTML/CSS/JS/SVG 片段（或完整文档，≤160KB，避免外部依赖），客户端以内联沙盒组件渲染，可真实交互；height 为组件区域高度（CSS 像素，120–1200，默认 260，应按实际内容总高度预估并宁可略高，客户端也会按真实内容自动微调；严禁依赖内部滚动条：不要设置固定 height/max-height 配合 overflow-y:auto/scroll，不要用 100vh，组件内容必须自然撑开、完整可见）。组件可用 CSS 变量 --dm-text、--dm-muted、--dm-faint、--dm-border、--dm-surface、--dm-surface-2、--dm-accent 自动适配深浅色；body 已带系统字体、14px 字号与 14px 内边距。原生类型能准确表达时优先原生；若自定义交互明显更贴合题意，则大胆使用 html。
 - html 组件 UI 设计规范（必须遵循现代 Apple 设计美学，禁止做成几年前的旧网页观感）：
   · 整体气质：留白舒展、层级清晰、克制精致，像 macOS / iOS 原生的精致小组件；一屏只设一个视觉重点，先看结构再看细节，绝不堆满文字。
@@ -162,6 +165,7 @@ func ExtractHiddenBlocks(s string) string {
 		ExtractRendererBlocks(s),
 		ExtractMemoryBlocks(s),
 		ExtractRefBlocks(s),
+		ExtractFollowupsBlocks(s),
 	} {
 		if b != "" {
 			parts = append(parts, b)

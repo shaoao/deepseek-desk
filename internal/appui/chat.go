@@ -269,6 +269,7 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	a.deleteConfirmOverlay(c, p)
 	a.searchOverlay(c, p, snap)
 	a.sendAnimOverlay(c, p, snap, 0)
+	a.favoritesOverlay(c, p)
 	a.toastLayer(c, p)
 	a.rendererOverlays(c, p)
 	a.rendererMermaidViewOverlay(c, p)
@@ -360,6 +361,8 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 			ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
 				Padding(0, 12, 0, 12).Gap(2).Children(func() {
 				ui.Spacer(c)
+				favBtn := a.sidebarFavoritesButton(c, p)
+				favBtn.Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.2)
 				searchBtn := iconButton(c, p, iconSearch, 26, a.shortcutTip(T("搜索对话"), "search_all"), func() { a.openSearch() })
 				searchBtn.Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.2)
 				sideBtn := iconButton(c, p, iconSidebar, 26, a.shortcutTip(T("收起侧边栏"), "toggle_sidebar"), func() { a.toggleSidebar() })
@@ -1425,6 +1428,15 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 			a.newChat()
 		}
 	})
+	a.loadFavorites()
+	favCount := len(a.favorites)
+	fav := ui.Box(c).Key("reveal-favorites").Absolute().Left(174).Top(8).
+		Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
+		Label(T("卡片收藏夹")).OnClick(func() {
+		if !a.sidebarOpen {
+			a.openFavorites()
+		}
+	})
 	for i, item := range []struct {
 		btn  ui.Element
 		icon *iconDef
@@ -1432,6 +1444,7 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 		{reveal, iconSidebar},
 		{search, iconSearch},
 		{newChat, iconCompose},
+		{fav, iconBookmark},
 	} {
 		t := item.btn.AnimateTo("show", target, motionFade)
 		hovered := item.btn.Hovered()
@@ -1446,6 +1459,16 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 		item.btn.Disabled(t <= 0.5)
 		item.btn.Children(func() {
 			appIcon(c, item.icon, 16, p.muted)
+		})
+	}
+	if favCount > 0 {
+		bw := float32(13)
+		if favCount > 9 {
+			bw = 17
+		}
+		ui.Box(c).Key("reveal-fav-dot").Absolute().Left(174+19).Top(4).Size(bw, 13).Radius(7).Center().
+			Background(p.accent).Opacity(target).IgnoreInput(true).Children(func() {
+			ui.Text(c, fmt.Sprintf("%d", minInt(favCount, 99))).FontSize(8).FontWeight(700).TextColor(p.accentInk)
 		})
 	}
 }

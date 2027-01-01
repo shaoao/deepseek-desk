@@ -196,6 +196,8 @@ func StripToneBlocks(s string) string {
 	s = stripMarkedBlocks(s, MemoryOpsStart, MemoryOpsEnd)
 	s = stripMarkedBlocks(s, MemoryOpsTagOpen, MemoryOpsTagClose)
 	s = stripMarkedBlocks(s, RefBlockStart, RefBlockEnd)
+	s = stripMarkedBlocks(s, FollowupTaskStart, FollowupTaskEnd)
+	s = stripMarkedBlocks(s, FollowupStart, FollowupEnd)
 	s = stripShortcutMarkersKeepBody(s)
 	return strings.TrimSpace(s)
 }

@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.80"
+const Version = "0.6.81"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -64,12 +64,28 @@ type App struct {
 	mdThinkPaper   *markdown.Theme
 	paperActive    bool
 	winBG          string
-	mdSrcCache     map[string]mdSrcEntry
-	mdRefMapCache  map[string]mdRefMapEntry
-	settingsOpen   bool
-	settingsScroll ui.ScrollState
-	settingsRight  ui.ScrollState
-	settingsTab    string // active settings section id
+	followupPick   string
+	followupPickAt time.Time
+
+	// Card favorites collection (persisted to card-favorites.json).
+	favorites           []cardFavorite
+	favoritesLoaded     bool
+	favoritesOpen       bool
+	favoritesQuery      string
+	favoritesLastQuery  string
+	favoritesFilter     string
+	favoritesScroll     ui.ScrollState
+	favoritesFocus      bool
+	favoritesRemoving   string
+	favoritesRemovingAt time.Time
+	favoritesPulseID    string
+	favoritesPulseAt    time.Time
+	mdSrcCache          map[string]mdSrcEntry
+	mdRefMapCache       map[string]mdRefMapEntry
+	settingsOpen        bool
+	settingsScroll      ui.ScrollState
+	settingsRight       ui.ScrollState
+	settingsTab         string // active settings section id
 	// bootFrame is true until the first frame has been built; bootPaint is
 	// true while that first frame is being built. Entry animations are
 	// skipped for that frame so launch paints the UI at rest instead of
@@ -1066,6 +1082,11 @@ func (a *App) SetPerfModeDev(v bool) {
 func (a *App) OpenSettingsDev() {
 	a.openSettings()
 	a.redraw()
+}
+
+// OpenFavoritesDev opens the card favorites dialog at launch (dev preview flag).
+func (a *App) OpenFavoritesDev() {
+	a.openFavorites()
 }
 
 // SettingsPopDev opens one of the appearance popovers or the updates sheet

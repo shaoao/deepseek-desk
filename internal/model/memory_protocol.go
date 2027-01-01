@@ -224,13 +224,13 @@ func VisibleAssistantText(s string, live bool) string {
 	// the ops block is recognised as empty and cleaned up.
 	s = StripMemoryOpsBlocks(s)
 	s = StripToneBlocks(s)
-	for _, marker := range []string{MemoryOpsStart, MemoryOpsTagOpen, MemoryTaskStart} {
+	for _, marker := range []string{MemoryOpsStart, MemoryOpsTagOpen, MemoryTaskStart, FollowupTaskStart, FollowupStart} {
 		if i := strings.Index(s, marker); i >= 0 {
 			s = s[:i]
 		}
 	}
 	if live {
-		for _, marker := range []string{MemoryOpsStart, MemoryOpsTagOpen} {
+		for _, marker := range []string{MemoryOpsStart, MemoryOpsTagOpen, FollowupTaskStart, FollowupStart} {
 			s = trimTrailingPartialMarker(s, marker)
 		}
 	}

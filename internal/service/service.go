@@ -1885,13 +1885,11 @@ func (s *Service) SendWithAttachments(text string, atts []OutAttachment) bool {
 	if block := s.hiddenSendBlocksLocked(list); block != "" {
 		prompt = model.WithHiddenBlocks(block, text)
 	}
-	// Memory maintenance is delegated to the same answer model: the hidden
-	// protocol instruction sits at the very end of the user's message and the
-	// model appends a hidden ops block at the end of its reply. No extra
-	// request or hidden session is created.
-	if task := s.memoryOpsTaskBlockLocked(); task != "" {
-		prompt = model.WithTrailingHidden(task, prompt)
-	}
+	// Follow-up suggestions and memory maintenance are delegated to the same
+	// answer model: their hidden protocol instructions sit at the end of the
+	// user's message and the model appends hidden blocks to its reply. No
+	// extra request or hidden session is created.
+	prompt = s.appendTrailingTasks(prompt)
 	if s.settings.MemoryEnabled && len(s.memories) > 0 {
 		s.memReading = true
 	}

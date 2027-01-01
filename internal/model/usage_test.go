@@ -60,9 +60,9 @@ func TestRendererPromptBlocksRemainHidden(t *testing.T) {
 	}
 }
 
-func TestRendererPromptV9StrictJSONAndCards(t *testing.T) {
-	if RendererPromptMarker != "【内容渲染协议 v9】" {
-		t.Fatalf("marker = %q, want v9", RendererPromptMarker)
+func TestRendererPromptV10StrictJSONAndCards(t *testing.T) {
+	if RendererPromptMarker != "【内容渲染协议 v10】" {
+		t.Fatalf("marker = %q, want v10", RendererPromptMarker)
 	}
 	p := DefaultRendererPrompt
 	for _, want := range []string{

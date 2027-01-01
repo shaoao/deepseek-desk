@@ -144,12 +144,22 @@ type cardSpec struct {
 	Faq     []cardFaqItem    `json:"-"`
 	Budget  []cardBudgetItem `json:"-"`
 
-	// timeline
-	Events []cardTimelineEvent `json:"events"`
+	// timeline / countdown share the raw "events" field and decode by type.
+	Events    []cardTimelineEvent  `json:"-"`
+	EventsRaw json.RawMessage      `json:"events"`
+	CDEvents  []cardCountdownEvent `json:"-"`
+
+	// countdown single-event fields.
+	Name  string `json:"name"`
+	Date  string `json:"date"`
+	Start string `json:"start"`
 
 	// proscons
 	Pros []string `json:"pros"`
 	Cons []string `json:"cons"`
+
+	// palette: list of hex colors.
+	Colors []string `json:"colors"`
 
 	// html: custom component rendered by an inline sandboxed WebView.
 	HTML   string  `json:"html"`
@@ -189,6 +199,10 @@ func cardParse(source string) (*cardSpec, error) {
 		spec.Type = "budget"
 	case "custom", "component", "html-component", "html_component", "custom-html", "widget":
 		spec.Type = "html"
+	case "countdown", "count-down", "days-until", "anniversary", "day-counter":
+		spec.Type = "countdown"
+	case "palette", "color-palette", "color_palette", "colors", "swatch", "swatches":
+		spec.Type = "palette"
 	}
 	switch spec.Type {
 	case "quiz":
@@ -464,6 +478,12 @@ func cardParse(source string) (*cardSpec, error) {
 			}
 		}
 	case "timeline":
+		if len(spec.EventsRaw) == 0 {
+			return nil, errf("timeline 缺少 events")
+		}
+		if err := json.Unmarshal(spec.EventsRaw, &spec.Events); err != nil {
+			return nil, errf("timeline.events 格式有误：%s", simplifyJSONErr(err))
+		}
 		if len(spec.Events) == 0 {
 			return nil, errf("timeline 缺少 events")
 		}
@@ -535,6 +555,75 @@ func cardParse(source string) (*cardSpec, error) {
 		if strings.TrimSpace(spec.Unit) == "" {
 			spec.Unit = "元"
 		}
+	case "countdown":
+		if len(spec.EventsRaw) > 0 && strings.TrimSpace(string(spec.EventsRaw)) != "null" {
+			if err := json.Unmarshal(spec.EventsRaw, &spec.CDEvents); err != nil {
+				return nil, errf("countdown.events 格式有误：%s", simplifyJSONErr(err))
+			}
+		}
+		if len(spec.CDEvents) == 0 && strings.TrimSpace(spec.Date) != "" {
+			spec.CDEvents = []cardCountdownEvent{{
+				Name: strings.TrimSpace(spec.Name), Date: strings.TrimSpace(spec.Date),
+				Time: strings.TrimSpace(spec.Time), Start: strings.TrimSpace(spec.Start), Note: strings.TrimSpace(spec.Note),
+			}}
+		}
+		if len(spec.CDEvents) == 0 {
+			return nil, errf("countdown 缺少 date 或 events")
+		}
+		if len(spec.CDEvents) > 12 {
+			return nil, errf("countdown 事件过多（最多 12 个）")
+		}
+		for i := range spec.CDEvents {
+			ev := &spec.CDEvents[i]
+			ev.Name = strings.TrimSpace(ev.Name)
+			ev.Date = strings.TrimSpace(ev.Date)
+			ev.Time = strings.TrimSpace(ev.Time)
+			ev.Start = strings.TrimSpace(ev.Start)
+			ev.Note = strings.TrimSpace(ev.Note)
+			if ev.Name == "" {
+				if len(spec.CDEvents) == 1 && strings.TrimSpace(spec.Title) != "" {
+					ev.Name = strings.TrimSpace(spec.Title)
+				} else {
+					ev.Name = T("重要日子")
+				}
+			}
+			if len(spec.CDEvents) == 1 && ev.Start == "" && strings.TrimSpace(spec.Start) != "" {
+				ev.Start = strings.TrimSpace(spec.Start)
+			}
+			if len(spec.CDEvents) == 1 && ev.Note == "" && strings.TrimSpace(spec.Note) != "" {
+				ev.Note = strings.TrimSpace(spec.Note)
+			}
+			t, ok := countdownParseDate(ev.Date)
+			if !ok {
+				return nil, errf("countdown 日期格式应为 YYYY-MM-DD：%s", ev.Date)
+			}
+			ev.Date = t.Format("2006-01-02")
+			if ev.Time != "" {
+				if h, m, okc := countdownParseClock(ev.Time); okc {
+					ev.Time = fmt.Sprintf("%02d:%02d", h, m)
+				} else {
+					return nil, errf("countdown 时间格式应为 HH:MM：%s", ev.Time)
+				}
+			}
+			if ev.Start != "" {
+				st, okS := countdownParseDate(ev.Start)
+				if !okS {
+					return nil, errf("countdown 起始日期格式应为 YYYY-MM-DD：%s", ev.Start)
+				}
+				ev.Start = st.Format("2006-01-02")
+			}
+		}
+	case "palette":
+		if len(spec.Colors) < 1 || len(spec.Colors) > 12 {
+			return nil, errf("palette.colors 需要 1–12 个颜色")
+		}
+		for i := range spec.Colors {
+			hex, ok := normalizePaletteHex(spec.Colors[i])
+			if !ok {
+				return nil, errf("palette.colors[%d] 不是有效十六进制色值：%s", i, spec.Colors[i])
+			}
+			spec.Colors[i] = hex
+		}
 	case "html":
 		spec.HTML = stripHTMLCardFence(spec.HTML)
 		if strings.TrimSpace(spec.HTML) == "" {
@@ -553,7 +642,7 @@ func cardParse(source string) (*cardSpec, error) {
 			spec.Height = 1200
 		}
 	default:
-		return nil, errf("未知的卡片类型 %q（支持 quiz、flashcard、compare、recipe、itinerary、timer、weather、stats、checklist、wheel、mortgage、word、tutorial、poll、rating、timeline、proscons、faq、budget、html）", spec.Type)
+		return nil, errf("未知的卡片类型 %q（支持 quiz、flashcard、compare、recipe、itinerary、timer、weather、stats、checklist、wheel、mortgage、word、tutorial、poll、rating、timeline、proscons、faq、budget、countdown、palette、html）", spec.Type)
 	}
 	if strings.TrimSpace(spec.Title) == "" {
 		spec.Title = map[string]string{
@@ -563,7 +652,8 @@ func cardParse(source string) (*cardSpec, error) {
 			"wheel": T("转盘抽签"), "mortgage": T("房贷计算"), "word": T("单词卡片"),
 			"tutorial": T("分步教程"), "poll": T("投票"), "rating": T("评分"),
 			"timeline": T("时间线"), "proscons": T("优缺点"), "faq": T("常见问题"),
-			"budget": T("预算明细"), "html": T("自定义组件"),
+			"budget": T("预算明细"), "countdown": T("倒数日"), "palette": T("配色卡"),
+			"html": T("自定义组件"),
 		}[spec.Type]
 	}
 	return &spec, nil
@@ -752,6 +842,10 @@ func (a *App) renderCardPreview(c *ui.Context, p palette, st *rendererUIState, e
 			a.renderCardFaq(c, p, st, spec)
 		case "budget":
 			a.renderCardBudget(c, p, spec)
+		case "countdown":
+			a.renderCardCountdown(c, p, st, spec)
+		case "palette":
+			a.renderCardPalette(c, p, st, spec)
 		case "html":
 			a.renderCardHTML(c, p, spec, e, uiKey)
 		}
@@ -760,7 +854,7 @@ func (a *App) renderCardPreview(c *ui.Context, p palette, st *rendererUIState, e
 
 // cardTitleRow is the quiet in-card heading: title left, live status right.
 func cardTitleRow(c *ui.Context, p palette, title, meta string) {
-	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Padding(0, 32, 0, 0).Children(func() {
 		ui.Text(c, title).FontSize(16).FontWeight(630).LetterSpacing(-0.25).TextColor(p.text).Grow(1).MaxLines(1)
 		if meta != "" {
 			ui.Text(c, meta).FontSize(11.5).FontWeight(520).TextColor(p.muted)

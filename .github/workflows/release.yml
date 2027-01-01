@@ -1,0 +1,113 @@
+name: Release
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build DMG (macOS arm64)
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve app version
+        id: verify
+        env:
+          TAG: ${{ github.ref_name }}
+          REF: ${{ github.ref }}
+        run: |
+          VERSION="$(sed -n 's/^const Version = "\([^"]*\)"/\1/p' internal/appui/app.go | head -1)"
+          if [ -z "${VERSION}" ]; then
+            echo "could not extract app version from internal/appui/app.go" >&2
+            exit 1
+          fi
+          case "${REF}" in
+            refs/tags/v*)
+              if [ "${TAG}" != "v${VERSION}" ]; then
+                echo "tag ${TAG} does not match app version ${VERSION}" >&2
+                exit 1
+              fi
+              echo "tag ${TAG} matches app version ${VERSION}"
+              ;;
+          esac
+          echo "app version ${VERSION}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.3"
+          cache-dependency-path: go.sum
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./...
+
+      - name: Package DMG
+        run: bash scripts/package.sh
+
+      - name: Upload DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeepMac-DMG
+          path: dist/*.dmg
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Extract release notes
+        env:
+          VERSION: ${{ steps.verify.outputs.version }}
+        run: |
+          python3 - "${VERSION}" > release-notes.md <<'PY'
+          import re, sys
+          version = sys.argv[1]
+          src = open('internal/appui/updates.go', encoding='utf-8').read()
+          m = re.search(r'\{\s*Version: "' + re.escape(version) + r'".*?Items: \[\]string\{(.*?)\},\s*\},', src, re.S)
+          items = re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(1)) if m else []
+          if not items:
+              sys.exit(f'no release notes found in internal/appui/updates.go for {version}')
+          print(f'## DeepMac {version}\n')
+          for it in items:
+              print(f'- {it}')
+          PY
+          cat release-notes.md
+
+      - name: Publish GitHub Release (tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: DeepMac ${{ steps.verify.outputs.version }}
+          body_path: release-notes.md
+          files: dist/*.dmg
+          fail_on_unmatched_files: true
+
+      - name: Publish GitHub Release if missing (main/manual)
+        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.verify.outputs.version }}
+        run: |
+          TAG="v${VERSION}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "release ${TAG} already exists; keeping artifact only"
+            exit 0
+          fi
+          gh release create "${TAG}" dist/*.dmg \
+            --target "${GITHUB_SHA}" \
+            --title "DeepMac ${VERSION}" \
+            --notes-file release-notes.md

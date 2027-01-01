@@ -360,10 +360,6 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 			ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
 				Padding(0, 12, 0, 12).Gap(2).Children(func() {
 				ui.Spacer(c)
-				if a.favoritesEnabled() {
-					favBtn := a.sidebarFavoritesButton(c, p)
-					favBtn.Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.2)
-				}
 				searchBtn := iconButton(c, p, iconSearch, 26, a.shortcutTip(T("搜索对话"), "search_all"), func() { a.openSearch() })
 				searchBtn.Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.2)
 				sideBtn := iconButton(c, p, iconSidebar, 26, a.shortcutTip(T("收起侧边栏"), "toggle_sidebar"), func() { a.toggleSidebar() })
@@ -1118,14 +1114,8 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 			a.confirmDelete = ""
 			a.menuSession = ""
 			a.renameID = ""
-			if a.favoritesOpen {
-				// Picking any conversation row always returns to the chat page.
-				a.favoritesOpen = false
-				a.favoritesFocus = false
-				a.redraw()
-			}
 			if s.Draft {
-				if snap.CurrentID != "" || a.favoritesOpen {
+				if snap.CurrentID != "" {
 					a.newChat()
 				}
 			} else if snap.CurrentID != s.ID {
@@ -1445,13 +1435,6 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 			}
 		}},
 	}
-	if a.favoritesEnabled() {
-		items = append(items, revealItem{"reveal-favorites", iconBookmark, T("卡片收藏夹"), func() {
-			if !a.sidebarOpen {
-				a.openFavorites()
-			}
-		}})
-	}
 	for i, it := range items {
 		btn := ui.Box(c).Key(it.key).Absolute().Left(78+float32(i)*32).Top(8).
 			Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
@@ -1489,10 +1472,6 @@ func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 		mainCol.Background(p.bg)
 	}
 	mainCol.Children(func() {
-		if a.favoritesOpen && a.favoritesEnabled() {
-			a.favoritesPage(c, p)
-			return
-		}
 		a.chatHeader(c, p, snap)
 
 		if kind, text, action := a.bannerFor(snap); text != "" {
@@ -1523,10 +1502,6 @@ func (a *App) mainSized(c *ui.Context, p palette, snap service.Snapshot, width f
 		mainCol.Background(p.bg)
 	}
 	mainCol.Children(func() {
-		if a.favoritesOpen && a.favoritesEnabled() {
-			a.favoritesPage(c, p)
-			return
-		}
 		a.chatHeader(c, p, snap)
 		if kind, text, action := a.bannerFor(snap); text != "" {
 			a.banner(c, p, kind, text, action)

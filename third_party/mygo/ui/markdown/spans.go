@@ -251,7 +251,26 @@ func (sb *spanBuilder) addSpan(text string, src, end int, exact bool, s spanStyl
 	if s.color.A > 0 {
 		sp.Color = s.color
 	}
-	if !look.clear() {
+	if look.blurMode {
+		// The painter groups spans by visual line and animates the whole line
+		// together from RevealE (CSS opacity .15 + blur(2px) → crisp),
+		// matching the reference's line reveal. Keep the base color unfaded
+		// here: the painter applies the line's opacity to the silhouette.
+		base := sp.Color
+		if base.A == 0 {
+			base = th.Text
+			if s.inLink {
+				base = th.Link
+			}
+		}
+		sp.Color = base
+		sp.Reveal = true
+		sp.RevealE = look.e
+		sp.RevealBlur = look.blurMax
+		if a := 0.15 + 0.85*look.e; a < 1 {
+			sp.Background = sp.Background.Alpha(a)
+		}
+	} else if !look.clear() {
 		a := min(max(look.alpha, 0.01), 1)
 		base := sp.Color
 		if base.A == 0 {
@@ -262,14 +281,6 @@ func (sb *spanBuilder) addSpan(text string, src, end int, exact bool, s spanStyl
 		}
 		sp.Color = base.Alpha(a)
 		sp.Background = sp.Background.Alpha(a)
-		if look.blur > 0 {
-			// One Gaussian silhouette, as CSS's filter: blur() + opacity
-			// draws: no sharp fill under it, and the shadow carries the same
-			// opacity as the fill so it stays light instead of a dark smudge.
-			// TextShadow's blur is twice its sigma.
-			sp.ShadowOnly = true
-			sp.Shadow = ui.NewTextShadow(0, 0, look.blur*2, base.Alpha(a))
-		}
 	}
 	if sb.look != nil {
 		sb.p.fading = sb.p.fading || !look.clear()

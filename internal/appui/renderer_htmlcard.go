@@ -249,7 +249,7 @@ func (a *App) createInlineHTMLView(key, doc string, p palette) {
 // Menu-style popovers (voice, accent, font, session context menus, composer
 // panels, inline delete confirmations) intentionally do not blur the backdrop.
 func (a *App) anyModalOpen() bool {
-	return a.searchOpen || a.settingsOpen || a.favoritesOpen || a.usageOpenID != "" || a.capOpen ||
+	return a.searchOpen || a.settingsOpen || a.usageOpenID != "" || a.capOpen ||
 		a.lightboxOpen || a.updatesOpen || a.sharesOpen || a.memNewOpen ||
 		a.shareConfirm != "" || (a.deleteTarget != "" || len(a.deleteBatch) > 0)
 }

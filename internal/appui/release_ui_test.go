@@ -6,11 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"deepmac/internal/model"
-	"deepmac/internal/service"
 	"deepmac/internal/store"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestUpdateNotesBetweenVersions(t *testing.T) {
@@ -24,8 +20,8 @@ func TestUpdateNotesBetweenVersions(t *testing.T) {
 			t.Fatalf("notes[%d] = %q, want %q", i, notes[i].Version, w)
 		}
 	}
-	if got := updateNotesBetween("0.6.83", Version); len(got) != 1 || got[0].Version != Version {
-		t.Fatalf("0.6.83..%s notes = %+v, want the current release", Version, got)
+	if got := updateNotesBetween("0.6.84", Version); len(got) != 1 || got[0].Version != Version {
+		t.Fatalf("0.6.84..%s notes = %+v, want the current release", Version, got)
 	}
 	if got := updateNotesBetween(Version, Version); len(got) != 0 {
 		t.Fatalf("same version notes = %d, want 0", len(got))
@@ -109,54 +105,5 @@ func TestCleanupOldAppBundles(t *testing.T) {
 	}
 	if _, err := os.Stat(appDir); err != nil {
 		t.Fatalf("running bundle was removed: %v", err)
-	}
-}
-
-func TestFavoritesSettingsToggleHidesEntryAndKeepsData(t *testing.T) {
-	a := newFavoritesTestApp(t)
-	a.svc = service.New(nil, nil)
-	src := `{"type":"palette","title":"配色","colors":["#ff0000","#0f0"]}`
-	if !a.favoritesEnabled() {
-		t.Fatal("favorites should be on by default")
-	}
-	if !a.toggleFavorite(rendererKindCard, src) {
-		t.Fatal("expected favorite to be added")
-	}
-	a.svc.PatchSettings(func(st *model.Settings) { st.DisableCardFavorites = true })
-	if a.favoritesEnabled() {
-		t.Fatal("favorites should be off after settings toggle")
-	}
-	a.openFavorites()
-	if a.favoritesOpen {
-		t.Fatal("openFavorites should be blocked while disabled")
-	}
-	if a.toggleFavorite(rendererKindCard, src) {
-		t.Fatal("toggleFavorite should be blocked while disabled")
-	}
-	if len(a.favorites) != 1 {
-		t.Fatalf("saved favorites should be preserved, got %d", len(a.favorites))
-	}
-	tst := ui.NewTester(func(c *ui.Context) {
-		a.sidebarFavoritesButton(c, paletteFor(false))
-	}, 80, 60)
-	tst.Frame()
-	if _, ok := tst.Find("卡片收藏夹"); ok {
-		t.Fatal("sidebar favorites entry should be hidden while disabled")
-	}
-	a.svc.PatchSettings(func(st *model.Settings) { st.DisableCardFavorites = false })
-	a.favoritesOpen = true
-	// UI page should build cleanly with the new standalone layout.
-	tst2 := ui.NewTester(func(c *ui.Context) {
-		a.favoritesPage(c, paletteFor(false))
-	}, 900, 700)
-	tst2.Frame()
-	if !tst2.HasText("卡片收藏夹") || !tst2.HasText("配色") {
-		t.Fatalf("favorites page did not render expected content: %v", tst2.Texts())
-	}
-	if _, ok := tst2.Find("返回对话"); ok {
-		t.Fatal("favorites page should not render a back-to-chat button")
-	}
-	if _, ok := tst2.Find("搜索收藏的卡片"); ok {
-		t.Fatal("favorites page should not render a search field")
 	}
 }

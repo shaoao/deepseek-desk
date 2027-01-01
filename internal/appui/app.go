@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.84"
+const Version = "0.6.85"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -67,20 +67,7 @@ type App struct {
 	followupPick   string
 	followupPickAt time.Time
 
-	// Card favorites collection (persisted to card-favorites.json).
-	favorites           []cardFavorite
-	favoritesLoaded     bool
-	favoritesOpen       bool
-	favoritesQuery      string
-	favoritesLastQuery  string
-	favoritesFilter     string
-	favoritesScroll     ui.ScrollState
-	favoritesFocus      bool
-	favoritesRemoving   string
-	favoritesRemovingAt time.Time
-	favoritesPulseID    string
-	favoritesPulseAt    time.Time
-	mdSrcCache          map[string]mdSrcEntry
+	mdSrcCache map[string]mdSrcEntry
 	// revealSessions holds the live streaming reveal frontier per answer in
 	// this window, so remounting a row never replays revealed words.
 	revealSessions map[string]*revealSession
@@ -1116,11 +1103,6 @@ func (a *App) SetPerfModeDev(v bool) {
 func (a *App) OpenSettingsDev() {
 	a.openSettings()
 	a.redraw()
-}
-
-// OpenFavoritesDev opens the card favorites dialog at launch (dev preview flag).
-func (a *App) OpenFavoritesDev() {
-	a.openFavorites()
 }
 
 // SettingsPopDev opens one of the appearance popovers or the updates sheet

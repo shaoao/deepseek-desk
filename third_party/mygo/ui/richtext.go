@@ -82,6 +82,15 @@ type Span struct {
 	// so a blurred shadow alone stands for the text as CSS's filter: blur()
 	// does while a streaming line resolves.
 	ShadowOnly bool
+	// Reveal marks a span taking part in a streaming line's blur-in. The
+	// painter groups glyphs by visual line, takes the furthest-along RevealE
+	// on that line (the first word to arrive fixes the line's clock), and
+	// paints the whole line through one blurred silhouette until it settles.
+	// RevealE is the eased progress, 0 at entry and 1 crisp; RevealBlur is
+	// the entry blur's standard deviation in DIPs.
+	Reveal     bool
+	RevealE    float32
+	RevealBlur float32
 	// Stroke strokes the outlines of the span's glyphs (NewTextStroke), as
 	// Element.TextStroke strokes text: zero strokes as the text around it.
 	Stroke TextStroke
@@ -281,7 +290,7 @@ func (sc *spanCache) update(spans []Span) {
 	paints := false
 	for i, s := range spans {
 		end += utf8.RuneCountInString(s.Text)
-		paints = paints || s.Color.A > 0 || s.colorSet || s.Underline || s.WavyUnderline || s.DottedUnderline || s.Strikethrough || s.Background.A > 0 || s.strokeSet || s.Stroke.color.A > 0 || s.shadowSet || s.Shadow.color.A > 0
+		paints = paints || s.Color.A > 0 || s.colorSet || s.Underline || s.WavyUnderline || s.DottedUnderline || s.Strikethrough || s.Background.A > 0 || s.strokeSet || s.Stroke.color.A > 0 || s.shadowSet || s.Shadow.color.A > 0 || s.Reveal
 		same = same && sc.styles[i] == spanStyle(s, end)
 	}
 	sc.paints = paints
@@ -519,10 +528,39 @@ func (sp *spanPaint) shadow(i int, sh TextShadow) TextShadow {
 	return sh
 }
 
+// revealLine returns the line's blur-in progress: the furthest-along span
+// on the line, so every word on a visual line shares the line's clock as
+// openui's line reveal does. ok is false once the line is crisp.
+func (sp *spanPaint) revealLine(line *text.Line) (e, blur float32, ok bool) {
+	if sp == nil {
+		return 0, 0, false
+	}
+	maxE := float32(-1)
+	for _, g := range line.Glyphs {
+		if g.Object {
+			continue
+		}
+		s := &sp.spans[sp.at(g.Cluster)]
+		if s.Reveal && s.RevealE > maxE {
+			maxE, blur = s.RevealE, s.RevealBlur
+		}
+	}
+	if maxE < 0 || maxE >= 1 {
+		return 0, 0, false
+	}
+	return maxE, blur, true
+}
+
 // shadows reports whether a span casts a shadow.
 func (sp *spanPaint) shadows() bool {
 	for i := range sp.spans {
 		if sp.spans[i].Shadow.color.A > 0 {
+			return true
+		}
+		if sp.spans[i].Reveal && sp.spans[i].RevealE < 1 {
+			// Line reveal draws through the glyph shadow painter; linking it
+			// here keeps apps that never set a text shadow able to reveal.
+			linkTextShadows()
 			return true
 		}
 	}

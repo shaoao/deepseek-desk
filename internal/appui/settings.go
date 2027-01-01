@@ -284,7 +284,6 @@ var settingsSearchIndex = []settingsSearchItem{
 	{"chat", "回答语气", "语气 风格 吐槽 专业 幽默 温柔 tone style"},
 	{"chat", "内容渲染器", "渲染 卡片 图表 流程图 mermaid chart card 代码块 可视化 renderer"},
 	{"chat", "渲染器演示", "演示 示例 预览 renderer demo preview"},
-	{"chat", "卡片收藏夹", "收藏 收藏夹 书签 卡片 图表 流程图 复用 favorites bookmark"},
 	{"chat", "追问建议", "追问 建议 推荐问题 关联问题 接下来 follow up suggestions"},
 	{"chat", "流式时展开思考过程", "思考 推理 深度思考 展开 思维 think reasoning expand"},
 	{"chat", "回答结束后自动折叠思考", "思考 折叠 自动收起 收起思考 collapse think"},
@@ -664,14 +663,6 @@ func (a *App) settingsBodyTab(c *ui.Context, p palette, snap service.Snapshot, t
 					})
 				})
 			})
-			a.settingsDivider(c, p)
-			a.toggleRow(c, p, T("卡片收藏夹"), T("开启后可在卡片右上角点书签收藏，并从侧栏书签进入收藏夹页面；关闭后隐藏入口与收藏按钮，已收藏的卡片仍会保留"),
-				!s.DisableCardFavorites, func(v bool) {
-					a.svc.PatchSettings(func(st *model.Settings) { st.DisableCardFavorites = !v })
-					if !v {
-						a.closeFavorites()
-					}
-				})
 			a.settingsDivider(c, p)
 			a.toggleRow(c, p, T("追问建议"), T("默认关闭：回答结束后在下方显示 3 个可点击的追问标签，点击会带着过渡动画直接发送；开启后新回复生效"),
 				s.FollowUps, func(v bool) {

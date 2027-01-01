@@ -89,6 +89,11 @@ type revealLook struct {
 	alpha  float32
 	blur   float32
 	shadow float32
+	// Blur mode keeps the eased line-reveal progress too, so the painter can
+	// group spans by visual line and give the whole line one clock.
+	blurMode bool
+	e        float32
+	blurMax  float32
 }
 
 func (l revealLook) clear() bool { return l.alpha >= 1 && l.blur == 0 && l.shadow == 0 }
@@ -680,9 +685,10 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 		levels = 10
 	}
 	_ = r.Shadow
+	crisp := revealLook{alpha: 1, blurMode: true, e: 1, blurMax: maxBlur}
 	return func(src int) revealLook {
 		if src < marks[0].at {
-			return revealLook{alpha: 1}
+			return crisp
 		}
 		lo, hi := 0, len(marks)
 		for lo < hi {
@@ -695,7 +701,7 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 		}
 		age := now.Sub(marks[lo-1].t)
 		if age >= fade {
-			return revealLook{alpha: 1}
+			return crisp
 		}
 		if age < 0 {
 			age = 0
@@ -706,10 +712,13 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 		// The strong ease-out resolves the blur within the first fifth of
 		// the duration, leaving only a gentle fade at the end.
 		e := blurEase(p)
-		alpha := 0.15 + 0.85*e
+		// Quantize the eased progress so spans revealed together merge, and
+		// let the painter derive opacity and blur from it.
+		e = float32(int(e*64+0.5)) / 64
+		if e > 1 {
+			e = 1
+		}
 		sigma := maxBlur * (1 - e)
-		// Quantize blur so the glyph shadow raster cache reuses masks, and
-		// the opacity values so spans revealed together merge.
 		if levels > 1 {
 			q := float32(int(sigma/maxBlur*float32(levels)+0.5)) / float32(levels)
 			sigma = q * maxBlur
@@ -717,14 +726,11 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 		if sigma < maxBlur/float32(levels)*0.5 {
 			sigma = 0
 		}
-		alpha = float32(int(alpha*64+0.5)) / 64
-		if alpha > 1 {
-			alpha = 1
+		alpha := 0.15 + 0.85*e
+		if e >= 1 {
+			return crisp
 		}
-		if sigma == 0 && alpha >= 1 {
-			return revealLook{alpha: 1}
-		}
-		return revealLook{alpha: alpha, blur: sigma}
+		return revealLook{alpha: alpha, blur: sigma, blurMode: true, e: e, blurMax: maxBlur}
 	}
 }
 

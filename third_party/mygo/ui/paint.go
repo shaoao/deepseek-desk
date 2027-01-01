@@ -1094,7 +1094,12 @@ func (p *Painter) textForeground(l *text.Layout, x, y float32, color Color, ts t
 	// Inline transforms do not change while the text paints; look for them once.
 	moves := p.inlineTransforms()
 	clips := !p.transform.Set && !moves
-	if shadow := textShadowFuncs.Load(); shadow != nil && (ts.shadow.color.A > 0 || sp != nil && sp.shadows()) {
+	// Ask the spans first: a line reveal links the shadow painter on demand.
+	var spanShadow bool
+	if sp != nil {
+		spanShadow = sp.shadows()
+	}
+	if shadow := textShadowFuncs.Load(); shadow != nil && (ts.shadow.color.A > 0 || spanShadow) {
 		var spans spanPaint
 		if sp != nil {
 			spans = *sp
@@ -1127,11 +1132,15 @@ func (p *Painter) textForeground(l *text.Layout, x, y float32, color Color, ts t
 		if clips && (y+line.Y > p.clip.Y+p.clip.H || y+line.Y+line.Height < p.clip.Y) {
 			continue
 		}
+		_, _, revealing := sp.revealLine(line)
 		baseline := sys.Baseline((y+line.Baseline)*s + gs.dy)
 		for _, g := range line.Glyphs {
 			pen := (x+g.X)*s + gs.dx
 			if g.Object || clips && (pen > (p.clip.X+p.clip.W)*s || pen+(g.Advance+g.Size)*s < p.clip.X*s) {
 				continue
+			}
+			if revealing {
+				continue // the blurred line silhouette paints the whole line
 			}
 			ix := float32(math.Floor(float64(pen)))
 			glyphColor, glyphShade := color, shade
@@ -1164,11 +1173,13 @@ func (p *Painter) textForeground(l *text.Layout, x, y float32, color Color, ts t
 		if run != nil {
 			run.flush(p)
 		}
-		if sp != nil {
-			sp.lines(p, l, li, x, y, color, deco)
-		}
-		if deco.underline || deco.strike {
-			p.decorations(l, li, 0, len(line.Glyphs), x, y, deco, color)
+		if !revealing {
+			if sp != nil {
+				sp.lines(p, l, li, x, y, color, deco)
+			}
+			if deco.underline || deco.strike {
+				p.decorations(l, li, 0, len(line.Glyphs), x, y, deco, color)
+			}
 		}
 	}
 	if end := int32(len(p.s.Glyphs)); end > start {
@@ -1294,13 +1305,36 @@ func (p *Painter) textShadows(l *text.Layout, x, y float32, color Color, ts text
 	start := int32(len(p.s.Glyphs))
 	for li := range l.Lines {
 		line := &l.Lines[li]
+		lineE, lineBlur, revealing := sp.revealLine(line)
 		for _, g := range line.Glyphs {
 			if g.Object {
 				continue
 			}
 			sh := ts.shadow
 			glyphShade := shade
-			if sp != nil {
+			if revealing {
+				// One blurred silhouette for the whole visual line, as CSS's
+				// filter: blur() + opacity draws it: opacity .15 and
+				// blur(2px) at entry, resolving to crisp. No sharp fill sits
+				// underneath, so the frontier stays light instead of a dark
+				// smudge.
+				k := sp.at(g.Cluster)
+				base := sp.color(k, color)
+				if base.A == 0 {
+					continue
+				}
+				sigma := lineBlur * (1 - lineE)
+				if level := lineBlur / 10; level > 0 {
+					if sigma < level*0.5 {
+						sigma = 0
+					} else {
+						sigma = float32(int(sigma/level+0.5)) * level
+					}
+				}
+				a := 0.15 + 0.85*lineE
+				sh = NewTextShadow(0, 0, sigma*2, base.Alpha(a))
+				glyphShade = text.ShadeOf(base.R, base.G, base.B)
+			} else if sp != nil {
 				k := sp.at(g.Cluster)
 				c := sp.color(k, color)
 				sh = sp.shadow(k, sh)

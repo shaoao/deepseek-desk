@@ -53,7 +53,6 @@ func main() {
 	realPreview := flag.Bool("real-preview", false, "open the HTML preview in the normal chat shell (dev preview)")
 	readDemo := flag.Bool("read-demo", false, "simulate read-aloud progress for word-highlight preview (dev preview)")
 	rendererDemo := flag.Bool("renderer-demo", false, "open the offline renderer demo page at launch (dev preview)")
-	openFavorites := flag.Bool("open-favorites", false, "open the card favorites dialog at launch (dev preview)")
 	demoScroll := flag.Float64("demo-scroll", 0, "scroll position for -renderer-demo (dev preview)")
 	demoPart := flag.Int("demo-part", 0, "start section for -renderer-demo (dev preview)")
 	demoRunHTML := flag.Bool("demo-run-html", false, "auto-run the HTML sandbox block in -renderer-demo (dev preview)")
@@ -189,9 +188,6 @@ func main() {
 			if n, _ := fmt.Sscanf(*winSize, "%dx%d", &ww, &wh); n == 2 {
 				time.AfterFunc(120*time.Millisecond, func() { app.SetWindowSizeDev(ww, wh) })
 			}
-		}
-		if *openFavorites {
-			time.AfterFunc(700*time.Millisecond, app.OpenFavoritesDev)
 		}
 		if *rendererDemo {
 			app.OpenRendererDemoDev()

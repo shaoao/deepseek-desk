@@ -605,7 +605,6 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 				a.redraw()
 			})
 		}
-		mermFav := a.isFavorite(rendererKindMermaid, e.source)
 		showTools := box.Hovered() || hit.Hovered() || st.mermMenu || st.zoom != 1 || st.panX != 0 || st.panY != 0
 		tbTarget := float32(0)
 		if showTools {
@@ -629,24 +628,6 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 				}
 				b.Background(b.AnimateColor("mt-bg", bgT, rendererHoverDur(c))).Children(func() {
 					appIcon(c, icon, 14, tbFg)
-				})
-			}
-			if a.favoritesEnabled() {
-				favBtn := ui.Box(c).Key("mt:fav").Size(26, 26).Radius(13).Center().
-					Cursor(ui.CursorPointer).Tooltip(pickText(mermFav, T("取消收藏卡片"), T("收藏卡片"))).
-					Label(pickText(mermFav, T("取消收藏卡片"), T("收藏卡片"))).OnClick(func() {
-					a.toggleFavorite(rendererKindMermaid, e.source)
-				})
-				favBG := ui.Transparent
-				if mermFav || favBtn.Hovered() {
-					favBG = tbHover
-				}
-				favBtn.Background(favBtn.AnimateColor("mt-bg", favBG, rendererHoverDur(c))).Children(func() {
-					favCol := tbFg
-					if mermFav {
-						favCol = p.accent
-					}
-					appIcon(c, pickIcon(mermFav, iconBookmarkFill, iconBookmark), 14, favCol)
 				})
 			}
 			toolBtn("out", iconZoomOut, T("缩小"), false, func() {

@@ -619,11 +619,6 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 		if m.Item(T("导出…")).Chosen() {
 			a.rendererExport(kind, source, entry)
 		}
-		if a.favoritesEnabled() {
-			if m.Item(pickText(a.isFavorite(kind, source), T("取消收藏"), T("收藏卡片"))).Chosen() {
-				a.toggleFavorite(kind, source)
-			}
-		}
 		if kind == rendererKindHTMLApp {
 			if m.Item(T("在右侧预览")).Chosen() {
 				a.openHTMLPreviewPanel(source)
@@ -651,7 +646,6 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 		m.EditItems()
 	})
 	wrap.Children(func() {
-		hovered := wrap.Hovered()
 		if st.showSource && entry != nil && entry.status == rendererOK {
 			pp := paletteForContext(dark)
 			src := ui.Column(c).Key("render-source:"+hash).FillWidth().
@@ -669,25 +663,6 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 			ui.Column(c).Key("render-body:" + hash).FillWidth().Children(func() {
 				a.rendererPreview(c, paletteForContext(dark), st, entry, false, hash)
 			})
-		}
-		// Floating bookmark for cards and HTML sandboxes. Charts and Mermaid
-		// diagrams carry the same control in their own header/toolbars. The
-		// button stays out of the way until the pointer is over the card, then
-		// fades and scales in without shifting layout.
-		if a.favoritesEnabled() && !st.showSource && (kind == rendererKindCard || kind == rendererKindHTMLApp) {
-			pp := paletteForContext(dark)
-			btn := a.favoriteIconButton(c, pp, kind, source, 28, true, "overlay:"+hash)
-			target := float32(0)
-			if hovered {
-				target = 1
-			}
-			t := target
-			if !rendererReduceMotion(c) {
-				t = btn.AnimateTo("fav-reveal", target, motionHover)
-			}
-			btn.Opacity(clamp01(t)).Scale(0.92+0.08*t, 0.92+0.08*t).
-				Translate(0, 4*(1-t)).IgnoreInput(t < 0.35)
-			btn.Absolute().Right(10).Top(10)
 		}
 	})
 }

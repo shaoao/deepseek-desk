@@ -6,8 +6,8 @@ package transport
 // returns a JSON string; raw response bodies, cookies and headers are never
 // returned except the parsed API payload the caller needs.
 const bridgeHelperJS = `(function () {
-  if (window.__deepmac && window.__deepmac.v === 13) return "ok";
-  const dm = { v: 13, streams: {}, seq: 0, challengeResponse: "" };
+  if (window.__deepmac && window.__deepmac.v === 14) return "ok";
+  const dm = { v: 14, streams: {}, seq: 0, challengeResponse: "" };
 
   function jstr(x) { return JSON.stringify(x); }
 
@@ -224,6 +224,116 @@ const bridgeHelperJS = `(function () {
         bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
       }
       return jstr({ ok: true, status: r.status, b64: btoa(bin) });
+    } catch (e) {
+      return jstr({ ok: false, net: true });
+    }
+  };
+
+  // Build the signed file-service URL the same way the official web client
+  // does: relative signed_path values live under https://files.deepseeksvc.com/api,
+  // with ty=p for image previews and ty=r for raw downloads.
+  function filesURL(signedPath, ty) {
+    let p = String(signedPath || "").trim();
+    if (!p) return "";
+    let u = "";
+    if (/^https?:\/\//i.test(p)) {
+      u = p;
+    } else {
+      if (p.charAt(0) !== "/") p = "/" + p;
+      u = "https://files.deepseeksvc.com/api" + p;
+    }
+    if (!/[?&]ty=/.test(u)) u += (u.indexOf("?") >= 0 ? "&" : "?") + "ty=" + (ty || "r");
+    return u;
+  }
+
+  // Fetch fresh signed paths for files. The signed_path stored in cached
+  // history expires; asking the account's file API first always yields a
+  // current ticket, so opening an old conversation works at any time.
+  async function refreshFileSigned(fid, fallback) {
+    let sp = String(fallback || "");
+    let code = 0;
+    let auth = false;
+    if (fid) {
+      try {
+        const res = await getJSON("GET", "/api/v0/file/fetch_files?file_ids=" + encodeURIComponent(fid), null, { "x-client-locale": "zh_CN" });
+        const b = bizOf(res);
+        if (typeof b.code === "number") code = b.code;
+        if (b.data && Array.isArray(b.data.files)) {
+          for (let i = 0; i < b.data.files.length; i++) {
+            const f = b.data.files[i];
+            if (f && String(f.id) === String(fid)) {
+              if (typeof f.signed_path === "string" && f.signed_path) sp = f.signed_path;
+              break;
+            }
+          }
+        }
+        if (code === 40002 || code === 40003) auth = true;
+      } catch (e) {}
+    }
+    return { sp: sp, code: code, auth: auth };
+  }
+
+  dm.fileURL = async function (fid, signedPath) {
+    try {
+      const r = await refreshFileSigned(fid, signedPath);
+      if (!r.sp) return jstr({ ok: false, code: r.code, auth: r.auth });
+      return jstr({ ok: true, url: filesURL(r.sp, "r") });
+    } catch (e) {
+      return jstr({ ok: false });
+    }
+  };
+
+  // Fetch an attachment from the signed-in account. Images are previewed
+  // through the file service's ty=p endpoint and downscaled if large; other
+  // files use the raw endpoint and are capped so a huge binary never crosses
+  // the bridge. Only bytes and content type cross back, never headers.
+  dm.file = async function (fid, signedPath, kind) {
+    try {
+      const r0 = await refreshFileSigned(fid, signedPath);
+      if (!r0.sp) return jstr({ ok: false, code: r0.code, auth: r0.auth });
+      const isImage = kind === "image";
+      let r = null;
+      try {
+        r = await fetch(filesURL(r0.sp, isImage ? "p" : "r"), {
+          credentials: "omit",
+          headers: { Accept: isImage ? "image/avif,image/webp,image/png,image/jpeg,image/*,*/*;q=0.8" : "*/*" }
+        });
+      } catch (e) {
+        return jstr({ ok: false, net: true });
+      }
+      if (!r.ok) return jstr({ ok: false, status: r.status, code: r0.code });
+      const ct = (r.headers.get("content-type") || "").toLowerCase();
+      if (ct.indexOf("text/html") === 0) return jstr({ ok: false, status: r.status, html: true, code: r0.code });
+      if (isImage && ct && ct.indexOf("image/") !== 0) return jstr({ ok: false, status: r.status, ct: ct });
+      let buf = await r.arrayBuffer();
+      if (isImage && buf.byteLength > 1048576) {
+        try {
+          const bmp = await createImageBitmap(new Blob([buf], { type: ct || "image/jpeg" }));
+          const maxSide = 1600;
+          const sc = Math.min(1, maxSide / Math.max(bmp.width || 1, bmp.height || 1));
+          const cw = Math.max(1, Math.round((bmp.width || 1) * sc));
+          const ch = Math.max(1, Math.round((bmp.height || 1) * sc));
+          const cv = document.createElement("canvas");
+          cv.width = cw; cv.height = ch;
+          const ctx = cv.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, cw, ch);
+          ctx.drawImage(bmp, 0, 0, cw, ch);
+          const out = await new Promise(function (res) { cv.toBlob(res, "image/jpeg", 0.9); });
+          if (out) {
+            const ob = await out.arrayBuffer();
+            if (ob.byteLength > 0 && ob.byteLength < buf.byteLength) buf = ob;
+          }
+        } catch (e) {}
+      }
+      if (isImage && buf.byteLength > 4194304) return jstr({ ok: false, status: r.status, big: true });
+      if (!isImage && buf.byteLength > 2097152) return jstr({ ok: false, status: r.status, big: true, len: buf.byteLength });
+      const bytes = new Uint8Array(buf);
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      }
+      return jstr({ ok: true, status: r.status, ct: ct, b64: btoa(bin) });
     } catch (e) {
       return jstr({ ok: false, net: true });
     }

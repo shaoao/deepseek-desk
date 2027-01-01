@@ -669,6 +669,9 @@ func (a *App) setupMenu() {
 		{Role: mygo.RoleAppMenu, Submenu: []*mygo.MenuItem{
 			{Role: mygo.RoleAbout, Label: T("关于 DeepMac")},
 			mygo.Separator(),
+			{Label: T("检查更新…"), Click: func(*mygo.MenuItem, *mygo.Window) { a.checkUpdates(true) }},
+			item("设置…", "open_settings", run("open_settings")),
+			mygo.Separator(),
 			{Role: mygo.RoleServices, Label: T("服务")},
 			mygo.Separator(),
 			{Role: mygo.RoleHide, Label: T("隐藏 DeepMac")},
@@ -684,8 +687,6 @@ func (a *App) setupMenu() {
 			item("导出对话…", "export_chats", run("export_chats")),
 			mygo.Separator(),
 			item("刷新", "refresh", run("refresh")),
-			mygo.Separator(),
-			item("设置…", "open_settings", run("open_settings")),
 			mygo.Separator(),
 			{Role: mygo.RoleClose, Label: T("关闭窗口")},
 		}},
@@ -722,6 +723,14 @@ func (a *App) setupMenu() {
 			{Role: mygo.RoleZoom, Label: T("缩放")},
 			mygo.Separator(),
 			{Role: mygo.RoleFront, Label: T("前置全部窗口")},
+		}},
+		{Label: T("帮助"), Submenu: []*mygo.MenuItem{
+			item("快捷键总览", "shortcut_overview", run("shortcut_overview")),
+			{Label: T("检查更新…"), Click: func(*mygo.MenuItem, *mygo.Window) { a.checkUpdates(true) }},
+			mygo.Separator(),
+			{Label: T("GitHub 项目主页"), Click: func(*mygo.MenuItem, *mygo.Window) {
+				go openExternalURL(updateRepoURL)
+			}},
 		}},
 	})
 	mygo.App.SetMenu(menu)

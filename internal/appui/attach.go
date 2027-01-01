@@ -790,22 +790,79 @@ func messageFiles(m model.Message) []model.FileInfo {
 	return files
 }
 
+// filesServiceAPI is the origin the official web client uses for attachment
+// downloads: relative signed_path values are served under this /api prefix
+// (with ty=p for image previews and ty=r for raw files).
+const filesServiceAPI = "https://files.deepseeksvc.com/api"
+
 // fileURL returns an absolute http(s) URL for a signed attachment path.
-func fileURL(f model.FileInfo) string {
+// The signed ticket may expire over time; callers that need a long-lived link
+// refresh it through the account API first (see openAttachment).
+func fileURL(f model.FileInfo, ty string) string {
 	sp := strings.TrimSpace(f.SignedPath)
 	if sp == "" {
-		// Older cached messages may omit signed_path; the file API still
-		// accepts the plain id when requested with the page's login cookies.
-		id := strings.TrimPrefix(strings.TrimSpace(f.ID.String()), "file-")
-		if id == "" {
-			return ""
+		return ""
+	}
+	if !strings.HasPrefix(sp, "http://") && !strings.HasPrefix(sp, "https://") {
+		if !strings.HasPrefix(sp, "/") {
+			sp = "/" + sp
 		}
-		sp = chatOrigin + "/file?file_id=" + url.QueryEscape(id)
+		sp = filesServiceAPI + sp
 	}
-	if strings.HasPrefix(sp, "/") {
-		sp = chatOrigin + sp
+	u, err := url.Parse(sp)
+	if err != nil {
+		return ""
 	}
-	return safeExternalURL(sp)
+	if u.Query().Get("ty") == "" {
+		if ty == "" {
+			ty = "r"
+		}
+		q := u.Query()
+		q.Set("ty", ty)
+		u.RawQuery = q.Encode()
+	}
+	return safeExternalURL(u.String())
+}
+
+// openAttachment opens a non-image attachment. It refreshes the signed file
+// URL through the logged-in account first so old cached conversations open
+// the real file from the file service instead of an expired local ticket.
+func (a *App) openAttachment(f model.FileInfo) {
+	fid := f.ID.String()
+	if fid == "" {
+		if u := fileURL(f, "r"); u != "" {
+			go openExternalURL(u)
+			return
+		}
+		a.showToastOnUI(T("附件地址不可用"))
+		return
+	}
+	a.showToast(T("正在获取附件…"))
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := a.waitImageBridge(ctx); err != nil {
+			a.showToastOnUI(T("登录状态不可用，暂时无法获取附件"))
+			return
+		}
+		if a.bridge == nil {
+			a.showToastOnUI(T("登录状态不可用，暂时无法获取附件"))
+			return
+		}
+		u, err := a.bridge.RefreshFileURL(ctx, fid, f.SignedPath)
+		if err != nil || u == "" {
+			a.showToastOnUI(T("附件暂时无法获取，请稍后重试"))
+			return
+		}
+		if err := openExternalURL(u); err != nil {
+			a.showToastOnUI(T("无法打开附件"))
+			return
+		}
+	}()
+}
+
+func openExternalURL(u string) error {
+	return exec.Command("/usr/bin/open", u).Start()
 }
 
 // renderFiles draws the attachment previews / chips of a user message.
@@ -840,9 +897,9 @@ func (a *App) renderFiles(c *ui.Context, p palette, m model.Message) {
 func (a *App) fileImagePlaceholder(c *ui.Context, p palette, f model.FileInfo) {
 	box := ui.Box(c).Key("file:"+f.ID.String()).Size(168, 112).Radius(10).Clip().
 		Background(p.surfaceHov).Center()
-	if u := fileURL(f); u != "" {
-		box.Cursor(ui.CursorPointer).Label(T("图片附件：") + f.FileName).
-			OnClick(func() { c.OpenURL(u) })
+	if f.ID.String() != "" {
+		box.Cursor(ui.CursorPointer).Label(T("重新获取图片：") + f.FileName).
+			OnClick(func() { a.retryHistoryImage(f) })
 	}
 	box.Children(func() {
 		ui.Column(c).AlignItems(ui.Center).Gap(6).Children(func() {
@@ -868,8 +925,8 @@ func (a *App) fileChip(c *ui.Context, p palette, f model.FileInfo) {
 		row.Background(p.surface)
 		handOutline(row, p, 11, handSeed("file:"+f.ID.String()), handLineNormal)
 	}
-	if u := fileURL(f); u != "" {
-		row.Cursor(ui.CursorPointer).Label(T("打开附件：") + name).OnClick(func() { c.OpenURL(u) })
+	if f.ID.String() != "" || fileURL(f, "r") != "" {
+		row.Cursor(ui.CursorPointer).Label(T("打开附件：") + name).OnClick(func() { a.openAttachment(f) })
 	}
 	row.Children(func() {
 		docIcon(c, name, f.MimeType, 27, 32)

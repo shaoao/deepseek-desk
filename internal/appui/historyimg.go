@@ -101,10 +101,9 @@ func (a *App) safeLoadHistoryImage(f model.FileInfo) {
 func (a *App) loadHistoryImage(f model.FileInfo) {
 	id := f.ID.String()
 	var src ui.ImageSource
-	u := fileURL(f)
-	if u != "" {
+	if id != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		data, err := a.fetchHistoryImage(ctx, u)
+		data, err := a.fetchHistoryImage(ctx, f)
 		cancel()
 		if err == nil && len(data) > 0 {
 			src = decodeHistoryImage(data)
@@ -152,11 +151,12 @@ func decodeHistoryImage(data []byte) ui.ImageSource {
 }
 
 // fetchHistoryImage waits for the logged-in page bridge and asks it to fetch
-// the image with the page's own cookies. There is no direct/offline fallback:
-// if the account is not signed in, the placeholder simply stays until a later
-// retry succeeds.
-func (a *App) fetchHistoryImage(ctx context.Context, rawURL string) ([]byte, error) {
-	wctx, wcancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+// the attachment from the account's file service. The helper refreshes the
+// signed path first, so history restored from the local database works even
+// after the stored signed_path has expired. There is no local-cache fallback:
+// if the account is not signed in, the placeholder stays until a later retry.
+func (a *App) fetchHistoryImage(ctx context.Context, f model.FileInfo) ([]byte, error) {
+	wctx, wcancel := context.WithTimeout(ctx, 3500*time.Millisecond)
 	err := a.waitImageBridge(wctx)
 	wcancel()
 	if err != nil {
@@ -165,7 +165,7 @@ func (a *App) fetchHistoryImage(ctx context.Context, rawURL string) ([]byte, err
 	if a.bridge == nil {
 		return nil, errors.New("page unavailable")
 	}
-	data, err := a.bridge.FetchAvatarBytes(ctx, rawURL)
+	data, err := a.bridge.FetchFileBytes(ctx, f.ID.String(), f.SignedPath, true)
 	if err != nil {
 		return nil, err
 	}
@@ -173,6 +173,29 @@ func (a *App) fetchHistoryImage(ctx context.Context, rawURL string) ([]byte, err
 		return nil, errors.New("empty image response")
 	}
 	return data, nil
+}
+
+// resetHistoryImageRetries clears backoff state after sign-in so pictures
+// that failed while signed out are fetched again immediately.
+func (a *App) clearHistoryImageRetries() {
+	a.imgTries = map[string]int{}
+	a.imgFailedAt = map[string]time.Time{}
+	for id := range a.imgLoading {
+		delete(a.imgLoading, id)
+	}
+}
+
+// retryHistoryImage is invoked when a placeholder tile is clicked: it drops
+// the backoff for that file and kicks off a fresh authenticated fetch.
+func (a *App) retryHistoryImage(f model.FileInfo) {
+	id := f.ID.String()
+	if id == "" {
+		return
+	}
+	delete(a.imgFailedAt, id)
+	delete(a.imgTries, id)
+	a.fileImageSource(f)
+	a.redraw()
 }
 
 // waitImageBridge polls briefly until the login WebView and its bridge are

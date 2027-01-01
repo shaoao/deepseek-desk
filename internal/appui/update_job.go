@@ -385,13 +385,15 @@ func (a *App) setupUpdateWindowHooks() {
 		if a.appQuitting {
 			return
 		}
+		// Standard macOS behavior: the red close button (or Cmd+W) only
+		// hides the main window and keeps DeepMac running in the Dock. Any
+		// background update download continues, and clicking the Dock icon
+		// brings the window back with its state intact.
+		e.PreventDefault()
 		if a.updateApplying || a.updateReady {
-			// Keep the process alive and continue downloading in the
-			// background; the Dock icon brings the window back.
-			e.PreventDefault()
 			a.updateHiddenByClose = true
-			win.Hide()
 		}
+		win.Hide()
 	})
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		a.appQuitting = true

@@ -607,6 +607,13 @@ func (a *App) onAuthSuccess(web *mygo.WebView, gen int, user model.User) {
 		a.bridgeReady = true
 	}
 	a.lmu.Unlock()
+	// A fresh sign-in means account-backed attachments can load now: drop
+	// earlier backoff so history placeholders fill in immediately.
+	if first {
+		if win := a.win; win != nil && !win.IsDestroyed() {
+			win.Update(func() { a.clearHistoryImageRetries() })
+		}
+	}
 	if silent {
 		// Recycled bridge page is signed in again. The service already knows
 		// the account is authenticated, so skip MarkAuthenticated and its

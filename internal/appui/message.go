@@ -445,7 +445,7 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 					anim = motionCrossfadeOut
 				}
 				v := page.AnimateTo("ver-fade", target, anim)
-				page.Opacity(0.06 + 0.94*v)
+				page.Opacity(blurEntryAlpha + (1-blurEntryAlpha)*v)
 				if v < 0.999 {
 					page.Blur(blurSigma * (1 - v))
 				}

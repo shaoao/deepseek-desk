@@ -15,7 +15,8 @@ import (
 //	                     place from soft blur + low opacity to sharp —
 //	                     streamed lines, thinking, code, tables, tool
 //	                     steps, status, stats, follow-ups, sources
-//	                     (≈700ms per line, ≈160ms stagger, blurEase)
+//	                     (900ms cubic-bezier(.22,1,.36,1), .15→1 opacity,
+//	                      blur 2px→0, one visual line per ~280ms)
 //	waiting for token    static dot + status line blur-in, then rest
 //	thinking expand      height + opacity, chevron rotates             280ms ease-in-out
 //	collapse sidebar     width spring, content reflows                 spring response .4 damping .9
@@ -35,10 +36,18 @@ import (
 // current value (and velocity for springs) when a target changes mid-flight,
 // run only while something is moving, and fall back to simple fades when the
 // system asks for reduced motion.
-// blurEase is the shared resolve curve of the output language,
-// cubic-bezier(.22,.61,.36,1): a quick lift out of the blur, then a long
-// gentle settle into sharpness. Page/content appearance uses it too.
-var blurEase = ui.CubicBezier(0.22, 0.61, 0.36, 1)
+// blurEase is the shared resolve curve of the output language, sampled
+// directly from openui.com's line reveal: .9s cubic-bezier(.22,1,.36,1).
+// It lifts out of the blur quickly (half-clear at ~120ms), then settles
+// gently into sharpness, so only ~2–3 visual lines grade at once.
+var blurEase = ui.CubicBezier(0.22, 1, 0.36, 1)
+
+// motionFollowStream matches the reference's max-height .15s ease-out
+// growth: as a new visual line increases the transcript's height, the
+// pinned list glides down by that delta over 150ms instead of jumping a
+// whole line in one frame. A curve (not a spring) never overshoots or
+// bounces when retargeted by each arriving line.
+var motionFollowStream = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}
 
 var (
 	motionHover = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
@@ -82,9 +91,9 @@ var (
 	motionMorph        = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}
 	motionFade         = ui.Animation{Duration: 220 * time.Millisecond, Ease: blurEase, NonMotion: true}
 	motionStream       = ui.Animation{Duration: 300 * time.Millisecond, Ease: blurEase, NonMotion: true}
-	motionPanelIn    = ui.Animation{Duration: 260 * time.Millisecond, Ease: ui.EaseOut}
-	motionPanelOut   = ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}
-	motionToast      = ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}
+	motionPanelIn      = ui.Animation{Duration: 260 * time.Millisecond, Ease: ui.EaseOut}
+	motionPanelOut     = ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}
+	motionToast        = ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}
 
 	// breathingFrames is the pulse used by waiting dots and the live caret:
 	// 0% → 1 over half of motionBreath, then back.

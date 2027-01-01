@@ -54,6 +54,17 @@ type Reveal struct {
 	Drain time.Duration
 	// MinStagger is the fastest catch-up interval: 4 ms when zero.
 	MinStagger time.Duration
+	// LineWidth, when positive, quantizes the frontier to whole visual
+	// lines like the reference web demo: tokens accumulate until they
+	// span about LineWidth CJK cells (a newline ends the line sooner),
+	// then the whole line appears at once with one clock, one line per
+	// Stagger interval. Without it tokens appear one at a time and a
+	// line visibly grows left to right, which the reference never does.
+	LineWidth float32
+	// LineWait caps how long a partial line waits for its remainder
+	// before showing as-is, so a slow stream never stalls: 420 ms when
+	// zero. Only used with LineWidth.
+	LineWait time.Duration
 }
 
 // RevealUnit is what Reveal shows at a time.
@@ -130,6 +141,10 @@ type RevealState struct {
 	last      time.Time
 	marks     []revealMark
 	fade      time.Duration
+	// pendingAt/pendingSince track when the current partial line (the
+	// tokens after shown) started waiting, for LineWait.
+	pendingAt    int
+	pendingSince time.Time
 
 	// tokens is the tokenization of tokensSrc, reused while the source grows
 	// or stays as it was.
@@ -497,6 +512,9 @@ func (rs *RevealState) stepBlur(c *ui.Context, src string, streaming bool, r *Re
 		rs.last = now
 		return rs.shown, false
 	}
+	if r.LineWidth > 0 {
+		return rs.stepLine(c, src, streaming, r, tokens, idx, ready, stagger, drain, minStagger, now)
+	}
 	// Catch up when a burst waits: drain it in roughly Drain time, never
 	// faster than MinStagger between tokens.
 	pace := stagger
@@ -532,6 +550,103 @@ func (rs *RevealState) stepBlur(c *ui.Context, src string, streaming bool, r *Re
 		return rs.shown, true
 	}
 	return rs.shown, idx < ready
+}
+
+// tokenWidth estimates a token's visual width in CJK cells: a Han/kana
+// grapheme is one cell, Latin letters and digits about half a cell.
+// Markdown syntax counts too; the estimate only has to land near a real
+// visual line, the painter still groups by the true wrapped line.
+func tokenWidth(src string, tok revealToken) float32 {
+	w := float32(0)
+	for _, r := range src[tok.start:tok.end] {
+		switch {
+		case r == '\n':
+		case isCJKStart(r):
+			w++
+		default:
+			w += 0.52
+		}
+	}
+	return w
+}
+
+// stepLine is the whole-line frontier: pending tokens accumulate until
+// they span about LineWidth cells (or a newline ends the line), then the
+// entire line appears in one frame under one clock, one line per Stagger
+// interval — the reference demo's rhythm, where a line never grows token
+// by token. A partial line shows after LineWait so slow streams do not
+// stall, and a deep backlog shortens the interval toward MinStagger so
+// the frontier never lags far behind the stream.
+func (rs *RevealState) stepLine(c *ui.Context, src string, streaming bool, r *Reveal, tokens []revealToken, idx, ready int, stagger, drain, minStagger time.Duration, now time.Time) (int, bool) {
+	rs.revealing = true
+	if c.Preferences().ReduceMotion {
+		rs.shown = tokens[ready-1].end
+		rs.last = now
+		return rs.shown, false
+	}
+	if rs.pendingAt != rs.shown || rs.pendingSince.IsZero() {
+		rs.pendingAt, rs.pendingSince = rs.shown, now
+	}
+	// The next line: tokens up to LineWidth cells or a newline.
+	end, width, ended := idx, float32(0), false
+	for end < ready {
+		tok := tokens[end]
+		width += tokenWidth(src, tok)
+		end++
+		if strings.Contains(src[tok.start:tok.end], "\n") {
+			ended = true
+			break
+		}
+		if width >= r.LineWidth {
+			ended = true
+			break
+		}
+	}
+	// Buffered start: hold the very first chunk only until about one
+	// and a half lines are queued (or 280ms pass), so the frontier opens
+	// promptly with at least one following line in flight instead of
+	// pulsing a single line in alone. Paid once per stream/fragment.
+	if rs.shown == 0 && streaming && now.Sub(rs.pendingSince) < 280*time.Millisecond {
+		pending := float32(0)
+		for k := idx; k < ready && pending < r.LineWidth*1.5; k++ {
+			pending += tokenWidth(src, tokens[k])
+		}
+		if pending < r.LineWidth*1.5 {
+			return rs.shown, true
+		}
+	}
+	wait := r.LineWait
+	if wait <= 0 {
+		wait = 420 * time.Millisecond
+	}
+	if !ended && streaming && now.Sub(rs.pendingSince) < wait {
+		// The line is still arriving; hold it whole rather than letting
+		// it grow. Returning true keeps frames coming for the timeout.
+		return rs.shown, true
+	}
+	// One line per Stagger; catch up when many lines queue (or the
+	// stream ended and the tail must drain), never faster than
+	// MinStagger between lines.
+	interval := stagger
+	chunks := float64(ready-idx) / float64(max(r.LineWidth, 1))
+	if chunks > 4 {
+		if d := time.Duration(float64(drain) / chunks); d < interval {
+			interval = d
+		}
+		if interval < minStagger {
+			interval = minStagger
+		}
+	}
+	if !rs.last.IsZero() && now.Sub(rs.last) < interval && rs.shown > 0 {
+		return rs.shown, true
+	}
+	for k := idx; k < end; k++ {
+		rs.marks = append(rs.marks, revealMark{at: tokens[k].start, t: now})
+	}
+	rs.shown = tokens[end-1].end
+	rs.last = now
+	rs.pendingAt, rs.pendingSince = rs.shown, now
+	return rs.shown, end < ready
 }
 
 // snap moves offset i of src forward to the end of the unit it is in.
@@ -708,15 +823,15 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 			age = 0
 		}
 		p := float32(age) / float32(fade)
-		// The reference curve: a nearly invisible blurred line at 0%,
-		// opacity 1 and blur 0 at 100%, over about .7s with
-		// cubic-bezier(.22,.61,.36,1). Unlike a very front-loaded ease,
-		// this keeps the newest line visibly soft while the two lines
-		// before it are already separating into readable text.
+		// The reference's .blurIn: 0% { opacity: .15; filter: blur(2px) }
+		// → 100% { opacity: 1; filter: blur(0) } over .9s with
+		// cubic-bezier(.22,1,.36,1) — half-clear by ~120ms, then a long
+		// gentle settle, so ~2–3 visual lines grade at once.
 		e := blurEase(p)
-		// Quantize the eased progress so spans revealed together merge, and
-		// let the painter derive opacity and blur from it.
-		e = float32(int(e*64+0.5)) / 64
+		// Quantize the eased progress finely (1024 steps) so opacity
+		// interpolates continuously at 120Hz; all spans sharing one mark
+		// still have the same look and merge into one span.
+		e = float32(int(e*1024+0.5)) / 1024
 		if e > 1 {
 			e = 1
 		}
@@ -728,7 +843,7 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 		if sigma < maxBlur/float32(levels)*0.5 {
 			sigma = 0
 		}
-		alpha := 0.06 + 0.94*e
+		alpha := 0.15 + 0.85*e
 		if e >= 1 {
 			return crisp
 		}
@@ -736,28 +851,9 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 	}
 }
 
-// blurEase is cubic-bezier(.22,.61,.36,1), the reference's ease for a
-// streaming line's blur and opacity, solved for its parameter.
-func blurEase(x float32) float32 {
-	x = min(max(x, 0), 1)
-	if x <= 0 || x >= 1 {
-		return x
-	}
-	lo, hi := float32(0), float32(1)
-	for i := 0; i < 14; i++ {
-		t := (lo + hi) / 2
-		u := 1 - t
-		px := 3*u*u*t*0.22 + 3*u*t*t*0.36 + t*t*t
-		if px < x {
-			lo = t
-		} else {
-			hi = t
-		}
-	}
-	t := (lo + hi) / 2
-	u := 1 - t
-	return 3*u*u*t*0.61 + 3*u*t*t + t*t*t
-}
+// blurEase is openui.com's line reveal curve, cubic-bezier(.22,1,.36,1):
+// quick lift out of the blur, long gentle settle into crispness.
+var blurEase = ui.CubicBezier(0.22, 1, 0.36, 1)
 
 func easeOut(t float32) float32 {
 	t = min(max(t, 0), 1)

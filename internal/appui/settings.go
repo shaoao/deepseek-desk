@@ -1763,7 +1763,7 @@ func (a *App) sharedLinksPage(c *ui.Context, p palette) {
 		return
 	}
 	// Resolve in place from soft blur, like every other page appearance.
-	page.Background(p.surface).Opacity(0.06 + 0.94*t)
+	page.Background(p.surface).Opacity(blurEntryAlpha + (1-blurEntryAlpha)*t)
 	if t < 0.999 {
 		page.Blur(blurSigma * (1 - t))
 	}

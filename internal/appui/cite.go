@@ -933,4 +933,3 @@ func (a *App) panelRow(c *ui.Context, p palette, idx int, r model.SearchResult) 
 		}
 	})
 }
-

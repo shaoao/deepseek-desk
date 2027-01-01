@@ -192,7 +192,7 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	}
 	if !a.bootPaint {
 		root.Transition(ui.ElementTransition{
-			Animation: &motionPage, Enter: &ui.Motion{Opacity: 0.06, Blur: blurSigma},
+			Animation: &motionPage, Enter: &ui.Motion{Opacity: blurEntryAlpha, Blur: blurSigma},
 			Exit: &ui.Motion{Opacity: 0, Blur: blurSigma * 0.7}, ExitDuration: motionPageOut.Duration,
 			Position: true, Size: true,
 		})
@@ -1581,12 +1581,16 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 	if !jumped && a.readDemoMsg == "" && !a.readingLocked() && a.verHoldMsg == "" {
 		a.list.FollowEnd = true
 	}
-	if time.Now().Before(a.listNoGlideUntil) || snap.Streaming {
-		// A freshly switched transcript lands at its reading position on the
-		// first layout, and a streaming answer (especially a growing code
-		// block) stays pinned to the bottom without a spring lag: letting
-		// followLag retarget on every token made the code bounce up and down.
+	if time.Now().Before(a.listNoGlideUntil) {
+		// A freshly switched transcript lands at its reading position on
+		// the first layout, with no glide.
 		a.list.FollowAnimation = nil
+	} else if snap.Streaming {
+		// While output grows past the viewport, each new visual line's
+		// height delta glides in over 150ms ease-out — openui.com's
+		// max-height .15s ease-out — instead of jumping a whole line in
+		// one frame. A curve never bounces when retargeted per line.
+		a.list.FollowAnimation = &motionFollowStream
 	} else {
 		a.list.FollowAnimation = &ui.Smooth
 	}
@@ -1680,6 +1684,27 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 				},
 			})
 		}
+		// Bottom mask while streaming, matching openui.com's
+		// mask-image: linear-gradient(#000 92%, #0000): the soft frontier
+		// dissolves into the lower edge as the transcript follows it,
+		// instead of hard-clipping a blurred line. It settles away once
+		// the answer is complete so history stays crisp to the last line.
+		bottomTarget := float32(0)
+		if snap.Streaming {
+			bottomTarget = 1
+		}
+		bf := ui.Box(c).Key("transcript-bottom-fade").Absolute().Left(0).Right(0).Bottom(0).
+			HeightPercent(8).MinHeight(18).MaxHeight(48).IgnoreInput(true)
+		bt := bf.AnimateTo("fade", bottomTarget, motionFade)
+		if bt > 0.002 {
+			bf.Opacity(bt).LinearGradient(ui.LinearGradient{
+				Angle: 180,
+				Stops: []ui.GradientStop{
+					{Color: ui.Transparent, At: 0},
+					{Color: p.bg, At: 1},
+				},
+			})
+		}
 	})
 }
 
@@ -1738,7 +1763,7 @@ func (a *App) banner(c *ui.Context, p palette, kind, text, action string) {
 	ui.Column(c).Key("banner-wrap").FillWidth().Padding(2, 20, 0, 20).AlignItems(ui.Center).Children(func() {
 		row := ui.Row(c).Key("banner:"+kind+":"+text).Transition(ui.ElementTransition{
 			Duration: 340 * time.Millisecond, Ease: blurEase,
-			Enter:        &ui.Motion{Opacity: 0.06, Blur: blurSigma},
+			Enter:        &ui.Motion{Opacity: blurEntryAlpha, Blur: blurSigma},
 			Exit:         &ui.Motion{Opacity: 0, Blur: blurSigma * 0.7},
 			ExitDuration: 130 * time.Millisecond,
 			Position:     true, Size: true,
@@ -1948,7 +1973,7 @@ func (a *App) welcome(c *ui.Context, p palette, snap service.Snapshot) {
 	col := ui.Column(c).Key("welcome").Grow(1).FillWidth().Center().Padding(0, 24)
 	if !a.bootPaint {
 		col.Transition(ui.ElementTransition{
-			Animation: &motionPage, Enter: &ui.Motion{Opacity: 0.06, Blur: blurSigma},
+			Animation: &motionPage, Enter: &ui.Motion{Opacity: blurEntryAlpha, Blur: blurSigma},
 			Exit: &ui.Motion{Opacity: 0, Blur: blurSigma * 0.7}, ExitDuration: motionPageOut.Duration,
 			Position: true, Size: true,
 		})

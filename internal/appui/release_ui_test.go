@@ -20,8 +20,8 @@ func TestUpdateNotesBetweenVersions(t *testing.T) {
 			t.Fatalf("notes[%d] = %q, want %q", i, notes[i].Version, w)
 		}
 	}
-	if got := updateNotesBetween("0.6.84", Version); len(got) != 1 || got[0].Version != Version {
-		t.Fatalf("0.6.84..%s notes = %+v, want the current release", Version, got)
+	if got := updateNotesBetween("0.6.84", Version); len(got) < 1 || got[0].Version != Version {
+		t.Fatalf("0.6.84..%s notes = %+v, want the current release first", Version, got)
 	}
 	if got := updateNotesBetween(Version, Version); len(got) != 0 {
 		t.Fatalf("same version notes = %d, want 0", len(got))

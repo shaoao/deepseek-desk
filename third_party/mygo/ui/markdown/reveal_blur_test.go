@@ -494,6 +494,82 @@ func TestBlurThemeAndResizeMidStream(t *testing.T) {
 	}
 }
 
+// The default reveal must reproduce openui.com's .blurIn frame by frame:
+// .9s cubic-bezier(.22,1,.36,1), opacity .15→1, blur(2px)→0, with a
+// paced whole-line cadence so no more than ~3 lines grade at once.
+func TestOpenUILineRevealFrameByFrame(t *testing.T) {
+	rs := NewRevealState("")
+	r := &Reveal{
+		Unit: ByWord, Fade: 900 * time.Millisecond, Blur: 2.0,
+		Stagger: 280 * time.Millisecond, BlurLevels: 64,
+		LineWidth: 36, LineWait: 260 * time.Millisecond,
+		MaxBacklog: 180, BacklogTail: 108, Drain: 900 * time.Millisecond,
+		MinStagger: 160 * time.Millisecond,
+	}
+	markTime := time.Unix(1000, 0)
+	rs.marks = []revealMark{{at: 0, t: markTime}}
+	rs.revealing = true
+	for _, tc := range []struct {
+		age   time.Duration
+		e     float32
+		alpha float32
+		blur  float32
+	}{
+		{0, 0, 0.15, 2.0},
+		{120 * time.Millisecond, 0.507, 0.581, 0.984},
+		{240 * time.Millisecond, 0.790, 0.821, 0.422},
+		{400 * time.Millisecond, 0.940, 0.949, 0.125},
+	} {
+		look := rs.lookAt(markTime.Add(tc.age), false, r)(0)
+		if abs(look.e-tc.e) > 0.02 || abs(look.alpha-tc.alpha) > 0.02 || abs(look.blur-tc.blur) > 0.05 {
+			t.Fatalf("age %v: look = e %.3f alpha %.3f blur %.3f, want e %.3f alpha %.3f blur %.3f",
+				tc.age, look.e, look.alpha, look.blur, tc.e, tc.alpha, tc.blur)
+		}
+	}
+	if look := rs.lookAt(markTime.Add(900*time.Millisecond), false, r); look != nil {
+		t.Fatalf("line should be crisp after 900ms, got %v", look(0))
+	}
+}
+
+// A burst of lines must be paced at ~280ms per visual line rather than
+// dumping the whole burst in one frame, so at most ~3 lines are in flight
+// during the 900ms resolve.
+func TestOpenUILineCadence(t *testing.T) {
+	rs := NewRevealState("")
+	r := &Reveal{
+		Unit: ByWord, Fade: 900 * time.Millisecond, Blur: 2.0,
+		Stagger: 280 * time.Millisecond, BlurLevels: 64,
+		LineWidth: 36, LineWait: 260 * time.Millisecond,
+		MaxBacklog: 180, BacklogTail: 108, Drain: 900 * time.Millisecond,
+		MinStagger: 160 * time.Millisecond,
+	}
+	src := strings.Repeat("这是一行用于逐帧核对模糊揭示效果的中文文本。\n", 5)
+	opts := &Options{Theme: mdTestTheme(), Reveal: r, RevealState: rs}
+	tst := ui.NewTester(func(c *ui.Context) { Stream(c, src, opts) }, 520, 300)
+	tst.Frame()
+	if rs.shown == 0 || rs.shown >= len(src) {
+		t.Fatalf("first frame should release one chunk, shown=%d len=%d", rs.shown, len(src))
+	}
+	first := rs.shown
+	tst.Advance(100 * time.Millisecond)
+	tst.Frame()
+	if rs.shown != first {
+		t.Fatalf("second line must wait for the ~280ms stagger: shown %d -> %d", first, rs.shown)
+	}
+	tst.Advance(200 * time.Millisecond)
+	tst.Frame()
+	if rs.shown <= first {
+		t.Fatalf("second line should release at ~280ms: shown stuck at %d", rs.shown)
+	}
+}
+
+func abs(x float32) float32 {
+	if x < 0 {
+		return -x
+	}
+	return x
+}
+
 func TestCodeBlockLineReveal(t *testing.T) {
 	rs := NewRevealState("")
 	opts := blurOptions(rs)

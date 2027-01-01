@@ -12,30 +12,39 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 )
 
-// Streamed-reply output animation tuning. The reference look is openui.com's
-// left-hand streaming text: a whole visual line enters as one faint Gaussian
-// silhouette and resolves uniformly to crisp text, with roughly three lines
-// in different stages of focus at once. Real replies do not know a line's
-// final contents in advance, so tokens are paced quickly and the painter
-// gives each visual line the clock of its newest token: the line being
-// written stays soft as one piece, then clears over blurDuration once the
-// frontier moves on. The same frontier drives thinking, code, tables,
-// formulas, images, tool steps and rich blocks, so every kind of output
-// shares one visual language. blurLevels (12) quantizes the element-level
-// blur radius; text glyphs are quantized by the painter at a fixed 10
-// levels, keeping the glyph mask cache small and memory flat.
-// blurMaxBacklog folds a huge
-// burst's middle into crisp text and keeps blurBacklogTail tokens animated;
-// blurDrain is how long the queue may take once the stream ends.
+// Streamed-reply output animation tuning. The reference is openui.com's
+// left-hand ("Without") streaming text, sampled frame by frame from its
+// CSS and JS:
+//
+//	.blurIn: 0.9s cubic-bezier(.22,1,.36,1) both
+//	         0%   { opacity: .15; filter: blur(2px) }
+//	         100% { opacity: 1;   filter: blur(0)   }
+//	.lineReveal: max-height .15s ease-out (whole visual lines appear at
+//	             once; the body follows scrollHeight on every frame)
+//	.body: mask-image: linear-gradient(#000 92%, #0000)
+//
+// Tokens still arrive in network bursts rather than the demo's constant
+// 150 chars/s, so the frontier paces whole visual lines at blurStagger
+// and accelerates only for a backlog, keeping ~2-3 lines in flight.
+// The same frontier drives thinking, code, tables, formulas, images,
+// tool steps and rich blocks, so every kind of output shares one visual
+// language. blurLevels (64) quantizes sigma to ~0.03px and alpha to
+// 1024 steps so the resolve interpolates continuously at 120Hz while
+// the glyph-mask cache stays bounded. blurMaxBacklog folds a huge
+// burst's middle into crisp text and keeps blurBacklogTail tokens
+// animated; blurDrain limits how long the queue may take after EOF.
 const (
-	blurDuration    = 700 * time.Millisecond
-	blurSigma       = 3.6
-	blurStagger     = 12 * time.Millisecond
-	blurLevels      = 12
+	blurDuration    = 900 * time.Millisecond
+	blurSigma       = 2.0
+	blurStagger     = 280 * time.Millisecond
+	blurLineWidth   = 36
+	blurLineWait    = 260 * time.Millisecond
+	blurLevels      = 64
+	blurEntryAlpha  = 0.15
 	blurMaxBacklog  = 180
-	blurBacklogTail = 64
-	blurDrain       = 850 * time.Millisecond
-	blurMinStagger  = 6 * time.Millisecond
+	blurBacklogTail = 108
+	blurDrain       = 900 * time.Millisecond
+	blurMinStagger  = 160 * time.Millisecond
 	classicCatchUp  = 95 * time.Millisecond
 	classicFade     = 340 * time.Millisecond
 )
@@ -63,6 +72,8 @@ var (
 		BacklogTail: blurBacklogTail,
 		Drain:       blurDrain,
 		MinStagger:  blurMinStagger,
+		LineWidth:   blurLineWidth,
+		LineWait:    blurLineWait,
 	}
 	revealFadeConfig = &markdown.Reveal{
 		Unit:    markdown.ByWord,
@@ -107,33 +118,16 @@ func outputAnimEnabled(s model.Settings) bool {
 	return normalizeOutputAnim(s.OutputAnim) != model.OutputAnimNone
 }
 
-// blurEaseAt is cubic-bezier(.22,.61,.36,1) at progress x, the same curve
-// the markdown frontier uses for a line's opacity and blur.
+// blurEaseAt is the markdown frontier's resolve curve, the same
+// cubic-bezier(.22,1,.36,1) as the reference's CSS blurIn: half-clear at
+// ~120ms of the 900ms resolve, then a long gentle settle into sharpness.
 func blurEaseAt(x float32) float32 {
-	if x <= 0 {
-		return 0
-	}
-	if x >= 1 {
-		return 1
-	}
-	lo, hi := float32(0), float32(1)
-	for range 24 {
-		t := (lo + hi) / 2
-		u := 1 - t
-		if 3*u*u*t*0.22+3*u*t*t*0.36+t*t*t < x {
-			lo = t
-		} else {
-			hi = t
-		}
-	}
-	t := (lo + hi) / 2
-	u := 1 - t
-	return 3*u*u*t*0.61 + 3*u*t*t + t*t*t
+	return blurEase(min(max(x, 0), 1))
 }
 
 // timedLineReveal paints el as one line of output that first appeared at
 // started, using the user's output-animation preset: in blur mode the same
-// 700ms, opacity .06→1, sigma 3.6→0 resolve as a streamed text line; in
+// 900ms, opacity .15→1, blur 2px→0 resolve as a streamed text line; in
 // classic mode a plain fade; off (or Reduce Motion) is crisp at once. It
 // reports whether the line is still resolving, requesting animation frames
 // while it is. Lines whose start lies slightly in the future (a staggered
@@ -162,9 +156,17 @@ func timedLineReveal(c *ui.Context, el ui.Element, started time.Time) bool {
 		x = 0
 	}
 	e := blurEaseAt(x)
-	el.Opacity(0.06 + 0.94*e)
+	el.Opacity(blurEntryAlpha + (1-blurEntryAlpha)*e)
 	if mode == model.OutputAnimBlur {
-		el.Blur(blurSigma * (1 - e))
+		// Quantize sigma to blurLevels (~0.03px steps) so the element-blur
+		// bitmap is reused across 120Hz frames without a visible staircase.
+		sigma := blurSigma * (1 - e)
+		step := float32(blurSigma / blurLevels)
+		sigma = float32(int(sigma/step+0.5)) * step
+		if sigma < step*0.5 {
+			sigma = 0
+		}
+		el.Blur(sigma)
 	}
 	c.AnimationFrame()
 	return true
@@ -311,15 +313,30 @@ func (a *App) thinkRevealFor(gen string, fi int, src string) *markdown.RevealSta
 		s.src = src
 		return s.st
 	}
-	stamp := revealGeneration(key)
+	stamp := thinkStamp(gen)
 	for k := range a.thinkRevealSessions {
-		if revealGeneration(k) != stamp {
+		if thinkStamp(k) != stamp {
 			delete(a.thinkRevealSessions, k)
 		}
 	}
 	rs := markdown.NewRevealState(src)
 	a.thinkRevealSessions[key] = &revealSession{st: rs, src: src}
 	return rs
+}
+
+// thinkStamp extracts the generation stamp (stream start) from a thinking
+// frontier key "<surface>|<session>|<msg>|<stamp>|<fragment>", or from its
+// prefix "<surface>|<session>|<msg>|<stamp>". Both main and mini thinking
+// frontiers of one generation share the stamp, so creating one never drops
+// the other.
+func thinkStamp(key string) string {
+	parts := strings.Split(key, "|")
+	if len(parts) >= 5 {
+		// Stored frontier key: "<surface>|<session>|<msg>|<stamp>|<fragment>".
+		return parts[len(parts)-2]
+	}
+	// Generation prefix passed by thinking.go: "...|<stamp>".
+	return parts[len(parts)-1]
 }
 
 func (a *App) thinkRevealDrop(key string) {

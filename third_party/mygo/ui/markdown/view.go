@@ -405,6 +405,11 @@ func build(c *ui.Context, src string, o *Options, streaming bool) ui.Element {
 		defer setBuilding(c, prev)
 		st.blocks(c, 0, false, spanStyle{})
 		st.footnotes(c)
+		// No reserve height below the frontier: a reserve that grows
+		// toward one line and resets on every chunk release makes
+		// total height sawtooth (grow, drop, grow), and the pinned
+		// scroll follow turns that into visible jitter. Content
+		// height must only ever grow while streaming.
 	})
 	if revealing || st.reveal.fading() {
 		c.AnimationFrame()

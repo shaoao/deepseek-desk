@@ -77,7 +77,7 @@ func (a *App) loginPane(c *ui.Context, p palette, snap service.Snapshot) {
 	a.lmu.Unlock()
 
 	ui.Column(c).Key("login-pane").Fill().Background(pickColor(p.paper, ui.Transparent, p.bg)).Transition(ui.ElementTransition{
-		Animation: &motionPage, Enter: &ui.Motion{Opacity: 0.06, Blur: blurSigma},
+		Animation: &motionPage, Enter: &ui.Motion{Opacity: blurEntryAlpha, Blur: blurSigma},
 		Exit: &ui.Motion{Opacity: 0, Blur: blurSigma * 0.7}, ExitDuration: motionPageOut.Duration,
 		Position: true, Size: true,
 	}).Children(func() {
@@ -107,7 +107,7 @@ func (a *App) loginPane(c *ui.Context, p palette, snap service.Snapshot) {
 		}
 
 		ui.Column(c).Key("login-web").Grow(1).FillWidth().Background(p.bg).Transition(ui.ElementTransition{
-			Animation: &motionStream, Enter: &ui.Motion{Opacity: 0.06, Blur: blurSigma}, Exit: &ui.Motion{Opacity: 0, Blur: blurSigma * 0.7}, ExitDuration: motionPageOut.Duration,
+			Animation: &motionStream, Enter: &ui.Motion{Opacity: blurEntryAlpha, Blur: blurSigma}, Exit: &ui.Motion{Opacity: 0, Blur: blurSigma * 0.7}, ExitDuration: motionPageOut.Duration,
 			Position: true, Size: true,
 		}).Children(func() {
 			ui.WebView(c, web).Fill()

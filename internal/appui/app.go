@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.86"
+const Version = "0.6.87"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -79,11 +79,11 @@ type App struct {
 	// status, stats, follow-up) first appeared, so its blur-in runs once
 	// and never restarts on redraw or virtualized remount.
 	lineRevealSeen map[string]time.Time
-	mdRefMapCache       map[string]mdRefMapEntry
-	settingsOpen        bool
-	settingsScroll      ui.ScrollState
-	settingsRight       ui.ScrollState
-	settingsTab         string // active settings section id
+	mdRefMapCache  map[string]mdRefMapEntry
+	settingsOpen   bool
+	settingsScroll ui.ScrollState
+	settingsRight  ui.ScrollState
+	settingsTab    string // active settings section id
 	// bootFrame is true until the first frame has been built; bootPaint is
 	// true while that first frame is being built. Entry animations are
 	// skipped for that frame so launch paints the UI at rest instead of

@@ -172,4 +172,3 @@ func orbSolvingFrame(size, t float64) []orbDot {
 	sort.SliceStable(dots, func(i, j int) bool { return dots[i].z < dots[j].z })
 	return dots
 }
-

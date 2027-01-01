@@ -171,10 +171,24 @@ func TestBlurEaseAt(t *testing.T) {
 		}
 		prev = e
 	}
-	// cubic-bezier(.22,.61,.36,1) is well past halfway by its midpoint,
-	// but not as front-loaded as the old .22,1,.36,1 curve.
-	if mid := blurEaseAt(0.5); mid < 0.65 || mid > 0.9 {
-		t.Fatalf("blur ease midpoint = %v, want roughly 0.8", mid)
+	// openui.com's cubic-bezier(.22,1,.36,1): a quick lift out of the
+	// blur, then a long gentle settle (half of the 900ms resolve is
+	// already ~78% clear at 240ms).
+	if q := blurEaseAt(0.25); q < 0.74 || q > 0.84 {
+		t.Fatalf("blur ease at 25%% = %v, want ~0.79", q)
+	}
+	if mid := blurEaseAt(0.5); mid < 0.93 || mid > 0.99 {
+		t.Fatalf("blur ease midpoint = %v, want ~0.976", mid)
+	}
+}
+
+// The default blur preset must stay aligned with openui.com's .blurIn:
+// .9s cubic-bezier(.22,1,.36,1), opacity .15→1, blur(2px)→0.
+func TestBlurPresetMatchesOpenUI(t *testing.T) {
+	cfg := revealBlurConfig
+	if cfg.Fade != 900*time.Millisecond || cfg.Blur != 2.0 || cfg.BlurLevels != 64 ||
+		cfg.Stagger != 280*time.Millisecond || cfg.LineWidth != 36 || blurEntryAlpha != 0.15 {
+		t.Fatalf("blur preset drifted from OpenUI reference: %+v", cfg)
 	}
 }
 

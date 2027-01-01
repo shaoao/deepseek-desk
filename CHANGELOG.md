@@ -1,5 +1,12 @@
 # 更新内容
 
+## 2027-01-02 — 逐行模糊按参考站逐帧校准与超页平滑跟随（0.6.87）
+
+- 默认「逐行模糊」逐帧对齐 openui.com 的 `.blurIn`：`0.9s cubic-bezier(.22,1,.36,1)`、`opacity .15→1`、`filter: blur(2px)→0`，整视觉行同步浮现，约每 280ms 推进一行，64 级 sigma / 1024 级透明度量化保证 120Hz 连续无阶梯；旧行清晰不重播，不再长时间糊成一片。
+- 输出超出视口时的平滑向下过渡（`chat.go` / `motion.go`）：流式跟随从瞬跳改为 150ms 无回弹缓出（对应参考的 `max-height .15s ease-out`），每行高度的增量按屏幕刷新率平滑展开，代码与表格增长不再上下跳动；流式期间叠加底部 8% 渐隐遮罩（对应 `mask-image: linear-gradient(#000 92%, #0000)`），结束后淡出还原。
+- 统一正文、思考过程、代码、表格、公式、图片、状态行、页面与版本切换的入场模糊语言（`output_anim.go`、`reveal.go`、`paint.go`、`spans.go`、`motion.go`、`message.go`、`settings.go`）；修复主窗口与迷你窗口思考前沿世代号误清空（`thinkStamp`）。
+- 测试：`TestOpenUILineRevealFrameByFrame`、`TestOpenUILineCadence`、`TestBlurPresetMatchesOpenUI`、`TestBlurEaseAt` 覆盖逐帧曲线与节奏；`gofmt`、`go vet`、`go test ./...` 全绿。
+
 ## 2026-12-28 — 切换动画优化、消耗面板精简、导出升级与迷你阅读窗变形动画（0.6.51）
 
 - 会话切换：选中背景色块改用合成位移与短缓出动画，移除选中行悬停颜色叠加，长对话页面切换更顺滑跟手。

@@ -327,11 +327,18 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 									a.thinkRevealDrop(thinkKey)
 								}
 								a.mdThink.RevealState = thinkRS
-								md := markdown.View(c, mdContent, &a.mdThink)
-								a.mdThink.RevealState = nil
-								if thinkRS != nil && markdown.Revealed(md) {
-									a.thinkRevealDrop(thinkKey)
+								// Live reasoning must render through Stream: View is
+								// the non-streaming path, whose reveal step settles
+								// everything crisp and reports Revealed at once, so
+								// the frontier was dropped and recreated fully shown
+								// every chunk and thinking never blurred.
+								var md ui.Element
+								if live {
+									md = markdown.Stream(c, mdContent, &a.mdThink)
+								} else {
+									md = markdown.View(c, mdContent, &a.mdThink)
 								}
+								a.mdThink.RevealState = nil
 								md.Key(fmt.Sprintf("think-md-%s-%d", id, fi))
 								if ls != 0 {
 									md.LetterSpacing(ls)

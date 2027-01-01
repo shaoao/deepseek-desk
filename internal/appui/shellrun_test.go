@@ -26,12 +26,12 @@ func TestShellCommandEnvResolvesLoginTools(t *testing.T) {
 
 func TestShellOutputLineTimes(t *testing.T) {
 	for out, want := range map[string]int{
-		"":          0,
-		"one":       1,
-		"one\n":     1,
-		"one\ntwo":  2,
+		"":           0,
+		"one":        1,
+		"one\n":      1,
+		"one\ntwo":   2,
 		"one\ntwo\n": 2,
-		"\n":        1,
+		"\n":         1,
 	} {
 		if got := shellOutputLineCount(out); got != want {
 			t.Errorf("shellOutputLineCount(%q) = %d, want %d", out, got, want)

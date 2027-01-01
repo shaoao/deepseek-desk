@@ -603,7 +603,7 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 			return
 		}
 		pp := paletteForContext(dark)
-		src := ui.Column(c).Key("renderer-streaming:" + kind + ":" + strconv.Itoa(b.SourceLine())).FillWidth().
+		src := ui.Column(c).Key("renderer-streaming:"+kind+":"+strconv.Itoa(b.SourceLine())).FillWidth().
 			Background(pp.codeBg).Radius(16).Padding(12, 14, 12, 14).Gap(8)
 		if pp.paper {
 			handOutline(src, pp, 16, 0xCA70, handLineNormal)
@@ -681,11 +681,14 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 			})
 		} else {
 			body := ui.Column(c).Key("render-body:" + hash).FillWidth()
-			// The preview resolves as one block on the last source line's
-			// clock, continuing the focus pull the streaming source was
-			// in when the fence closed. The source view above already
-			// reveals line by line, so it takes no second whole blur.
-			b.ApplyLineReveal(body, len(codeLines(source))-1)
+			// The preview blurs in exactly once, when it first renders:
+			// a first-seen timed reveal keyed by message + block, so
+			// source growth, re-renders and remounts never re-blur it.
+			// It animates only while the frontier is still in flight
+			// (live turn); history is recorded settled and stays crisp.
+			// The streaming source above still reveals line by line.
+			_, _, inFlight := b.LineReveal(len(codeLines(source)) - 1)
+			a.revealLine(c, body, "renderer-preview:"+a.mdRefMsg.ID+":"+strconv.Itoa(b.SourceLine())+":"+hash, inFlight)
 			body.Children(func() {
 				a.rendererPreview(c, paletteForContext(dark), st, entry, false, hash)
 			})

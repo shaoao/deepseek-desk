@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.88"
+const Version = "0.6.89"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -40,7 +40,12 @@ type App struct {
 	list        ui.ListState
 	listScroll  ui.ScrollState // drives animated scroll-to-bottom on the transcript
 	listSession string
-	listStates  map[string]ui.ListState // per-conversation virtual list height cache
+	// scrollTrace records the transcript's laid-out scroll offset on every
+	// view build while -scroll-trace samples the streaming animation.
+	scrollTraceOn   bool
+	scrollTraceAt   time.Time
+	scrollTraceData []scrollTraceSample
+	listStates      map[string]ui.ListState // per-conversation virtual list height cache
 	// listNoGlideUntil is the short window after a conversation switch in
 	// which the transcript lands at its reading position directly, without
 	// the streaming glide (which read as a jump-and-settle refresh while the

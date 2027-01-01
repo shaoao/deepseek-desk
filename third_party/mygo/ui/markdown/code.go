@@ -39,15 +39,17 @@ func (b *CodeBlockView) SourceLine() int {
 }
 
 // lineLook returns how code line k paints on the current reveal frontier.
-// The look is taken at the line's end, so the newest token written on the
-// line fixes its clock and the whole line resolves as one piece.
+// The look is taken at the line's start, where its first token sits: the
+// line's clock starts when its first text is released and keeps running as
+// more tokens stream onto the line, so a code line grows and resolves under
+// one clock instead of re-blurring on every released chunk.
 func (b *CodeBlockView) lineLook(k int) revealLook {
 	d := b.st.doc
 	if k < 0 || k >= d.LineCount(b.Index) {
 		return revealLook{alpha: 1, e: 1}
 	}
-	line, off := d.Line(b.Index, k)
-	return b.st.revealAt(off + len(line))
+	_, off := d.Line(b.Index, k)
+	return b.st.revealAt(off)
 }
 
 // LineReveal returns the eased blur-in progress of code line k and the

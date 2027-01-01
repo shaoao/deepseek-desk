@@ -560,10 +560,20 @@ func TestOpenUILineCadence(t *testing.T) {
 		t.Fatalf("second line should release at ~160ms: shown stuck at %d", rs.shown)
 	}
 	// Every subsequent line starts exactly 160ms after the previous one,
-	// regardless of how many lines are waiting in the burst.
-	for i := 2; i < len(rs.marks); i++ {
-		if gap := rs.marks[i].t.Sub(rs.marks[i-1].t); gap != 160*time.Millisecond {
-			t.Fatalf("mark %d started %v after previous, want 160ms", i, gap)
+	// regardless of how many lines are waiting in the burst. Tokens of one
+	// line share its start time, so compare the distinct release times.
+	var times []time.Time
+	for _, m := range rs.marks {
+		if len(times) == 0 || !m.t.Equal(times[len(times)-1]) {
+			times = append(times, m.t)
+		}
+	}
+	if len(times) < 2 {
+		t.Fatalf("expected at least two released lines, got %d", len(times))
+	}
+	for i := 1; i < len(times); i++ {
+		if gap := times[i].Sub(times[i-1]); gap != 160*time.Millisecond {
+			t.Fatalf("line %d started %v after previous, want 160ms", i, gap)
 		}
 	}
 }
@@ -617,5 +627,58 @@ func TestCodeBlockLineReveal(t *testing.T) {
 	}
 	if _, _, ok := got.LineReveal(0); ok {
 		t.Fatal("settled code line should be crisp")
+	}
+}
+
+// A code line that streams in over several beats keeps one clock: its blur
+// keeps resolving as more tokens land on the line, and never snaps back to
+// the entry blur when the next chunk of that same line arrives. Before the
+// clock was taken from the line's start, every released chunk re-blurred the
+// line from scratch, which read as flicker.
+func TestCodeBlockLineKeepsClockAsItGrows(t *testing.T) {
+	rs := NewRevealState("")
+	opts := blurOptions(rs)
+	var got *CodeBlockView
+	opts.CodeBlock = func(c *ui.Context, b *CodeBlockView) {
+		got = b
+		b.Body(c)
+	}
+	line := "result = compute_something_with_a_very_long_line(alpha, beta, gamma, delta)\n"
+	full := "```py\n" + line + "```\n"
+	shown := len("```py\n") + 4
+	tst := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Padding(20).Children(func() {
+			Stream(c, full[:shown], opts)
+		})
+	}, 520, 300)
+	worst := float32(-1)
+	seen, dropped := false, false
+	for i := 0; i < 80; i++ {
+		shown = min(shown+3, len(full))
+		tst.Advance(50 * time.Millisecond)
+		tst.Frame()
+		if got == nil {
+			continue
+		}
+		e, blur, ok := got.LineReveal(0)
+		if !ok {
+			continue
+		}
+		if e < 0 || e >= 1 || blur <= 0 {
+			t.Fatalf("line reveal mid-flight = e %v blur %v, want 0<=e<1 and blur>0", e, blur)
+		}
+		if seen && e < worst-0.02 {
+			dropped = true
+		}
+		if e > worst {
+			worst = e
+		}
+		seen = true
+	}
+	if !seen {
+		t.Fatal("code line never reported an in-flight reveal")
+	}
+	if dropped {
+		t.Fatalf("code line blur went backwards while the line grew (reached e %v)", worst)
 	}
 }

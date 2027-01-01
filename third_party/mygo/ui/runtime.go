@@ -143,6 +143,12 @@ type engine struct {
 	scene           scene.Scene
 	painter         Painter
 	glyphRun        glyphRun
+	// revealLayers are the offscreen canvases a blur-revealed text line is
+	// drawn crisp into before being drawn once as one blurred image, as the
+	// reference's .vl.in filter: blur() does; revealLayerN counts those used
+	// in the frame being painted.
+	revealLayers []*Canvas
+	revealLayerN int
 
 	// fit sizes a window that takes its content's size (fit.go), nil
 	// for others.

@@ -86,6 +86,7 @@ func (rt *engine) paint(root *node, w, h, scale float32) {
 	// window's vibrancy.
 	pw, ph := rt.pixels(w, h, scale)
 	s.Reset(pw, ph, scene.Color{})
+	rt.revealLayerN = 0
 	s.Scale, s.Zoom = scale, rt.zoomFactor()
 	s.MaskAtlas, s.ColorAtlas = rt.text.MaskAtlas, rt.text.ColorAtlas
 	s.Text = rt.text.TextParams()
@@ -1132,15 +1133,23 @@ func (p *Painter) textForeground(l *text.Layout, x, y float32, color Color, ts t
 		if clips && (y+line.Y > p.clip.Y+p.clip.H || y+line.Y+line.Height < p.clip.Y) {
 			continue
 		}
-		_, _, revealing := sp.revealLine(line)
+		lineE, lineBlur, revealing := sp.revealLine(line)
+		savedOpacity := p.opacity
+		if revealing {
+			// The whole visual line paints as one blurred layer, as the
+			// reference's .vl.in does with opacity + filter: blur(); only
+			// when it cannot (a transformed text) does it fall back to
+			// plain opacity, never to per-glyph blurred masks.
+			if p.textRevealLine(l, li, lineE, lineBlur, x, y, color, sp, deco) {
+				continue
+			}
+			p.opacity *= lineE
+		}
 		baseline := sys.Baseline((y+line.Baseline)*s + gs.dy)
 		for _, g := range line.Glyphs {
 			pen := (x+g.X)*s + gs.dx
 			if g.Object || clips && (pen > (p.clip.X+p.clip.W)*s || pen+(g.Advance+g.Size)*s < p.clip.X*s) {
 				continue
-			}
-			if revealing {
-				continue // the blurred line silhouette paints the whole line
 			}
 			ix := float32(math.Floor(float64(pen)))
 			glyphColor, glyphShade := color, shade
@@ -1173,18 +1182,125 @@ func (p *Painter) textForeground(l *text.Layout, x, y float32, color Color, ts t
 		if run != nil {
 			run.flush(p)
 		}
-		if !revealing {
-			if sp != nil {
-				sp.lines(p, l, li, x, y, color, deco)
-			}
-			if deco.underline || deco.strike {
-				p.decorations(l, li, 0, len(line.Glyphs), x, y, deco, color)
-			}
+		p.opacity = savedOpacity
+		if sp != nil {
+			sp.lines(p, l, li, x, y, color, deco)
+		}
+		if deco.underline || deco.strike {
+			p.decorations(l, li, 0, len(line.Glyphs), x, y, deco, color)
 		}
 	}
 	if end := int32(len(p.s.Glyphs)); end > start {
 		gs.add(p, scene.Op{Kind: scene.OpGlyphs, Start: start, End: end})
 	}
+}
+
+// textRevealLine paints one visual line of a blur reveal the way the
+// reference's .vl.in does with CSS opacity and filter: blur(): the whole
+// line is rendered crisp into a layer of its own, padded by three sigmas,
+// and drawn once with the line's opacity and Gaussian blur. The renderer
+// blurs one image of the finished line, so glyph halos never composite over
+// each other and the blur radius moves continuously, without the per-glyph
+// mask rasterization and atlas churn a text-shadow silhouette needs. It
+// reports false where a layer cannot be made (a transformed text), for the
+// caller to fall back to plain opacity.
+func (p *Painter) textRevealLine(l *text.Layout, li int, e, blur float32, x, y float32, color Color, sp *spanPaint, deco decoration) bool {
+	line := &l.Lines[li]
+	if e >= 1 || blur <= 0 || line.Width <= 0 || p.transform.Set {
+		return false
+	}
+	pad := 3*blur + 2
+	sc := p.scale
+	x0 := float32(math.Floor(float64((x + line.X - pad) * sc)))
+	y0 := float32(math.Floor(float64((y + line.Y - pad) * sc)))
+	x1 := float32(math.Ceil(float64((x + line.X + line.Width + pad) * sc)))
+	y1 := float32(math.Ceil(float64((y + line.Y + line.Height + pad) * sc)))
+	w, h := int(x1-x0), int(y1-y0)
+	if w <= 0 || h <= 0 || w > maxEffectLayer || h > maxEffectLayer {
+		return false
+	}
+	cw, ch := layerSide(w), layerSide(h)
+	cv := p.rt.revealLayer(cw, ch)
+	dx, dy := x-x0/sc, y-y0/sc
+	cv.drawPart(p, sc, cw, ch, func(cp *Painter) {
+		cp.textLineCrisp(l, li, dx, dy, color, sp, deco)
+	})
+	p.add(scene.Op{
+		Kind:    scene.OpImage,
+		Rect:    scene.Rect{X: x0, Y: y0, W: float32(cw), H: float32(ch)},
+		Image:   cv.img,
+		Src:     scene.Rect{W: float32(cw), H: float32(ch)},
+		Opacity: e * p.opacity,
+		Blur:    blur * sc,
+	})
+	return true
+}
+
+// textLineCrisp draws every glyph, underline and strikethrough of one
+// visual line at full opacity into p's own scene: the crisp image a
+// revealing line is blurred from. It applies no shadow, no reveal skipping
+// and no subpixel antialiasing (the layer has transparent pixels around the
+// text, where coverage must be alpha only).
+func (p *Painter) textLineCrisp(l *text.Layout, li int, x, y float32, color Color, sp *spanPaint, deco decoration) {
+	sys := p.rt.text
+	line := &l.Lines[li]
+	gs := p.glyphSpace(l, x, y, false)
+	s := gs.scale
+	shade := text.ShadeOf(color.R, color.G, color.B)
+	baseline := sys.Baseline((y+line.Baseline)*s + gs.dy)
+	start := int32(len(p.s.Glyphs))
+	for _, g := range line.Glyphs {
+		if g.Object {
+			continue
+		}
+		pen := (x+g.X)*s + gs.dx
+		glyphColor, glyphShade := color, shade
+		if sp != nil {
+			if glyphColor = sp.color(sp.at(g.Cluster), color); glyphColor != color {
+				if glyphColor.A == 0 {
+					continue
+				}
+				glyphShade = text.ShadeOf(glyphColor.R, glyphColor.G, glyphColor.B)
+			}
+		}
+		gi := sys.Glyph(g.Font, g.ID, s, pen, glyphShade, false)
+		if !gi.OK {
+			continue
+		}
+		ix := float32(math.Floor(float64(pen)))
+		gb := glyphBaseline(sys, &g, line, y, baseline, gs)
+		p.s.Glyphs = append(p.s.Glyphs, scene.Glyph{
+			X: ix + gi.Left, Y: gb + gi.Top, W: float32(gi.W), H: float32(gi.H),
+			U: gi.X, V: gi.Y, UW: gi.W, VH: gi.H,
+			Color: glyphColor.Alpha(p.opacity).scene(), Wide: p.glyphWide(glyphColor), Colored: gi.Colored, Thin: gi.Thin,
+		})
+	}
+	if end := int32(len(p.s.Glyphs)); end > start {
+		gs.add(p, scene.Op{Kind: scene.OpGlyphs, Start: start, End: end})
+	}
+	if sp != nil {
+		sp.lines(p, l, li, x, y, color, deco)
+	}
+	if deco.underline || deco.strike {
+		p.decorations(l, li, 0, len(line.Glyphs), x, y, deco, color)
+	}
+}
+
+// revealLayer returns the next canvas of the frame for a revealing text
+// line, kept in the engine and reused across frames so the renderer's layer
+// textures stay stable instead of being allocated for every line and frame.
+func (rt *engine) revealLayer(w, h int) *Canvas {
+	n := rt.revealLayerN
+	rt.revealLayerN++
+	if n >= len(rt.revealLayers) {
+		rt.revealLayers = append(rt.revealLayers, NewCanvas(w, h))
+		return rt.revealLayers[n]
+	}
+	cv := rt.revealLayers[n]
+	if cv.img.W != w || cv.img.H != h {
+		cv.resize(w, h)
+	}
+	return cv
 }
 
 // textStrokeLinks publishes the paint and glyph lookup used for strokes.
@@ -1305,39 +1421,19 @@ func (p *Painter) textShadows(l *text.Layout, x, y float32, color Color, ts text
 	start := int32(len(p.s.Glyphs))
 	for li := range l.Lines {
 		line := &l.Lines[li]
-		lineE, lineBlur, revealing := sp.revealLine(line)
+		if _, _, revealing := sp.revealLine(line); revealing {
+			// A revealing line paints as one blurred layer in textForeground;
+			// per-glyph blurred masks would double-composite their halos and
+			// walk the glyph atlas through a mask per blur radius.
+			continue
+		}
 		for _, g := range line.Glyphs {
 			if g.Object {
 				continue
 			}
 			sh := ts.shadow
 			glyphShade := shade
-			if revealing {
-				// One blurred silhouette for the whole visual line, as the
-				// reference's .vl.in draws it: opacity 0 + blur(7px) at
-				// entry, resolving uniformly over 650ms on
-				// cubic-bezier(.22,.61,.36,1). No sharp fill sits beneath,
-				// so the frontier stays light instead of a dark smudge.
-				k := sp.at(g.Cluster)
-				base := sp.color(k, color)
-				if base.A == 0 {
-					continue
-				}
-				sigma := lineBlur * (1 - lineE)
-				// 64 levels, matching the frontier's BlurLevels: with 7px
-				// entry blur each step is ~0.11px, interpolating continuously
-				// at 120Hz with a bounded glyph-mask cache.
-				if level := lineBlur / 64; level > 0 {
-					if sigma < level*0.5 {
-						sigma = 0
-					} else {
-						sigma = float32(int(sigma/level+0.5)) * level
-					}
-				}
-				a := lineE
-				sh = NewTextShadow(0, 0, sigma*2, base.Alpha(a))
-				glyphShade = text.ShadeOf(base.R, base.G, base.B)
-			} else if sp != nil {
+			if sp != nil {
 				k := sp.at(g.Cluster)
 				c := sp.color(k, color)
 				sh = sp.shadow(k, sh)

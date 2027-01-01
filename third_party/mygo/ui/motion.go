@@ -22,11 +22,10 @@ type Animation struct {
 	Ease     Easing
 	// Spring is the spring of an Animation without a Duration.
 	Spring SpringOptions
-	// FollowTau, when positive, makes a list following its end close the
-	// distance to the new end exponentially every frame:
-	// lag = (lag + growth) * exp(-dt / FollowTau). Unlike a fixed-duration
-	// curve retargeted on every arriving line, the velocity stays continuous
-	// and the list never bounces or restarts as content streams in.
+	// FollowTau, when positive, makes a list following its end glide with a
+	// critically damped spring whose decay time is FollowTau. Both position
+	// and velocity stay continuous across stepwise content growth, so the
+	// list never yanks, bounces or restarts as content streams in.
 	FollowTau time.Duration
 	// Delay is how long the value keeps going as it was after its target
 	// changes, before it heads for the new one, as a list's rows do one

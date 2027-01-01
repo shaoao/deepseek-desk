@@ -34,6 +34,9 @@ func main() {
 	shotDelay := flag.Duration("shot-delay", 2500*time.Millisecond, "delay before -shot")
 	shotQuit := flag.Bool("shot-quit", false, "quit after -shot")
 	shotLogin := flag.String("shot-login", "", "capture the login/bridge WebView to this PNG after -shot-delay")
+	burstDir := flag.String("burst", "", "capture a burst of main-window frames into this directory after -shot-delay (dev verification)")
+	burstCount := flag.Int("burst-count", 30, "frames to capture for -burst")
+	burstEvery := flag.Duration("burst-interval", 50*time.Millisecond, "interval between -burst frames")
 	// Development helpers for visual previews and frame-time evidence.
 	openSettings := flag.Bool("open-settings", false, "open the settings panel at launch (dev preview)")
 	settingsTab := flag.String("settings-tab", "", "settings section to show with -open-settings (dev preview)")
@@ -73,6 +76,8 @@ func main() {
 	sidebarPerfOut := flag.String("sidebar-perf", "", "run the sidebar open/close frame-time probe and write JSON to this path")
 	selectPerfOut := flag.String("select-perf", "", "run the sidebar selection switch probe and write JSON to this path")
 	perfSecs := flag.Float64("perf-secs", 12, "seconds of frame-time sampling for -perf")
+	scrollTrace := flag.String("scroll-trace", "", "record the transcript's per-frame scroll offset to this JSON path (dev verification)")
+	scrollTraceSecs := flag.Float64("scroll-trace-secs", 6, "seconds to sample for -scroll-trace")
 	memProf := flag.String("memprof", "", "write a heap profile to this path after -memprof-delay (dev diagnostic)")
 	memProfDelay := flag.Duration("memprof-delay", 6*time.Second, "delay before -memprof")
 	flag.Parse()
@@ -275,6 +280,12 @@ func main() {
 				app.RunPerf(*perfOut, *perfSecs)
 			}()
 		}
+		if *scrollTrace != "" {
+			app.SetSuppressLoginPromptDev(true)
+			go func() {
+				app.RunScrollTraceDev(*scrollTrace, time.Duration(*scrollTraceSecs*float64(time.Second)))
+			}()
+		}
 		if *shot != "" || *shotLogin != "" {
 			go func() {
 				time.Sleep(*shotDelay)
@@ -306,6 +317,40 @@ func main() {
 				if *shotQuit {
 					os.Exit(0)
 				}
+			}()
+		}
+		if *burstDir != "" {
+			go func() {
+				time.Sleep(*shotDelay)
+				if err := os.MkdirAll(*burstDir, 0o755); err != nil {
+					log.Printf("[burst] mkdir: %v", err)
+					return
+				}
+				for i := 0; i < *burstCount; i++ {
+					win := app.Window()
+					if win == nil || win.IsDestroyed() {
+						log.Printf("[burst] window unavailable")
+						break
+					}
+					start := time.Now()
+					win.Invalidate()
+					time.Sleep(16 * time.Millisecond)
+					png, err := win.CapturePage()
+					if err != nil {
+						log.Printf("[burst] frame %d: %v", i, err)
+						break
+					}
+					path := filepath.Join(*burstDir, fmt.Sprintf("f%03d.png", i))
+					if err := os.WriteFile(path, png, 0o644); err != nil {
+						log.Printf("[burst] write %s: %v", path, err)
+						break
+					}
+					if wait := *burstEvery - time.Since(start); wait > 0 {
+						time.Sleep(wait)
+					}
+				}
+				log.Printf("[burst] wrote %d frames to %s", *burstCount, *burstDir)
+				os.Exit(0)
 			}()
 		}
 	})

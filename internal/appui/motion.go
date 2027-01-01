@@ -40,12 +40,15 @@ import (
 // window reference's .vl.in: 650ms cubic-bezier(.22,.61,.36,1).
 var blurEase = ui.CubicBezier(0.22, 0.61, 0.36, 1)
 
-// motionFollowStream is the reference's per-frame exponential scroll follow:
-// lag = (lag + growth) * exp(-dt / 170ms). Each frame decays the remaining
-// distance instead of retargeting a fixed-duration curve, so the viewport
-// glides down monotonically with continuous velocity — no restart jitter,
-// no overshoot, no upward bounce as lines arrive.
-var motionFollowStream = ui.Animation{FollowTau: 170 * time.Millisecond}
+// motionFollowStream is the critically damped scroll follow for streaming
+// output: position and velocity stay continuous as lines arrive in steps, so
+// the viewport glides down monotonically at an even pace — no stop-and-go
+// yank, no restart jitter, no overshoot, no upward bounce. The reference's
+// first-order follow (lag *= exp(-dt/170ms)) leaves a visible lag of 170ms;
+// a critically damped follow's steady lag is twice its decay time, so 120ms
+// here tracks as closely (about 240ms) while ramping velocity smoothly out
+// of every line instead of jumping it.
+var motionFollowStream = ui.Animation{FollowTau: 120 * time.Millisecond}
 
 var (
 	motionHover = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}

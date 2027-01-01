@@ -95,6 +95,7 @@ func (a *App) view(c *ui.Context) {
 	a.shortcutOverviewOverlay(c, p)
 	a.lightboxOverlay(c, p)
 	a.captchaOverlay(c, p)
+	a.traceScrollFrame(snap)
 }
 
 // Responsive breakpoints with hysteresis so resizing near the threshold never
@@ -1586,9 +1587,10 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 		// the first layout, with no glide.
 		a.list.FollowAnimation = nil
 	} else if snap.Streaming {
-		// Exponential per-frame follow (tau 170ms) while output grows past
-		// the viewport: lag closes continuously without retargeting a curve
-		// on every line, so the transcript glides down smoothly at 120Hz.
+		// Critically damped follow while output grows past the viewport:
+		// position and velocity stay continuous as lines arrive in steps,
+		// so the transcript glides down smoothly without retargeting a
+		// curve on every line or snapping at a beat.
 		a.list.FollowAnimation = &motionFollowStream
 	} else {
 		a.list.FollowAnimation = &ui.Smooth

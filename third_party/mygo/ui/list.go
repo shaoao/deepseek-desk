@@ -5,6 +5,7 @@ import (
 	"math/bits"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/internal/platform"
 )
@@ -314,6 +315,23 @@ type ListState struct {
 	followBase      channel
 	followFrame     uint64
 	laidOut         bool
+	// laidY is the vertical offset, in DIPs, the list last laid out at;
+	// followGoal is the raw bottom offset the FollowTau glide heads for.
+	laidY      float64
+	followGoal float64
+	// followSim, followPos and followVel are the critically damped
+	// FollowTau follow. Its position and speed are kept apart from
+	// followLag, whose value is how far below their place the rows show
+	// (a lag, not a position). followSim tells that follow is the one
+	// showing: followLag.value is kept at the same lag, so another
+	// animation picks up wherever it is. followSimOn tells the frame's
+	// base values are set, so repeated layouts of a frame start from them.
+	followSim                    bool
+	followSimOn                  bool
+	followPos, followVel         float64
+	followBasePos, followBaseVel float64
+	followSimAt                  time.Time
+	followTau                    time.Duration
 	// wroteY is the offset the list set, to tell it from scrolling.
 	wroteY float64
 	req    listRequest
@@ -1945,9 +1963,18 @@ func (e *node) layoutList(w, h float32) {
 	journalKeep(rt, &e.scrollBase)
 	e.scrollBase = scroll
 	st.scrollTo(st.scrollX, scroll)
+	s.laidY = scroll
 	s.inset = inset
 	s.remember(e, first, last, hi == n-1 && end()-glide <= H+0.5, scroll)
 }
+
+// ScrollOffset returns the vertical offset, in DIPs, the list last laid out
+// at: the offset its content shows at.
+func (s *ListState) ScrollOffset() float64 { return s.laidY }
+
+// FollowGoal returns the raw bottom scroll offset the FollowTau glide was
+// last laid out toward, in DIPs.
+func (s *ListState) FollowGoal() float64 { return s.followGoal }
 
 // glideToEnd moves the rows of a list following its end with a
 // FollowAnimation below their place, by as much as the content that
@@ -1968,68 +1995,120 @@ func (s *ListState) glideToEnd(e *node, n, lo, hi int, H, C float64, shift func(
 	}
 	if s.FollowAnimation == nil || !(s.follows() || start) || s.req.set && !start || hi != n-1 || rt.preferences().ReduceMotion || rt.instant() {
 		s.followLag, s.follow, s.followFrame = channel{}, followMark{}, 0
+		s.followSim, s.followSimOn = false, false
 		return 0
 	}
 	hs, gap := &s.heights, s.gap
 	below := func(i int) float64 { return hs.top(n, gap) - hs.top(i, gap) }
 	ch := &s.followLag
-	if tau := s.FollowAnimation.FollowTau; tau > 0 && !start {
-		// Exponential follow on each frame, matching the reference viewport:
-		// gap = (gap + growth) * exp(-dt / tau), monotonically downward.
-		// No curve retarget per arriving line, so velocity stays continuous
-		// and streaming never bounces or stutters.
-		var dt float64
+	tau := s.FollowAnimation.FollowTau
+	if tau <= 0 && s.followSim && ch.value > 0.01 {
+		// The output stopped growing and the follow switched back to a plain
+		// animation while the glide still had way to go: let the critically
+		// damped glide finish its settle first, so it never hands over to a
+		// spring that could overshoot and bob the transcript back up.
+		tau = s.followTau
+	}
+	if tau > 0 && !start {
+		s.followTau = tau
+		// Critically damped continuous follow toward the end. Streamed
+		// content grows in discrete steps (a line, a table row, a code
+		// block): a first-order position lag receives a velocity impulse at
+		// every step, so the viewport stops and yanks in time with the
+		// beats. Integrating a critically damped spring keeps both position
+		// and velocity continuous across steps, with no overshoot and no
+		// upward bounce. followPos holds the smoothed scroll position and
+		// followVel its speed, in content coordinates.
+		target := max(0, C-H)
+		s.followGoal = target
 		frameStart := rt.frame != s.followFrame
 		if frameStart {
-			if !ch.at.IsZero() {
-				dt = now.Sub(ch.at).Seconds()
+			dt := 0.0
+			if s.followSimOn && !s.followSimAt.IsZero() {
+				dt = now.Sub(s.followSimAt).Seconds()
 			}
-			ch.at = now
-			s.followFrame, s.followWas, s.followBase = rt.frame, s.follow, *ch
+			prevPos, prevVel := s.followPos, s.followVel
+			if !s.followSim {
+				// First frame of the FollowTau glide: the channel's value is
+				// the lag the rows show at, and the content may have grown
+				// this very frame. Start showing them where they were (the
+				// channel lag plus the growth below the previous end row),
+				// then glide on from rest.
+				growth := 0.0
+				if p := s.followWas; p.seen && s.width == p.width {
+					prev, ok := p.row, p.row < n
+					if s.Key != nil && p.key != nil {
+						prev, ok = s.find(p.key, p.row, n)
+					}
+					if ok {
+						if d := below(prev) - p.below; d > 0.5 {
+							growth = d
+						}
+					}
+				}
+				prevPos, prevVel = target-max(0, ch.value)-growth, 0
+				if prevPos < 0 {
+					prevPos = 0
+				}
+				dt = 0
+			}
+			if dt > 0 {
+				omega := 1 / tau.Seconds()
+				x0 := prevPos - target
+				v0 := max(0, prevVel)
+				b := v0 + omega*x0
+				e := math.Exp(-omega * dt)
+				pos := target + (x0+b*dt)*e
+				vel := (v0 - omega*b*dt) * e
+				if pos > target {
+					pos, vel = target, 0
+				}
+				if pos < prevPos {
+					pos, vel = prevPos, max(0, vel)
+				}
+				prevPos, prevVel = pos, max(0, vel)
+			}
+			s.followPos, s.followVel = prevPos, prevVel
+			s.followSimAt = now
+			s.followBasePos, s.followBaseVel = prevPos, prevVel
+			s.followFrame, s.followWas = rt.frame, s.follow
+			s.followSim, s.followSimOn = true, true
 		} else {
-			*ch = s.followBase
+			s.followPos, s.followVel = s.followBasePos, s.followBaseVel
 		}
-		growth := float64(0)
+		s.followGoal = target
+		lag := max(0, target-s.followPos)
+		// Keep the channel at the same lag, at rest: another follow
+		// animation takes over from the rows' very place, and this branch
+		// is the only one driving the position.
+		ch.value, ch.velocity, ch.target = lag, s.followVel, 0
+		ch.at, ch.moving, ch.pending = now, false, false
 		hugs := H-C < 0.5 && C-H < 0.5
 		if p := s.followWas; p.seen && s.width == p.width {
-			prev, ok := p.row, p.row < n
-			if s.Key != nil && p.key != nil {
-				prev, ok = s.find(p.key, p.row, n)
-			}
-			if ok {
-				d := below(prev) - p.below
-				if d > 0.5 {
-					growth = d
-				}
-				dh, dc := H-p.height, C-p.height
-				follows := p.hugs && (dh > 0.5 && dh <= dc+0.5 || dh < -0.5 && dh >= dc-0.5)
-				hugs = hugs || p.hugs && (d != 0 || follows)
-			}
-		}
-		if dt > 0 {
-			ch.value *= math.Exp(-dt / tau.Seconds())
-		}
-		ch.value += growth
-		if ch.value < 0.05 {
-			ch.value = 0
-		} else {
-			rt.animating = true
-		}
-		// Let the channel stay at rest: only this branch drives ch.value,
-		// so switching back to another FollowAnimation has no stale curve.
-		ch.moving, ch.velocity, ch.pending = false, 0, false
-		if frameStart {
-			s.followBase = *ch
+			dh, dc := H-p.height, C-p.height
+			follows := p.hugs && (dh > 0.5 && dh <= dc+0.5 || dh < -0.5 && dh >= dc-0.5)
+			hugs = hugs || p.hugs && (C != p.content || follows)
 		}
 		s.follow = followMark{seen: true, row: n - 1, below: below(n - 1), content: C, height: H, width: s.width, hugs: hugs}
 		if s.Key != nil {
 			s.follow.key = s.Key(n - 1)
 		}
-		lag := ch.value
 		if lag > 0.01 {
+			rt.animating = true
 			shift(lag)
 		}
 		return lag
+	}
+	if s.followSim {
+		// Leaving the FollowTau glide for another follow animation: settle
+		// the lag it leaves in the channel, from where the rows show.
+		s.followSim, s.followSimOn = false, false
+		ch.at = now
+		if ch.value > 0.01 {
+			ch.retarget(0, *s.FollowAnimation)
+		} else {
+			ch.value = 0
+		}
 	}
 	if rt.frame != s.followFrame {
 		if ch.at.IsZero() {

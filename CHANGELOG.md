@@ -1,5 +1,12 @@
 # 更新内容
 
+## 2027-01-02 — 整行图层模糊、最老行时钟与临界阻尼滚动（0.6.89）
+
+- 整行离屏图层模糊（`paint.go`、`runtime.go`、`reveal.go`）：`textRevealLine` 将整行清晰绘制进复用的离屏 `Canvas`，再以单次 `OpImage` 连半径高斯模糊输出；`lookAt` 去掉 64 级 sigma 量化，改为连续半径，彻底消除模糊跳级闪烁。
+- 行时钟与节拍（`richtext.go`、`code.go`、`reveal.go`）：一行以最老 span 的进度为准（`maxE`），代码块/表格/长段落追加文字继承行当前状态而不重置整行；`stepLine` 以 `last + beat` 取绝对节拍并丢弃过期候选时间，避免新行以半清晰状态进入，`LineWait` 恢复 420ms。
+- 临界阻尼滚动跟随（`list.go`、`motion.go`、`output_anim.go`）：`FollowTau = 120ms` 时 `glideToEnd` 用临界阻尼弹簧 `x = target + (x0 + b·dt)·e^{-ω·dt}` 替代一阶指数，单调无过冲且速度连续；流结束后沿用同一曲线自然收敛，不再切回 `ui.Smooth` 产生回弹。
+- 实测：`-scroll-trace` 14 秒采样无回退、无过冲、结束 lag 0；`-perf` 20 秒流式 157.8fps、构建 p95 1.78ms、p95 帧耗 6.33ms；`-burst` 30 帧逐帧核对代码块/表格行整行模糊进入、无重模糊；`go vet ./...`、`go test ./...`、`scripts/check-secrets.sh`、`codesign --verify --deep --strict` 全通过；产物 `dist/DeepMac-0.6.89-arm64.dmg`。
+
 ## 2027-01-02 — 主窗口逐行模糊与超页指数跟随对齐参考实现（0.6.88）
 
 - 统一逐行原语（`output_anim.go`、`reveal.go`、`paint.go`、`spans.go`、`motion.go`）：按主演示网页的 `650ms cubic-bezier(.22,.61,.36,1)`、`opacity 0→1`、`blur(7px)→0` 实现，整视觉行同步聚焦，无位移、缩放、扫光或逐词动画；64 级 sigma / 1024 级透明度量化保证 120Hz 连续插值。

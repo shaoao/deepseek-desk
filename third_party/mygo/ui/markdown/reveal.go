@@ -16,13 +16,15 @@ import (
 // within CatchUp, a unit at a time, each fading in, as the chat apps show
 // replies.
 //
-// When Blur is positive, text instead enters through a moving blur frontier:
-// tokens are paced one at a time (Stagger, 24 ms by default), and each token
-// starts blurred and faint and resolves in place over Fade (700 ms by default
-// in blur mode; the plain fade defaults to 300 ms). A token past that moving
-// frontier is drawn blurred under its faint fill, so it costs no element or
-// layer per word and leaves
-// layout, shaping, bidi, selection and copying untouched.
+// When Blur is positive, text instead enters through a line-level blur
+// reveal: a line starts blurred and faint and resolves in place over Fade
+// (700 ms by default in blur mode; the plain fade defaults to 300 ms), one
+// line per Stagger interval on a beat grid anchored to the last line shown.
+// A line's clock is the oldest reveal span on it, so text that joins the
+// line later inherits the line's current state instead of restarting it,
+// and the whole line is blurred as a single layer image with a continuous
+// radius — no per-token element or layer, and layout, shaping, bidi,
+// selection and copying stay untouched.
 type Reveal struct {
 	// Unit is what shows at a time: a word by default.
 	Unit RevealUnit
@@ -40,8 +42,10 @@ type Reveal struct {
 	Blur float32
 	// Stagger is the interval between tokens in blur mode: 24 ms when zero.
 	Stagger time.Duration
-	// BlurLevels quantizes the blur radius: 10 when zero. Quantizing keeps the
-	// glyph raster cache small and reuses masks across frames.
+	// BlurLevels quantized a per-token blur radius to keep the glyph-mask
+	// cache small. The whole-line reveal now blurs one layer image per
+	// line with a continuous radius, so it is no longer read; the field
+	// stays for callers that still set it.
 	BlurLevels int
 	// MaxBacklog is the most tokens blur mode lets wait unpaced before it
 	// folds the middle of the backlog into clear text: 90 when zero.
@@ -624,13 +628,20 @@ func (rs *RevealState) stepLine(c *ui.Context, src string, streaming bool, r *Re
 	if rs.last.IsZero() {
 		// First line starts now, establishing the beat.
 		rs.last = now.Add(-beat)
-	} else if now.Sub(rs.last) > 4*beat {
-		// Idle/backgrounded gap: do not replay the missed beats at once.
-		rs.last = now.Add(-beat)
-	} else if now.Sub(rs.last) < beat {
+	}
+	// The next beat on the absolute grid. A line that only became
+	// releasable after its slot (it waited for the rest of the line, or the
+	// stream paused) starts a fresh beat instead of a stale one: marking it
+	// with a past time would show it already half resolved and let the
+	// beats after it bunch up in consecutive frames.
+	next := rs.last.Add(beat)
+	if now.Before(next) {
 		return rs.shown, true
 	}
-	at := rs.last.Add(beat)
+	at := next
+	if now.Sub(at) > beat/4 {
+		at = now
+	}
 	for k := idx; k < end; k++ {
 		rs.marks = append(rs.marks, revealMark{at: tokens[k].start, t: at})
 	}
@@ -788,10 +799,6 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 	rs.fade = fade
 	marks := rs.marks
 	maxBlur := r.Blur
-	levels := r.BlurLevels
-	if levels <= 0 {
-		levels = 10
-	}
 	crisp := revealLook{alpha: 1, blurMode: true, e: 1, blurMax: maxBlur}
 	return func(src int) revealLook {
 		if src < marks[0].at {
@@ -825,12 +832,11 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 		if e > 1 {
 			e = 1
 		}
+		// Continuous blur radius: the whole line is drawn as one blurred
+		// layer image, so the radius is no longer quantized to protect a
+		// per-glyph mask cache (which made softness visibly step).
 		sigma := maxBlur * (1 - e)
-		if levels > 1 {
-			q := float32(int(sigma/maxBlur*float32(levels)+0.5)) / float32(levels)
-			sigma = q * maxBlur
-		}
-		if sigma < maxBlur/float32(levels)*0.5 {
+		if sigma < 0.01 {
 			sigma = 0
 		}
 		alpha := e

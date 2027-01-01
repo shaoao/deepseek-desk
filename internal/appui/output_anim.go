@@ -20,20 +20,32 @@ import (
 //	        line; no translation, no scale, no sweep, no per-word motion
 //	STAGGER = 160ms between line starts → a ~3-line graded frontier
 //	pre-rendered final layout, no reflow while a line resolves
-//	scroll follow: lag *= exp(-dt / 170ms), monotonic, never jumps upward
+//	scroll follow: smooth exponential approach, monotonic, never jumps upward
 //
 // The frontier groups arriving tokens into whole visual lines and releases
-// exactly one line every blurStagger, with no backlog folding, no drain
-// acceleration and no buffered first chunk — those break the constant cadence
+// one line per blurStagger on an absolute grid, with no backlog folding, no
+// drain acceleration and no buffered first chunk — those break the cadence
 // and make the frontier jitter. The same frontier drives thinking, code,
-// tables, formulas, images, tool steps and rich blocks. blurLevels (64)
-// quantizes sigma and alpha finely enough to interpolate continuously at
-// 120Hz while keeping the glyph-mask cache bounded.
+// tables, formulas, images, tool steps and rich blocks.
+//
+// Each visual line is painted the way .vl.in's filter: blur() does in CSS:
+// one crisp layer image of the whole line, drawn once with the line's
+// opacity and a continuous Gaussian blur (ui.Painter.textRevealLine), never
+// per-glyph blurred masks that halo over each other or step through blur
+// levels. A line's clock is its oldest span's age: text landing on a line
+// that already started revealing joins it at its current state, so the line
+// only ever sharpens and never snaps back to blur or flashes.
 const (
-	blurDuration    = 650 * time.Millisecond
-	blurSigma       = 7.0
-	blurStagger     = 160 * time.Millisecond
-	blurLineWidth   = 40
+	blurDuration  = 650 * time.Millisecond
+	blurSigma     = 7.0
+	blurStagger   = 160 * time.Millisecond
+	blurLineWidth = 40
+	// A partial line waits this long for its remainder before showing as
+	// it is. At the reference's 650ms resolve and 160ms beat a line of 40
+	// cells fills within about this window at streaming speed, so lines
+	// usually release whole on a beat; slower streams still show each line
+	// after this cap, and the released part grows under the same line clock
+	// (never re-blurring) as the rest arrives.
 	blurLineWait    = 420 * time.Millisecond
 	blurLevels      = 64
 	blurEntryAlpha  = 0

@@ -90,14 +90,20 @@ func (a *App) settingsAbout(c *ui.Context, p palette) {
 				ui.Text(c, T("版本 ")+Version).FontSize(11.5).FontWeight(560).TextColor(p.muted)
 			})
 			a.checkUpdateButton(c, p)
-			softButton(c, p, T("更新日志"), false, openUpdates)
+			softButton(c, p, T("更新内容"), false, func() {
+				if a.updateRelease != nil {
+					a.openUpdateNotes()
+				} else {
+					openUpdates()
+				}
+			})
 		})
 	})
 
 	// Update status ───────────────────────────────────────────────────────
 	if a.updateChecking || a.updateRelease != nil || a.updateErr != "" || a.updateCurrent {
 		ui.Column(c).Key("about-update-status").FillWidth().Transition(*enter(30)).Children(func() {
-			a.updateStatusCard(c, p, openUpdates)
+			a.updateStatusCard(c, p)
 		})
 	}
 

@@ -268,6 +268,7 @@ func (a *App) renderChartPreview(c *ui.Context, p palette, st *rendererUIState, 
 		})
 	}
 	card.Children(func() {
+		hovered := card.Hovered()
 		// Quiet header: title on the left, segmented type switcher on the right.
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
 			ui.Column(c).Gap(2).Children(func() {
@@ -315,7 +316,19 @@ func (a *App) renderChartPreview(c *ui.Context, p palette, st *rendererUIState, 
 					})
 				}
 			}
-			a.favoriteIconButton(c, p, rendererKindChart, e.source, 26, false, "chart:"+e.key)
+			if a.favoritesEnabled() {
+				fav := a.favoriteIconButton(c, p, rendererKindChart, e.source, 26, false, "chart:"+e.key)
+				target := float32(0)
+				if hovered {
+					target = 1
+				}
+				t := target
+				if !rendererReduceMotion(c) {
+					t = fav.AnimateTo("fav-reveal", target, motionHover)
+				}
+				fav.Opacity(clamp01(t)).Scale(0.92+0.08*t, 0.92+0.08*t).
+					Translate(0, 4*(1-t)).IgnoreInput(t < 0.35)
+			}
 			exp := ui.Box(c).Key("chart-expand:"+e.key).Size(28, 28).Radius(8).Center().
 				Cursor(ui.CursorPointer).Tooltip(T("放大查看")).Label(T("放大查看")).
 				OnClick(func() { a.openChartLightbox(e.key, spec, activeType, st.legendOff) })

@@ -269,7 +269,6 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	a.deleteConfirmOverlay(c, p)
 	a.searchOverlay(c, p, snap)
 	a.sendAnimOverlay(c, p, snap, 0)
-	a.favoritesOverlay(c, p)
 	a.toastLayer(c, p)
 	a.rendererOverlays(c, p)
 	a.rendererMermaidViewOverlay(c, p)
@@ -361,8 +360,10 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 			ui.Row(c).Height(44).FillWidth().DragWindow().AlignItems(ui.Center).
 				Padding(0, 12, 0, 12).Gap(2).Children(func() {
 				ui.Spacer(c)
-				favBtn := a.sidebarFavoritesButton(c, p)
-				favBtn.Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.2)
+				if a.favoritesEnabled() {
+					favBtn := a.sidebarFavoritesButton(c, p)
+					favBtn.Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.2)
+				}
 				searchBtn := iconButton(c, p, iconSearch, 26, a.shortcutTip(T("搜索对话"), "search_all"), func() { a.openSearch() })
 				searchBtn.Opacity(clamp01(1 - selT*1.6)).IgnoreInput(selT > 0.2)
 				sideBtn := iconButton(c, p, iconSidebar, 26, a.shortcutTip(T("收起侧边栏"), "toggle_sidebar"), func() { a.toggleSidebar() })
@@ -654,16 +655,24 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 							gearWrap := ui.Box(c).Key("settings-gear-wrap").Size(30, 30)
 							gearWrap.Children(func() {
 								iconButton(c, p, iconGear, 30, a.shortcutTip(T("设置"), "open_settings"), func() {
+									a.markUpdateDotDismissed()
 									if a.settingsOpen {
 										a.closeSettings()
 									} else {
 										a.openSettings()
 									}
 								})
-								if a.updateRelease != nil {
-									dotBadge := ui.Box(c).Key("settings-update-dot").Absolute().Right(2).Top(2).
-										Size(8, 8).Radius(4).Background(p.accent).IgnoreInput(true)
-									dotBadge.Shadow(0, 0, 0, 1, p.surface)
+								if a.updateDotVisible() {
+									hit := ui.Box(c).Key("settings-update-dot").Absolute().Right(0).Top(0).
+										Size(12, 12).Center().Cursor(ui.CursorPointer).Label(T("发现新版本")).
+										OnClick(func() {
+											a.markUpdateDotDismissed()
+											a.openSettings()
+											a.selectSettingsTab("about", "", false)
+										})
+									hit.Children(func() {
+										ui.Box(c).Size(5, 5).Radius(2.5).Background(p.accent)
+									})
 								}
 							})
 						})
@@ -1405,70 +1414,54 @@ func (a *App) sidebarRevealButton(c *ui.Context, p palette) {
 	if !a.sidebarOpen {
 		target = 1
 	}
-	reveal := ui.Box(c).Key("reveal-sidebar").Absolute().Left(78).Top(8).
-		Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
-		Label(T("展开侧边栏")).OnClick(func() {
-		if !a.sidebarOpen {
-			a.sidebarOpen = true
-			a.sidebarAutoHidden = false
-			a.redraw()
-		}
-	})
-	search := ui.Box(c).Key("reveal-search").Absolute().Left(110).Top(8).
-		Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
-		Label(T("搜索对话（⌘K）")).OnClick(func() {
-		if !a.sidebarOpen {
-			a.openSearch()
-		}
-	})
-	newChat := ui.Box(c).Key("reveal-new-chat").Absolute().Left(142).Top(8).
-		Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
-		Label(T("新对话")).OnClick(func() {
-		if !a.sidebarOpen {
-			a.newChat()
-		}
-	})
-	a.loadFavorites()
-	favCount := len(a.favorites)
-	fav := ui.Box(c).Key("reveal-favorites").Absolute().Left(174).Top(8).
-		Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
-		Label(T("卡片收藏夹")).OnClick(func() {
-		if !a.sidebarOpen {
-			a.openFavorites()
-		}
-	})
-	for i, item := range []struct {
-		btn  ui.Element
-		icon *iconDef
-	}{
-		{reveal, iconSidebar},
-		{search, iconSearch},
-		{newChat, iconCompose},
-		{fav, iconBookmark},
-	} {
-		t := item.btn.AnimateTo("show", target, motionFade)
-		hovered := item.btn.Hovered()
+	type revealItem struct {
+		key    string
+		icon   *iconDef
+		tip    string
+		action func()
+	}
+	items := []revealItem{
+		{"reveal-sidebar", iconSidebar, T("展开侧边栏"), func() {
+			if !a.sidebarOpen {
+				a.sidebarOpen = true
+				a.sidebarAutoHidden = false
+				a.redraw()
+			}
+		}},
+		{"reveal-search", iconSearch, T("搜索对话（⌘K）"), func() {
+			if !a.sidebarOpen {
+				a.openSearch()
+			}
+		}},
+		{"reveal-new-chat", iconCompose, T("新对话"), func() {
+			if !a.sidebarOpen {
+				a.newChat()
+			}
+		}},
+	}
+	if a.favoritesEnabled() {
+		items = append(items, revealItem{"reveal-favorites", iconBookmark, T("卡片收藏夹"), func() {
+			if !a.sidebarOpen {
+				a.openFavorites()
+			}
+		}})
+	}
+	for i, it := range items {
+		btn := ui.Box(c).Key(it.key).Absolute().Left(78+float32(i)*32).Top(8).
+			Size(28, 28).Radius(8).Center().Cursor(ui.CursorPointer).
+			Label(it.tip).OnClick(it.action)
+		t := btn.AnimateTo("show", target, motionFade)
+		hovered := btn.Hovered()
 		bgTarget := ui.Transparent
 		if hovered && t > 0.5 {
 			bgTarget = p.surfaceHov
 		}
-		key := "rev-bg:" + string(rune('0'+i))
-		bg := item.btn.AnimateColor(key, bgTarget, motionHover)
-		item.btn.Opacity(t).Scale(0.9+0.1*t, 0.9+0.1*t).Background(bg)
-		item.btn.IgnoreInput(t <= 0.05)
-		item.btn.Disabled(t <= 0.5)
-		item.btn.Children(func() {
-			appIcon(c, item.icon, 16, p.muted)
-		})
-	}
-	if favCount > 0 {
-		bw := float32(13)
-		if favCount > 9 {
-			bw = 17
-		}
-		ui.Box(c).Key("reveal-fav-dot").Absolute().Left(174+19).Top(4).Size(bw, 13).Radius(7).Center().
-			Background(p.accent).Opacity(target).IgnoreInput(true).Children(func() {
-			ui.Text(c, fmt.Sprintf("%d", minInt(favCount, 99))).FontSize(8).FontWeight(700).TextColor(p.accentInk)
+		bg := btn.AnimateColor("rev-bg:"+it.key, bgTarget, motionHover)
+		btn.Opacity(t).Scale(0.9+0.1*t, 0.9+0.1*t).Background(bg)
+		btn.IgnoreInput(t <= 0.05)
+		btn.Disabled(t <= 0.5)
+		btn.Children(func() {
+			appIcon(c, it.icon, 16, p.muted)
 		})
 	}
 }
@@ -1490,6 +1483,10 @@ func (a *App) main(c *ui.Context, p palette, snap service.Snapshot) {
 		mainCol.Background(p.bg)
 	}
 	mainCol.Children(func() {
+		if a.favoritesOpen && a.favoritesEnabled() {
+			a.favoritesPage(c, p)
+			return
+		}
 		a.chatHeader(c, p, snap)
 
 		if kind, text, action := a.bannerFor(snap); text != "" {
@@ -1520,6 +1517,10 @@ func (a *App) mainSized(c *ui.Context, p palette, snap service.Snapshot, width f
 		mainCol.Background(p.bg)
 	}
 	mainCol.Children(func() {
+		if a.favoritesOpen && a.favoritesEnabled() {
+			a.favoritesPage(c, p)
+			return
+		}
 		a.chatHeader(c, p, snap)
 		if kind, text, action := a.bannerFor(snap); text != "" {
 			a.banner(c, p, kind, text, action)

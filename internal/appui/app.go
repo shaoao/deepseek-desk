@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.82"
+const Version = "0.6.83"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -186,27 +186,28 @@ type App struct {
 	accentID        string  // current theme accent id (also read by markdown paint callbacks)
 
 	// Settings → Appearance popovers, local font catalogue and About updates.
-	accentPopOpen   bool
-	accentPopKey    string
-	accentPopRect   ui.Rect
-	accentHex       string
-	accentHexErr    bool
-	accentScroll    ui.ScrollState
-	fontMenuOpen    string // "", "ui", "ui-weight", "code", "code-weight"
-	fontMenuKey     string // stays set through the close animation
-	fontMenuRect    ui.Rect
-	fontQuery       string
-	fontScroll      ui.ScrollState
-	fontFocus       bool
-	fontsLoaded     bool
-	fonts           []ui.FontFamily
-	updatesOpen     bool
-	updatesRange    string // "all", "5", "3"
-	updatesRangeIdx int
-	updatesScroll   ui.ScrollState
-	updatesShown    int             // versions lazily built so far
-	updatesExpanded map[string]bool // version -> show every item
-	redrawPending   atomic.Bool
+	accentPopOpen      bool
+	accentPopKey       string
+	accentPopRect      ui.Rect
+	accentHex          string
+	accentHexErr       bool
+	accentScroll       ui.ScrollState
+	fontMenuOpen       string // "", "ui", "ui-weight", "code", "code-weight"
+	fontMenuKey        string // stays set through the close animation
+	fontMenuRect       ui.Rect
+	fontQuery          string
+	fontScroll         ui.ScrollState
+	fontFocus          bool
+	fontsLoaded        bool
+	fonts              []ui.FontFamily
+	updatesOpen        bool
+	updateDotDismissed string // release version whose sidebar/About dot was dismissed
+	updatesRange       string // "all", "5", "3"
+	updatesRangeIdx    int
+	updatesScroll      ui.ScrollState
+	updatesShown       int             // versions lazily built so far
+	updatesExpanded    map[string]bool // version -> show every item
+	redrawPending      atomic.Bool
 
 	// Live generation stats (ShowStats): smoothed animated numbers per message.
 	statAnim    map[string]*statAnimState
@@ -661,35 +662,36 @@ func NewApp() (*App, error) {
 	br := transport.NewBridge()
 	svc := service.New(st, br)
 	a := &App{
-		store:         st,
-		svc:           svc,
-		bridge:        br,
-		thinkOpen:     map[string]bool{},
-		thinkAll:      map[string]bool{},
-		thinkH:        map[string]float32{},
-		readSegY:      map[int]float32{},
-		readActiveSeg: -1,
-		readSegCache:  map[string]readSegCacheEntry{},
-		statAnim:      map[string]*statAnimState{},
-		statTokens:    map[string]statTokenCache{},
-		statStart:     map[string]time.Time{},
-		sidebarOpen:   true,
-		fbPending:     map[string]string{},
-		fbAt:          map[string]time.Time{},
-		previews:      map[string]ui.ImageSource{},
-		editPreviews:  map[string]ui.ImageSource{},
-		imgLoading:    map[string]bool{},
-		imgTries:      map[string]int{},
-		imgFailedAt:   map[string]time.Time{},
-		panelRefs:     map[string]int{},
-		mdSrcCache:    map[string]mdSrcEntry{},
-		mdRefMapCache: map[string]mdRefMapEntry{},
-		settingsTab:   "account",
-		bootFrame:     true,
-		rend:          newRendererRuntime(dir),
-		drafts:        map[string]*draftState{},
-		usageOpenDays: map[string]bool{},
-		siteIcons:     map[string]*siteIconEntry{},
+		store:              st,
+		svc:                svc,
+		bridge:             br,
+		thinkOpen:          map[string]bool{},
+		thinkAll:           map[string]bool{},
+		thinkH:             map[string]float32{},
+		readSegY:           map[int]float32{},
+		readActiveSeg:      -1,
+		readSegCache:       map[string]readSegCacheEntry{},
+		statAnim:           map[string]*statAnimState{},
+		statTokens:         map[string]statTokenCache{},
+		statStart:          map[string]time.Time{},
+		sidebarOpen:        true,
+		fbPending:          map[string]string{},
+		fbAt:               map[string]time.Time{},
+		previews:           map[string]ui.ImageSource{},
+		editPreviews:       map[string]ui.ImageSource{},
+		imgLoading:         map[string]bool{},
+		imgTries:           map[string]int{},
+		imgFailedAt:        map[string]time.Time{},
+		panelRefs:          map[string]int{},
+		mdSrcCache:         map[string]mdSrcEntry{},
+		mdRefMapCache:      map[string]mdRefMapEntry{},
+		settingsTab:        "account",
+		updateDotDismissed: st.GetMeta("update_dot_dismissed"),
+		bootFrame:          true,
+		rend:               newRendererRuntime(dir),
+		drafts:             map[string]*draftState{},
+		usageOpenDays:      map[string]bool{},
+		siteIcons:          map[string]*siteIconEntry{},
 	}
 	a.genStats = map[string]model.GenerationStat{}
 	if stats, err := st.LoadGenerationStats(); err == nil {
@@ -738,7 +740,31 @@ func NewApp() (*App, error) {
 
 // Start creates the main window and kicks off the login/bridge window and the
 // silent cached-state verification. It must run inside WhenReady.
+// updateDotVisible reports whether the unread update hint should be shown on
+// the sidebar gear and About tab. Dismissing it stores the current release
+// version, so a newer release brings the hint back.
+func (a *App) updateDotVisible() bool {
+	return a.updateRelease != nil && a.updateDotDismissed != a.updateRelease.Version
+}
+
+// markUpdateDotDismissed clears the update hint for the offered release
+// without forcing a redraw (callers redraw themselves).
+func (a *App) markUpdateDotDismissed() {
+	if a.updateRelease == nil {
+		return
+	}
+	v := a.updateRelease.Version
+	if a.updateDotDismissed == v {
+		return
+	}
+	a.updateDotDismissed = v
+	if a.store != nil {
+		_ = a.store.SetMeta("update_dot_dismissed", v)
+	}
+}
+
 func (a *App) Start() {
+	a.cleanupUpdateArtifacts()
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:                "DeepMac",
 		Width:                1120,

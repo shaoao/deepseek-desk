@@ -94,6 +94,17 @@ type revealLook struct {
 
 func (l revealLook) clear() bool { return l.alpha >= 1 && l.blur == 0 && l.shadow == 0 }
 
+// blockAlpha is the opacity for non-text blocks (code blocks, tables, math
+// and list markers) that cannot carry the per-glyph blur shadow. Keeping a
+// readable floor makes them settle in place instead of nearly vanishing while
+// the newest line resolves.
+func (l revealLook) blockAlpha() float32 {
+	if l.alpha >= 1 {
+		return 1
+	}
+	return 0.55 + 0.45*l.alpha
+}
+
 // RevealState is the reveal frontier of one stream: how much of the source
 // shows and when each token showed. A view makes its own and keeps it across
 // frames; an app that remounts a live message (a virtualized list, a window
@@ -438,7 +449,7 @@ func (rs *RevealState) stepBlur(c *ui.Context, src string, streaming bool, r *Re
 	pending := ready - idx
 	stagger := r.Stagger
 	if stagger <= 0 {
-		stagger = 20 * time.Millisecond
+		stagger = 24 * time.Millisecond
 	}
 	drain := r.Drain
 	if drain <= 0 {
@@ -651,7 +662,7 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 	}
 	fade := r.Fade
 	if fade == 0 {
-		fade = 550 * time.Millisecond
+		fade = 620 * time.Millisecond
 	}
 	// Marks done resolving are gone.
 	k := 0
@@ -700,9 +711,11 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 		// Fill opacity eases in slowly (so the latest line stays readable
 		// enough through its blurred shadow), while the blur and the shadow
 		// that stands in for it dissolve together across the whole Fade.
+		// The shadow stays strong through most of the resolve so the newest
+		// line reads as a grey Gaussian silhouette, like openui's frontier.
 		sm := p * p * (3 - 2*p)
 		alpha := 0.04 + 0.96*sm
-		k := float32(math.Pow(float64(1-p), 1.15))
+		k := float32(math.Pow(float64(1-p), 1.0))
 		shadow := strength * k
 		sigma := maxBlur * k
 		// Quantize blur so the glyph shadow raster cache reuses masks, and

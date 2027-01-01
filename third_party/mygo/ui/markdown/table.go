@@ -134,7 +134,7 @@ func (st *viewState) table(c *ui.Context, i int, base spanStyle) ui.Element {
 					}
 					if st.look != nil && b.Open {
 						if look := st.look(row.Start); look.alpha < 1 {
-							rowEl.Opacity(look.alpha)
+							rowEl.Opacity(look.blockAlpha())
 						}
 					}
 					header := row.Header

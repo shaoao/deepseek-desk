@@ -616,7 +616,7 @@ func (a *App) updateProgressBlock(c *ui.Context, p palette) {
 
 // updateStatusCard is the calm update panel under the About hero: idle /
 // checking / up-to-date / error / new-version with review + one-click update.
-func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
+func (a *App) updateStatusCard(c *ui.Context, p palette) {
 	if a.updateChecking {
 		card := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Padding(10, 13, 10, 13).
 			Radius(13).Background(p.sidebarSolid)
@@ -667,13 +667,8 @@ func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
 					ui.Text(c, title).FontSize(13).FontWeight(650).TextColor(p.text).MaxLines(1)
 					ui.Text(c, sub).FontSize(10.5).TextColor(p.muted).MaxLines(1)
 				})
-				switch {
-				case a.updateReady:
-					softButton(c, p, T("查看更新内容"), false, func() { a.openUpdateNotes() })
-				case a.updateApplying:
+				if a.updateApplying {
 					softButton(c, p, T("查看进度"), false, func() { a.openUpdateNotes() })
-				default:
-					softButton(c, p, T("查看更新内容"), false, func() { a.openUpdateNotes() })
 				}
 			})
 			switch {
@@ -689,8 +684,8 @@ func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
 				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
 					a.updatePrimaryButton(c, p, "updcard-restart", T("立即重启"), func() { a.applyUpdateAndRestart() })
 					ui.Spacer(c)
-					ghost := ui.Text(c, T("查看更新日志")).FontSize(11).TextColor(p.muted).
-						Cursor(ui.CursorPointer).OnClick(openUpdates)
+					ghost := ui.Text(c, T("查看更新内容")).FontSize(11).TextColor(p.muted).
+						Cursor(ui.CursorPointer).OnClick(func() { a.openUpdateNotes() })
 					_ = ghost
 				})
 			case a.updateApplying:
@@ -725,8 +720,8 @@ func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
 					}
 					a.updatePrimaryButton(c, p, "updcard-act", label, func() { a.applyUpdateAndRestart() })
 					ui.Spacer(c)
-					ghost := ui.Text(c, T("查看更新日志")).FontSize(11).TextColor(p.muted).
-						Cursor(ui.CursorPointer).OnClick(openUpdates)
+					ghost := ui.Text(c, T("查看更新内容")).FontSize(11).TextColor(p.muted).
+						Cursor(ui.CursorPointer).OnClick(func() { a.openUpdateNotes() })
 					_ = ghost
 				})
 				ui.Text(c, T("点击后才开始下载；支持后台静默下载，可关闭窗口，完成后会提示一键重启。")).
@@ -964,23 +959,58 @@ func (a *App) updateNotesOverlay(c *ui.Context, p palette) {
 				ui.Scroll(c).Key("update-notes-scroll").FillWidth().Grow(1).
 					TrackScroll(&a.updateNotesScroll).Children(func() {
 					ui.Column(c).FillWidth().Gap(7).Padding(0, 4, 12, 4).Children(func() {
-						lines := updateReleaseLines(info)
-						if len(lines) == 0 {
-							ui.Text(c, T("此版本未附详细更新说明。")).
-								FontSize(12).LineHeight(1.6).TextColor(p.muted)
-						}
-						for _, ln := range lines {
-							switch ln.kind {
-							case "heading":
-								ui.Text(c, ln.text).FontSize(12.5).FontWeight(680).TextColor(p.text).
-									Padding(8, 0, 2, 0)
-							case "bullet":
+						notes := updateNotesBetween(Version, info.Version)
+						if len(notes) == 0 {
+							// Fallback when the local changelog has no entries in range:
+							// show the offered version's GitHub release body.
+							ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+								ui.Text(c, "v"+info.Version).FontSize(13).FontWeight(680).TextColor(p.text)
+								if !info.PublishedAt.IsZero() {
+									ui.Text(c, publishedNote(info.PublishedAt)).FontSize(10.5).TextColor(p.faint)
+								}
+							})
+							lines := updateReleaseLines(info)
+							if len(lines) == 0 {
+								ui.Text(c, T("此版本未附详细更新说明。")).
+									FontSize(12).LineHeight(1.6).TextColor(p.muted)
+							}
+							for _, ln := range lines {
+								if ln.text == "" {
+									continue
+								}
 								ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(9).Children(func() {
 									ui.Box(c).Size(5, 5).Radius(2.5).Background(p.accent).Margin(6, 0, 0, 0)
 									ui.Text(c, ln.text).FontSize(12).LineHeight(1.62).TextColor(p.muted).Grow(1)
 								})
-							default:
-								ui.Text(c, ln.text).FontSize(12).LineHeight(1.62).TextColor(p.muted)
+							}
+						} else {
+							for ni, rel := range notes {
+								if ni > 0 {
+									if p.paper {
+										handRule(c, p, uint32(0xB00+ni))
+									} else {
+										ui.Box(c).Height(1).FillWidth().Background(p.hairline).Margin(6, 0, 8, 0)
+									}
+								}
+								ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+									ui.Row(c).Height(22).Padding(0, 8).Radius(11).
+										Background(p.accent.Alpha(0.12)).AlignItems(ui.Center).Children(func() {
+										ui.Text(c, "v"+rel.Version).FontSize(11).FontWeight(660).TextColor(p.accent)
+									})
+									if rel.Date != "" {
+										ui.Text(c, rel.Date).FontSize(10.5).TextColor(p.faint)
+									}
+								})
+								for _, it := range rel.Items {
+									text := strings.TrimSpace(it)
+									if text == "" {
+										continue
+									}
+									ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(9).Children(func() {
+										ui.Box(c).Size(5, 5).Radius(2.5).Background(p.accent).Margin(6, 0, 0, 0)
+										ui.Text(c, text).FontSize(12).LineHeight(1.62).TextColor(p.muted).Grow(1)
+									})
+								}
 							}
 						}
 					})

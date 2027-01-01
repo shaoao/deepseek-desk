@@ -9,9 +9,9 @@
 	<key>CFBundleIdentifier</key>
 	<string>app.deepmac.client</string>
 	<key>CFBundleVersion</key>
-	<string>0.6.82</string>
+	<string>0.6.83</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.6.82</string>
+	<string>0.6.83</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleExecutable</key>

@@ -612,7 +612,7 @@ func (st *viewState) fadeIn(el ui.Element, b *parser.Block) {
 		return
 	}
 	if look := st.look(b.Start); look.alpha < 1 {
-		el.Opacity(look.alpha)
+		el.Opacity(look.blockAlpha())
 	}
 }
 
@@ -924,7 +924,7 @@ func (st *viewState) marker(c *ui.Context, list *parser.Block, j, n, depth int, 
 	box := ui.Row(c).Width(width).Shrink(0).Unselectable()
 	if st.look != nil {
 		if look := st.look(item.Start); look.alpha < 1 {
-			box.Opacity(look.alpha)
+			box.Opacity(look.blockAlpha())
 		}
 	}
 	box.Children(func() {

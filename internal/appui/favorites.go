@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -18,12 +17,10 @@ const (
 	favoriteKindChart   = "chart"
 	favoriteKindOther   = "other"
 	favoriteMaxCount    = 100
-	favoritePanelW      = float32(880)
-	favoritePanelH      = float32(684)
 	favoriteRemovalTime = 190 * time.Millisecond
 	// Live previews are capped so a large collection never creates many
 	// WebViews or Mermaid render jobs at once; further cards open on demand.
-	favoriteLiveLimit = 16
+	favoriteLiveLimit = 12
 )
 
 type cardFavorite struct {
@@ -34,6 +31,15 @@ type cardFavorite struct {
 	Subtitle string `json:"subtitle"`
 	AddedAt  int64  `json:"added_at"`
 	Pinned   bool   `json:"pinned,omitempty"`
+}
+
+// favoritesEnabled reports whether the card favorites feature is turned on in
+// Settings → General.
+func (a *App) favoritesEnabled() bool {
+	if a.svc == nil {
+		return true
+	}
+	return !a.svc.Settings().DisableCardFavorites
 }
 
 func (a *App) favoritesFile() string {
@@ -227,6 +233,9 @@ func favoriteMermaidType(source string) string {
 // cards share this path, so every native card, chart, Mermaid diagram and HTML
 // sandbox card can be saved and reopened later.
 func (a *App) toggleFavorite(kind, source string) bool {
+	if !a.favoritesEnabled() {
+		return false
+	}
 	a.loadFavorites()
 	id := favoriteItemID(kind, source)
 	now := time.Now()
@@ -266,6 +275,9 @@ func (a *App) toggleFavorite(kind, source string) bool {
 }
 
 func (a *App) openFavorites() {
+	if !a.favoritesEnabled() {
+		return
+	}
 	a.loadFavorites()
 	if a.favoritesOpen {
 		a.closeFavorites()
@@ -276,7 +288,7 @@ func (a *App) openFavorites() {
 	a.favoritesFilter = ""
 	a.favoritesLastQuery = ""
 	a.favoritesScroll = ui.ScrollState{}
-	a.favoritesFocus = false
+	a.favoritesFocus = true
 	a.favoritesRemoving = ""
 	a.favoritesRemovingAt = time.Time{}
 	a.redraw()
@@ -346,158 +358,85 @@ func (a *App) windowContentSize() (float32, float32) {
 	return winW, winH
 }
 
-func (a *App) favoritesPanelRect() (float32, float32, float32, float32) {
-	winW, winH := a.windowContentSize()
-	w := favoritePanelW
-	if w > winW*0.94 {
-		w = winW * 0.94
-	}
-	if w < 300 {
-		w = winW - 16
-	}
-	h := favoritePanelH
-	if len(a.favorites) == 0 {
-		h = 424
-	}
-	if h > winH*0.88 {
-		h = winH * 0.88
-	}
-	if h < 320 {
-		h = winH - 16
-	}
-	x := (winW - w) / 2
-	y := (winH - h) / 2
-	if x < 8 {
-		x = 8
-	}
-	if y < 8 {
-		y = 8
-	}
-	return x, y, w, h
-}
-
-// favoritesOverlay is the centered card collection dialog: a quiet header,
-// live search + type filters, and a two-column grid of live previews that can
-// be used right away, opened fullscreen, pinned, reused in the composer or
-// removed. Everything stacks above the transcript with a soft scale/opacity
-// entrance and short staggered tile motion.
-func (a *App) favoritesOverlay(c *ui.Context, p palette) {
+// favoritesPage is the dedicated card collection page shown in the main pane
+// while the sidebar stays available. It replaces the old centered modal with a
+// calm, scrollable gallery: a clear header, search and type filters, and an
+// adaptive grid of live tiles that open fullscreen or drop straight into the
+// composer for reuse.
+func (a *App) favoritesPage(c *ui.Context, p palette) {
 	a.loadFavorites()
-	layer := ui.Box(c).Key("favorites-overlay").Absolute().Left(0).Top(0).Right(0).Bottom(0)
-	target := float32(0)
-	anim := motionModalOut
-	if a.favoritesOpen {
-		target = 1
-		anim = motionModalIn
-	}
-	t := layer.AnimateTo("favorites-modal", target, anim)
-	layer.IgnoreInput(!a.favoritesOpen)
-	if t <= 0.002 {
-		return
-	}
-	layer.Modal()
+	page := ui.Column(c).Key("favorites-page").Grow(1).FillHeight().FillWidth().Clip()
 	if !p.paper {
-		layer.Material(glass.Blur{Radius: 26})
+		page.Background(p.bg)
 	}
-	layer.Background(scrimColorA(p, p.scrimA*t)).OnClick(func() {
-		if a.favoritesOpen {
-			a.closeFavorites()
-		}
-	})
-	layer.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape && a.favoritesOpen {
-			if a.favoritesQuery != "" {
-				a.favoritesQuery = ""
-				a.favoritesLastQuery = ""
-				a.redraw()
-			} else {
-				a.closeFavorites()
-			}
-			return true
-		}
-		return false
-	})
-	px, py, pw, ph := a.favoritesPanelRect()
-	// The panel height eases between the compact empty state and the full
-	// collection grid, and stays centered while it settles.
-	winW, winH := a.windowContentSize()
-	animH := ph
 	if !rendererReduceMotion(c) {
-		animH = layer.AnimateTo("favorites-h", ph, motionModalIn)
-	}
-	px = (winW - pw) / 2
-	if px < 8 {
-		px = 8
-	}
-	py = (winH - animH) / 2
-	if py < 8 {
-		py = 8
-	}
-	ph = animH
-	layer.Children(func() {
-		panelBG := p.surface
-		if p.paper {
-			panelBG = p.bg
-		}
-		panel := ui.Column(c).Key("favorites-panel").Focusable().
-			Absolute().Left(px).Top(py).Width(pw).Height(ph).
-			Background(panelBG).Radius(22).
-			Shadow(0, 26, 68, 0, ui.RGBA(0, 0, 0, ifFloat(p.dark, 0.5, 0.20)*t)).
-			Opacity(clamp01((t - 0.10) / 0.90)).Clip()
-		if p.paper {
-			handOutline(panel, p, 22, 0xFA01, handLineStrong)
-		} else {
-			panel.Border(1, p.borderStrong)
-		}
-		sc := 0.975 + 0.025*t
-		panel.Scale(sc, sc)
-		panel.OnClick(func() {})
-		panel.Children(func() {
-			a.favoritesHeader(c, p, pw)
-			if p.paper {
-				handRule(c, p, 0xFA02)
-			} else {
-				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-			}
-			a.favoritesToolbar(c, p, pw)
-			if p.paper {
-				handRule(c, p, 0xFA03)
-			} else {
-				ui.Box(c).Height(1).FillWidth().Background(p.hairline)
-			}
-			a.favoritesBody(c, p, pw, ph)
+		page.Transition(ui.ElementTransition{
+			Animation:    &ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseOut},
+			Enter:        &ui.Motion{Opacity: 0, Y: 8},
+			ExitDuration: -1,
 		})
+	}
+	page.Children(func() {
+		a.favoritesPageHeader(c, p)
 		if p.paper {
-			handTape(c, p, 70, -5).Absolute().Left(px + 34).Top(py - 6).
-				Opacity(clamp01((t - 0.12) / 0.88))
+			handRule(c, p, 0xFA02)
+		} else {
+			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 		}
+		a.favoritesToolbar(c, p)
+		if p.paper {
+			handRule(c, p, 0xFA03)
+		} else {
+			ui.Box(c).Height(1).FillWidth().Background(p.hairline)
+		}
+		a.favoritesBody(c, p)
 	})
 }
 
-func (a *App) favoritesHeader(c *ui.Context, p palette, pw float32) {
-	ui.Row(c).FillWidth().Height(72).AlignItems(ui.Center).Gap(12).
-		Padding(14, 18, 12, 18).Children(func() {
-		badge := ui.Box(c).Size(38, 38).Radius(12).Center().Background(p.accent.Alpha(0.12)).Shrink(0)
-		if p.paper {
-			handOutline(badge, p, 12, 0xFA10, handLineAccent)
+func (a *App) favoritesPageHeader(c *ui.Context, p palette) {
+	// When the sidebar is collapsed the main pane spans the whole window and
+	// the floating reveal buttons sit at the top-left; keep the page header
+	// clear of them so the back button and title never overlap.
+	leftPad := float32(22)
+	if !a.sidebarOpen {
+		leftPad = 184
+	}
+	head := ui.Row(c).Key("fav-head").FillWidth().Height(68).AlignItems(ui.Center).Gap(12).
+		Padding(12, 20, 10, leftPad).DragWindow()
+	head.Children(func() {
+		back := ui.Box(c).Key("fav-back").Size(32, 32).Radius(10).Center().
+			Cursor(ui.CursorPointer).Tooltip(T("返回对话")).Label(T("返回对话")).
+			OnClick(func() { a.closeFavorites() })
+		bgT := ui.Transparent
+		if back.Hovered() {
+			bgT = p.surfaceHov
 		}
-		badge.Children(func() {
-			appIcon(c, iconBookmark, 18, p.accent)
+		back.Background(back.AnimateColor("fav-back-bg", bgT, rendererHoverDur(c))).Children(func() {
+			appIcon(c, iconChevron, 16, p.text).Rotate(180)
 		})
-		ui.Column(c).Grow(1).Gap(3).Clip().Children(func() {
-			ui.Text(c, T("卡片收藏夹")).FontSize(17).FontWeight(660).LetterSpacing(-0.2).TextColor(p.text).MaxLines(1)
-			n := len(a.favorites)
-			sub := T("在任意卡片右上角点一下书签，就能收进这里随时复用")
-			if n > 0 {
-				sub = fmt.Sprintf(T("%d 张收藏 · 点击卡片直接使用，也可以全屏打开或插入输入框复用"), n)
+		ui.Column(c).Grow(1).Gap(2).Clip().Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Text(c, T("卡片收藏夹")).FontSize(19).FontWeight(700).
+					LetterSpacing(-0.3).TextColor(p.text).MaxLines(1)
+				n := len(a.favorites)
+				if n > 0 {
+					ui.Row(c).Height(20).Padding(0, 8).Radius(10).AlignItems(ui.Center).
+						Background(p.accent.Alpha(0.11)).Children(func() {
+						ui.Text(c, fmt.Sprintf(T("%d 张收藏"), n)).FontSize(10.5).FontWeight(620).TextColor(p.accent)
+					})
+				}
+			})
+			sub := T("收藏的卡片、图表与组件，都在这里随时打开或复用")
+			if n := len(a.favorites); n > 0 {
+				sub = T("点击卡片下方的按钮即可全屏打开，或插入输入框继续使用")
 			}
 			ui.Text(c, sub).FontSize(11.5).TextColor(p.muted).MaxLines(1)
 		})
-		iconButton(c, p, iconX, 28, T("关闭收藏夹"), func() { a.closeFavorites() })
+		softButton(c, p, T("返回对话"), false, func() { a.closeFavorites() })
 	})
 }
 
-func (a *App) favoritesToolbar(c *ui.Context, p palette, pw float32) {
+func (a *App) favoritesToolbar(c *ui.Context, p palette) {
 	all := a.sortedFavorites()
 	counts := map[string]int{"": len(all), favoriteKindCard: 0, favoriteKindChart: 0, favoriteKindOther: 0}
 	for _, f := range all {
@@ -510,18 +449,18 @@ func (a *App) favoritesToolbar(c *ui.Context, p palette, pw float32) {
 			counts[favoriteKindOther]++
 		}
 	}
-	ui.Row(c).FillWidth().Height(54).AlignItems(ui.Center).Gap(8).
-		Padding(8, 18, 8, 18).Children(func() {
-		field := ui.Row(c).Key("fav-search-field").Grow(1).Height(34).Radius(10).
-			AlignItems(ui.Center).Gap(7).Padding(0, 10, 0, 10).Background(p.bg)
+	ui.Row(c).Key("fav-toolbar").FillWidth().AlignItems(ui.Center).Gap(10).
+		Padding(12, 22, 12, 22).Children(func() {
+		field := ui.Row(c).Key("fav-search-field").Grow(1).MaxWidth(330).Height(36).Radius(11).
+			AlignItems(ui.Center).Gap(7).Padding(0, 11, 0, 11).Background(p.surface)
 		if p.paper {
-			handOutline(field, p, 10, 0xFA20, handLineSoft)
+			handOutline(field, p, 11, 0xFA20, handLineSoft)
 		} else {
-			field.Border(1, p.hairline)
+			field.Border(1, p.hairline).Shadow(0, 2, 8, 0, rendererShadow(p))
 		}
 		field.Children(func() {
 			appIcon(c, iconSearch, 13, p.faint).Shrink(0)
-			inp := ui.TextInputBase(c.Key("fav-search-input"), &a.favoritesQuery).Grow(1).Height(26).
+			inp := ui.TextInputBase(c.Key("fav-search-input"), &a.favoritesQuery).Grow(1).Height(28).
 				FontSize(13).TextColor(p.text).Placeholder(T("搜索收藏的卡片")).
 				PlaceholderColor(p.faint).CaretWidth(1.6).CaretColor(p.accent).Label(T("搜索收藏的卡片"))
 			if a.favoritesFocus {
@@ -557,13 +496,11 @@ func (a *App) favoritesToolbar(c *ui.Context, p palette, pw float32) {
 					a.redraw()
 				})
 				clr.Background(pick(clr.Hovered(), p.hoverRow, ui.Transparent))
-				clr.Children(func() {
-					appIcon(c, iconX, 11, p.muted)
-				})
+				clr.Children(func() { appIcon(c, iconX, 11, p.muted) })
 			}
 		})
 		// Type filters as a compact segmented control with live counts.
-		seg := ui.Row(c).Height(34).Padding(2).Gap(1).Radius(11).Background(p.surfaceHov).Shrink(0)
+		seg := ui.Row(c).Height(36).Padding(2).Gap(1).Radius(11).Background(p.surfaceHov).Shrink(0)
 		seg.Children(func() {
 			filters := []struct{ id, label string }{
 				{"", T("全部")}, {favoriteKindCard, T("卡片")}, {favoriteKindChart, T("图表")}, {favoriteKindOther, T("其他")},
@@ -575,7 +512,7 @@ func (a *App) favoritesToolbar(c *ui.Context, p palette, pw float32) {
 				if c := counts[f.id]; c > 0 {
 					label = fmt.Sprintf("%s %d", f.label, c)
 				}
-				btn := ui.Row(c).Key("fav-filter:"+f.id).Height(30).Padding(0, 10).Radius(9).
+				btn := ui.Row(c).Key("fav-filter:"+f.id).Height(32).Padding(0, 10).Radius(9).
 					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label).OnClick(func() {
 					if a.favoritesFilter != f.id {
 						a.favoritesFilter = f.id
@@ -592,7 +529,7 @@ func (a *App) favoritesToolbar(c *ui.Context, p palette, pw float32) {
 						bgT = rendererSurfaceColor(p)
 					}
 				} else if btn.Hovered() {
-					bgT = p.surface
+					bgT = p.surface.Alpha(0.55)
 					fgT = p.text
 				}
 				btn.Background(btn.AnimateColor("favf-bg", bgT, motionHover)).Children(func() {
@@ -600,22 +537,28 @@ func (a *App) favoritesToolbar(c *ui.Context, p palette, pw float32) {
 				})
 			}
 		})
+		if a.mainW >= 700 {
+			ui.Spacer(c)
+			ui.Text(c, fmt.Sprintf(T("共 %d 张"), len(a.filteredFavorites()))).
+				FontSize(11.5).TextColor(p.faint).Shrink(0)
+		}
 	})
 }
 
-func (a *App) favoritesBody(c *ui.Context, p palette, pw, ph float32) {
+func (a *App) favoritesBody(c *ui.Context, p palette) {
 	items := a.filteredFavorites()
 	if len(a.favorites) == 0 {
-		ui.Column(c).Grow(1).FillWidth().Center().Gap(10).Padding(24, 24, 24, 24).Children(func() {
-			ring := ui.Box(c).Size(66, 66).Radius(22).Center().Background(p.surfaceHov)
+		ui.Column(c).Key("fav-empty").Grow(1).FillWidth().Center().Gap(10).Padding(28, 28, 28, 28).Children(func() {
+			ring := ui.Box(c).Size(72, 72).Radius(24).Center().Background(p.accent.Alpha(0.09))
 			if p.paper {
-				handOutline(ring, p, 22, 0xFA30, handLineSoft)
+				handOutline(ring, p, 24, 0xFA30, handLineAccent)
 			}
 			ring.Children(func() {
-				appIcon(c, iconBookmark, 26, p.faint)
+				appIcon(c, iconBookmark, 28, p.accent)
 			})
-			ui.Text(c, T("还没有收藏卡片")).FontSize(14.5).FontWeight(600).TextColor(p.text)
-			ui.Text(c, T("在任意卡片右上角点一下书签，就能把它收进这里，随时打开复用")).FontSize(12).TextColor(p.muted).TextAlign(ui.Center)
+			ui.Text(c, T("还没有收藏卡片")).FontSize(16).FontWeight(650).TextColor(p.text)
+			ui.Text(c, T("在任意卡片右上角悬停并点一下书签，就能把它收进这里，随时打开复用")).FontSize(12.5).
+				TextColor(p.muted).TextAlign(ui.Center).MaxWidth(380)
 			softButton(c, p, T("去渲染器演示看看"), false, func() {
 				a.closeFavorites()
 				a.openRendererDemo()
@@ -624,32 +567,43 @@ func (a *App) favoritesBody(c *ui.Context, p palette, pw, ph float32) {
 		return
 	}
 	if len(items) == 0 {
-		ui.Column(c).Grow(1).FillWidth().Center().Gap(6).Padding(24, 24, 24, 24).Children(func() {
-			ui.Text(c, T("没有匹配的收藏")).FontSize(13.5).FontWeight(580).TextColor(p.muted)
-			ui.Text(c, T("换个关键词或切换分类试试")).FontSize(11.5).TextColor(p.faint)
+		ui.Column(c).Key("fav-no-match").Grow(1).FillWidth().Center().Gap(7).Padding(28, 28, 28, 28).Children(func() {
+			appIcon(c, iconSearch, 24, p.faint)
+			ui.Text(c, T("没有匹配的收藏")).FontSize(14).FontWeight(600).TextColor(p.muted)
+			ui.Text(c, T("换个关键词或切换分类试试")).FontSize(12).TextColor(p.faint)
 		})
 		return
 	}
+	// Adaptive grid: two columns on the normal pane, three on very wide
+	// windows, one on narrow windows.
+	paneW := a.mainW
+	if paneW <= 0 {
+		paneW, _ = a.windowContentSize()
+	}
 	cols := 2
-	if pw < 700 {
+	if paneW >= 1320 {
+		cols = 3
+	} else if paneW < 880 {
 		cols = 1
 	}
 	ui.Scroll(c).Key("favorites-scroll").Grow(1).FillWidth().TrackScroll(&a.favoritesScroll).Children(func() {
-		ui.Column(c).FillWidth().Padding(12, 16, 20, 18).Gap(14).Children(func() {
-			for rowStart := 0; rowStart < len(items); rowStart += cols {
-				rowEnd := rowStart + cols
-				if rowEnd > len(items) {
-					rowEnd = len(items)
+		ui.Column(c).FillWidth().AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Key("favorites-grid").FillWidth().MaxWidth(1240).Padding(12, 22, 28, 22).Gap(16).Children(func() {
+				for rowStart := 0; rowStart < len(items); rowStart += cols {
+					rowEnd := rowStart + cols
+					if rowEnd > len(items) {
+						rowEnd = len(items)
+					}
+					ui.Row(c).Key("fav-row:" + items[rowStart].ID).FillWidth().AlignItems(ui.Start).Gap(16).Children(func() {
+						for i := rowStart; i < rowEnd; i++ {
+							a.favoriteTile(c, p, items[i], i)
+						}
+						for i := rowEnd; i < rowStart+cols; i++ {
+							ui.Box(c).Grow(1).Basis(0)
+						}
+					})
 				}
-				ui.Row(c).Key("fav-row:" + items[rowStart].ID).FillWidth().AlignItems(ui.Start).Gap(14).Children(func() {
-					for i := rowStart; i < rowEnd; i++ {
-						a.favoriteTile(c, p, items[i], i)
-					}
-					for i := rowEnd; i < rowStart+cols; i++ {
-						ui.Box(c).Grow(1).Basis(0)
-					}
-				})
-			}
+			})
 		})
 	})
 }
@@ -664,41 +618,160 @@ func (a *App) favoriteTile(c *ui.Context, p palette, f cardFavorite, idx int) {
 			c.After(16 * time.Millisecond)
 		}
 	}
-	delay := time.Duration(idx%6) * 32 * time.Millisecond
-	tile := ui.Column(c).Key("fav-tile:"+f.ID).Grow(1).Basis(0).Gap(7).Padding(0, 0, 2, 0).
-		Opacity(fade).Scale(0.97+0.03*fade, 0.97+0.03*fade)
+	seed := handSeed("favtile:" + f.ID)
+	tile := ui.Column(c).Key("fav-tile:" + f.ID).Grow(1).Basis(0).Clip().Radius(20)
+	if p.paper {
+		tile.Background(p.bg)
+		tile = handOutline(tile, p, 20, seed, handLineNormal)
+	} else {
+		tile.Background(p.surface).Border(1, p.hairline).Shadow(0, 8, 24, 0, rendererShadow(p))
+	}
+	hov := tile.Hovered()
+	hoverT := float32(0)
+	if hov {
+		hoverT = 1
+	}
 	if !rendererReduceMotion(c) && !removing {
+		hoverT = tile.AnimateTo("fav-tile-hover", hoverT, motionHover)
+	}
+	tile.Translate(0, -2*hoverT)
+	if !p.paper {
+		bd := tile.AnimateColor("fav-tile-border", pick(hov, p.accent.Alpha(0.36), p.hairline), rendererHoverDur(c))
+		tile.Border(1, bd)
+	}
+	if !rendererReduceMotion(c) && !removing {
+		delay := time.Duration(idx%6) * 26 * time.Millisecond
 		tile.Transition(ui.ElementTransition{
 			Animation: &ui.Animation{Duration: 320 * time.Millisecond, Ease: ui.EaseOut, Delay: delay},
 			Enter:     &ui.Motion{Opacity: 0, Y: 12, Scale: 0.985},
 			Position:  true,
 		})
 	}
+	if removing {
+		tile.Opacity(fade).Scale(0.97+0.03*fade, 0.97+0.03*fade)
+	}
 	tile.Children(func() {
-		// Quiet tile header: type icon, title/meta, then four compact actions.
-		ui.Row(c).FillWidth().Height(30).AlignItems(ui.Center).Gap(4).Padding(0, 2, 0, 4).Children(func() {
-			appIcon(c, favoriteKindIcon(f.Kind), 13, p.accent).Shrink(0)
-			ui.Column(c).Grow(1).Gap(0).Clip().Children(func() {
-				ui.Text(c, f.Title).FontSize(12.5).FontWeight(600).TextColor(p.text).MaxLines(1)
+		hash := rendererHash(f.Kind, f.Source)
+		// Quiet header: type badge, title and metadata, hover-only pin /
+		// copy / delete controls that fade and slide in without shifting.
+		ui.Row(c).FillWidth().Height(48).AlignItems(ui.Center).Gap(9).Padding(12, 14, 10, 14).Children(func() {
+			badge := ui.Box(c).Size(30, 30).Radius(9).Center().Shrink(0).
+				Background(p.accent.Alpha(0.11))
+			badge.Children(func() { appIcon(c, favoriteKindIcon(f.Kind), 15, p.accent) })
+			ui.Column(c).Grow(1).Gap(1).Clip().Children(func() {
+				ui.Text(c, f.Title).FontSize(13.5).FontWeight(620).TextColor(p.text).MaxLines(1)
 				meta := f.Subtitle
 				if when := favoriteTimeLabel(f.AddedAt); when != "" {
 					meta += " · " + when
 				}
-				ui.Text(c, meta).FontSize(10).TextColor(p.faint).MaxLines(1)
+				ui.Text(c, meta).FontSize(10.5).TextColor(p.faint).MaxLines(1)
 			})
-			hash := rendererHash(f.Kind, f.Source)
-			toolBtn := func(key string, icon *iconDef, tip string, active bool, onClick func()) {
-				b := ui.Box(c).Key("fav-act:"+key+":"+f.ID).Size(25, 25).Radius(7).Center().Shrink(0).
-					Cursor(ui.CursorPointer).Tooltip(tip).Label(tip).OnClick(onClick)
-				bgT := ui.Transparent
-				if active || b.Hovered() {
-					bgT = p.surfaceHov
-				}
-				b.Background(b.AnimateColor("favact-bg", bgT, rendererHoverDur(c))).Children(func() {
-					appIcon(c, icon, 13, pick(active, p.accent, p.muted))
+			if f.Pinned {
+				ui.Row(c).Height(20).Padding(0, 6).Radius(6).AlignItems(ui.Center).Gap(3).
+					Background(p.accent.Alpha(0.10)).Shrink(0).Children(func() {
+					appIcon(c, iconPinFill, 10, p.accent)
+					ui.Text(c, T("置顶")).FontSize(9.5).FontWeight(600).TextColor(p.accent)
 				})
 			}
-			toolBtn("open", iconExpand, T("全屏打开"), false, func() {
+			actT := hoverT
+			if rendererReduceMotion(c) {
+				if hov {
+					actT = 1
+				} else {
+					actT = 0
+				}
+			}
+			actions := ui.Row(c).AlignItems(ui.Center).Gap(1).Shrink(0).
+				Opacity(clamp01(actT)).Translate(4*(1-actT), 0).IgnoreInput(actT < 0.4)
+			actions.Children(func() {
+				tool := func(key string, icon *iconDef, tip string, active bool, onClick func()) {
+					b := ui.Box(c).Key("fav-act:"+key+":"+f.ID).Size(25, 25).Radius(7).Center().Shrink(0).
+						Cursor(ui.CursorPointer).Tooltip(tip).Label(tip).OnClick(onClick)
+					bgT := ui.Transparent
+					if active || b.Hovered() {
+						bgT = p.surfaceHov
+					}
+					b.Background(b.AnimateColor("favact-bg", bgT, rendererHoverDur(c))).Children(func() {
+						appIcon(c, icon, 13, pick(active, p.accent, p.muted))
+					})
+				}
+				tool("open", iconExpand, T("全屏打开"), false, func() {
+					if f.Kind == rendererKindHTMLApp {
+						a.closeFavorites()
+						a.openHTMLPreviewPanel(f.Source)
+						return
+					}
+					a.openRendererFullscreen(f.Kind, f.Source, hash)
+				})
+				tool("copy", iconCopy, T("复制源码"), false, func() {
+					c.WriteClipboard(f.Source)
+					a.rendererMarkCopied(hash)
+				})
+				del := ui.Box(c).Key("fav-del:"+f.ID).Size(25, 25).Radius(7).Center().Shrink(0).
+					Cursor(ui.CursorPointer).Tooltip(T("删除收藏")).Label(T("删除收藏")).OnClick(func() {
+					if a.favoritesRemoving != "" {
+						return
+					}
+					a.favoritesRemoving = f.ID
+					a.favoritesRemovingAt = time.Now()
+					a.redraw()
+					win := a.win
+					time.AfterFunc(favoriteRemovalTime+20*time.Millisecond, func() {
+						if win == nil || win.IsDestroyed() {
+							return
+						}
+						win.Update(func() {
+							if a.favoritesRemoving != f.ID {
+								return
+							}
+							for i := range a.favorites {
+								if a.favorites[i].ID == f.ID {
+									a.favorites = append(a.favorites[:i], a.favorites[i+1:]...)
+									break
+								}
+							}
+							a.favoritesRemoving = ""
+							a.favoritesRemovingAt = time.Time{}
+							a.saveFavorites()
+							a.showToast(T("已从收藏夹移除"))
+							a.redraw()
+						})
+					})
+				})
+				delBG := ui.Transparent
+				if del.Hovered() {
+					delBG = p.danger.Alpha(0.12)
+				}
+				del.Background(del.AnimateColor("favdel-bg", delBG, rendererHoverDur(c))).Children(func() {
+					appIcon(c, iconTrash, 13, pick(del.Hovered(), p.danger, p.muted))
+				})
+			})
+		})
+		// Live preview: heavy HTML sandboxes and tiles beyond the live cap
+		// stay as light placeholders and open on demand, keeping memory low.
+		ui.Column(c).Key("fav-preview:"+f.ID).FillWidth().Padding(0, 12, 0, 12).Children(func() {
+			if favoriteIsHeavyHTML(f) {
+				a.favoriteHeavyPlaceholder(c, p, f)
+			} else if idx >= favoriteLiveLimit {
+				a.favoriteStaticPlaceholder(c, p, f)
+			} else {
+				dark := rendererIsDark(c)
+				entry := a.rendererEnsure(f.Kind, f.Source, dark)
+				st := a.rend.uiState(favoriteItemID(f.Kind, f.Source))
+				a.rendererPreview(c, p, st, entry, false, "fav:"+f.ID)
+			}
+		})
+		// Footer: saved time on the left, a quiet fullscreen control and a
+		// clear primary "reuse" pill on the right.
+		ui.Row(c).FillWidth().Height(46).AlignItems(ui.Center).Gap(6).Padding(2, 14, 12, 14).Children(func() {
+			when := favoriteTimeLabel(f.AddedAt)
+			if when != "" {
+				ui.Text(c, T("收藏于 ")+when).FontSize(10.5).TextColor(p.faint).Grow(1).MaxLines(1)
+			} else {
+				ui.Spacer(c)
+			}
+			openBtn := ui.Box(c).Key("fav-open:"+f.ID).Size(28, 28).Radius(8).Center().Shrink(0).
+				Cursor(ui.CursorPointer).Tooltip(T("全屏打开")).Label(T("全屏打开")).OnClick(func() {
 				if f.Kind == rendererKindHTMLApp {
 					a.closeFavorites()
 					a.openHTMLPreviewPanel(f.Source)
@@ -706,74 +779,25 @@ func (a *App) favoriteTile(c *ui.Context, p palette, f cardFavorite, idx int) {
 				}
 				a.openRendererFullscreen(f.Kind, f.Source, hash)
 			})
-			toolBtn("reuse", iconCompose, T("插入到输入框复用"), false, func() { a.reuseFavorite(f) })
-			toolBtn("pin", pickIcon(f.Pinned, iconPinFill, iconPin), pickText(f.Pinned, T("取消置顶"), T("置顶")), f.Pinned, func() {
-				for i := range a.favorites {
-					if a.favorites[i].ID == f.ID {
-						a.favorites[i].Pinned = !a.favorites[i].Pinned
-						break
-					}
-				}
-				a.saveFavorites()
-				a.favoritesScroll = ui.ScrollState{}
-				a.redraw()
-			})
-			toolBtn("copy", iconCopy, T("复制源码"), false, func() {
-				c.WriteClipboard(f.Source)
-				a.rendererMarkCopied(hash)
-			})
-			del := ui.Box(c).Key("fav-del:"+f.ID).Size(25, 25).Radius(7).Center().Shrink(0).
-				Cursor(ui.CursorPointer).Tooltip(T("删除收藏")).Label(T("删除收藏")).OnClick(func() {
-				if a.favoritesRemoving != "" {
-					return
-				}
-				a.favoritesRemoving = f.ID
-				a.favoritesRemovingAt = time.Now()
-				a.redraw()
-				win := a.win
-				time.AfterFunc(favoriteRemovalTime+20*time.Millisecond, func() {
-					if win == nil || win.IsDestroyed() {
-						return
-					}
-					win.Update(func() {
-						if a.favoritesRemoving != f.ID {
-							return
-						}
-						for i := range a.favorites {
-							if a.favorites[i].ID == f.ID {
-								a.favorites = append(a.favorites[:i], a.favorites[i+1:]...)
-								break
-							}
-						}
-						a.favoritesRemoving = ""
-						a.favoritesRemovingAt = time.Time{}
-						a.saveFavorites()
-						a.showToast(T("已从收藏夹移除"))
-						a.redraw()
-					})
-				})
-			})
-			delBG := ui.Transparent
-			if del.Hovered() {
-				delBG = p.danger.Alpha(0.12)
+			obg := ui.Transparent
+			if openBtn.Hovered() {
+				obg = p.surfaceHov
 			}
-			del.Background(del.AnimateColor("favdel-bg", delBG, rendererHoverDur(c))).Children(func() {
-				appIcon(c, iconTrash, 13, pick(del.Hovered(), p.danger, p.muted))
+			openBtn.Background(openBtn.AnimateColor("fav-open-bg", obg, rendererHoverDur(c))).Children(func() {
+				appIcon(c, iconExpand, 13, p.muted)
+			})
+			reuse := ui.Row(c).Key("fav-reuse:"+f.ID).Height(28).Padding(0, 11).Radius(9).
+				AlignItems(ui.Center).Gap(5).Shrink(0).Cursor(ui.CursorPointer).
+				Tooltip(T("插入到输入框复用")).Label(T("插入到输入框复用")).OnClick(func() { a.reuseFavorite(f) })
+			rb := p.accent.Alpha(0.11)
+			if reuse.Hovered() {
+				rb = p.accent.Alpha(0.20)
+			}
+			reuse.Background(reuse.AnimateColor("fav-reuse-bg", rb, rendererHoverDur(c))).Children(func() {
+				appIcon(c, iconCompose, 12, p.accent)
+				ui.Text(c, T("复用")).FontSize(11.5).FontWeight(600).TextColor(p.accent)
 			})
 		})
-		// Live preview. HTML sandboxes are represented by a lightweight tile
-		// to avoid spinning up a WebView for every saved widget; they open in
-		// the fullscreen/side preview on demand.
-		if favoriteIsHeavyHTML(f) {
-			a.favoriteHeavyPlaceholder(c, p, f)
-		} else if idx >= favoriteLiveLimit {
-			a.favoriteStaticPlaceholder(c, p, f)
-		} else {
-			dark := rendererIsDark(c)
-			entry := a.rendererEnsure(f.Kind, f.Source, dark)
-			st := a.rend.uiState(favoriteItemID(f.Kind, f.Source))
-			a.rendererPreview(c, p, st, entry, false, "fav:"+f.ID)
-		}
 	})
 }
 
@@ -901,6 +925,9 @@ func favoriteTimeLabel(ms int64) string {
 // carries its own quiet surface; the plain variant sits inline with existing
 // header controls.
 func (a *App) favoriteIconButton(c *ui.Context, p palette, kind, source string, size float32, floating bool, keyHint string) ui.Element {
+	if !a.favoritesEnabled() {
+		return ui.Box(c).Size(0, 0)
+	}
 	a.loadFavorites()
 	id := favoriteItemID(kind, source)
 	fav := a.isFavorite(kind, source)
@@ -963,22 +990,33 @@ func (a *App) favoriteIconButton(c *ui.Context, p palette, kind, source string, 
 }
 
 func (a *App) sidebarFavoritesButton(c *ui.Context, p palette) ui.Element {
+	wrap := ui.Box(c).Key("sidebar-favorites").Size(26, 26)
+	if !a.favoritesEnabled() {
+		return ui.Box(c).Key("sidebar-favorites-off").Size(0, 0)
+	}
 	a.loadFavorites()
-	n := len(a.favorites)
-	wrap := ui.Box(c).Key("sidebar-favorites").Size(29, 28)
 	wrap.Children(func() {
-		btn := iconButton(c, p, iconBookmark, 26, T("卡片收藏夹"), func() { a.openFavorites() })
-		btn.Absolute().Left(0).Top(1)
-		if n > 0 {
-			bw := float32(13)
-			if n > 9 {
-				bw = 17
-			}
-			ui.Box(c).Key("sidebar-fav-badge").Absolute().Right(0).Top(0).Size(bw, 13).Radius(7).Center().
-				Background(p.accent).IgnoreInput(true).Children(func() {
-				ui.Text(c, fmt.Sprintf("%d", minInt(n, 99))).FontSize(8).FontWeight(700).TextColor(p.accentInk)
-			})
+		btn := ui.Box(c).Key("sidebar-favorites-btn").Size(26, 26).Radius(7).Center().
+			Cursor(ui.CursorPointer).Tooltip(T("卡片收藏夹")).Label(T("卡片收藏夹")).
+			OnClick(func() { a.openFavorites() })
+		bgT := ui.Transparent
+		if a.favoritesOpen {
+			bgT = p.accent.Alpha(0.12)
+		} else if btn.Hovered() {
+			bgT = p.surfaceHov
 		}
+		btn.Background(btn.AnimateColor("sidebar-fav-bg", bgT, motionHover))
+		btn.Children(func() {
+			icon := iconBookmark
+			col := p.muted
+			if a.favoritesOpen {
+				icon = iconBookmarkFill
+				col = p.accent
+			} else if btn.Hovered() {
+				col = p.text
+			}
+			appIcon(c, icon, 16, col)
+		})
 	})
 	return wrap
 }

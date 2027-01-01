@@ -579,6 +579,7 @@ type Settings struct {
 	Tone                    string            `json:"tone,omitempty"`                      // composer tone preset id ("" = default, inject nothing)
 	ContentRenderers        bool              `json:"content_renderers,omitempty"`         // render mermaid/chart/html-app/card blocks natively
 	FollowUps               bool              `json:"follow_ups,omitempty"`                // show 3 clickable follow-up suggestions after an answer
+	DisableCardFavorites    bool              `json:"disable_card_favorites,omitempty"`    // hide card favorites collection and bookmark buttons
 	DisableRendererPrompt   bool              `json:"disable_renderer_prompt,omitempty"`   // do not inject the hidden renderer protocol prompt
 	FontFamily              string            `json:"font_family,omitempty"`               // UI / prose font family ("" = system)
 	FontWeight              int               `json:"font_weight,omitempty"`               // prose weight (0 = default 400)

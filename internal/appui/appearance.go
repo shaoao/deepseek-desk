@@ -766,7 +766,7 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 				ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(12).Padding(26, 28, 14, 28).Children(func() {
 					ui.Column(c).Grow(1).Gap(5).Children(func() {
 						ui.Row(c).AlignItems(ui.Center).Gap(9).Children(func() {
-							ui.Text(c, releaseLabel("更新日志")).FontSize(25).FontWeight(720).LetterSpacing(-0.5).TextColor(p.text)
+							ui.Text(c, releaseLabel("更新内容")).FontSize(25).FontWeight(720).LetterSpacing(-0.5).TextColor(p.text)
 							ui.Row(c).Height(22).Padding(0, 9).Radius(11).Background(p.accent.Alpha(0.12)).
 								AlignItems(ui.Center).Children(func() {
 								ui.Text(c, "v"+Version).FontSize(11).FontWeight(650).TextColor(p.accent)

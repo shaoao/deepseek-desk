@@ -1,5 +1,7 @@
 package appui
 
+import "strings"
+
 // releaseNotes is the concise, user-facing changelog shown in About →
 // 更新内容. 每个版本只保留真正能感知的变化，避免流水账。
 type releaseNote struct {
@@ -9,6 +11,17 @@ type releaseNote struct {
 }
 
 var releaseNotes = []releaseNote{
+	{
+		Version: "0.6.83", Date: "2027.01.01",
+		Items: []string{
+			"更新提示点缩小，并在点击设置齿轮、关于页或提示点后自动消失；有新版本时会重新提示。",
+			"发现新版本卡片去掉右上角多余的「查看更新内容」按钮，底部统一改为「查看更新内容」，一次展示从当前版本到最新版本之间的所有版本更新说明。",
+			"更新完成后自动清理下载的安装包、临时目录、旧版本备份与遗留的更新文件，不再占用磁盘空间。",
+			"卡片收藏夹支持在「设置 → 通用」开启或关闭；卡片书签按钮改为鼠标悬停在卡片上才显示，并移除侧栏书签上的数字角标。",
+			"卡片收藏夹改为独立页面并重新设计：居中标题与数量、搜索与分类筛选、自适应网格卡片、悬停操作、实时预览、全屏打开和一键插入输入框复用，支持深浅色与手绘主题。",
+			"重新调校流式输出「模糊前沿」：最新文字以更明显的灰色高斯模糊轮廓入场，前后约两行逐级清晰，更接近参考效果；修复公式、表格与代码块等块级内容淡入时过淡的问题。",
+		},
+	},
 	{
 		Version: "0.6.82", Date: "2027.01.01",
 		Items: []string{
@@ -685,4 +698,20 @@ func filteredReleaseNotes(rangeID string) []releaseNote {
 		limit = len(releaseNotes)
 	}
 	return releaseNotes[:limit]
+}
+
+// updateNotesBetween returns every local changelog entry strictly newer than
+// current and no newer than latest, newest first, so a user upgrading across
+// several releases sees all intermediate versions rather than only the last.
+func updateNotesBetween(current, latest string) []releaseNote {
+	if strings.TrimSpace(latest) == "" || !isNewerVersion(latest, current) {
+		return nil
+	}
+	out := make([]releaseNote, 0, 4)
+	for _, rel := range releaseNotes {
+		if isNewerVersion(rel.Version, current) && !isNewerVersion(rel.Version, latest) {
+			out = append(out, rel)
+		}
+	}
+	return out
 }

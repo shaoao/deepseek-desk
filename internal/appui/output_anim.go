@@ -14,17 +14,19 @@ import (
 // Streamed-reply output animation tuning. All of the moving blur frontier's
 // numbers live here: a token enters with a Gaussian blur of blurSigma DIPs
 // and a blurred shadow of blurShadow opacity, resolving over blurDuration
-// while tokens are revealed every blurStagger. At 20 ms and 550 ms about
-// 27 tokens (one or two lines) are in flight at once, each at its own stage,
-// which is the moving frontier. blurLevels quantizes the blur radius so the
+// while tokens are revealed every blurStagger. At 24 ms and 620 ms about
+// 26 tokens (one or two lines) are in flight at once, each at its own stage,
+// which is the moving frontier. The entry look matches openui.com's reference:
+// a solid grey, strongly blurred glyph silhouette that sharpens in place
+// rather than a faint ghost. blurLevels quantizes the blur radius so the
 // glyph shadow mask cache stays small; blurMaxBacklog folds a huge burst's
 // middle into crisp text and keeps blurBacklogTail tokens animated; blurDrain
 // is how long the queue may take once the stream ends.
 const (
-	blurDuration    = 550 * time.Millisecond
-	blurSigma       = 4.5
-	blurShadow      = 0.60
-	blurStagger     = 20 * time.Millisecond
+	blurDuration    = 620 * time.Millisecond
+	blurSigma       = 4.2
+	blurShadow      = 1.0
+	blurStagger     = 24 * time.Millisecond
 	blurLevels      = 10
 	blurMaxBacklog  = 90
 	blurBacklogTail = 36

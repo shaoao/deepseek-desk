@@ -228,3 +228,55 @@ func launchAfterQuit(dest, backup string) error {
 	}
 	return nil
 }
+
+// cleanupStaleUpdateFiles removes download staging folders left behind by an
+// interrupted or crashed update. Folders touched within minAge are kept so a
+// concurrently running second instance's active download is never disturbed.
+func cleanupStaleUpdateFiles(tmpRoot string, minAge time.Duration) {
+	entries, err := os.ReadDir(tmpRoot)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasPrefix(name, "deepmac-update-") {
+			continue
+		}
+		info, ierr := e.Info()
+		if ierr != nil {
+			continue
+		}
+		if minAge > 0 && time.Since(info.ModTime()) < minAge {
+			continue
+		}
+		_ = os.RemoveAll(filepath.Join(tmpRoot, name))
+	}
+}
+
+// cleanupOldAppBundles removes staged or backup app bundles beside dest that
+// earlier updates left behind. The running bundle itself is never touched.
+func cleanupOldAppBundles(dest string) {
+	if strings.TrimSpace(dest) == "" {
+		return
+	}
+	dir, base := filepath.Dir(dest), filepath.Base(dest)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if name == base+".updating" || strings.HasPrefix(name, base+".old-") {
+			_ = os.RemoveAll(filepath.Join(dir, name))
+		}
+	}
+}
+
+// cleanupUpdateArtifacts sweeps stale update downloads and backup bundles on
+// startup so finished or interrupted updates never leave installers around.
+func (a *App) cleanupUpdateArtifacts() {
+	cleanupStaleUpdateFiles(os.TempDir(), 30*time.Minute)
+	if dest := currentAppBundlePath(); dest != "" {
+		cleanupOldAppBundles(dest)
+	}
+}

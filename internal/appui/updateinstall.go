@@ -15,13 +15,49 @@ import (
 // downloads. Every prefix plus the original GitHub URL is probed in parallel
 // and the fastest healthy channel wins, so the order here is only a tiebreak.
 var updateCDNPrefixes = []string{
-	"https://ghfast.top/",
+	// Preferred proxy the user asked to keep available.
+	"https://gh-proxy.org/",
+	// Stable GitHub acceleration gateways (including nodes configured from
+	// github.akams.cn). They are all probed in parallel at update time, so
+	// the list order only breaks ties — the fastest/lowest-latency channel
+	// wins automatically.
 	"https://gh-proxy.com/",
+	"https://cdn.gh-proxy.com/",
 	"https://ghproxy.net/",
-	"https://ghproxy.cc/",
+	"https://ghfast.top/",
 	"https://gh.llkk.cc/",
 	"https://github.moeyy.xyz/",
+	"https://ghproxy.cc/",
+	"https://gh.monlor.com/",
+	"https://fastgit.cc/",
+	"https://ghproxy.icu/",
+	"https://gh.dpik.top/",
+	"https://gh.acmsz.top/",
+	"https://ghm.078465.xyz/",
+	"https://cdn.akaere.online/",
+	"https://ghgo.de5.net/",
+	"https://github.ednovas.xyz/",
+	"https://g.blfrp.cn/",
+	"https://gh.sixyin.com/",
+	"https://free.cn.eu.org/",
+	"https://git.669966.xyz/",
+	"https://cfgh.ikgy.top/",
+	"https://jiashu.1win.eu.org/",
+	"https://gh.catmak.name/",
+	"https://ghp.keleyaa.com/",
+	"https://ghproxy.felicity.land/",
+	"https://gitproxy.127731.xyz/",
+	"https://ghproxy.monkeyray.net/",
+	"https://pull.bhop.si/",
+	"https://tvv.tw/",
+	"https://gh.07150721.xyz/",
 }
+
+// updateAkamsNodeListURL is kept for reference/documentation: the mirror
+// hosts above are the working nodes published by github.akams.cn. If that
+// page adds new nodes, they can be appended here without touching the
+// probing/switching logic.
+const updateAkamsNodeListURL = "https://github.akams.cn/"
 
 // acceleratedUpdateURLs returns the ordered download candidates for a release
 // asset: CDN-accelerated links first, direct GitHub URL last.

@@ -729,7 +729,7 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 		a.updatesRange = ""
 		return
 	}
-	layer.Modal().Center().Background(ui.RGBA(0, 0, 0, p.scrimA*v)).
+	layer.Modal().Background(ui.RGBA(0, 0, 0, p.scrimA*v)).
 		IgnoreInput(!a.updatesOpen).OnClick(func() {
 		a.updatesOpen = false
 		a.redraw()
@@ -747,8 +747,9 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 	}
 	slide := (1 - saEaseOutCubic(clamp01(v))) * 12
 	layer.Children(func() {
-		panel := ui.Column(c).Key("updates-panel").Width(700).MaxWidthPercent(92).
-			Height(610).MaxHeightPercent(88).
+		px, py, pw, ph := a.updateOverlayPanelRect(700, 610)
+		panel := ui.Column(c).Key("updates-panel").Absolute().Left(px).Top(py).
+			Width(pw).Height(ph).
 			Background(p.surface).Radius(26).
 			Shadow(0, 28, 78, 0, ui.RGBA(0, 0, 0, shadowA*clamp01(v))).
 			Opacity(clamp01((v-0.06)/0.94)).Translate(0, slide).Clip()
@@ -837,7 +838,7 @@ func (a *App) updatesModalOverlay(c *ui.Context, p palette) {
 
 								preview := 4
 								if latest {
-									preview = 8
+									preview = 4
 								}
 								expanded := a.updatesExpanded[rel.Version]
 								items := rel.Items

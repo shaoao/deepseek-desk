@@ -137,6 +137,17 @@ func (j *updateJob) setError(err error) {
 	j.mu.Unlock()
 }
 
+// cancelUpdateDownload stops the active download job. The job goroutine
+// reports the canceled state back to the UI thread, returning the update card
+// to its normal "立即更新" state so the user can retry later.
+func (a *App) cancelUpdateDownload() {
+	if a.updateJob == nil || a.updateReady {
+		return
+	}
+	a.updateJob.cancelJob()
+	a.showToast(T("正在取消更新…"))
+}
+
 // startBackgroundUpdate begins downloading/installing an update only when
 // the user explicitly asks for it. It returns immediately; progress is
 // reflected through the update card and modal, and the job keeps running if
@@ -254,7 +265,11 @@ func (a *App) applyUpdateSnapshot(s updateJobSnapshot) {
 		a.updateStage = ""
 		a.updateDownloadProgress = 0
 		a.updateDownloadSpeed = 0
-		a.updateDownloadErr = s.err
+		if s.err == T("下载已取消") {
+			a.updateDownloadErr = ""
+		} else {
+			a.updateDownloadErr = s.err
+		}
 	}
 }
 
@@ -296,7 +311,11 @@ func (a *App) postUpdateSnapshot(job *updateJob, terminal bool) {
 			}
 		case "error":
 			if w.IsVisible() && snap.err != "" {
-				a.showToast(T("更新失败：") + snap.err)
+				if snap.err == T("下载已取消") {
+					a.showToast(T("已取消更新"))
+				} else {
+					a.showToast(T("更新失败：") + snap.err)
+				}
 			}
 		}
 	})

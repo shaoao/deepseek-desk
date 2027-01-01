@@ -648,11 +648,19 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 									})
 								})
 							})
-							iconButton(c, p, iconGear, 30, a.shortcutTip(T("设置"), "open_settings"), func() {
-								if a.settingsOpen {
-									a.closeSettings()
-								} else {
-									a.openSettings()
+							gearWrap := ui.Box(c).Key("settings-gear-wrap").Size(30, 30)
+							gearWrap.Children(func() {
+								iconButton(c, p, iconGear, 30, a.shortcutTip(T("设置"), "open_settings"), func() {
+									if a.settingsOpen {
+										a.closeSettings()
+									} else {
+										a.openSettings()
+									}
+								})
+								if a.updateRelease != nil {
+									dotBadge := ui.Box(c).Key("settings-update-dot").Absolute().Right(2).Top(2).
+										Size(8, 8).Radius(4).Background(p.accent).IgnoreInput(true)
+									dotBadge.Shadow(0, 0, 0, 1, p.surface)
 								}
 							})
 						})

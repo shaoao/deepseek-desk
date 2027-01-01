@@ -1,6 +1,7 @@
 package appui
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -28,8 +29,15 @@ type updateProgress struct {
 }
 
 const (
-	// updateDownloadStall aborts an attempt that stops receiving bytes.
-	updateDownloadStall = 20 * time.Second
+	// updateDownloadStall aborts an attempt that stops receiving bytes so a
+	// stalled mirror switches quickly to the next candidate.
+	updateDownloadStall = 10 * time.Second
+	// updateChunkTimeout caps one 512 KB range request. A mirror trickling
+	// below ~17 KB/s is abandoned in favor of the next ranked channel.
+	updateChunkTimeout = 30 * time.Second
+	// updateSingleSlowGrace lets a single-stream fallback switch to the next
+	// mirror if it barely delivered any data after this long.
+	updateSingleSlowGrace = 10 * time.Second
 	// updateProbeBytes is the small ranged sample fetched from every mirror to
 	// measure latency and throughput before the real download starts.
 	updateProbeBytes = 128 << 10
@@ -127,7 +135,7 @@ func downloadUpdatePackageContext(parent context.Context, info *updateInfo, asse
 	// before acceptance so a broken mirror (or an HTML error page served with
 	// 200 OK) is skipped for the next candidate.
 	var lastErr error
-	for _, candidate := range candidates {
+	for i, candidate := range candidates {
 		if ctx.Err() != nil {
 			return "", updateContextError(ctx)
 		}
@@ -136,7 +144,7 @@ func downloadUpdatePackageContext(parent context.Context, info *updateInfo, asse
 		if onProgress != nil {
 			onProgress(updateProgress{Progress: 0, Total: total})
 		}
-		err := downloadUpdateSingle(ctx, candidate.url, partPath, total, onProgress)
+		err := downloadUpdateSingle(ctx, candidate.url, partPath, total, onProgress, i < len(candidates)-1)
 		if err == nil {
 			if verr := verifyUpdatePackage(partPath, asset); verr == nil {
 				if rerr := os.Rename(partPath, finalPath); rerr == nil {
@@ -305,6 +313,12 @@ func probeUpdateCandidate(ctx context.Context, client *http.Client, rawURL strin
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
 		return c
 	}
+	// Some proxies answer with a 200/206 HTML error page; never let those
+	// win a probe just because they respond quickly.
+	ct := strings.ToLower(resp.Header.Get("Content-Type"))
+	if strings.Contains(ct, "text/html") || strings.Contains(ct, "application/json") {
+		return c
+	}
 	if resp.StatusCode == http.StatusPartialContent {
 		c.ranges = true
 	}
@@ -313,8 +327,16 @@ func probeUpdateCandidate(ctx context.Context, client *http.Client, rawURL strin
 	} else if resp.StatusCode == http.StatusOK && resp.ContentLength > 0 {
 		c.total = resp.ContentLength
 	}
-	n, rerr := io.CopyN(io.Discard, resp.Body, probeLen)
+	if totalHint > 0 && c.total > 0 && c.total != totalHint {
+		return c
+	}
+	var sample bytes.Buffer
+	n, rerr := io.CopyN(&sample, resp.Body, probeLen)
 	if n <= 0 {
+		return c
+	}
+	head := strings.ToLower(strings.TrimSpace(string(sample.Bytes()[:minInt(len(sample.Bytes()), 256)])))
+	if strings.HasPrefix(head, "<!doctype") || strings.HasPrefix(head, "<html") {
 		return c
 	}
 	if rerr != nil && rerr != io.EOF {
@@ -460,9 +482,10 @@ func (r *updateProgressReporter) finish() {
 // downloadUpdateSingle streams the whole file from one URL. Used when no
 // channel supports ranges, and as the verified fallback when a parallel
 // attempt fails.
-func downloadUpdateSingle(parent context.Context, rawURL, tmpPath string, totalHint int64, onProgress func(updateProgress)) error {
+func downloadUpdateSingle(parent context.Context, rawURL, tmpPath string, totalHint int64, onProgress func(updateProgress), allowSwitch bool) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
+	started := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return err
@@ -473,6 +496,8 @@ func downloadUpdateSingle(parent context.Context, rawURL, tmpPath string, totalH
 	defer client.CloseIdleConnections()
 	stall := time.AfterFunc(updateDownloadStall, cancel)
 	defer stall.Stop()
+	chunkCap := time.AfterFunc(updateChunkTimeout, cancel)
+	defer chunkCap.Stop()
 
 	resp, err := client.Do(req)
 	if err != nil {
@@ -504,6 +529,12 @@ func downloadUpdateSingle(parent context.Context, rawURL, tmpPath string, totalH
 		n, rerr := resp.Body.Read(buf)
 		if n > 0 {
 			stall.Reset(updateDownloadStall)
+			if allowSwitch && time.Since(started) >= updateSingleSlowGrace && done < 128<<10 {
+				f.Close()
+				_ = os.Remove(tmpPath)
+				rep.finish()
+				return errors.New(T("下载速度过慢，已切换下一个线路"))
+			}
 			if _, werr := f.Write(buf[:n]); werr != nil {
 				f.Close()
 				_ = os.Remove(tmpPath)

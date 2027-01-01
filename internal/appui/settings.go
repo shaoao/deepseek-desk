@@ -494,6 +494,10 @@ func (a *App) settingsSidebar(c *ui.Context, p palette) {
 				}
 				appIcon(c, tab.icon, 16, fg)
 				ui.Text(c, T(tab.label)).FontSize(13).TextColor(fg).Grow(1)
+				if tab.id == "about" && a.updateRelease != nil {
+					ui.Box(c).Key("settings-about-dot").Size(7, 7).Radius(3.5).
+						Background(p.accent).Shrink(0).Margin(0, 2, 0, 0)
+				}
 			})
 			if active {
 				a.settingsPrev = row.Bounds()

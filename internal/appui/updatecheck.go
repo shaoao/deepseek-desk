@@ -517,6 +517,40 @@ func updateSizeLabel(n int64) string {
 	return fmt.Sprintf("%.0f KB", float64(n)/1024)
 }
 
+// updateOverlayPanelRect clamps a centered update sheet to the actual window
+// content size, so narrow windows never push the panel or its buttons past
+// the right edge.
+func (a *App) updateOverlayPanelRect(maxW, maxH float32) (x, y, w, h float32) {
+	winW, winH := float32(1120), float32(780)
+	if a.win != nil {
+		if cw, ch := a.win.ContentSize(); cw > 0 && ch > 0 {
+			winW, winH = float32(cw), float32(ch)
+		}
+	}
+	w, h = maxW, maxH
+	if limit := winW * 0.92; w > limit {
+		w = limit
+	}
+	if limit := winH * 0.88; h > limit {
+		h = limit
+	}
+	if w < 300 {
+		w = winW - 16
+	}
+	if h < 320 {
+		h = winH - 24
+	}
+	x = (winW - w) / 2
+	y = (winH - h) / 2
+	if x < 8 {
+		x = 8
+	}
+	if y < 8 {
+		y = 8
+	}
+	return
+}
+
 func (a *App) updatePrimaryButton(c *ui.Context, p palette, key, label string, onClick func()) {
 	btn := ui.Row(c).Height(30).Padding(0, 14).Radius(15).AlignItems(ui.Center).Gap(6).
 		Cursor(ui.CursorPointer).Label(label).OnClick(onClick)
@@ -668,13 +702,15 @@ func (a *App) updateStatusCard(c *ui.Context, p palette, openUpdates func()) {
 				case "restart":
 					hint = T("即将重启并启用新版本…")
 				}
-				ui.Text(c, hint).FontSize(10.5).LineHeight(1.5).TextColor(p.faint)
-			default:
-				if info.Body != "" {
-					notes := cleanReleaseExcerpt(info.Body, 3)
-					if notes != "" {
-						ui.Text(c, notes).FontSize(11.5).LineHeight(1.55).TextColor(p.muted).MaxLines(4)
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(8).Children(func() {
+					ui.Text(c, hint).FontSize(10.5).LineHeight(1.5).TextColor(p.faint).Grow(1)
+					if a.updateStage == "download" {
+						softButton(c, p, T("取消更新"), false, func() { a.cancelUpdateDownload() })
 					}
+				})
+			default:
+				if notes := updateReleaseExcerpt(info, 3); notes != "" {
+					ui.Text(c, notes).FontSize(11.5).LineHeight(1.55).TextColor(p.muted).MaxLines(4)
 				}
 				if a.updateDownloadErr != "" {
 					ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(6).Children(func() {
@@ -760,6 +796,50 @@ func cleanReleaseExcerpt(body string, maxLines int) string {
 	return strings.Join(out, "\n")
 }
 
+// updateReleaseLines picks the concise local changelog when the release
+// version is known, falling back to the GitHub release body otherwise. This
+// keeps the in-app update sheet short and tidy even if a release body is
+// verbose.
+func updateReleaseLines(info *updateInfo) []releaseLine {
+	if info != nil {
+		for _, rel := range releaseNotes {
+			if rel.Version == info.Version {
+				out := make([]releaseLine, 0, len(rel.Items))
+				for _, it := range rel.Items {
+					if t := strings.TrimSpace(it); t != "" {
+						out = append(out, releaseLine{kind: "bullet", text: t})
+					}
+				}
+				if len(out) > 0 {
+					return out
+				}
+			}
+		}
+		if info.Body != "" {
+			return releaseBodyLines(info.Body)
+		}
+	}
+	return nil
+}
+
+// updateReleaseExcerpt returns at most maxLines short lines for the update
+// card preview, preferring the concise local changelog.
+func updateReleaseExcerpt(info *updateInfo, maxLines int) string {
+	lines := updateReleaseLines(info)
+	out := make([]string, 0, maxLines)
+	for _, ln := range lines {
+		t := strings.TrimSpace(ln.text)
+		if t == "" {
+			continue
+		}
+		out = append(out, t)
+		if len(out) >= maxLines {
+			break
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
 // updateModalBanner renders a compact upgrade banner at the top of the
 // changelog sheet when a newer release is available.
 func (a *App) updateModalBanner(c *ui.Context, p palette) {
@@ -774,43 +854,48 @@ func (a *App) updateModalBanner(c *ui.Context, p palette) {
 		return
 	}
 	info := a.updateRelease
-	row := ui.Row(c).Key("upd-modal-banner").FillWidth().AlignItems(ui.Center).Gap(9).
-		Margin(0, 28, 12, 28).Padding(9, 12, 9, 12).Radius(12).
-		Background(p.accent.Alpha(0.09))
-	if p.paper {
-		handOutline(row, p, 12, 0x59A4, handLineAccent)
-	} else {
-		row.Border(1, p.accent.Alpha(0.24))
-	}
-	row.Children(func() {
-		appIcon(c, iconSpark, 14, p.accent).Shrink(0)
-		title := fmt.Sprintf(T("发现新版本 v%s"), info.Version)
-		sub := T("当前版本 v") + Version + T("，可下载最新安装包")
-		btnLabel := T("查看更新")
-		switch {
-		case a.updateReady:
-			title = fmt.Sprintf(T("更新已就绪 v%s"), info.Version)
-			sub = T("已下载并安装，重启后生效")
-			btnLabel = T("立即重启")
-		case a.updateApplying:
-			if a.updateDownloadProgress > 0 {
-				title = fmt.Sprintf(T("正在后台下载 v%s · %d%%"), info.Version, int(clamp01(float32(a.updateDownloadProgress))*100))
-			} else {
-				title = fmt.Sprintf(T("正在后台下载 v%s"), info.Version)
-			}
-			sub = T("可继续使用，关闭窗口也会继续下载")
-			btnLabel = T("查看进度")
+	// Wrap in a padded row instead of giving the banner FillWidth+horizontal
+	// Margin: that combination adds the margins on top of full width and
+	// pushed the banner's action button past the sheet's right edge.
+	ui.Row(c).FillWidth().Padding(0, 28, 12, 28).Children(func() {
+		row := ui.Row(c).Key("upd-modal-banner").FillWidth().AlignItems(ui.Center).Gap(9).
+			Padding(9, 12, 9, 12).Radius(12).
+			Background(p.accent.Alpha(0.09))
+		if p.paper {
+			handOutline(row, p, 12, 0x59A4, handLineAccent)
+		} else {
+			row.Border(1, p.accent.Alpha(0.24))
 		}
-		ui.Column(c).Grow(1).Gap(1).Clip().Children(func() {
-			ui.Text(c, title).FontSize(12.5).FontWeight(620).TextColor(p.text).MaxLines(1)
-			ui.Text(c, sub).FontSize(10.5).TextColor(p.muted).MaxLines(1)
-		})
-		softButton(c, p, btnLabel, true, func() {
-			if a.updateReady {
-				a.restartIntoUpdate()
-				return
+		row.Children(func() {
+			appIcon(c, iconSpark, 14, p.accent).Shrink(0)
+			title := fmt.Sprintf(T("发现新版本 v%s"), info.Version)
+			sub := T("当前版本 v") + Version + T("，可下载最新安装包")
+			btnLabel := T("查看更新")
+			switch {
+			case a.updateReady:
+				title = fmt.Sprintf(T("更新已就绪 v%s"), info.Version)
+				sub = T("已下载并安装，重启后生效")
+				btnLabel = T("立即重启")
+			case a.updateApplying:
+				if a.updateDownloadProgress > 0 {
+					title = fmt.Sprintf(T("正在后台下载 v%s · %d%%"), info.Version, int(clamp01(float32(a.updateDownloadProgress))*100))
+				} else {
+					title = fmt.Sprintf(T("正在后台下载 v%s"), info.Version)
+				}
+				sub = T("可继续使用，关闭窗口也会继续下载")
+				btnLabel = T("查看进度")
 			}
-			a.openUpdateNotes()
+			ui.Column(c).Grow(1).Gap(1).Clip().Children(func() {
+				ui.Text(c, title).FontSize(12.5).FontWeight(620).TextColor(p.text).MaxLines(1)
+				ui.Text(c, sub).FontSize(10.5).TextColor(p.muted).MaxLines(1)
+			})
+			softButton(c, p, btnLabel, true, func() {
+				if a.updateReady {
+					a.restartIntoUpdate()
+					return
+				}
+				a.openUpdateNotes()
+			})
 		})
 	})
 }
@@ -830,7 +915,7 @@ func (a *App) updateNotesOverlay(c *ui.Context, p palette) {
 		shadowA = 0.55
 	}
 	layer := ui.Box(c).Key("update-notes-layer").Absolute().Left(0).Top(0).Right(0).Bottom(0)
-	layer.Modal().Center().Background(ui.RGBA(0, 0, 0, p.scrimA)).
+	layer.Modal().Background(ui.RGBA(0, 0, 0, p.scrimA)).
 		OnClick(func() { a.closeUpdateNotes() })
 	layer.HandleInput(func(ev ui.InputEvent) bool {
 		if ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape {
@@ -840,8 +925,9 @@ func (a *App) updateNotesOverlay(c *ui.Context, p palette) {
 		return false
 	})
 	layer.Children(func() {
-		panel := ui.Column(c).Key("update-notes-panel").Width(560).MaxWidthPercent(92).
-			MaxHeightPercent(86).Background(p.surface).Radius(24).
+		px, py, pw, ph := a.updateOverlayPanelRect(560, 600)
+		panel := ui.Column(c).Key("update-notes-panel").Absolute().Left(px).Top(py).
+			Width(pw).Height(ph).Background(p.surface).Radius(24).
 			Shadow(0, 28, 72, 0, ui.RGBA(0, 0, 0, shadowA)).Clip()
 		if p.paper {
 			handOutline(panel, p, 22, 0x59E, handLineStrong)
@@ -878,7 +964,7 @@ func (a *App) updateNotesOverlay(c *ui.Context, p palette) {
 				ui.Scroll(c).Key("update-notes-scroll").FillWidth().Grow(1).
 					TrackScroll(&a.updateNotesScroll).Children(func() {
 					ui.Column(c).FillWidth().Gap(7).Padding(0, 4, 12, 4).Children(func() {
-						lines := releaseBodyLines(info.Body)
+						lines := updateReleaseLines(info)
 						if len(lines) == 0 {
 							ui.Text(c, T("此版本未附详细更新说明。")).
 								FontSize(12).LineHeight(1.6).TextColor(p.muted)
@@ -926,8 +1012,10 @@ func (a *App) updateNotesOverlay(c *ui.Context, p palette) {
 						}
 						ui.Text(c, hint).FontSize(10.5).LineHeight(1.45).
 							TextColor(p.faint).Grow(1).MaxLines(2)
-						if a.updateStage != "restart" {
-							softButton(c, p, T("后台运行"), false, func() { a.closeUpdateNotes() })
+						if a.updateStage == "download" {
+							softButton(c, p, T("取消更新"), false, func() { a.cancelUpdateDownload() })
+						} else if a.updateStage != "restart" {
+							softButton(c, p, T("收起"), false, func() { a.closeUpdateNotes() })
 						}
 					case a.updateReady:
 						ui.Text(c, T("更新已下载并安装完成，重启后直接进入新版本")).FontSize(10.5).

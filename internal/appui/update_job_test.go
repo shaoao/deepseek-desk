@@ -1,8 +1,10 @@
 package appui
 
 import (
+	"context"
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestUpdateJobSnapshotTransitions(t *testing.T) {
@@ -65,5 +67,20 @@ func TestUpdateDownloadCandidatesRankHealthyFirst(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("url[%d] = %q, want %q", i, got[i], want[i])
 		}
+	}
+}
+
+func TestCancelUpdateDownloadCancelsActiveJob(t *testing.T) {
+	a := &App{}
+	info := &updateInfo{Version: "9.9.9"}
+	job := newUpdateJob(info, &updateAsset{Name: "DeepMac-test.dmg", Size: 1000})
+	ctx, cancel := context.WithCancel(context.Background())
+	job.setCancel(cancel)
+	a.updateJob = job
+	a.cancelUpdateDownload()
+	select {
+	case <-ctx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("cancelUpdateDownload did not cancel the job context")
 	}
 }

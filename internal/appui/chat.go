@@ -1586,10 +1586,9 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 		// the first layout, with no glide.
 		a.list.FollowAnimation = nil
 	} else if snap.Streaming {
-		// While output grows past the viewport, each new visual line's
-		// height delta glides in over 150ms ease-out — openui.com's
-		// max-height .15s ease-out — instead of jumping a whole line in
-		// one frame. A curve never bounces when retargeted per line.
+		// Exponential per-frame follow (tau 170ms) while output grows past
+		// the viewport: lag closes continuously without retargeting a curve
+		// on every line, so the transcript glides down smoothly at 120Hz.
 		a.list.FollowAnimation = &motionFollowStream
 	} else {
 		a.list.FollowAnimation = &ui.Smooth
@@ -1694,13 +1693,14 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 			bottomTarget = 1
 		}
 		bf := ui.Box(c).Key("transcript-bottom-fade").Absolute().Left(0).Right(0).Bottom(0).
-			HeightPercent(8).MinHeight(18).MaxHeight(48).IgnoreInput(true)
+			Height(44).IgnoreInput(true)
 		bt := bf.AnimateTo("fade", bottomTarget, motionFade)
 		if bt > 0.002 {
 			bf.Opacity(bt).LinearGradient(ui.LinearGradient{
 				Angle: 180,
 				Stops: []ui.GradientStop{
 					{Color: ui.Transparent, At: 0},
+					{Color: p.bg, At: 0.85},
 					{Color: p.bg, At: 1},
 				},
 			})

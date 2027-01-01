@@ -500,11 +500,9 @@ func TestBlurThemeAndResizeMidStream(t *testing.T) {
 func TestOpenUILineRevealFrameByFrame(t *testing.T) {
 	rs := NewRevealState("")
 	r := &Reveal{
-		Unit: ByWord, Fade: 900 * time.Millisecond, Blur: 2.0,
-		Stagger: 280 * time.Millisecond, BlurLevels: 64,
-		LineWidth: 36, LineWait: 260 * time.Millisecond,
-		MaxBacklog: 180, BacklogTail: 108, Drain: 900 * time.Millisecond,
-		MinStagger: 160 * time.Millisecond,
+		Unit: ByWord, Fade: 650 * time.Millisecond, Blur: 7.0,
+		Stagger: 160 * time.Millisecond, BlurLevels: 64,
+		LineWidth: 40, LineWait: 420 * time.Millisecond,
 	}
 	markTime := time.Unix(1000, 0)
 	rs.marks = []revealMark{{at: 0, t: markTime}}
@@ -515,51 +513,58 @@ func TestOpenUILineRevealFrameByFrame(t *testing.T) {
 		alpha float32
 		blur  float32
 	}{
-		{0, 0, 0.15, 2.0},
-		{120 * time.Millisecond, 0.507, 0.581, 0.984},
-		{240 * time.Millisecond, 0.790, 0.821, 0.422},
-		{400 * time.Millisecond, 0.940, 0.949, 0.125},
+		{0, 0, 0, 7.0},
+		{65 * time.Millisecond, 0.271, 0.271, 5.106},
+		{162 * time.Millisecond, 0.593, 0.593, 2.849},
+		{260 * time.Millisecond, 0.792, 0.792, 1.458},
 	} {
 		look := rs.lookAt(markTime.Add(tc.age), false, r)(0)
-		if abs(look.e-tc.e) > 0.02 || abs(look.alpha-tc.alpha) > 0.02 || abs(look.blur-tc.blur) > 0.05 {
+		if abs(look.e-tc.e) > 0.02 || abs(look.alpha-tc.alpha) > 0.02 || abs(look.blur-tc.blur) > 0.12 {
 			t.Fatalf("age %v: look = e %.3f alpha %.3f blur %.3f, want e %.3f alpha %.3f blur %.3f",
 				tc.age, look.e, look.alpha, look.blur, tc.e, tc.alpha, tc.blur)
 		}
 	}
-	if look := rs.lookAt(markTime.Add(900*time.Millisecond), false, r); look != nil {
-		t.Fatalf("line should be crisp after 900ms, got %v", look(0))
+	if look := rs.lookAt(markTime.Add(650*time.Millisecond), false, r); look != nil {
+		t.Fatalf("line should be crisp after 650ms, got %v", look(0))
 	}
 }
 
-// A burst of lines must be paced at ~280ms per visual line rather than
-// dumping the whole burst in one frame, so at most ~3 lines are in flight
-// during the 900ms resolve.
+// A burst of lines must be paced at a fixed 160ms per visual line — never
+// accelerated by backlog drain or folded crisp — so ~3 lines grade at once
+// during the 650ms resolve and the frontier never jumps.
 func TestOpenUILineCadence(t *testing.T) {
 	rs := NewRevealState("")
 	r := &Reveal{
-		Unit: ByWord, Fade: 900 * time.Millisecond, Blur: 2.0,
-		Stagger: 280 * time.Millisecond, BlurLevels: 64,
-		LineWidth: 36, LineWait: 260 * time.Millisecond,
-		MaxBacklog: 180, BacklogTail: 108, Drain: 900 * time.Millisecond,
-		MinStagger: 160 * time.Millisecond,
+		Unit: ByWord, Fade: 650 * time.Millisecond, Blur: 7.0,
+		Stagger: 160 * time.Millisecond, BlurLevels: 64,
+		LineWidth: 40, LineWait: 420 * time.Millisecond,
+		MaxBacklog: 1 << 30, BacklogTail: 1 << 30,
+		Drain: 160 * time.Millisecond, MinStagger: 160 * time.Millisecond,
 	}
-	src := strings.Repeat("这是一行用于逐帧核对模糊揭示效果的中文文本。\n", 5)
+	src := strings.Repeat("这是一行用于逐帧核对模糊揭示效果的中文文本。\n", 8)
 	opts := &Options{Theme: mdTestTheme(), Reveal: r, RevealState: rs}
 	tst := ui.NewTester(func(c *ui.Context) { Stream(c, src, opts) }, 520, 300)
 	tst.Frame()
 	if rs.shown == 0 || rs.shown >= len(src) {
-		t.Fatalf("first frame should release one chunk, shown=%d len=%d", rs.shown, len(src))
+		t.Fatalf("first frame should release one line, shown=%d len=%d", rs.shown, len(src))
 	}
 	first := rs.shown
 	tst.Advance(100 * time.Millisecond)
 	tst.Frame()
 	if rs.shown != first {
-		t.Fatalf("second line must wait for the ~280ms stagger: shown %d -> %d", first, rs.shown)
+		t.Fatalf("second line must wait for the 160ms beat: shown %d -> %d", first, rs.shown)
 	}
-	tst.Advance(200 * time.Millisecond)
+	tst.Advance(70 * time.Millisecond)
 	tst.Frame()
 	if rs.shown <= first {
-		t.Fatalf("second line should release at ~280ms: shown stuck at %d", rs.shown)
+		t.Fatalf("second line should release at ~160ms: shown stuck at %d", rs.shown)
+	}
+	// Every subsequent line starts exactly 160ms after the previous one,
+	// regardless of how many lines are waiting in the burst.
+	for i := 2; i < len(rs.marks); i++ {
+		if gap := rs.marks[i].t.Sub(rs.marks[i-1].t); gap != 160*time.Millisecond {
+			t.Fatalf("mark %d started %v after previous, want 160ms", i, gap)
+		}
 	}
 }
 

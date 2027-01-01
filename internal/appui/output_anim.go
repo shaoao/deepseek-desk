@@ -12,38 +12,34 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 )
 
-// Streamed-reply output animation tuning. The reference is openui.com's
-// left-hand ("Without") streaming text, sampled frame by frame from its
-// CSS and JS:
+// Streamed-reply output animation tuning. This is the single primitive of
+// the main-window reference ("流式输出动画实验室"):
 //
-//	.blurIn: 0.9s cubic-bezier(.22,1,.36,1) both
-//	         0%   { opacity: .15; filter: blur(2px) }
-//	         100% { opacity: 1;   filter: blur(0)   }
-//	.lineReveal: max-height .15s ease-out (whole visual lines appear at
-//	             once; the body follows scrollHeight on every frame)
-//	.body: mask-image: linear-gradient(#000 92%, #0000)
+//	--line-dur: 650ms; --blur-start: 7px; --ease: cubic-bezier(.22,.61,.36,1)
+//	.vl.in: opacity 0 + blur(7px) → opacity 1 + blur(0), uniform per visual
+//	        line; no translation, no scale, no sweep, no per-word motion
+//	STAGGER = 160ms between line starts → a ~3-line graded frontier
+//	pre-rendered final layout, no reflow while a line resolves
+//	scroll follow: lag *= exp(-dt / 170ms), monotonic, never jumps upward
 //
-// Tokens still arrive in network bursts rather than the demo's constant
-// 150 chars/s, so the frontier paces whole visual lines at blurStagger
-// and accelerates only for a backlog, keeping ~2-3 lines in flight.
-// The same frontier drives thinking, code, tables, formulas, images,
-// tool steps and rich blocks, so every kind of output shares one visual
-// language. blurLevels (64) quantizes sigma to ~0.03px and alpha to
-// 1024 steps so the resolve interpolates continuously at 120Hz while
-// the glyph-mask cache stays bounded. blurMaxBacklog folds a huge
-// burst's middle into crisp text and keeps blurBacklogTail tokens
-// animated; blurDrain limits how long the queue may take after EOF.
+// The frontier groups arriving tokens into whole visual lines and releases
+// exactly one line every blurStagger, with no backlog folding, no drain
+// acceleration and no buffered first chunk — those break the constant cadence
+// and make the frontier jitter. The same frontier drives thinking, code,
+// tables, formulas, images, tool steps and rich blocks. blurLevels (64)
+// quantizes sigma and alpha finely enough to interpolate continuously at
+// 120Hz while keeping the glyph-mask cache bounded.
 const (
-	blurDuration    = 900 * time.Millisecond
-	blurSigma       = 2.0
-	blurStagger     = 280 * time.Millisecond
-	blurLineWidth   = 36
-	blurLineWait    = 260 * time.Millisecond
+	blurDuration    = 650 * time.Millisecond
+	blurSigma       = 7.0
+	blurStagger     = 160 * time.Millisecond
+	blurLineWidth   = 40
+	blurLineWait    = 420 * time.Millisecond
 	blurLevels      = 64
-	blurEntryAlpha  = 0.15
-	blurMaxBacklog  = 180
-	blurBacklogTail = 108
-	blurDrain       = 900 * time.Millisecond
+	blurEntryAlpha  = 0
+	blurMaxBacklog  = 180 // whole-line mode skips backlog folding entirely
+	blurBacklogTail = 36
+	blurDrain       = 160 * time.Millisecond
 	blurMinStagger  = 160 * time.Millisecond
 	classicCatchUp  = 95 * time.Millisecond
 	classicFade     = 340 * time.Millisecond
@@ -119,15 +115,15 @@ func outputAnimEnabled(s model.Settings) bool {
 }
 
 // blurEaseAt is the markdown frontier's resolve curve, the same
-// cubic-bezier(.22,1,.36,1) as the reference's CSS blurIn: half-clear at
-// ~120ms of the 900ms resolve, then a long gentle settle into sharpness.
+// cubic-bezier(.22,.61,.36,1) as the reference's .vl.in: quick lift out of
+// blur(7px), then a long gentle settle into sharpness over 650ms.
 func blurEaseAt(x float32) float32 {
 	return blurEase(min(max(x, 0), 1))
 }
 
 // timedLineReveal paints el as one line of output that first appeared at
 // started, using the user's output-animation preset: in blur mode the same
-// 900ms, opacity .15→1, blur 2px→0 resolve as a streamed text line; in
+// 650ms, opacity 0→1, blur 7px→0 resolve as a streamed visual line; in
 // classic mode a plain fade; off (or Reduce Motion) is crisp at once. It
 // reports whether the line is still resolving, requesting animation frames
 // while it is. Lines whose start lies slightly in the future (a staggered

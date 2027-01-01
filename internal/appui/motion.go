@@ -36,18 +36,16 @@ import (
 // current value (and velocity for springs) when a target changes mid-flight,
 // run only while something is moving, and fall back to simple fades when the
 // system asks for reduced motion.
-// blurEase is the shared resolve curve of the output language, sampled
-// directly from openui.com's line reveal: .9s cubic-bezier(.22,1,.36,1).
-// It lifts out of the blur quickly (half-clear at ~120ms), then settles
-// gently into sharpness, so only ~2–3 visual lines grade at once.
-var blurEase = ui.CubicBezier(0.22, 1, 0.36, 1)
+// blurEase is the shared resolve curve of the output language, the main
+// window reference's .vl.in: 650ms cubic-bezier(.22,.61,.36,1).
+var blurEase = ui.CubicBezier(0.22, 0.61, 0.36, 1)
 
-// motionFollowStream matches the reference's max-height .15s ease-out
-// growth: as a new visual line increases the transcript's height, the
-// pinned list glides down by that delta over 150ms instead of jumping a
-// whole line in one frame. A curve (not a spring) never overshoots or
-// bounces when retargeted by each arriving line.
-var motionFollowStream = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut}
+// motionFollowStream is the reference's per-frame exponential scroll follow:
+// lag = (lag + growth) * exp(-dt / 170ms). Each frame decays the remaining
+// distance instead of retargeting a fixed-duration curve, so the viewport
+// glides down monotonically with continuous velocity — no restart jitter,
+// no overshoot, no upward bounce as lines arrive.
+var motionFollowStream = ui.Animation{FollowTau: 170 * time.Millisecond}
 
 var (
 	motionHover = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}

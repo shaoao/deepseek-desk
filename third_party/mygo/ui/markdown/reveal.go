@@ -466,11 +466,16 @@ func (rs *RevealState) stepBlur(c *ui.Context, src string, streaming bool, r *Re
 	if idx >= ready {
 		// Nothing ready that is not shown yet. Keep active marks animating
 		// (fading out requests frames) but do not spin for a half-written word.
-		rs.last = now
+		// Whole-line mode keeps its absolute beat across idle frames.
+		if r.LineWidth <= 0 {
+			rs.last = now
+		}
 		return rs.shown, false
 	}
 	// A burst too large to pace: fold its middle into clear text, leaving
-	// only the tail to enter through the frontier.
+	// only the tail to enter through the frontier. Whole-line mode never
+	// folds: folding dumps a batch of lines crisp in one frame, breaking
+	// the constant 160ms cadence.
 	pending := ready - idx
 	stagger := r.Stagger
 	if stagger <= 0 {
@@ -492,7 +497,7 @@ func (rs *RevealState) stepBlur(c *ui.Context, src string, streaming bool, r *Re
 	if keepTail <= 0 {
 		keepTail = 36
 	}
-	if pending > maxBacklog {
+	if pending > maxBacklog && r.LineWidth <= 0 {
 		skip := pending - keepTail
 		if skip > 0 {
 			rs.shown = tokens[idx+skip-1].end
@@ -572,12 +577,13 @@ func tokenWidth(src string, tok revealToken) float32 {
 
 // stepLine is the whole-line frontier: pending tokens accumulate until
 // they span about LineWidth cells (or a newline ends the line), then the
-// entire line appears in one frame under one clock, one line per Stagger
-// interval — the reference demo's rhythm, where a line never grows token
-// by token. A partial line shows after LineWait so slow streams do not
-// stall, and a deep backlog shortens the interval toward MinStagger so
-// the frontier never lags far behind the stream.
-func (rs *RevealState) stepLine(c *ui.Context, src string, streaming bool, r *Reveal, tokens []revealToken, idx, ready int, stagger, drain, minStagger time.Duration, now time.Time) (int, bool) {
+// entire line appears in one frame under one clock. Lines start on a fixed
+// absolute beat of Stagger (160ms in the main-window reference), so no
+// burst can accelerate or bunch them; a ~3-line graded frontier forms
+// naturally against the 650ms resolve. A partial line holds whole until
+// LineWait so slow streams never stall, and a long idle gap resets the
+// beat so a backgrounded window never replays missed lines in a batch.
+func (rs *RevealState) stepLine(c *ui.Context, src string, streaming bool, r *Reveal, tokens []revealToken, idx, ready int, stagger, _, _ time.Duration, now time.Time) (int, bool) {
 	rs.revealing = true
 	if c.Preferences().ReduceMotion {
 		rs.shown = tokens[ready-1].end
@@ -602,19 +608,6 @@ func (rs *RevealState) stepLine(c *ui.Context, src string, streaming bool, r *Re
 			break
 		}
 	}
-	// Buffered start: hold the very first chunk only until about one
-	// and a half lines are queued (or 280ms pass), so the frontier opens
-	// promptly with at least one following line in flight instead of
-	// pulsing a single line in alone. Paid once per stream/fragment.
-	if rs.shown == 0 && streaming && now.Sub(rs.pendingSince) < 280*time.Millisecond {
-		pending := float32(0)
-		for k := idx; k < ready && pending < r.LineWidth*1.5; k++ {
-			pending += tokenWidth(src, tokens[k])
-		}
-		if pending < r.LineWidth*1.5 {
-			return rs.shown, true
-		}
-	}
 	wait := r.LineWait
 	if wait <= 0 {
 		wait = 420 * time.Millisecond
@@ -624,27 +617,25 @@ func (rs *RevealState) stepLine(c *ui.Context, src string, streaming bool, r *Re
 		// it grow. Returning true keeps frames coming for the timeout.
 		return rs.shown, true
 	}
-	// One line per Stagger; catch up when many lines queue (or the
-	// stream ended and the tail must drain), never faster than
-	// MinStagger between lines.
-	interval := stagger
-	chunks := float64(ready-idx) / float64(max(r.LineWidth, 1))
-	if chunks > 4 {
-		if d := time.Duration(float64(drain) / chunks); d < interval {
-			interval = d
-		}
-		if interval < minStagger {
-			interval = minStagger
-		}
+	beat := stagger
+	if beat <= 0 {
+		beat = 160 * time.Millisecond
 	}
-	if !rs.last.IsZero() && now.Sub(rs.last) < interval && rs.shown > 0 {
+	if rs.last.IsZero() {
+		// First line starts now, establishing the beat.
+		rs.last = now.Add(-beat)
+	} else if now.Sub(rs.last) > 4*beat {
+		// Idle/backgrounded gap: do not replay the missed beats at once.
+		rs.last = now.Add(-beat)
+	} else if now.Sub(rs.last) < beat {
 		return rs.shown, true
 	}
+	at := rs.last.Add(beat)
 	for k := idx; k < end; k++ {
-		rs.marks = append(rs.marks, revealMark{at: tokens[k].start, t: now})
+		rs.marks = append(rs.marks, revealMark{at: tokens[k].start, t: at})
 	}
 	rs.shown = tokens[end-1].end
-	rs.last = now
+	rs.last = at
 	rs.pendingAt, rs.pendingSince = rs.shown, now
 	return rs.shown, end < ready
 }
@@ -823,10 +814,9 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 			age = 0
 		}
 		p := float32(age) / float32(fade)
-		// The reference's .blurIn: 0% { opacity: .15; filter: blur(2px) }
-		// → 100% { opacity: 1; filter: blur(0) } over .9s with
-		// cubic-bezier(.22,1,.36,1) — half-clear by ~120ms, then a long
-		// gentle settle, so ~2–3 visual lines grade at once.
+		// The reference's .vl.in: 0% { opacity: 0; filter: blur(7px) }
+		// → 100% { opacity: 1; filter: blur(0) } over 650ms with
+		// cubic-bezier(.22,.61,.36,1), uniform across the whole visual line.
 		e := blurEase(p)
 		// Quantize the eased progress finely (1024 steps) so opacity
 		// interpolates continuously at 120Hz; all spans sharing one mark
@@ -843,7 +833,7 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 		if sigma < maxBlur/float32(levels)*0.5 {
 			sigma = 0
 		}
-		alpha := 0.15 + 0.85*e
+		alpha := e
 		if e >= 1 {
 			return crisp
 		}
@@ -851,9 +841,9 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 	}
 }
 
-// blurEase is openui.com's line reveal curve, cubic-bezier(.22,1,.36,1):
-// quick lift out of the blur, long gentle settle into crispness.
-var blurEase = ui.CubicBezier(0.22, 1, 0.36, 1)
+// blurEase is the reference's .vl.in curve, cubic-bezier(.22,.61,.36,1):
+// quick lift out of blur(7px), long gentle settle into crispness over 650ms.
+var blurEase = ui.CubicBezier(0.22, 0.61, 0.36, 1)
 
 func easeOut(t float32) float32 {
 	t = min(max(t, 0), 1)

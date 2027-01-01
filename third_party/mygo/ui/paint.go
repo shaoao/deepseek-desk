@@ -1313,10 +1313,10 @@ func (p *Painter) textShadows(l *text.Layout, x, y float32, color Color, ts text
 			sh := ts.shadow
 			glyphShade := shade
 			if revealing {
-				// One blurred silhouette for the whole visual line, as CSS's
-				// filter: blur() + opacity draws it: opacity .15 and blur(2px)
-				// at entry, resolving to crisp over .9s on
-				// cubic-bezier(.22,1,.36,1). No sharp fill sits underneath,
+				// One blurred silhouette for the whole visual line, as the
+				// reference's .vl.in draws it: opacity 0 + blur(7px) at
+				// entry, resolving uniformly over 650ms on
+				// cubic-bezier(.22,.61,.36,1). No sharp fill sits beneath,
 				// so the frontier stays light instead of a dark smudge.
 				k := sp.at(g.Cluster)
 				base := sp.color(k, color)
@@ -1324,8 +1324,8 @@ func (p *Painter) textShadows(l *text.Layout, x, y float32, color Color, ts text
 					continue
 				}
 				sigma := lineBlur * (1 - lineE)
-				// 64 levels, matching the frontier's BlurLevels: with 2px
-				// entry blur each step is ~0.03px, interpolating continuously
+				// 64 levels, matching the frontier's BlurLevels: with 7px
+				// entry blur each step is ~0.11px, interpolating continuously
 				// at 120Hz with a bounded glyph-mask cache.
 				if level := lineBlur / 64; level > 0 {
 					if sigma < level*0.5 {
@@ -1334,7 +1334,7 @@ func (p *Painter) textShadows(l *text.Layout, x, y float32, color Color, ts text
 						sigma = float32(int(sigma/level+0.5)) * level
 					}
 				}
-				a := 0.15 + 0.85*lineE
+				a := lineE
 				sh = NewTextShadow(0, 0, sigma*2, base.Alpha(a))
 				glyphShade = text.ShadeOf(base.R, base.G, base.B)
 			} else if sp != nil {

@@ -267,7 +267,7 @@ func (sb *spanBuilder) addSpan(text string, src, end int, exact bool, s spanStyl
 		sp.Reveal = true
 		sp.RevealE = look.e
 		sp.RevealBlur = look.blurMax
-		if a := 0.15 + 0.85*look.e; a < 1 {
+		if a := look.e; a < 1 {
 			sp.Background = sp.Background.Alpha(a)
 		}
 	} else if !look.clear() {

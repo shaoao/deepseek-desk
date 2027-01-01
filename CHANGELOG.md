@@ -1,11 +1,12 @@
 # 更新内容
 
-## 2027-01-02 — 逐行模糊按参考站逐帧校准与超页平滑跟随（0.6.87）
+## 2027-01-02 — 主窗口逐行模糊与超页指数跟随对齐参考实现（0.6.88）
 
-- 默认「逐行模糊」逐帧对齐 openui.com 的 `.blurIn`：`0.9s cubic-bezier(.22,1,.36,1)`、`opacity .15→1`、`filter: blur(2px)→0`，整视觉行同步浮现，约每 280ms 推进一行，64 级 sigma / 1024 级透明度量化保证 120Hz 连续无阶梯；旧行清晰不重播，不再长时间糊成一片。
-- 输出超出视口时的平滑向下过渡（`chat.go` / `motion.go`）：流式跟随从瞬跳改为 150ms 无回弹缓出（对应参考的 `max-height .15s ease-out`），每行高度的增量按屏幕刷新率平滑展开，代码与表格增长不再上下跳动；流式期间叠加底部 8% 渐隐遮罩（对应 `mask-image: linear-gradient(#000 92%, #0000)`），结束后淡出还原。
-- 统一正文、思考过程、代码、表格、公式、图片、状态行、页面与版本切换的入场模糊语言（`output_anim.go`、`reveal.go`、`paint.go`、`spans.go`、`motion.go`、`message.go`、`settings.go`）；修复主窗口与迷你窗口思考前沿世代号误清空（`thinkStamp`）。
-- 测试：`TestOpenUILineRevealFrameByFrame`、`TestOpenUILineCadence`、`TestBlurPresetMatchesOpenUI`、`TestBlurEaseAt` 覆盖逐帧曲线与节奏；`gofmt`、`go vet`、`go test ./...` 全绿。
+- 统一逐行原语（`output_anim.go`、`reveal.go`、`paint.go`、`spans.go`、`motion.go`）：按主演示网页的 `650ms cubic-bezier(.22,.61,.36,1)`、`opacity 0→1`、`blur(7px)→0` 实现，整视觉行同步聚焦，无位移、缩放、扫光或逐词动画；64 级 sigma / 1024 级透明度量化保证 120Hz 连续插值。
+- 固定行节拍（`reveal.go` `stepLine`）：严格每 160ms 释放一行，采用绝对节拍而非帧时间量化；移除突发折叠（`MaxBacklog`）、积压 drain 加速和首块缓冲，避免多行同时涌出或突然变清晰造成闪动；长时间停顿后重置节拍，不回放积压行。
+- 超页平滑跟随（`third_party/mygo/ui/list.go`、`motion.go`、`chat.go`）：`ui.Animation.FollowTau` 为列表跟随增加逐帧指数收敛 `lag = (lag + growth) * exp(-dt / 170ms)`，单调向下、永不回滚、不再每帧重设定时曲线，消除流式输出上下晃动；底部渐隐遮罩对齐参考的 44px、`transparent → bg 85%`，流式结束后淡出还原。
+- 统一正文、思考、代码、表格、公式、图片、状态行、页面与版本切换的模糊语言；保留主窗口与迷你窗口各自独立的思考前沿（`thinkStamp`），旧行保持清晰不重播。
+- 实测：启动真实窗口运行 `-demo-stream`，连续 40 帧跟踪表头位置全程单调上移、无回滚，逐帧核对模糊前锋与参考页一致；`TestOpenUILineRevealFrameByFrame`、`TestOpenUILineCadence`、`TestBlurPresetMatchesOpenUI`、`TestBlurEaseAt` 与 `gofmt`、`go vet`、`go test ./...` 全通过。
 
 ## 2026-12-28 — 切换动画优化、消耗面板精简、导出升级与迷你阅读窗变形动画（0.6.51）
 

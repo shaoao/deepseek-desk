@@ -1973,6 +1973,64 @@ func (s *ListState) glideToEnd(e *node, n, lo, hi int, H, C float64, shift func(
 	hs, gap := &s.heights, s.gap
 	below := func(i int) float64 { return hs.top(n, gap) - hs.top(i, gap) }
 	ch := &s.followLag
+	if tau := s.FollowAnimation.FollowTau; tau > 0 && !start {
+		// Exponential follow on each frame, matching the reference viewport:
+		// gap = (gap + growth) * exp(-dt / tau), monotonically downward.
+		// No curve retarget per arriving line, so velocity stays continuous
+		// and streaming never bounces or stutters.
+		var dt float64
+		frameStart := rt.frame != s.followFrame
+		if frameStart {
+			if !ch.at.IsZero() {
+				dt = now.Sub(ch.at).Seconds()
+			}
+			ch.at = now
+			s.followFrame, s.followWas, s.followBase = rt.frame, s.follow, *ch
+		} else {
+			*ch = s.followBase
+		}
+		growth := float64(0)
+		hugs := H-C < 0.5 && C-H < 0.5
+		if p := s.followWas; p.seen && s.width == p.width {
+			prev, ok := p.row, p.row < n
+			if s.Key != nil && p.key != nil {
+				prev, ok = s.find(p.key, p.row, n)
+			}
+			if ok {
+				d := below(prev) - p.below
+				if d > 0.5 {
+					growth = d
+				}
+				dh, dc := H-p.height, C-p.height
+				follows := p.hugs && (dh > 0.5 && dh <= dc+0.5 || dh < -0.5 && dh >= dc-0.5)
+				hugs = hugs || p.hugs && (d != 0 || follows)
+			}
+		}
+		if dt > 0 {
+			ch.value *= math.Exp(-dt / tau.Seconds())
+		}
+		ch.value += growth
+		if ch.value < 0.05 {
+			ch.value = 0
+		} else {
+			rt.animating = true
+		}
+		// Let the channel stay at rest: only this branch drives ch.value,
+		// so switching back to another FollowAnimation has no stale curve.
+		ch.moving, ch.velocity, ch.pending = false, 0, false
+		if frameStart {
+			s.followBase = *ch
+		}
+		s.follow = followMark{seen: true, row: n - 1, below: below(n - 1), content: C, height: H, width: s.width, hugs: hugs}
+		if s.Key != nil {
+			s.follow.key = s.Key(n - 1)
+		}
+		lag := ch.value
+		if lag > 0.01 {
+			shift(lag)
+		}
+		return lag
+	}
 	if rt.frame != s.followFrame {
 		if ch.at.IsZero() {
 			ch.at = now

@@ -119,7 +119,7 @@ func (a *App) rendererDemoOverlay(c *ui.Context, p palette) {
 					ui.Text(c, "流式占位骨架（模拟未闭合代码块）").FontSize(12).FontWeight(560).TextColor(p.muted)
 					for _, k := range []string{rendererKindMermaid, rendererKindChart, rendererKindCard} {
 						ui.Column(c).Key("demo-sk:" + k).FillWidth().Children(func() {
-							a.rendererSkeleton(c, k, 132)
+							a.rendererSkeleton(c, nil, k, 132)
 						})
 					}
 					ui.Text(c, "超长内容：Mermaid 与图表在内容过大时会限制位图尺寸并保持可滚动/可平移。").FontSize(11.5).TextColor(p.faint)

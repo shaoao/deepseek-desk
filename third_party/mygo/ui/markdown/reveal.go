@@ -1,7 +1,6 @@
 package markdown
 
 import (
-	"math"
 	"strings"
 	"time"
 	"unicode"
@@ -99,10 +98,7 @@ func (l revealLook) clear() bool { return l.alpha >= 1 && l.blur == 0 && l.shado
 // readable floor makes them settle in place instead of nearly vanishing while
 // the newest line resolves.
 func (l revealLook) blockAlpha() float32 {
-	if l.alpha >= 1 {
-		return 1
-	}
-	return 0.55 + 0.45*l.alpha
+	return l.alpha
 }
 
 // RevealState is the reveal frontier of one stream: how much of the source
@@ -683,10 +679,7 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 	if levels <= 0 {
 		levels = 10
 	}
-	strength := r.Shadow
-	if strength <= 0 {
-		strength = 0.55
-	}
+	_ = r.Shadow
 	return func(src int) revealLook {
 		if src < marks[0].at {
 			return revealLook{alpha: 1}
@@ -708,16 +701,13 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 			age = 0
 		}
 		p := float32(age) / float32(fade)
-		// Fill opacity eases in slowly (so the latest line stays readable
-		// enough through its blurred shadow), while the blur and the shadow
-		// that stands in for it dissolve together across the whole Fade.
-		// The shadow stays strong through most of the resolve so the newest
-		// line reads as a grey Gaussian silhouette, like openui's frontier.
-		sm := p * p * (3 - 2*p)
-		alpha := 0.04 + 0.96*sm
-		k := float32(math.Pow(float64(1-p), 1.0))
-		shadow := strength * k
-		sigma := maxBlur * k
+		// The reference curve: opacity .15 and blur(2px) at 0%, opacity 1
+		// and blur 0 at 100%, over .9s with cubic-bezier(.22,1,.36,1).
+		// The strong ease-out resolves the blur within the first fifth of
+		// the duration, leaving only a gentle fade at the end.
+		e := blurEase(p)
+		alpha := 0.15 + 0.85*e
+		sigma := maxBlur * (1 - e)
 		// Quantize blur so the glyph shadow raster cache reuses masks, and
 		// the opacity values so spans revealed together merge.
 		if levels > 1 {
@@ -726,21 +716,39 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 		}
 		if sigma < maxBlur/float32(levels)*0.5 {
 			sigma = 0
-			shadow = 0
 		}
 		alpha = float32(int(alpha*64+0.5)) / 64
-		shadow = float32(int(shadow*32+0.5)) / 32
 		if alpha > 1 {
 			alpha = 1
 		}
-		if shadow > 1 {
-			shadow = 1
-		}
-		if shadow == 0 && sigma == 0 && alpha >= 1 {
+		if sigma == 0 && alpha >= 1 {
 			return revealLook{alpha: 1}
 		}
-		return revealLook{alpha: alpha, blur: sigma, shadow: shadow}
+		return revealLook{alpha: alpha, blur: sigma}
 	}
+}
+
+// blurEase is cubic-bezier(.22,1,.36,1), the reference's ease for a
+// streaming line's blur and opacity, solved for its parameter.
+func blurEase(x float32) float32 {
+	x = min(max(x, 0), 1)
+	if x <= 0 || x >= 1 {
+		return x
+	}
+	lo, hi := float32(0), float32(1)
+	for i := 0; i < 14; i++ {
+		t := (lo + hi) / 2
+		u := 1 - t
+		px := 3*u*u*t*0.22 + 3*u*t*t*0.36 + t*t*t
+		if px < x {
+			lo = t
+		} else {
+			hi = t
+		}
+	}
+	t := (lo + hi) / 2
+	u := 1 - t
+	return 1 - u*u*u
 }
 
 func easeOut(t float32) float32 {

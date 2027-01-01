@@ -11,21 +11,19 @@ import (
 	"github.com/egoist/mygo/ui/markdown"
 )
 
-// Streamed-reply output animation tuning. All of the moving blur frontier's
-// numbers live here: a token enters with a Gaussian blur of blurSigma DIPs
-// and a blurred shadow of blurShadow opacity, resolving over blurDuration
-// while tokens are revealed every blurStagger. At 24 ms and 620 ms about
-// 26 tokens (one or two lines) are in flight at once, each at its own stage,
-// which is the moving frontier. The entry look matches openui.com's reference:
-// a solid grey, strongly blurred glyph silhouette that sharpens in place
-// rather than a faint ghost. blurLevels quantizes the blur radius so the
-// glyph shadow mask cache stays small; blurMaxBacklog folds a huge burst's
-// middle into crisp text and keeps blurBacklogTail tokens animated; blurDrain
-// is how long the queue may take once the stream ends.
+// Streamed-reply output animation tuning. The reference look is openui.com's
+// streaming line: opacity .15 and blur(2px) at entry, resolving to crisp text
+// over 900ms on cubic-bezier(.22,1,.36,1), with one light Gaussian glyph
+// silhouette (never a dark drop shadow). Tokens are paced every blurStagger;
+// the strong ease-out keeps only the latest words visibly soft while older
+// ones settle. blurLevels quantizes the blur radius so the glyph mask cache
+// stays small and memory flat; blurMaxBacklog folds a huge burst's middle
+// into crisp text and keeps blurBacklogTail tokens animated; blurDrain is how
+// long the queue may take once the stream ends.
 const (
-	blurDuration    = 620 * time.Millisecond
-	blurSigma       = 4.2
-	blurShadow      = 1.0
+	blurDuration    = 900 * time.Millisecond
+	blurSigma       = 2.0
+	blurShadow      = 0
 	blurStagger     = 24 * time.Millisecond
 	blurLevels      = 10
 	blurMaxBacklog  = 90
@@ -43,7 +41,7 @@ var outputAnimStyles = []struct {
 	Name string
 	Desc string
 }{
-	{model.OutputAnimBlur, "模糊前沿", "新出现的文字带着柔和模糊与淡影浮现，逐渐清晰，模糊前沿随输出向下移动。"},
+	{model.OutputAnimBlur, "模糊前沿", "新出现的文字从轻柔模糊中逐渐清晰，如视线聚焦般自然浮现。"},
 	{model.OutputAnimFade, "经典淡入", "原有的逐词淡入动画，文字由浅到深自然浮现。"},
 	{model.OutputAnimNone, "关闭", "关闭输出动画，文字到达即清晰显示，最省资源。"},
 }

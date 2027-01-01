@@ -24,8 +24,8 @@ func TestUpdateNotesBetweenVersions(t *testing.T) {
 			t.Fatalf("notes[%d] = %q, want %q", i, notes[i].Version, w)
 		}
 	}
-	if got := updateNotesBetween("0.6.82", Version); len(got) != 1 || got[0].Version != Version {
-		t.Fatalf("0.6.82..%s notes = %+v, want the current release", Version, got)
+	if got := updateNotesBetween("0.6.83", Version); len(got) != 1 || got[0].Version != Version {
+		t.Fatalf("0.6.83..%s notes = %+v, want the current release", Version, got)
 	}
 	if got := updateNotesBetween(Version, Version); len(got) != 0 {
 		t.Fatalf("same version notes = %d, want 0", len(got))
@@ -152,5 +152,11 @@ func TestFavoritesSettingsToggleHidesEntryAndKeepsData(t *testing.T) {
 	tst2.Frame()
 	if !tst2.HasText("卡片收藏夹") || !tst2.HasText("配色") {
 		t.Fatalf("favorites page did not render expected content: %v", tst2.Texts())
+	}
+	if _, ok := tst2.Find("返回对话"); ok {
+		t.Fatal("favorites page should not render a back-to-chat button")
+	}
+	if _, ok := tst2.Find("搜索收藏的卡片"); ok {
+		t.Fatal("favorites page should not render a search field")
 	}
 }

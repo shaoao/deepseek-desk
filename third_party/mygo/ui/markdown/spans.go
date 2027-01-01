@@ -252,10 +252,7 @@ func (sb *spanBuilder) addSpan(text string, src, end int, exact bool, s spanStyl
 		sp.Color = s.color
 	}
 	if !look.clear() {
-		// Not quite transparent: a color of alpha 0 is none, the text's.
-		// Keep a little fill (>= 0.03) so the glyph shadow paints: MyGo's
-		// text shadow skips glyphs whose fill alpha is zero.
-		a := min(max(look.alpha, 0.03), 1)
+		a := min(max(look.alpha, 0.01), 1)
 		base := sp.Color
 		if base.A == 0 {
 			base = th.Text
@@ -265,10 +262,13 @@ func (sb *spanBuilder) addSpan(text string, src, end int, exact bool, s spanStyl
 		}
 		sp.Color = base.Alpha(a)
 		sp.Background = sp.Background.Alpha(a)
-		if look.blur > 0 && look.shadow > 0 {
-			// The blurred shadow is a Gaussian copy of the glyphs under their
-			// faint fill: TextShadow's blur is twice its sigma, as CSS's.
-			sp.Shadow = ui.NewTextShadow(0, 0, look.blur*2, base.Alpha(min(1, look.shadow)))
+		if look.blur > 0 {
+			// One Gaussian silhouette, as CSS's filter: blur() + opacity
+			// draws: no sharp fill under it, and the shadow carries the same
+			// opacity as the fill so it stays light instead of a dark smudge.
+			// TextShadow's blur is twice its sigma.
+			sp.ShadowOnly = true
+			sp.Shadow = ui.NewTextShadow(0, 0, look.blur*2, base.Alpha(a))
 		}
 	}
 	if sb.look != nil {

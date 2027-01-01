@@ -1118,8 +1118,14 @@ func (a *App) sessionRow(c *ui.Context, p palette, snap service.Snapshot, s mode
 			a.confirmDelete = ""
 			a.menuSession = ""
 			a.renameID = ""
+			if a.favoritesOpen {
+				// Picking any conversation row always returns to the chat page.
+				a.favoritesOpen = false
+				a.favoritesFocus = false
+				a.redraw()
+			}
 			if s.Draft {
-				if snap.CurrentID != "" {
+				if snap.CurrentID != "" || a.favoritesOpen {
 					a.newChat()
 				}
 			} else if snap.CurrentID != s.ID {

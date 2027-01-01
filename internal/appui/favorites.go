@@ -394,45 +394,29 @@ func (a *App) favoritesPage(c *ui.Context, p palette) {
 }
 
 func (a *App) favoritesPageHeader(c *ui.Context, p palette) {
-	// When the sidebar is collapsed the main pane spans the whole window and
-	// the floating reveal buttons sit at the top-left; keep the page header
-	// clear of them so the back button and title never overlap.
+	// With the sidebar collapsed the main pane spans the window and the four
+	// floating reveal buttons occupy the top-left; start the title clear of
+	// them (they end at x=202) so nothing ever crowds the header.
 	leftPad := float32(22)
 	if !a.sidebarOpen {
-		leftPad = 184
+		leftPad = 214
 	}
-	head := ui.Row(c).Key("fav-head").FillWidth().Height(68).AlignItems(ui.Center).Gap(12).
-		Padding(12, 20, 10, leftPad).DragWindow()
+	head := ui.Row(c).Key("fav-head").FillWidth().Height(76).AlignItems(ui.Center).
+		Padding(14, 22, 12, leftPad).DragWindow()
 	head.Children(func() {
-		back := ui.Box(c).Key("fav-back").Size(32, 32).Radius(10).Center().
-			Cursor(ui.CursorPointer).Tooltip(T("返回对话")).Label(T("返回对话")).
-			OnClick(func() { a.closeFavorites() })
-		bgT := ui.Transparent
-		if back.Hovered() {
-			bgT = p.surfaceHov
-		}
-		back.Background(back.AnimateColor("fav-back-bg", bgT, rendererHoverDur(c))).Children(func() {
-			appIcon(c, iconChevron, 16, p.text).Rotate(180)
-		})
-		ui.Column(c).Grow(1).Gap(2).Clip().Children(func() {
+		ui.Column(c).Grow(1).Gap(3).Clip().Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, T("卡片收藏夹")).FontSize(19).FontWeight(700).
-					LetterSpacing(-0.3).TextColor(p.text).MaxLines(1)
-				n := len(a.favorites)
-				if n > 0 {
-					ui.Row(c).Height(20).Padding(0, 8).Radius(10).AlignItems(ui.Center).
-						Background(p.accent.Alpha(0.11)).Children(func() {
+				ui.Text(c, T("卡片收藏夹")).FontSize(20).FontWeight(700).
+					LetterSpacing(-0.35).TextColor(p.text).MaxLines(1)
+				if n := len(a.favorites); n > 0 {
+					ui.Row(c).Height(19).Padding(0, 7).Radius(9.5).AlignItems(ui.Center).
+						Background(p.accent.Alpha(0.11)).Shrink(0).Children(func() {
 						ui.Text(c, fmt.Sprintf(T("%d 张收藏"), n)).FontSize(10.5).FontWeight(620).TextColor(p.accent)
 					})
 				}
 			})
-			sub := T("收藏的卡片、图表与组件，都在这里随时打开或复用")
-			if n := len(a.favorites); n > 0 {
-				sub = T("点击卡片下方的按钮即可全屏打开，或插入输入框继续使用")
-			}
-			ui.Text(c, sub).FontSize(11.5).TextColor(p.muted).MaxLines(1)
+			ui.Text(c, T("收藏的卡片、图表与组件，随时打开或复用")).FontSize(12).TextColor(p.muted).MaxLines(1)
 		})
-		softButton(c, p, T("返回对话"), false, func() { a.closeFavorites() })
 	})
 }
 
@@ -449,99 +433,57 @@ func (a *App) favoritesToolbar(c *ui.Context, p palette) {
 			counts[favoriteKindOther]++
 		}
 	}
-	ui.Row(c).Key("fav-toolbar").FillWidth().AlignItems(ui.Center).Gap(10).
-		Padding(12, 22, 12, 22).Children(func() {
-		field := ui.Row(c).Key("fav-search-field").Grow(1).MaxWidth(330).Height(36).Radius(11).
-			AlignItems(ui.Center).Gap(7).Padding(0, 11, 0, 11).Background(p.surface)
-		if p.paper {
-			handOutline(field, p, 11, 0xFA20, handLineSoft)
-		} else {
-			field.Border(1, p.hairline).Shadow(0, 2, 8, 0, rendererShadow(p))
-		}
-		field.Children(func() {
-			appIcon(c, iconSearch, 13, p.faint).Shrink(0)
-			inp := ui.TextInputBase(c.Key("fav-search-input"), &a.favoritesQuery).Grow(1).Height(28).
-				FontSize(13).TextColor(p.text).Placeholder(T("搜索收藏的卡片")).
-				PlaceholderColor(p.faint).CaretWidth(1.6).CaretColor(p.accent).Label(T("搜索收藏的卡片"))
-			if a.favoritesFocus {
-				inp.AutoFocus()
-				a.favoritesFocus = false
+	// Keep the toolbar aligned to the grid's 1240px content column and 22px
+	// side padding, so the filter's left edge lines up with the first card.
+	ui.Row(c).FillWidth().AlignItems(ui.Center).Children(func() {
+		ui.Row(c).Key("fav-toolbar").FillWidth().MaxWidth(1240).AlignItems(ui.Center).Gap(10).
+			Padding(14, 22, 14, 22).Children(func() {
+			seg := ui.Row(c).Height(36).Padding(3).Gap(2).Radius(11).Background(p.surfaceHov).Shrink(0)
+			if p.paper {
+				handOutline(seg, p, 11, 0xFA21, handLineSoft)
 			}
-			inp.OnTextKey(func(k ui.TextKey) bool {
-				if k.Key == ui.KeyEscape {
-					if a.favoritesQuery != "" {
-						a.favoritesQuery = ""
-						a.favoritesLastQuery = ""
-						a.favoritesScroll = ui.ScrollState{}
-						a.redraw()
-						return true
-					}
-					a.closeFavorites()
-					return true
+			seg.Children(func() {
+				filters := []struct{ id, label string }{
+					{"", T("全部")}, {favoriteKindCard, T("卡片")}, {favoriteKindChart, T("图表")}, {favoriteKindOther, T("其他")},
 				}
-				a.favoritesLastQuery = ""
-				return false
+				for _, f := range filters {
+					f := f
+					on := a.favoritesFilter == f.id
+					label := f.label
+					if c := counts[f.id]; c > 0 {
+						label = fmt.Sprintf("%s %d", f.label, c)
+					}
+					btn := ui.Row(c).Key("fav-filter:"+f.id).Height(30).Padding(0, 11).Radius(8).
+						AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label).OnClick(func() {
+						if a.favoritesFilter != f.id {
+							a.favoritesFilter = f.id
+							a.favoritesScroll = ui.ScrollState{}
+							a.redraw()
+						}
+					})
+					bgT := ui.Transparent
+					fgT := p.muted
+					if on {
+						bgT = p.bg
+						fgT = p.text
+						if !p.paper {
+							bgT = rendererSurfaceColor(p)
+						}
+					} else if btn.Hovered() {
+						bgT = p.surface.Alpha(0.55)
+						fgT = p.text
+					}
+					btn.Background(btn.AnimateColor("favf-bg", bgT, motionHover)).Children(func() {
+						ui.Text(c, label).FontSize(12).FontWeight(pickInt(on, 600, 500)).TextColor(fgT)
+					})
+				}
 			})
-			if a.favoritesOpen && a.favoritesQuery != a.favoritesLastQuery {
-				a.favoritesLastQuery = a.favoritesQuery
-				a.favoritesScroll = ui.ScrollState{}
-			}
-			if a.favoritesQuery != "" {
-				clr := ui.Box(c).Size(20, 20).Radius(10).Center().Shrink(0).
-					Cursor(ui.CursorPointer).Label(T("清空搜索")).OnClick(func() {
-					a.favoritesQuery = ""
-					a.favoritesLastQuery = ""
-					a.favoritesFocus = true
-					a.favoritesScroll = ui.ScrollState{}
-					a.redraw()
-				})
-				clr.Background(pick(clr.Hovered(), p.hoverRow, ui.Transparent))
-				clr.Children(func() { appIcon(c, iconX, 11, p.muted) })
-			}
-		})
-		// Type filters as a compact segmented control with live counts.
-		seg := ui.Row(c).Height(36).Padding(2).Gap(1).Radius(11).Background(p.surfaceHov).Shrink(0)
-		seg.Children(func() {
-			filters := []struct{ id, label string }{
-				{"", T("全部")}, {favoriteKindCard, T("卡片")}, {favoriteKindChart, T("图表")}, {favoriteKindOther, T("其他")},
-			}
-			for _, f := range filters {
-				f := f
-				on := a.favoritesFilter == f.id
-				label := f.label
-				if c := counts[f.id]; c > 0 {
-					label = fmt.Sprintf("%s %d", f.label, c)
-				}
-				btn := ui.Row(c).Key("fav-filter:"+f.id).Height(32).Padding(0, 10).Radius(9).
-					AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(label).OnClick(func() {
-					if a.favoritesFilter != f.id {
-						a.favoritesFilter = f.id
-						a.favoritesScroll = ui.ScrollState{}
-						a.redraw()
-					}
-				})
-				bgT := ui.Transparent
-				fgT := p.muted
-				if on {
-					bgT = p.bg
-					fgT = p.text
-					if !p.paper {
-						bgT = rendererSurfaceColor(p)
-					}
-				} else if btn.Hovered() {
-					bgT = p.surface.Alpha(0.55)
-					fgT = p.text
-				}
-				btn.Background(btn.AnimateColor("favf-bg", bgT, motionHover)).Children(func() {
-					ui.Text(c, label).FontSize(11.5).FontWeight(pickInt(on, 600, 520)).TextColor(fgT)
-				})
-			}
-		})
-		if a.mainW >= 700 {
 			ui.Spacer(c)
-			ui.Text(c, fmt.Sprintf(T("共 %d 张"), len(a.filteredFavorites()))).
-				FontSize(11.5).TextColor(p.faint).Shrink(0)
-		}
+			if a.mainW >= 560 {
+				ui.Text(c, fmt.Sprintf(T("共 %d 张"), len(a.filteredFavorites()))).
+					FontSize(11.5).TextColor(p.faint).Shrink(0)
+			}
+		})
 	})
 }
 
@@ -594,7 +536,7 @@ func (a *App) favoritesBody(c *ui.Context, p palette) {
 					if rowEnd > len(items) {
 						rowEnd = len(items)
 					}
-					ui.Row(c).Key("fav-row:" + items[rowStart].ID).FillWidth().AlignItems(ui.Start).Gap(16).Children(func() {
+					ui.Row(c).Key("fav-row:" + items[rowStart].ID).FillWidth().AlignItems(ui.Stretch).Gap(16).Children(func() {
 						for i := rowStart; i < rowEnd; i++ {
 							a.favoriteTile(c, p, items[i], i)
 						}
@@ -749,7 +691,7 @@ func (a *App) favoriteTile(c *ui.Context, p palette, f cardFavorite, idx int) {
 		})
 		// Live preview: heavy HTML sandboxes and tiles beyond the live cap
 		// stay as light placeholders and open on demand, keeping memory low.
-		ui.Column(c).Key("fav-preview:"+f.ID).FillWidth().Padding(0, 12, 0, 12).Children(func() {
+		ui.Column(c).Key("fav-preview:"+f.ID).FillWidth().Grow(1).Justify(ui.Center).Padding(0, 12, 0, 12).Children(func() {
 			if favoriteIsHeavyHTML(f) {
 				a.favoriteHeavyPlaceholder(c, p, f)
 			} else if idx >= favoriteLiveLimit {

@@ -6,14 +6,14 @@ require (
 	github.com/caelyreth/untie v0.5.1
 	github.com/caelyreth/untie/contrib/mygo v0.5.1
 	github.com/coder/websocket v1.8.15
-	github.com/egoist/mygo v0.10.0
+	github.com/ebitengine/purego v0.11.1
+	github.com/egoist/mygo v0.11.1
 	github.com/lobehub/lobe-mygo v0.0.0-20261204063053-301314e86855
 	modernc.org/sqlite v1.64.0
 )
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
-	github.com/ebitengine/purego v0.11.1 // indirect
 	github.com/go-text/typesetting v0.3.5 // indirect
 	github.com/go-typeset/bidi v0.3.1 // indirect
 	github.com/google/uuid v1.6.0 // indirect

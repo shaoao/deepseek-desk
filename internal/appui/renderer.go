@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,7 +32,6 @@ const (
 
 const rendererCacheBudget = 8 << 20 // 8 MiB of decoded bitmaps/parsed data
 const rendererMaxEntries = 16
-const rendererHTMLHeightMax = 1400
 
 type rendererStatus int
 
@@ -565,8 +563,6 @@ func isRendererKind(kind string) bool {
 	return false
 }
 
-type rendererDarkKey struct{}
-
 func rendererReduceMotion(c *ui.Context) bool {
 	return c != nil && c.Preferences().ReduceMotion
 }
@@ -596,15 +592,39 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 	hash := rendererHash(kind, source)
 	st := a.rend.uiState(hash)
 
-	// Unclosed fence while streaming: fixed-height skeleton; no parsing yet.
+	// Unclosed fence while streaming: show the source itself resolving
+	// line by line on the same frontier as every other output, instead of
+	// a skeleton that would flash and then swap for the preview. The
+	// preview, once the fence closes, takes the last source line's clock
+	// (below), so source and preview read as one continuous focus pull.
 	if b.Open {
-		a.rendererSkeleton(c, kind, 168)
+		if strings.TrimSpace(source) == "" {
+			a.rendererSkeleton(c, b, kind, 168)
+			return
+		}
+		pp := paletteForContext(dark)
+		src := ui.Column(c).Key("renderer-streaming:" + kind + ":" + strconv.Itoa(b.SourceLine())).FillWidth().
+			Background(pp.codeBg).Radius(16).Padding(12, 14, 12, 14).Gap(8)
+		if pp.paper {
+			handOutline(src, pp, 16, 0xCA70, handLineNormal)
+		} else {
+			src.Border(1, pp.border)
+		}
+		src.Children(func() {
+			head := ui.Row(c).AlignItems(ui.Center).Gap(7)
+			b.ApplyReveal(head)
+			head.Children(func() {
+				appIcon(c, rendererKindIcon(kind), 13, pp.muted)
+				ui.Text(c, rendererKindLabel(kind)).FontSize(11.5).FontWeight(600).TextColor(pp.muted)
+			})
+			b.Body(c)
+		})
 		return
 	}
 
 	if kind == rendererKindCard {
 		if script, ok := commandCardScript(source); ok {
-			a.renderCommandScriptBlock(c, paletteForContext(dark), script, hash)
+			a.renderCommandScriptBlock(c, paletteForContext(dark), script, hash, b)
 			return
 		}
 	}
@@ -660,7 +680,13 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 				b.Body(c)
 			})
 		} else {
-			ui.Column(c).Key("render-body:" + hash).FillWidth().Children(func() {
+			body := ui.Column(c).Key("render-body:" + hash).FillWidth()
+			// The preview resolves as one block on the last source line's
+			// clock, continuing the focus pull the streaming source was
+			// in when the fence closed. The source view above already
+			// reveals line by line, so it takes no second whole blur.
+			b.ApplyLineReveal(body, len(codeLines(source))-1)
+			body.Children(func() {
 				a.rendererPreview(c, paletteForContext(dark), st, entry, false, hash)
 			})
 		}
@@ -669,7 +695,7 @@ func (a *App) rendererBlock(c *ui.Context, b *markdown.CodeBlockView, kind strin
 
 // renderCommandScriptBlock renders a retired command card as a native shell
 // code block: its commands become real lines with copy and run controls.
-func (a *App) renderCommandScriptBlock(c *ui.Context, p palette, script, hash string) {
+func (a *App) renderCommandScriptBlock(c *ui.Context, p palette, script, hash string, b *markdown.CodeBlockView) {
 	key := codeKey(script)
 	copied := false
 	if last, ok := codeCopyAt.Load(key); ok {
@@ -682,6 +708,9 @@ func (a *App) renderCommandScriptBlock(c *ui.Context, p palette, script, hash st
 	box.Role(ui.RoleGroup)
 	box.Children(func() {
 		head := ui.Row(c).AlignItems(ui.Center).Padding(7, 8, 7, 14).Background(p.codeBg)
+		if b != nil {
+			b.ApplyReveal(head)
+		}
 		head.Children(func() {
 			ui.Text(c, "bash").FontSize(11.5).FontWeight(600).LetterSpacing(0.2).TextColor(p.faint)
 			ui.Spacer(c)
@@ -704,7 +733,9 @@ func (a *App) renderCommandScriptBlock(c *ui.Context, p palette, script, hash st
 			ui.Box(c).Width(1).Height(14).Background(p.border).Margin(2, 3)
 			shellRunButton(c, p, key, script, false)
 		})
-		shellCodeBody(c, p, key, script, false)
+		// The script's lines are derived from the card JSON, not the source
+		// lines, so they take no per-line frontier (nil block).
+		shellCodeBody(c, p, key, script, false, nil)
 		shellRunPanelLatest(c, p, key, shellLineCount(script))
 	})
 }
@@ -786,9 +817,15 @@ func (a *App) rendererMarkCopied(hash string) {
 	a.redraw()
 }
 
-func (a *App) rendererSkeleton(c *ui.Context, kind string, height float32) {
+// rendererSkeleton is only the placeholder for a rich fence with no source
+// yet; once source arrives the streaming source view replaces it. It is
+// static (no shimmer) and resolves on the block's frontier like any block.
+func (a *App) rendererSkeleton(c *ui.Context, b *markdown.CodeBlockView, kind string, height float32) {
 	p := paletteForContext(rendererIsDark(c))
 	body := ui.Column(c).Key("renderer-skeleton:" + kind).FillWidth().Height(height)
+	if b != nil {
+		b.ApplyReveal(body)
+	}
 	rendererCardFrame(body, p, 20).Padding(20).Gap(12)
 	body.Children(func() {
 		for i := 0; i < 3; i++ {
@@ -846,13 +883,13 @@ func truncateRendererSource(s string, max int) string {
 }
 
 func (a *App) rendererLoading(c *ui.Context, p palette, label string, height float32) {
+	// Static placeholder: the preview container's blur resolve is the
+	// transition, so the loading state itself does not breathe or shimmer.
 	ui.Column(c).FillWidth().Height(height).Center().Gap(9).Children(func() {
-		ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-			for i := 0; i < 3; i++ {
-				breathingDot(c, p, 5, 5, time.Duration(i)*150*time.Millisecond, p.muted)
-			}
-		})
-		ui.Text(c, label).FontSize(11.5).TextColor(p.muted)
+		ui.Box(c).Size(6, 6).Radius(3).Background(p.muted)
+		if label != "" {
+			ui.Text(c, label).FontSize(11.5).TextColor(p.muted)
+		}
 	})
 }
 
@@ -1008,9 +1045,8 @@ func (a *App) rendererCanvasOverlay(c *ui.Context, p palette) {
 		r.canvasIdx = len(r.canvasVersions) - 1
 	}
 	ver := r.canvasVersions[r.canvasIdx]
-	wi, hi := a.win.ContentSize()
-	winW, winH := float32(wi), float32(hi)
-	_ = winH
+	wi, _ := a.win.ContentSize()
+	winW := float32(wi)
 	w := clampFloat(r.canvasWidth, 320, winW*0.68)
 	// Left drag handle to resize the canvas.
 	handle := ui.Box(c).Key("canvas-handle").Absolute().Left(winW - w - 3).Top(0).Width(7).Bottom(0).
@@ -1217,15 +1253,6 @@ func decodeBase64PNG(s string) ([]byte, error) {
 		s = s[i+1:]
 	}
 	return base64.StdEncoding.DecodeString(s)
-}
-
-func sortedKeys(m map[int]bool) []int {
-	out := make([]int, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Ints(out)
-	return out
 }
 
 // promptFilePath returns the editable renderer protocol prompt path.

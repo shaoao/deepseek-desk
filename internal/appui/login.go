@@ -77,8 +77,8 @@ func (a *App) loginPane(c *ui.Context, p palette, snap service.Snapshot) {
 	a.lmu.Unlock()
 
 	ui.Column(c).Key("login-pane").Fill().Background(pickColor(p.paper, ui.Transparent, p.bg)).Transition(ui.ElementTransition{
-		Animation: &motionPage, Enter: &ui.Motion{Y: 6, Opacity: 0},
-		Exit: &ui.Motion{Opacity: 0, Scale: 0.985}, ExitDuration: motionPageOut.Duration,
+		Animation: &motionPage, Enter: &ui.Motion{Opacity: 0.06, Blur: blurSigma},
+		Exit: &ui.Motion{Opacity: 0, Blur: blurSigma * 0.7}, ExitDuration: motionPageOut.Duration,
 		Position: true, Size: true,
 	}).Children(func() {
 		// Native drag strip; the traffic lights are drawn by the window over
@@ -97,19 +97,17 @@ func (a *App) loginPane(c *ui.Context, p palette, snap service.Snapshot) {
 		})
 
 		if !ready {
-			ui.Column(c).Grow(1).FillWidth().Center().Gap(12).Children(func() {
-				ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-					breathingDot(c, p, 5, 5, 0, p.muted)
-					breathingDot(c, p, 5, 5, 150*time.Millisecond, p.muted)
-					breathingDot(c, p, 5, 5, 300*time.Millisecond, p.muted)
-				})
+			wait := ui.Column(c).Grow(1).FillWidth().Center().Gap(12)
+			a.revealLine(c, wait, "login-wait", true)
+			wait.Children(func() {
+				staticDot(c, 5, p.muted)
 				ui.Text(c, T("正在打开 DeepSeek 登录页…")).FontSize(13).TextColor(p.muted)
 			})
 			return
 		}
 
 		ui.Column(c).Key("login-web").Grow(1).FillWidth().Background(p.bg).Transition(ui.ElementTransition{
-			Animation: &motionStream, Enter: &ui.Motion{Opacity: 0},
+			Animation: &motionStream, Enter: &ui.Motion{Opacity: 0.06, Blur: blurSigma}, Exit: &ui.Motion{Opacity: 0, Blur: blurSigma * 0.7}, ExitDuration: motionPageOut.Duration,
 			Position: true, Size: true,
 		}).Children(func() {
 			ui.WebView(c, web).Fill()

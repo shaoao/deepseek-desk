@@ -22,7 +22,7 @@ import (
 )
 
 // Version is DeepMac's build version.
-const Version = "0.6.85"
+const Version = "0.6.86"
 
 // App owns the native UI state and the WebKit login/bridge window.
 type App struct {
@@ -75,6 +75,10 @@ type App struct {
 	// streamed reasoning fragment, so reasoning never shares a queue with
 	// the answer body.
 	thinkRevealSessions map[string]*revealSession
+	// lineRevealSeen records when a non-markdown output line (tool step,
+	// status, stats, follow-up) first appeared, so its blur-in runs once
+	// and never restarts on redraw or virtualized remount.
+	lineRevealSeen map[string]time.Time
 	mdRefMapCache       map[string]mdRefMapEntry
 	settingsOpen        bool
 	settingsScroll      ui.ScrollState
@@ -1322,8 +1326,6 @@ const demoIncompleteAnswer = "下面是一段逐帧动画的核心代码：\n\n`
 func (a *App) logf(format string, args ...any) {
 	log.Printf("[deepmac] "+format, args...)
 }
-
-var _ = time.Now
 
 // wireFileDrop listens for files dropped from Finder onto the window.
 func (a *App) wireFileDrop(win *mygo.Window) {

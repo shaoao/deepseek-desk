@@ -859,10 +859,10 @@ func (a *App) usageBody(c *ui.Context, p palette, m model.Message, snap service.
 	u := usageBreakdownFor(m, snap)
 	if u == nil {
 		if m.Status == model.StatusStream {
-			ui.Row(c).Gap(7).AlignItems(ui.Center).Padding(4, 2).Children(func() {
-				for i := 0; i < 3; i++ {
-					breathingDot(c, p, 4, 4, time.Duration(i)*150*time.Millisecond, p.muted)
-				}
+			row := ui.Row(c).Gap(7).AlignItems(ui.Center).Padding(4, 2)
+			a.revealLine(c, row, "usage-wait:"+m.ID, true)
+			row.Children(func() {
+				staticDot(c, 4, p.muted)
 				ui.Text(c, T("正在统计本轮用量…")).FontSize(12.5).TextColor(p.muted)
 			})
 		} else {
@@ -957,5 +957,3 @@ func usageNoticeRow(c *ui.Context, p palette, n model.UsageNotice) {
 	}
 	ui.Text(c, b.String()).FontSize(11.5).LineHeight(1.55).TextColor(p.muted)
 }
-
-var _ = strconv.Itoa

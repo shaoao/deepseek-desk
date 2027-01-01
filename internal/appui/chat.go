@@ -183,7 +183,7 @@ func (a *App) updateResponsiveLayout() {
 }
 
 // appShell is the native chat page: sidebar + conversation + floating
-// controls. It enters with a fade and subtle scale after login.
+// controls. After login it resolves in place from soft blur, like output.
 func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	a.updateResponsiveLayout()
 	root := ui.Column(c).Key("app-ui").Fill()
@@ -192,8 +192,8 @@ func (a *App) appShell(c *ui.Context, p palette, snap service.Snapshot) {
 	}
 	if !a.bootPaint {
 		root.Transition(ui.ElementTransition{
-			Animation: &motionPage, Enter: &ui.Motion{Opacity: 0, Scale: 0.985},
-			Exit: &ui.Motion{Opacity: 0}, ExitDuration: motionPageOut.Duration,
+			Animation: &motionPage, Enter: &ui.Motion{Opacity: 0.06, Blur: blurSigma},
+			Exit: &ui.Motion{Opacity: 0, Blur: blurSigma * 0.7}, ExitDuration: motionPageOut.Duration,
 			Position: true, Size: true,
 		})
 	}
@@ -498,9 +498,7 @@ func (a *App) sidebar(c *ui.Context, p palette, snap service.Snapshot) {
 										a.sessionRow(c, p, snap, *e.sess, selT)
 									case sideEntryMore:
 										ui.Row(c).Key("side-more").Height(sideMoreH).FillWidth().Center().Gap(5).Children(func() {
-											for i := 0; i < 3; i++ {
-												breathingDot(c, p, 4, 4, time.Duration(i)*150*time.Millisecond, p.faint)
-											}
+											staticDot(c, 4, p.faint)
 										})
 									}
 								}
@@ -1592,9 +1590,9 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 	} else {
 		a.list.FollowAnimation = &ui.Smooth
 	}
-	// Session switch: a critically-damped spring rises the transcript 10 pt
-	// into place while fading in. Only opacity and position animate; the old
-	// view is dropped immediately so two full transcripts never mount at once.
+	// Session switch: the transcript resolves in place on blurEase — opacity
+	// only, no rise. The old view is dropped immediately so two full
+	// transcripts never mount at once.
 	wrap := ui.Box(c).Key("transcript-wrap").Grow(1).FillWidth().Clip()
 	wrap.Children(func() {
 		viewCol := ui.Column(c).Key("view:" + snap.CurrentID).Fill().AlignItems(ui.Center)
@@ -1604,17 +1602,17 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 		}
 		if !a.bootPaint && snap.CurrentID != a.transcriptPoseID {
 			// First build of a switched transcript: place it at the enter
-			// offset/fade and ask for one more build. That second build
-			// retargets the pose home and the spring then runs in paint-only
-			// frames, so switching never rebuilds the whole transcript (or the
+			// fade and ask for one more build. That second build retargets
+			// the pose home and the resolve then runs in paint-only frames,
+			// so switching never rebuilds the whole transcript (or the
 			// sidebar behind it) on every animation frame.
 			a.transcriptPoseID = snap.CurrentID
 			a.transcriptPoseArmed = true
-			viewCol.AnimatePose(ui.Pose{Y: 4, Fade: 1}, ui.Animation{Duration: 320 * time.Millisecond, Ease: ui.EaseOut})
+			viewCol.AnimatePose(ui.Pose{Fade: 1}, motionSession)
 			c.Invalidate()
 		} else if a.transcriptPoseArmed && !a.bootPaint {
 			a.transcriptPoseArmed = false
-			viewCol.AnimatePose(ui.Pose{}, ui.Animation{Duration: 320 * time.Millisecond, Ease: ui.EaseOut})
+			viewCol.AnimatePose(ui.Pose{}, motionSession)
 		}
 		if jumpSameSession && !a.bootPaint {
 			a.jumpPoseStage = 1
@@ -1622,10 +1620,10 @@ func (a *App) transcript(c *ui.Context, p palette, snap service.Snapshot) {
 		switch a.jumpPoseStage {
 		case 1:
 			// First frame after the jump: land invisibly on the target and ask
-			// for one more build, then let the spring rise/fade in paint-only
-			// frames. No hard visual cut hits the eye.
+			// for one more build, then resolve in place in paint-only frames.
+			// No hard visual cut hits the eye.
 			a.jumpPoseStage = 2
-			viewCol.AnimatePose(ui.Pose{Y: 8, Fade: 1}, ui.Animation{Duration: time.Millisecond, Ease: ui.Linear})
+			viewCol.AnimatePose(ui.Pose{Fade: 1}, ui.Animation{Duration: time.Millisecond, Ease: ui.Linear})
 			c.Invalidate()
 		case 2:
 			a.jumpPoseStage = 0
@@ -1739,9 +1737,9 @@ func (a *App) banner(c *ui.Context, p palette, kind, text, action string) {
 	}
 	ui.Column(c).Key("banner-wrap").FillWidth().Padding(2, 20, 0, 20).AlignItems(ui.Center).Children(func() {
 		row := ui.Row(c).Key("banner:"+kind+":"+text).Transition(ui.ElementTransition{
-			Duration: 220 * time.Millisecond, Ease: ui.EaseOut,
-			Enter:        &ui.Motion{Y: -10, Opacity: 0},
-			Exit:         &ui.Motion{Y: -8, Opacity: 0},
+			Duration: 340 * time.Millisecond, Ease: blurEase,
+			Enter:        &ui.Motion{Opacity: 0.06, Blur: blurSigma},
+			Exit:         &ui.Motion{Opacity: 0, Blur: blurSigma * 0.7},
 			ExitDuration: 130 * time.Millisecond,
 			Position:     true, Size: true,
 		}).MaxWidth(620).Radius(14).Padding(8, 10, 8, 13).Gap(9).AlignItems(ui.Center)
@@ -1950,8 +1948,8 @@ func (a *App) welcome(c *ui.Context, p palette, snap service.Snapshot) {
 	col := ui.Column(c).Key("welcome").Grow(1).FillWidth().Center().Padding(0, 24)
 	if !a.bootPaint {
 		col.Transition(ui.ElementTransition{
-			Animation: &motionPage, Enter: &ui.Motion{Y: 8, Opacity: 0},
-			Exit: &ui.Motion{Opacity: 0, Y: -6}, ExitDuration: motionPageOut.Duration,
+			Animation: &motionPage, Enter: &ui.Motion{Opacity: 0.06, Blur: blurSigma},
+			Exit: &ui.Motion{Opacity: 0, Blur: blurSigma * 0.7}, ExitDuration: motionPageOut.Duration,
 			Position: true, Size: true,
 		})
 	}
@@ -2397,8 +2395,7 @@ func (a *App) scrollToEndButton(c *ui.Context, p palette, snap service.Snapshot)
 		bgTarget = p.surfaceHov
 	}
 	bg := btn.AnimateColor("end-bg", bgTarget, motionHover)
-	bd := btn.Border(1, p.borderStrong)
-	_ = bd
+	btn.Border(1, p.borderStrong)
 	if p.paper {
 		btn.Background(p.surface)
 		handOutline(btn, p, 17, 0xE0D, handLineNormal)

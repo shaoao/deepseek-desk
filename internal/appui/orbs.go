@@ -4,8 +4,6 @@ import (
 	"math"
 	"sort"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 )
 
 // The thinking indicator is a faithful port of the "solving" state from
@@ -175,36 +173,3 @@ func orbSolvingFrame(size, t float64) []orbDot {
 	return dots
 }
 
-// thinkingOrb paints the animated dotted orb. It requests animation frames
-// only while the element is actually painted, and falls back to a static
-// representative frame when the system asks for reduced motion.
-func thinkingOrb(c *ui.Context, p palette, size float32, reduce bool) {
-	ui.Box(c).Key("think-orb").Size(size, size).Draw(func(pt *ui.Painter, r ui.Rect) {
-		t := 0.6
-		if !reduce {
-			pt.After(16 * time.Millisecond)
-			t = time.Since(orbClock).Seconds() * 1.95
-		}
-		dots := orbSolvingFrame(float64(size), t)
-		scale := float64(r.W) / float64(size)
-		for _, d := range dots {
-			if d.alpha < 0.02 {
-				continue
-			}
-			a := float32(1 - d.white)
-			if a < 0 {
-				a = 0
-			}
-			if a > 1 {
-				a = 1
-			}
-			rr := float32(d.r) * float32(scale)
-			pt.Fill(ui.Rect{
-				X: r.X + float32(d.x)*float32(scale) - rr,
-				Y: r.Y + float32(d.y)*float32(scale) - rr,
-				W: 2 * rr,
-				H: 2 * rr,
-			}, p.text.Alpha(a), rr)
-		}
-	})
-}

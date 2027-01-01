@@ -41,6 +41,12 @@ func (st *viewState) table(c *ui.Context, i int, base spanStyle) ui.Element {
 	d := st.doc
 	th := &st.th
 	b := d.Block(i)
+	// A table reveals by rows: each row element takes the frontier's
+	// opacity and blur as one piece, borders and background included.
+	// Cell spans are therefore built crisp, or the text would blur twice.
+	savedLook := st.look
+	st.look = nil
+	defer func() { st.look = savedLook }()
 	if st.tables == nil {
 		st.tables = map[int]*tableState{}
 	}
@@ -132,10 +138,8 @@ func (st *viewState) table(c *ui.Context, i int, base spanStyle) ui.Element {
 							rowEl.BorderWidth(1, 0, 0, 0).BorderColor(th.TableBorder)
 						}
 					}
-					if st.look != nil && b.Open {
-						if look := st.look(row.Start); look.alpha < 1 {
-							rowEl.Opacity(look.blockAlpha())
-						}
+					if savedLook != nil {
+						savedLook(row.Start).apply(rowEl)
 					}
 					header := row.Header
 					rowEl.Children(func() {

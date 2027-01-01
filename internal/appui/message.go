@@ -328,7 +328,7 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 
 			renderBody := func() {
 				if trace {
-					a.renderTrace(c, p, snap, m, live, hasText, rowKey)
+					a.renderTrace(c, p, snap, m, live, hasText, rowKey, "main")
 				}
 				if hasText {
 					a.mdRefMsg = m
@@ -404,7 +404,7 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 				src := model.VisibleAssistantText(view.Text(), false)
 				hasPrevText := hasVisibleText(src)
 				if hasTrace(*view) {
-					a.renderTrace(c, p, snap, *view, false, hasPrevText, rowKey)
+					a.renderTrace(c, p, snap, *view, false, hasPrevText, rowKey, "main")
 				}
 				if hasPrevText {
 					a.mdRefMsg = *view
@@ -433,9 +433,9 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 			}
 			// The outer container keeps one identity across versions so the
 			// answer's top edge never moves. The page node keeps a stable key
-			// too: its opacity fades the old content out completely first, and
-			// only then is the new version swapped in and faded back up, so the
-			// two answers never overlap on screen.
+			// too: it blurs and fades the old content out completely first, and
+			// only then is the new version swapped in and resolved back to
+			// sharp, so the two answers never overlap on screen.
 			ui.Column(c).Key("ansv:" + m.ID).FillWidth().Gap(9).Children(func() {
 				page := ui.Column(c).Key("ansv-page:" + m.ID).FillWidth().Gap(9)
 				target := float32(1)
@@ -444,7 +444,11 @@ func (a *App) renderAssistant(c *ui.Context, p palette, snap service.Snapshot, m
 					target = 0
 					anim = motionCrossfadeOut
 				}
-				page.Opacity(page.AnimateTo("ver-fade", target, anim))
+				v := page.AnimateTo("ver-fade", target, anim)
+				page.Opacity(0.06 + 0.94*v)
+				if v < 0.999 {
+					page.Blur(blurSigma * (1 - v))
+				}
 				page.Children(func() {
 					if latest {
 						renderBody()
@@ -862,10 +866,11 @@ func organizingState(snap service.Snapshot, live, hasText, trace bool) string {
 	}
 }
 
-// organizingLine is the small inline status line under an answer: wave dots
-// (or a memory glyph) plus softly breathing text. It carries the whole memory
-// lifecycle — 正在读取记忆 / 正在整理记忆 / 已记住 N 条 — and otherwise reads
-// 正在梳理回答, so no separate toast or notice row is needed.
+// organizingLine is the small inline status line under an answer: a static
+// dot (or a memory glyph) plus one line of text that blurs in once, in the
+// same language as streamed output — no shimmer sweep, no breathing. It
+// carries the whole memory lifecycle — 正在读取记忆 / 正在整理记忆 / 已记住
+// N 条 — and otherwise reads 正在梳理回答, so no separate toast is needed.
 func (a *App) organizingLine(c *ui.Context, p palette, snap service.Snapshot, m model.Message, hasText, trace, live bool) {
 	if !live && trace {
 		// The thinking trace already hosts the memory status.
@@ -881,20 +886,10 @@ func (a *App) organizingLine(c *ui.Context, p palette, snap service.Snapshot, m 
 		return
 	}
 	memory := state == "reading" || state == "writing" || state == "remembered"
-	reduce := rendererReduceMotion(c)
 	row := ui.Row(c).Key("org:" + m.ID).AlignItems(ui.Center).Gap(6).Height(22).IgnoreInput(true)
-	if working && !reduce {
-		// Only active memory work breathes; the final "已记住 N 条" notice
-		// stays still. A forever Keyframes here rebuilt the entire window
-		// every frame for the whole notice TTL, stuttering unrelated motion
-		// such as the sidebar selection pill.
-		v := row.Keyframes("org-pulse", breathingFrames, ui.KeyframeOptions{
-			Repeat: ui.RepeatForever, NonMotion: true,
-		})
-		row.Opacity(0.78 + 0.22*v)
-	} else {
-		row.Opacity(0.92)
-	}
+	// Each wording variant blurs in once when it first appears; the line
+	// then rests. History (a remembered notice on an old turn) is crisp.
+	a.revealLine(c, row, "org:"+m.ID+":"+state+":"+label, live || working || recentStreamEnd(snap, m))
 	row.Children(func() {
 		if memory {
 			if p.paper && state == "remembered" {
@@ -904,80 +899,18 @@ func (a *App) organizingLine(c *ui.Context, p palette, snap service.Snapshot, m 
 				appIcon(c, iconMemory, 12, p.accent.Alpha(0.9))
 			}
 			if working {
-				breathingDot(c, p, 4, 4, 0, p.accent)
+				staticDot(c, 4, p.accent)
 			}
-		} else if p.paper {
-			// Tiny pencil scribbling a line — the hand-drawn "thinking" state.
-			handThinkingDoodle(c, p, 24, reduce)
 		} else {
-			// Dotted thinking orb (thinking-orbs "solving" state) replaces the
-			// three breathing dots as the leading animation.
-			thinkingOrb(c, p, 20, reduce)
+			staticDot(c, 5, p.muted)
 		}
-		if !memory && !reduce {
-			shimmeringStatusText(c, p, label)
-		} else {
-			ui.Text(c, label).FontSize(11.5).FontWeight(520).LetterSpacing(0.2).
-				LineHeight(1).TextColor(p.muted).MaxLines(1)
-		}
+		ui.Text(c, label).FontSize(11.5).FontWeight(520).LetterSpacing(0.2).
+			LineHeight(1).TextColor(p.muted).MaxLines(1)
 	})
 	// Re-render periodically so the wording cycles while waiting.
 	if live {
 		c.After(2600 * time.Millisecond)
 	}
-}
-
-// shimmerFrames sweeps a soft highlight left→right in 2 s, then rests for a
-// beat before repeating, so the status line feels alive without demanding
-// attention.
-var shimmerFrames = func() []ui.Keyframe {
-	frames := make([]ui.Keyframe, 0, 13)
-	for i := 0; i <= 10; i++ {
-		frames = append(frames, ui.Keyframe{
-			At:    time.Duration(i) * 190 * time.Millisecond,
-			Value: float32(i) / 10,
-		})
-	}
-	frames = append(frames, ui.Keyframe{At: 2800 * time.Millisecond, Value: 1})
-	return frames
-}()
-
-// shimmeringStatusText draws the quiet "正在梳理回答" label with a subtle
-// light band travelling across the glyphs. The base text stays muted; a second
-// copy in the primary ink colour is revealed only through a moving gradient
-// mask, so the sweep reads as a glint on the same text and never changes the
-// baseline or width.
-func shimmeringStatusText(c *ui.Context, p palette, label string) {
-	// "正在梳理回答" is always six full-width glyphs at 11.5 pt + 0.2 tracking.
-	const boxW, boxH = float32(73), float32(14)
-	box := ui.Box(c).Key("org-status-shimmer").Width(boxW).Height(boxH).Clip().IgnoreInput(true)
-	box.Children(func() {
-		ui.Text(c, label).FontSize(11.5).FontWeight(520).LetterSpacing(0.2).
-			LineHeight(1).TextColor(p.muted).MaxLines(1)
-		shine := ui.Box(c).Key("org-status-shine").Absolute().Left(0).Top(0).
-			Width(boxW).Height(boxH).IgnoreInput(true)
-		v := shine.Keyframes("org-status-sweep", shimmerFrames, ui.KeyframeOptions{
-			Repeat: ui.RepeatForever,
-		})
-		center := -0.24 + 1.48*v
-		a := clamp01(center - 0.17)
-		b := clamp01(center)
-		d := clamp01(center + 0.17)
-		shine.MaskLinearGradient(ui.LinearGradient{
-			Angle: 90,
-			Stops: []ui.GradientStop{
-				{Color: ui.RGBA(0, 0, 0, 0), At: 0},
-				{Color: ui.RGBA(0, 0, 0, 0), At: a},
-				{Color: ui.RGBA(0, 0, 0, 0.62), At: b},
-				{Color: ui.RGBA(0, 0, 0, 0), At: d},
-				{Color: ui.RGBA(0, 0, 0, 0), At: 1},
-			},
-		})
-		shine.Children(func() {
-			ui.Text(c, label).FontSize(11.5).FontWeight(520).LetterSpacing(0.2).
-				LineHeight(1).TextColor(p.text).MaxLines(1)
-		})
-	})
 }
 
 type statAnimState struct {
@@ -1365,7 +1298,9 @@ func (a *App) renderStats(c *ui.Context, p palette, snap service.Snapshot, m mod
 		return
 	}
 
-	ui.Row(c).Key("stats:" + m.ID).AlignItems(ui.Center).Gap(6).Height(18).Children(func() {
+	statsRow := ui.Row(c).Key("stats:" + m.ID).AlignItems(ui.Center).Gap(6).Height(18)
+	a.revealLine(c, statsRow, "stats:"+m.ID, live || recentStreamEnd(snap, m))
+	statsRow.Children(func() {
 		appIcon(c, iconPencil, 11, p.muted)
 		first := true
 		sep := func() {
@@ -1456,11 +1391,10 @@ func (a *App) copyButton(c *ui.Context, p palette, m model.Message) {
 	}
 }
 
-var _ = fmt.Sprintf
-
 // renderFollowups draws up to three clickable next-step chips under a
 // completed answer. Chips wrap into rows based on an estimated text width,
-// enter with a short stagger, and on click flash into an accent state for a
+// blur in with a short stagger when the turn just finished (history is
+// crisp), and on click flash into an accent state for a
 // beat before sending so the tap has visible, interruptible feedback.
 func (a *App) renderFollowups(c *ui.Context, p palette, snap service.Snapshot, msgID string, sugs []string, rowKey int) {
 	if len(sugs) == 0 {
@@ -1473,9 +1407,13 @@ func (a *App) renderFollowups(c *ui.Context, p palette, snap service.Snapshot, m
 	if avail < 280 {
 		avail = 280
 	}
+	animate := snap.StreamEndID == msgID && !snap.StreamEndedAt.IsZero() &&
+		time.Since(snap.StreamEndedAt) < 10*time.Second
 	ui.Column(c).Key(fmt.Sprintf("followups:%s:%d", msgID, rowKey)).FillWidth().Gap(8).
 		Margin(6, 0, 2, 0).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+		hdr := ui.Row(c).AlignItems(ui.Center).Gap(6)
+		a.revealLine(c, hdr, "followups-hdr:"+msgID, animate)
+		hdr.Children(func() {
 			appIcon(c, iconSpark, 12, p.accent)
 			ui.Text(c, T("继续追问")).FontSize(11.5).FontWeight(580).LetterSpacing(0.2).TextColor(p.muted)
 		})
@@ -1490,7 +1428,7 @@ func (a *App) renderFollowups(c *ui.Context, p palette, snap service.Snapshot, m
 			idxs := curIdx
 			ui.Row(c).FillWidth().Gap(8).Children(func() {
 				for j := range row {
-					a.renderFollowupChip(c, p, snap, msgID, row[j], idxs[j], rowKey)
+					a.renderFollowupChip(c, p, snap, msgID, row[j], idxs[j], rowKey, animate)
 				}
 			})
 			cur = nil
@@ -1516,20 +1454,18 @@ func (a *App) renderFollowups(c *ui.Context, p palette, snap service.Snapshot, m
 	})
 }
 
-func (a *App) renderFollowupChip(c *ui.Context, p palette, snap service.Snapshot, msgID, text string, idx, rowKey int) {
+func (a *App) renderFollowupChip(c *ui.Context, p palette, snap service.Snapshot, msgID, text string, idx, rowKey int, animate bool) {
 	key := fmt.Sprintf("followup:%d:%s:%d:%s", rowKey, msgID, idx, text)
-	delay := time.Duration(idx) * 55 * time.Millisecond
-	if delay > 165*time.Millisecond {
-		delay = 165 * time.Millisecond
+	delay := time.Duration(idx) * 70 * time.Millisecond
+	if delay > 210*time.Millisecond {
+		delay = 210 * time.Millisecond
 	}
 	picked := a.followupPick == key
 	chip := ui.Row(c).Key("fup-chip:"+key).Height(36).Padding(0, 14).Radius(18).
-		AlignItems(ui.Center).Gap(7).Cursor(ui.CursorPointer).Label(T("追问：") + text).
-		Transition(ui.ElementTransition{
-			Animation: &ui.Animation{Duration: 320 * time.Millisecond, Ease: ui.EaseOut, Delay: delay},
-			Enter:     &ui.Motion{Y: 8, Opacity: 0, Scale: 0.96},
-			Position:  true,
-		})
+		AlignItems(ui.Center).Gap(7).Cursor(ui.CursorPointer).Label(T("追问：") + text)
+	// Blur-in in place, like a streamed line — no rise, no scale. The
+	// press scale below stays: it is interaction feedback, not appearance.
+	a.revealLineDelayed(c, chip, "fup:"+key, delay, animate)
 	hovered, pressed := chip.Hovered(), chip.Pressed()
 	bgT := p.surface
 	borderT := p.border

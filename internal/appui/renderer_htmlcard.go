@@ -441,12 +441,8 @@ func (a *App) renderCardHTML(c *ui.Context, p palette, spec *cardSpec, e *render
 	card := ui.Column(c).Key("card:html:"+e.key+":"+uiKey).FillWidth().
 		Padding(14, 18, 10, 18).Gap(12)
 	rendererCardFrame(card, p, 22).Clip()
-	if !rendererReduceMotion(c) {
-		card.Transition(ui.ElementTransition{
-			Duration: 260 * time.Millisecond, Ease: ui.EaseOut,
-			Enter: &ui.Motion{Opacity: 0, Y: 8},
-		})
-	}
+	// No slide/fade entrance: the preview container resolves from the
+	// frontier blur as one block.
 	bodyH := float32(spec.Height)
 	if snap.contentH > 0 {
 		bodyH = snap.contentH
@@ -485,11 +481,7 @@ func (a *App) renderCardHTML(c *ui.Context, p palette, spec *cardSpec, e *render
 				}
 			default:
 				ui.Column(c).Fill().Center().Children(func() {
-					ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-						for i := 0; i < 3; i++ {
-							breathingDot(c, p, 5, 5, time.Duration(i)*150*time.Millisecond, p.muted)
-						}
-					})
+					ui.Box(c).Size(6, 6).Radius(3).Background(p.muted)
 				})
 			}
 		})

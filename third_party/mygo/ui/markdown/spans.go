@@ -253,7 +253,7 @@ func (sb *spanBuilder) addSpan(text string, src, end int, exact bool, s spanStyl
 	}
 	if look.blurMode {
 		// The painter groups spans by visual line and animates the whole line
-		// together from RevealE (CSS opacity .15 + blur(2px) → crisp),
+		// together from RevealE (nearly invisible and blurred → crisp),
 		// matching the reference's line reveal. Keep the base color unfaded
 		// here: the painter applies the line's opacity to the silhouette.
 		base := sp.Color
@@ -267,7 +267,7 @@ func (sb *spanBuilder) addSpan(text string, src, end int, exact bool, s spanStyl
 		sp.Reveal = true
 		sp.RevealE = look.e
 		sp.RevealBlur = look.blurMax
-		if a := 0.15 + 0.85*look.e; a < 1 {
+		if a := 0.06 + 0.94*look.e; a < 1 {
 			sp.Background = sp.Background.Alpha(a)
 		}
 	} else if !look.clear() {

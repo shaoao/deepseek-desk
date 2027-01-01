@@ -1314,8 +1314,8 @@ func (p *Painter) textShadows(l *text.Layout, x, y float32, color Color, ts text
 			glyphShade := shade
 			if revealing {
 				// One blurred silhouette for the whole visual line, as CSS's
-				// filter: blur() + opacity draws it: opacity .15 and
-				// blur(2px) at entry, resolving to crisp. No sharp fill sits
+				// filter: blur() + opacity draws it: nearly invisible at
+				// entry, resolving uniformly to crisp. No sharp fill sits
 				// underneath, so the frontier stays light instead of a dark
 				// smudge.
 				k := sp.at(g.Cluster)
@@ -1331,7 +1331,7 @@ func (p *Painter) textShadows(l *text.Layout, x, y float32, color Color, ts text
 						sigma = float32(int(sigma/level+0.5)) * level
 					}
 				}
-				a := 0.15 + 0.85*lineE
+				a := 0.06 + 0.94*lineE
 				sh = NewTextShadow(0, 0, sigma*2, base.Alpha(a))
 				glyphShade = text.ShadeOf(base.R, base.G, base.B)
 			} else if sp != nil {

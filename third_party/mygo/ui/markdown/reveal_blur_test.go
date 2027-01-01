@@ -109,7 +109,7 @@ func TestRevealTokenReadiness(t *testing.T) {
 func blurOptions(rs *RevealState) *Options {
 	return &Options{
 		Theme:       mdTestTheme(),
-		Reveal:      &Reveal{Unit: ByWord, Fade: 550 * time.Millisecond, Blur: 4.5, Shadow: 0.6, Stagger: 20 * time.Millisecond, BlurLevels: 10, MaxBacklog: 90, BacklogTail: 36, Drain: 900 * time.Millisecond, MinStagger: 4 * time.Millisecond},
+		Reveal:      &Reveal{Unit: ByWord, Fade: 550 * time.Millisecond, Blur: 4.5, Stagger: 20 * time.Millisecond, BlurLevels: 10, MaxBacklog: 90, BacklogTail: 36, Drain: 900 * time.Millisecond, MinStagger: 4 * time.Millisecond},
 		RevealState: rs,
 	}
 }
@@ -491,5 +491,50 @@ func TestBlurThemeAndResizeMidStream(t *testing.T) {
 	}
 	if !h.tst.HasText("The frontier") {
 		t.Fatalf("already shown words missing after reflow: %v", h.tst.Texts())
+	}
+}
+
+func TestCodeBlockLineReveal(t *testing.T) {
+	rs := NewRevealState("")
+	opts := blurOptions(rs)
+	var got *CodeBlockView
+	opts.CodeBlock = func(c *ui.Context, b *CodeBlockView) {
+		got = b
+		b.Body(c)
+	}
+	src := "```go\nfirst line here\nsecond line here\n```\n"
+	tst := ui.NewTester(func(c *ui.Context) {
+		ui.Column(c).Padding(20).Children(func() {
+			Stream(c, src, opts)
+		})
+	}, 520, 300)
+	tst.Frame()
+	animating := false
+	for i := 0; i < 20 && !animating; i++ {
+		tst.Advance(20 * time.Millisecond)
+		tst.Frame()
+		if got == nil {
+			continue
+		}
+		if e, blur, ok := got.LineReveal(1); ok {
+			if e < 0 || e >= 1 || blur <= 0 {
+				t.Fatalf("line reveal mid-flight = e %v blur %v, want 0<=e<1 and blur>0", e, blur)
+			}
+			animating = true
+		}
+	}
+	if !animating {
+		t.Fatal("code line never reported an in-flight reveal")
+	}
+	if _, _, ok := got.LineReveal(99); ok {
+		t.Fatal("out-of-range code line must not report a reveal")
+	}
+	// Once the frontier settles, lines are crisp and report no reveal.
+	for i := 0; i < 100; i++ {
+		tst.Advance(20 * time.Millisecond)
+		tst.Frame()
+	}
+	if _, _, ok := got.LineReveal(0); ok {
+		t.Fatal("settled code line should be crisp")
 	}
 }

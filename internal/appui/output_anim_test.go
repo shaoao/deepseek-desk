@@ -1,6 +1,7 @@
 package appui
 
 import (
+	"strconv"
 	"testing"
 	"time"
 
@@ -128,7 +129,7 @@ func TestSettingsOutputAnimUI(t *testing.T) {
 		})
 	}, 520, 220)
 	tst.Frame()
-	for _, label := range []string{"输出动画", "模糊前沿", "经典淡入", "关闭"} {
+	for _, label := range []string{"输出动画", "逐行模糊", "经典淡入", "关闭"} {
 		if !tst.HasText(label) {
 			t.Fatalf("settings picker missing %q; texts=%v", label, tst.Texts())
 		}
@@ -155,5 +156,121 @@ func TestSettingsOutputAnimUI(t *testing.T) {
 	tst.Frame()
 	if got := svc.Settings().OutputAnim; got != model.OutputAnimNone {
 		t.Fatalf("clicking 关闭 set %q", got)
+	}
+}
+
+func TestBlurEaseAt(t *testing.T) {
+	if blurEaseAt(0) != 0 || blurEaseAt(1) != 1 || blurEaseAt(-1) != 0 || blurEaseAt(2) != 1 {
+		t.Fatal("blur ease endpoints must clamp to 0 and 1")
+	}
+	prev := float32(0)
+	for i := 1; i < 20; i++ {
+		e := blurEaseAt(float32(i) / 20)
+		if e <= prev || e >= 1 {
+			t.Fatalf("blur ease not monotonic at %d: %v after %v", i, e, prev)
+		}
+		prev = e
+	}
+	// cubic-bezier(.22,.61,.36,1) is well past halfway by its midpoint,
+	// but not as front-loaded as the old .22,1,.36,1 curve.
+	if mid := blurEaseAt(0.5); mid < 0.65 || mid > 0.9 {
+		t.Fatalf("blur ease midpoint = %v, want roughly 0.8", mid)
+	}
+}
+
+// The main window and the mini window hold separate frontiers for the same
+// generation: creating one must not drop or advance the other, while a new
+// generation still prunes both.
+func TestMiniAndMainRevealSessionsCoexist(t *testing.T) {
+	a := &App{}
+	snap := service.Snapshot{CurrentID: "s1", StreamStartedAt: time.Unix(100, 0)}
+	mainKey, miniKey := revealKey(snap, 3), miniRevealKey(snap, 3)
+	if mainKey == miniKey {
+		t.Fatal("mini key must differ from main key")
+	}
+	mainRS := a.revealSessionFor(mainKey, "hello ")
+	miniRS := a.revealSessionFor(miniKey, "hello ")
+	if mainRS == miniRS {
+		t.Fatal("mini must not share the main frontier")
+	}
+	if got := a.revealSessionFor(mainKey, "hello world"); got != mainRS {
+		t.Fatal("creating the mini frontier dropped the main one")
+	}
+	if got := a.revealSessionFor(miniKey, "hello world"); got != miniRS {
+		t.Fatal("reusing the main frontier dropped the mini one")
+	}
+	// Thinking frontiers are surface-scoped the same way.
+	stamp := snap.StreamStartedAt.UnixNano()
+	mainThink := a.thinkRevealFor("main|s1|m1|"+itoa64(stamp), 0, "think ")
+	miniThink := a.thinkRevealFor("mini|s1|m1|"+itoa64(stamp), 0, "think ")
+	if mainThink == miniThink {
+		t.Fatal("mini thinking must not share the main frontier")
+	}
+	if got := a.thinkRevealFor("main|s1|m1|"+itoa64(stamp), 0, "think more"); got != mainThink {
+		t.Fatal("creating mini thinking dropped main thinking")
+	}
+	// A new generation prunes every frontier of the old one.
+	snap.StreamStartedAt = time.Unix(200, 0)
+	a.revealSessionFor(revealKey(snap, 3), "")
+	for _, k := range []string{mainKey, miniKey} {
+		if _, ok := a.revealSessions[k]; ok {
+			t.Fatalf("old generation frontier %q survived", k)
+		}
+	}
+	if len(a.thinkRevealSessions) != 0 {
+		t.Fatal("old generation thinking frontiers survived")
+	}
+}
+
+func itoa64(v int64) string { return strconv.FormatInt(v, 10) }
+
+// A status/tool line records its first appearance once: redraws and
+// remounts return the same instant, history is recorded settled and never
+// animates later, and the map prunes old keys instead of growing forever.
+func TestLineFirstSeenStability(t *testing.T) {
+	a := &App{}
+	now := time.Unix(1000, 0)
+	first := a.lineFirstSeen("search:m1:0", now, 0, true)
+	if !first.Equal(now) {
+		t.Fatalf("first seen = %v, want %v", first, now)
+	}
+	if got := a.lineFirstSeen("search:m1:0", now.Add(time.Minute), 0, true); !got.Equal(first) {
+		t.Fatal("redraw/remount must not restart the blur-in")
+	}
+	// Stagger delay applies only at first sight.
+	if got := a.lineFirstSeen("open:m1:1", now, 140*time.Millisecond, true); !got.Equal(now.Add(140 * time.Millisecond)) {
+		t.Fatalf("staggered first seen = %v", got)
+	}
+	// History is settled on sight and stays settled even if later live.
+	hist := a.lineFirstSeen("stats:old", now, 0, false)
+	if now.Sub(hist) < time.Minute {
+		t.Fatal("history line must be recorded long-settled")
+	}
+	if got := a.lineFirstSeen("stats:old", now.Add(time.Second), 0, true); !got.Equal(hist) {
+		t.Fatal("history line must never animate later")
+	}
+	// Pruning: flooding past the cap drops entries older than two minutes.
+	for i := 0; i < 600; i++ {
+		a.lineFirstSeen("flood:"+itoa64(int64(i)), now, 0, false)
+	}
+	a.lineFirstSeen("fresh", now.Add(3*time.Minute), 0, true)
+	if _, ok := a.lineRevealSeen["stats:old"]; ok {
+		t.Fatal("old first-seen keys must be pruned")
+	}
+}
+
+func TestRecentStreamEnd(t *testing.T) {
+	m := model.Message{ID: "m1"}
+	snap := service.Snapshot{StreamEndID: "m1", StreamEndedAt: time.Now()}
+	if !recentStreamEnd(snap, m) {
+		t.Fatal("just-finished turn should qualify")
+	}
+	snap.StreamEndedAt = time.Now().Add(-time.Minute)
+	if recentStreamEnd(snap, m) {
+		t.Fatal("history must not qualify")
+	}
+	snap.StreamEndedAt = time.Now()
+	if recentStreamEnd(snap, model.Message{ID: "other"}) {
+		t.Fatal("another turn must not qualify")
 	}
 }

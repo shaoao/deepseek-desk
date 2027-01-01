@@ -798,12 +798,8 @@ func (a *App) renderCardPreview(c *ui.Context, p palette, st *rendererUIState, e
 	card := ui.Column(c).Key("card:"+spec.Type+":"+e.key+":"+uiKey).FillWidth().
 		Padding(20, 22, 20, 22).Gap(14)
 	rendererCardFrame(card, p, 22).Clip()
-	if !rendererReduceMotion(c) {
-		card.Transition(ui.ElementTransition{
-			Duration: 260 * time.Millisecond, Ease: ui.EaseOut,
-			Enter: &ui.Motion{Opacity: 0, Y: 8},
-		})
-	}
+	// No slide/fade entrance: the preview container resolves from the
+	// frontier blur as one block.
 	card.Children(func() {
 		switch spec.Type {
 		case "quiz":

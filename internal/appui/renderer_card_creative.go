@@ -138,7 +138,7 @@ func (a *App) renderCardCountdown(c *ui.Context, p palette, st *rendererUIState,
 	if !rendererReduceMotion(c) {
 		hero.Transition(ui.ElementTransition{
 			Animation: &ui.Animation{Duration: 340 * time.Millisecond, Ease: ui.EaseOut},
-			Enter:     &ui.Motion{Opacity: 0, Y: 8, Scale: 0.985},
+			Enter:     &ui.Motion{Opacity: 0},
 			Position:  true,
 		})
 	}
@@ -336,7 +336,7 @@ func (a *App) renderCardPalette(c *ui.Context, p palette, st *rendererUIState, s
 					}
 					tile.Transition(ui.ElementTransition{
 						Animation: &ui.Animation{Duration: 320 * time.Millisecond, Ease: ui.EaseOut, Delay: delay},
-						Enter:     &ui.Motion{Opacity: 0, Y: 8, Scale: 0.98},
+						Enter:     &ui.Motion{Opacity: 0},
 						Position:  true,
 					})
 				}

@@ -147,12 +147,8 @@ func (a *App) renderCardWeather(c *ui.Context, p palette, st *rendererUIState, e
 	} else {
 		card.Border(1, p.border)
 	}
-	if !rendererReduceMotion(c) {
-		card.Transition(ui.ElementTransition{
-			Duration: 260 * time.Millisecond, Ease: ui.EaseOut,
-			Enter: &ui.Motion{Opacity: 0, Y: 8},
-		})
-	}
+	// No slide/fade entrance: the preview container resolves from the
+	// frontier blur as one block.
 	top := ui.RGBA(77, 141, 246, 0.14)
 	if !day || cur.Code >= 3 || cur.Code >= 51 {
 		top = ui.RGBA(110, 125, 160, 0.12)

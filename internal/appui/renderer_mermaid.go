@@ -487,12 +487,8 @@ func (a *App) renderMermaidPreview(c *ui.Context, p palette, st *rendererUIState
 	} else {
 		box.Border(1, p.border)
 	}
-	if !rendererReduceMotion(c) {
-		box.Transition(ui.ElementTransition{
-			Duration: 240 * time.Millisecond, Ease: ui.EaseOut,
-			Enter: &ui.Motion{Opacity: 0, Y: 6},
-		})
-	}
+	// No slide/fade entrance: the preview container resolves from the
+	// frontier blur as one block.
 	box.Draw(func(pt *ui.Painter, r ui.Rect) {
 		bw, bh := im.w, im.h
 		if bw <= 0 || bh <= 0 {

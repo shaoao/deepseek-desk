@@ -410,6 +410,9 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 	box.Role(ui.RoleGroup)
 	box.Children(func() {
 		head := ui.Row(c).AlignItems(ui.Center).Padding(7, 8, 7, 14).Background(p.codeBg)
+		// The header is the block's first line on the frontier: it resolves
+		// from the same blur as the code lines below it.
+		b.ApplyReveal(head)
 		if sticky {
 			// Body code blocks keep their title/actions pinned to the top of
 			// the transcript while the code scrolls, so copy/download stay
@@ -492,13 +495,13 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 			}
 		})
 		if shellLang {
-			shellCodeBody(c, p, key, code, b.Open)
+			shellCodeBody(c, p, key, code, b.Open, b)
 			shellRunPanelLatest(c, p, key, shellLineCount(code))
 		} else if lines := codeLines(code); len(lines) > codeCollapseLines && len(code) > codeCollapseBytes {
 			_, expanded := codeExpanded.Load(key)
 			if expanded {
 				b.Body(c)
-				codeToggleRow(c, p, key, T("收起长代码"), true)
+				codeToggleRow(c, p, key, T("收起长代码"), true, b, len(lines)-1)
 			} else {
 				// Collapsed previews keep the same syntax colours as the
 				// expanded block; only the first codePreviewLines lines are
@@ -511,7 +514,7 @@ func deepmacCodeBlock(c *ui.Context, b *markdown.CodeBlockView, sticky bool) {
 							LineHeight(1.42).TextColor(p.text).NoWrap()
 					})
 				})
-				codeToggleRow(c, p, key, fmt.Sprintf(T("展开全部 · 共 %d 行"), len(lines)), false)
+				codeToggleRow(c, p, key, fmt.Sprintf(T("展开全部 · 共 %d 行"), len(lines)), false, b, len(lines)-1)
 			}
 		} else {
 			b.Body(c)
@@ -528,9 +531,15 @@ func codeLines(code string) []string {
 }
 
 // codeToggleRow is the quiet footer that expands or collapses a long block.
-func codeToggleRow(c *ui.Context, p palette, key, label string, expanded bool) {
+// It sits after the last code line, so it takes that line's frontier look
+// rather than the block's: while the tail is still resolving the footer is
+// soft with it, and once the code is crisp (or historical) so is the footer.
+func codeToggleRow(c *ui.Context, p palette, key, label string, expanded bool, b *markdown.CodeBlockView, lastLine int) {
 	row := ui.Row(c).AlignItems(ui.Center).Justify(ui.Center).Height(30).FillWidth().
 		BorderWidth(1, 0, 0, 0).BorderColor(p.border).Cursor(ui.CursorPointer).Label(label)
+	if b != nil {
+		b.ApplyLineReveal(row, lastLine)
+	}
 	hover := row.AnimateColor("code-toggle-bg", copyHoverColor(row.Hovered(), p), motionHover)
 	row.Background(hover)
 	row.Children(func() {

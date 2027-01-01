@@ -471,11 +471,7 @@ func (a *App) htmlPreviewPane(c *ui.Context, p palette) {
 					// surface is only visible during the short slide-in, so the
 					// WebView never gets resized frame by frame.
 					ui.Column(c).Fill().Background(p.surface).Center().Children(func() {
-						ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
-							for i := 0; i < 3; i++ {
-								breathingDot(c, p, 5, 5, time.Duration(i)*150*time.Millisecond, p.accent)
-							}
-						})
+						ui.Box(c).Size(6, 6).Radius(3).Background(p.accent)
 					})
 				}
 			})

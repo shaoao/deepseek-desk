@@ -38,6 +38,74 @@ func (b *CodeBlockView) SourceLine() int {
 	return lineAt(b.st.doc.Source(), b.st.doc.Block(b.Index).Start)
 }
 
+// lineLook returns how code line k paints on the current reveal frontier.
+// The look is taken at the line's end, so the newest token written on the
+// line fixes its clock and the whole line resolves as one piece.
+func (b *CodeBlockView) lineLook(k int) revealLook {
+	d := b.st.doc
+	if k < 0 || k >= d.LineCount(b.Index) {
+		return revealLook{alpha: 1, e: 1}
+	}
+	line, off := d.Line(b.Index, k)
+	return b.st.revealAt(off + len(line))
+}
+
+// LineReveal returns the eased blur-in progress of code line k and the
+// entry blur it resolves from, for a custom code body that paints its own
+// spans. ok is false when the line is already crisp or the reveal is a
+// plain fade; ApplyLineReveal covers both.
+func (b *CodeBlockView) LineReveal(k int) (e, blur float32, ok bool) {
+	look := b.lineLook(k)
+	if !look.blurMode || look.e >= 1 {
+		return 1, 0, false
+	}
+	return look.e, look.blurMax, true
+}
+
+// ApplyLineReveal paints el with code line k's frontier look: the same
+// opacity and Gaussian blur a visual text line has at that moment.
+func (b *CodeBlockView) ApplyLineReveal(el ui.Element, k int) {
+	b.lineLook(k).apply(el)
+}
+
+// ApplyReveal paints el with the block's frontier look, for a header,
+// frame or rich rendering that stands in for the whole block.
+func (b *CodeBlockView) ApplyReveal(el ui.Element) {
+	b.st.revealAt(b.st.doc.Block(b.Index).Start).apply(el)
+}
+
+// revealSpans returns spans with the frontier look of their code lines
+// applied, firstLine being the code line spans[0] belongs to. The cached
+// highlighted spans are never mutated: while a reveal is active a copy
+// carries the per-line progress, and once it settles the originals return.
+func (b *CodeBlockView) revealSpans(spans []ui.Span, firstLine int) []ui.Span {
+	if b.st.look == nil {
+		return spans
+	}
+	out := make([]ui.Span, len(spans))
+	copy(out, spans)
+	line := firstLine
+	look := b.lineLook(line)
+	for i := range out {
+		if out[i].Text == "\n" {
+			line++
+			look = b.lineLook(line)
+			continue
+		}
+		if look.clear() {
+			continue
+		}
+		if look.blurMode {
+			out[i].Reveal = true
+			out[i].RevealE = look.e
+			out[i].RevealBlur = look.blurMax
+		} else if out[i].Color.A > 0 {
+			out[i].Color = out[i].Color.Alpha(look.alpha)
+		}
+	}
+	return out
+}
+
 // codeState is what a view keeps of a code block: the tokens of its lines
 // and the spans of its chunks of lines, to highlight only what changed.
 type codeState struct {
@@ -106,6 +174,7 @@ func DefaultCodeBlock(c *ui.Context, b *CodeBlockView) ui.Element {
 	box.Role(ui.RoleGroup).Label(codeLabel(b.Language))
 	return box.Children(func() {
 		head := ui.Row(c).AlignItems(ui.Center).Padding(th.em(0.35), th.em(0.4), 0, th.em(th.CodeBlockPadding))
+		b.ApplyReveal(head)
 		head.Children(func() {
 			ui.Text(c, b.Language).FontSize(th.em(0.8)).TextColor(th.Muted).Unselectable()
 			ui.Spacer(c)
@@ -184,7 +253,7 @@ func (b *CodeBlockView) Body(c *ui.Context) ui.Element {
 		col.Children(func() {
 			for k := range cs.chunks {
 				ch := &cs.chunks[k]
-				el := ui.RichText(c, ch.spans...)
+				el := ui.RichText(c, b.revealSpans(ch.spans, k*chunkLines)...)
 				if !st.o.WrapCode {
 					el.NoWrap()
 				}
@@ -226,7 +295,7 @@ func (b *CodeBlockView) PreviewSpans(maxLines, maxRunes int) []ui.Span {
 	}
 	key := kb.String()
 	if cs.pvKey == key && cs.pvSpans != nil {
-		return cs.pvSpans
+		return b.revealSpans(cs.pvSpans, 0)
 	}
 	ct := th.CodeColors
 	spans := make([]ui.Span, 0, n*6)
@@ -281,7 +350,7 @@ func (b *CodeBlockView) PreviewSpans(maxLines, maxRunes int) []ui.Span {
 		spans = append(spans, ui.Span{Text: " "})
 	}
 	cs.pvKey, cs.pvSpans = key, spans
-	return spans
+	return b.revealSpans(spans, 0)
 }
 
 // highlight tokenizes the lines of code block i that changed, and makes

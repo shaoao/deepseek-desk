@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -132,7 +133,10 @@ func thinkTail(s string, maxRunes int) (string, bool) {
 	return s[cut:], true
 }
 
-func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m model.Message, live, hasAnswer bool, rowKey int) {
+// renderTrace draws the reasoning trace. surface ("main" or "mini") keeps
+// each window's thinking frontier independent, so the mini reader never
+// advances or replays the main window's queue.
+func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m model.Message, live, hasAnswer bool, rowKey int, surface string) {
 	frags := m.Fragments
 	id := m.ID
 	seconds := traceSeconds(frags)
@@ -171,7 +175,7 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 				appIcon(c, iconSpark, 14, p.muted)
 				ui.Text(c, label).FontSize(12.5).FontWeight(560).TextColor(p.muted)
 				if liveThinking {
-					breathingDot(c, p, 4, 4, 0, p.muted)
+					staticDot(c, 4, p.muted)
 				}
 				chev := appIcon(c, iconChevron, 12, p.faint)
 				rotTarget := float32(0)
@@ -260,9 +264,11 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 					if label, working := a.memoryTraceLabel(snap, m, live); label != "" {
 						memLabel, memWorking := label, working
 						railBlock("mem:"+id, memWorking, "", func() {
-							ui.Row(c).Key("mem-act:" + id).AlignItems(ui.Center).Gap(6).IgnoreInput(true).Children(func() {
+							row := ui.Row(c).Key("mem-act:" + id).AlignItems(ui.Center).Gap(6).IgnoreInput(true)
+							a.revealLine(c, row, "mem:"+surface+":"+id+":"+memLabel, live || memWorking || recentStreamEnd(snap, m))
+							row.Children(func() {
 								if memWorking {
-									breathingDot(c, p, 4, 4, 0, p.accent)
+									staticDot(c, 4, p.accent)
 								}
 								ui.Text(c, memLabel).FontSize(12).FontWeight(520).TextColor(p.muted)
 							})
@@ -312,7 +318,7 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 								a.mdRefMsg = m
 								a.mdCtx = c
 								a.mdThink.Reveal = outputReveal(snap.Settings)
-								thinkGen := fmt.Sprintf("%s|%s|%d", snap.CurrentID, id, snap.StreamStartedAt.UnixNano())
+								thinkGen := fmt.Sprintf("%s|%s|%s|%d", surface, snap.CurrentID, id, snap.StreamStartedAt.UnixNano())
 								thinkKey := fmt.Sprintf("%s|%d", thinkGen, fi)
 								var thinkRS *markdown.RevealState
 								if live && outputAnimEnabled(snap.Settings) {
@@ -349,13 +355,13 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 							}
 							fi, count, pagesCopy, wipFlag := i, j-i, pages, wip && len(pages) == 0
 							railBlock(fmt.Sprintf("open-%s-%d", id, fi), false, "page", func() {
-								a.renderOpenPages(c, p, m, count, pagesCopy, wipFlag)
+								a.renderOpenPages(c, p, m, fi, count, pagesCopy, wipFlag, live, surface)
 							})
 							i = j - 1
 						case f.IsTool():
-							ff := f
+							ff, fi := f, i
 							railBlock(fmt.Sprintf("tool-%s-%d", id, i), live && strings.EqualFold(ff.Status, "WIP"), "search", func() {
-								a.renderSearchStep(c, p, m, ff)
+								a.renderSearchStep(c, p, m, fi, ff, live, surface)
 							})
 						}
 					}
@@ -372,11 +378,13 @@ func (a *App) renderTrace(c *ui.Context, p palette, snap service.Snapshot, m mod
 
 // renderSearchStep draws one search step row: magnifier, localized label and
 // up to six site icons (with a +N chip for the rest). The whole row is
-// clickable and slides open the search results panel on the right.
-func (a *App) renderSearchStep(c *ui.Context, p palette, m model.Message, f model.Fragment) {
+// clickable and opens the search results panel on the right. A live step
+// blurs in once as a single line; history renders crisp.
+func (a *App) renderSearchStep(c *ui.Context, p palette, m model.Message, fi int, f model.Fragment, live bool, surface string) {
 	label := searchLabel(f)
 	wip := strings.EqualFold(f.Status, "WIP") && len(f.Results) == 0
 	row := ui.Row(c).Gap(7).AlignItems(ui.Center).Padding(2, 0).Radius(8)
+	a.revealLine(c, row, fmt.Sprintf("search:%s:%s:%d:%s:%d", surface, m.ID, fi, f.Status, len(f.Results)), live)
 	if len(f.Results) > 0 {
 		items := append([]model.SearchResult(nil), f.Results...)
 		row.Cursor(ui.CursorPointer).Label(label + T("，点击查看搜索结果")).
@@ -386,7 +394,7 @@ func (a *App) renderSearchStep(c *ui.Context, p palette, m model.Message, f mode
 	row.Children(func() {
 		ui.Text(c, label).FontSize(12.5).FontWeight(500).TextColor(p.muted).MaxLines(1)
 		if wip {
-			breathingDot(c, p, 4, 4, 0, p.muted)
+			staticDot(c, 4, p.muted)
 			return
 		}
 		// Distinct sites, in result order.
@@ -422,9 +430,11 @@ func (a *App) renderSearchStep(c *ui.Context, p palette, m model.Message, f mode
 func hoveredRow(row ui.Element) bool { return row.Hovered() }
 
 // renderOpenPages draws one "opened N pages" step and its clickable titles.
-func (a *App) renderOpenPages(c *ui.Context, p palette, m model.Message, n int, pages []model.SearchResult, wip bool) {
+// The header and each title blur in as successive lines while live.
+func (a *App) renderOpenPages(c *ui.Context, p palette, m model.Message, fi, n int, pages []model.SearchResult, wip, live bool, surface string) {
 	ui.Column(c).Gap(5).Children(func() {
 		hdr := ui.Row(c).Gap(7).AlignItems(ui.Center).Padding(2, 0).Radius(8)
+		a.revealLine(c, hdr, fmt.Sprintf("open:%s:%s:%d:%d:%v", surface, m.ID, fi, n, wip), live)
 		if len(pages) > 0 {
 			items := append([]model.SearchResult(nil), pages...)
 			hdr.Cursor(ui.CursorPointer).Label(T("浏览的页面，点击查看搜索结果")).
@@ -434,17 +444,18 @@ func (a *App) renderOpenPages(c *ui.Context, p palette, m model.Message, n int, 
 		hdr.Children(func() {
 			ui.Text(c, openPagesLabel(n, wip)).FontSize(12.5).FontWeight(500).TextColor(p.muted)
 			if wip {
-				breathingDot(c, p, 4, 4, 0, p.muted)
+				staticDot(c, 4, p.muted)
 			}
 		})
 		if len(pages) == 0 {
 			return
 		}
 		ui.Column(c).Gap(3).Children(func() {
-			for _, r := range pages {
+			for pi, r := range pages {
 				r := r
 				link := safeExternalURL(r.URL)
 				row := ui.Row(c).AlignItems(ui.Center).Gap(4).Clip()
+				a.revealLineDelayed(c, row, fmt.Sprintf("open-title:%s:%s:%d:%d:%s", surface, m.ID, fi, pi, r.URL), time.Duration(pi)*70*time.Millisecond, live)
 				if link != "" {
 					row.Cursor(ui.CursorPointer).Label(T("打开：") + r.Title).OnClick(func() {
 						c.OpenURL(link)

@@ -10,7 +10,6 @@ import (
 	"runtime/debug"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -261,12 +260,8 @@ func (a *App) renderChartPreview(c *ui.Context, p palette, st *rendererUIState, 
 
 	card := ui.Column(c).Key("chart-card:"+e.key+":"+uiKey).FillWidth().Padding(18, 20, 14, 20).Gap(10)
 	rendererCardFrame(card, p, 20)
-	if !rendererReduceMotion(c) {
-		card.Transition(ui.ElementTransition{
-			Duration: 260 * time.Millisecond, Ease: ui.EaseOut,
-			Enter: &ui.Motion{Opacity: 0, Y: 8},
-		})
-	}
+	// No slide/fade entrance: the preview container resolves from the
+	// frontier blur as one block.
 	card.Children(func() {
 		// Quiet header: title on the left, segmented type switcher on the right.
 		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(10).Children(func() {
@@ -640,12 +635,11 @@ func smoothLinePath(xs, ys []float32, closeToY *float32) ui.Path {
 	path.MoveTo(xs[0], ys[0])
 	for i := 0; i < n-1; i++ {
 		dx := (xs[i+1] - xs[i]) / 3
-		var y0, y3 float32 = ys[i], ys[i+1]
+		y3 := ys[i+1]
 		var yPrev float32 = ys[0]
 		if i > 0 {
 			yPrev = ys[i-1]
 		}
-		_ = y0
 		c1y := ys[i] + (y3-yPrev)/6
 		yNext := ys[i+1]
 		if i+2 < n {
@@ -1526,24 +1520,6 @@ func chartHitTest(spec *chartSpec, t string, st *rendererUIState, w, h float32, 
 		}
 		return chartHit{Index: idx, Valid: true}
 	}
-}
-
-func distToSegmentSq(px, py, x0, y0, x1, y1 float32) float32 {
-	dx, dy := x1-x0, y1-y0
-	l2 := dx*dx + dy*dy
-	if l2 == 0 {
-		ex, ey := px-x0, py-y0
-		return ex*ex + ey*ey
-	}
-	t := ((px-x0)*dx + (py-y0)*dy) / l2
-	if t < 0 {
-		t = 0
-	}
-	if t > 1 {
-		t = 1
-	}
-	ex, ey := px-(x0+t*dx), py-(y0+t*dy)
-	return ex*ex + ey*ey
 }
 
 func abs32(v float32) float32 {

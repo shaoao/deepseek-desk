@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/ui/markdown"
 )
 
 const (
@@ -39,6 +40,47 @@ type shellRun struct {
 	Finished  time.Time
 	Cancel    context.CancelFunc
 	lastPush  time.Time
+	// lineAt[i] is when output line i last grew, so the terminal panel can
+	// resolve each line from the same blur as streamed text. A partial
+	// line's clock restarts as more of it arrives, like a text line whose
+	// newest token fixes its clock.
+	lineAt []time.Time
+}
+
+// shellOutputLineCount counts the display lines in output: a trailing
+// newline does not start a new line until more text follows it.
+func shellOutputLineCount(output string) int {
+	if output == "" {
+		return 0
+	}
+	n := strings.Count(output, "\n")
+	if !strings.HasSuffix(output, "\n") {
+		n++
+	}
+	return n
+}
+
+// noteOutputLines records first-growth times for lines that appeared since
+// the last call and restarts the last line's clock. A burst of new lines is
+// staggered backwards from now by blurStagger, keeping at most the last
+// blurBacklogTail of them still resolving, as the text frontier folds a
+// huge backlog instead of animating all of it.
+func (r *shellRun) noteOutputLines(now time.Time) {
+	total := shellOutputLineCount(r.Output)
+	if total == 0 {
+		return
+	}
+	if len(r.lineAt) < total {
+		first := len(r.lineAt)
+		for i := first; i < total; i++ {
+			back := total - 1 - i
+			if back > blurBacklogTail {
+				back = blurBacklogTail
+			}
+			r.lineAt = append(r.lineAt, now.Add(-time.Duration(back)*blurStagger))
+		}
+	}
+	r.lineAt[total-1] = now
 }
 
 const shellFeedbackWindow = 1800 * time.Millisecond
@@ -199,6 +241,7 @@ func startShellRun(app *App, key, code string) {
 			case err != nil && strings.TrimSpace(run.Output) == "":
 				run.Output = err.Error()
 			}
+			run.noteOutputLines(run.Finished)
 			snap = *run
 			finished = true
 		}
@@ -252,6 +295,7 @@ func shellRunFor(key string) (shellRun, bool) {
 		Running: r.Running, Stopped: r.Stopped, TimedOut: r.TimedOut,
 		Output: r.Output, Exit: r.Exit, Err: r.Err, Dur: r.Dur,
 		Truncated: r.Truncated, Started: r.Started, Finished: r.Finished,
+		lineAt: append([]time.Time(nil), r.lineAt...),
 	}, true
 }
 
@@ -318,6 +362,7 @@ func (w *shellWriter) Write(p []byte) (int, error) {
 			run.Output += text
 		}
 		now := time.Now()
+		run.noteOutputLines(now)
 		if now.Sub(run.lastPush) > 60*time.Millisecond {
 			run.lastPush = now
 			push = true
@@ -402,17 +447,27 @@ func shellRunPanel(c *ui.Context, p palette, key string) {
 	ui.Box(c).Height(1).FillWidth().Background(p.hairline)
 	ui.Column(c).FillWidth().Background(p.bg).Padding(9, 14, 12, 14).Gap(8).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
-			if snap.Running {
-				breathingDot(c, p, 6, 6, 0, p.accent)
-				ui.Text(c, T("运行中…")).FontSize(11.5).FontWeight(540).TextColor(p.muted)
-			} else {
-				status, color := shellStatusText(snap, p)
-				appIcon(c, shellStatusIcon(snap), 12, color)
-				ui.Text(c, status).FontSize(11.5).FontWeight(560).TextColor(color)
+			// The status is one output line: a static dot (no breathing)
+			// and label resolving from the same blur as everything else.
+			statusRow := ui.Row(c).AlignItems(ui.Center).Gap(7)
+			statusAt := snap.Started
+			if !snap.Running && !snap.Finished.IsZero() {
+				statusAt = snap.Finished
 			}
-			if !snap.Running && snap.Dur > 0 {
-				ui.Text(c, formatShellDur(snap.Dur)).FontSize(11).TextColor(p.faint)
-			}
+			timedLineReveal(c, statusRow, statusAt)
+			statusRow.Children(func() {
+				if snap.Running {
+					ui.Box(c).Size(6, 6).Radius(3).Background(p.accent).Shrink(0)
+					ui.Text(c, T("运行中…")).FontSize(11.5).FontWeight(540).TextColor(p.muted)
+				} else {
+					status, color := shellStatusText(snap, p)
+					appIcon(c, shellStatusIcon(snap), 12, color)
+					ui.Text(c, status).FontSize(11.5).FontWeight(560).TextColor(color)
+				}
+				if !snap.Running && snap.Dur > 0 {
+					ui.Text(c, formatShellDur(snap.Dur)).FontSize(11).TextColor(p.faint)
+				}
+			})
 			ui.Spacer(c)
 			if strings.TrimSpace(snap.Output) != "" {
 				cp := ui.Row(c).Height(24).Padding(0, 7).Radius(6).Gap(4).
@@ -444,16 +499,42 @@ func shellRunPanel(c *ui.Context, p palette, key string) {
 		out := strings.TrimRight(snap.Output, "\n")
 		if out == "" {
 			if snap.Running {
-				ui.Text(c, T("等待输出…")).Font(cardCodeFont(p)).FontSize(11.5).TextColor(p.faint)
+				wait := ui.Text(c, T("等待输出…")).Font(cardCodeFont(p)).FontSize(11.5).TextColor(p.faint)
+				timedLineReveal(c, wait, snap.Started)
 			}
 			return
 		}
+		// Output resolves line by line from the same blur as streamed
+		// text, each line on the clock of when it last grew.
 		display := out
+		firstLine := 0
+		truncated := false
 		if r := []rune(out); len(r) > shellShowRunes {
+			truncated = true
 			display = T("…（仅显示末尾 ") + strconvItoa(shellShowRunes) + T(" 字）\n") + string(r[len(r)-shellShowRunes:])
+			// The truncation note is an extra display line; the partial
+			// line after it is still its original output line.
+			firstLine = shellOutputLineCount(out) - (len(strings.Split(display, "\n")) - 1)
+			if firstLine < 0 {
+				firstLine = 0
+			}
 		}
-		ui.Text(c, display).Font(cardCodeFont(p)).FontSize(11.5).LineHeight(1.5).
-			TextColor(p.text).FillWidth()
+		ui.Column(c).FillWidth().Children(func() {
+			for i, line := range strings.Split(display, "\n") {
+				if line == "" {
+					line = " "
+				}
+				el := ui.Text(c, line).Font(cardCodeFont(p)).FontSize(11.5).LineHeight(1.5).
+					TextColor(p.text).FillWidth()
+				idx := firstLine + i
+				if truncated && i > 0 {
+					idx--
+				}
+				if idx >= 0 && idx < len(snap.lineAt) {
+					timedLineReveal(c, el, snap.lineAt[idx])
+				}
+			}
+		})
 	})
 }
 
@@ -530,8 +611,11 @@ func shellLineRunKey(key string, i int) string {
 // run on its own: hovering a command line reveals a quiet copy icon and a
 // small 运行 control at its right edge; blank lines and comments show neither.
 // The header's single 运行 button still runs the whole block. Syntax
-// highlighting reuses the editor's shell tokenizer.
-func shellCodeBody(c *ui.Context, p palette, key, code string, open bool) {
+// highlighting reuses the editor's shell tokenizer. When b is the block the
+// code came from, each line's text resolves from the frontier blur; the
+// button slot never blurs. b is nil for a derived script (command card),
+// whose lines do not map to source lines.
+func shellCodeBody(c *ui.Context, p palette, key, code string, open bool, b *markdown.CodeBlockView) {
 	base := ui.LightTheme()
 	if p.dark {
 		base = ui.DarkTheme()
@@ -570,6 +654,9 @@ func shellCodeBody(c *ui.Context, p palette, key, code string, open bool) {
 			row.Background(row.AnimateColor("shline-bg", bgT, motionHover))
 			row.Children(func() {
 				text := ui.Row(c).Grow(1).Font(cardCodeFont(p)).FontSize(12.5).LineHeight(1.55)
+				if b != nil {
+					b.ApplyLineReveal(text, i)
+				}
 				text.Children(func() {
 					if line == "" {
 						ui.Text(c, " ").Font(cardCodeFont(p)).FontSize(12.5).LineHeight(1.55)

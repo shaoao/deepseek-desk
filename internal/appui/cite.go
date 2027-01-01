@@ -3,12 +3,10 @@ package appui
 import (
 	"encoding/base64"
 	"fmt"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"deepmac/internal/model"
 
@@ -641,10 +639,10 @@ func refPreview(c *ui.Context, dest string) func(tip ui.Element) {
 			tip.Border(1, p.borderStrong)
 		}
 		tip.Transition(ui.ElementTransition{
-			Duration:     170 * time.Millisecond,
-			Ease:         ui.EaseOut,
-			Enter:        &ui.Motion{Y: 6, Opacity: 0},
-			Exit:         &ui.Motion{Y: 4, Opacity: 0},
+			Duration:     220 * time.Millisecond,
+			Ease:         ui.CubicBezier(0.22, 0.61, 0.36, 1),
+			Enter:        &ui.Motion{Opacity: 0},
+			Exit:         &ui.Motion{Opacity: 0},
 			ExitDuration: 110 * time.Millisecond,
 			Position:     true,
 		})
@@ -879,24 +877,21 @@ func (a *App) searchPanel(c *ui.Context, p palette) {
 
 func (a *App) panelRow(c *ui.Context, p palette, idx int, r model.SearchResult) {
 	focused := a.panelFocusURL != "" && r.URL == a.panelFocusURL
-	// Top-to-bottom cascade: each result fades and floats up a beat after
-	// the one above it. The delay is capped so long lists do not crawl.
-	delay := time.Duration(idx) * 28 * time.Millisecond
+	// Top-to-bottom cascade: each result blurs in a beat after the one
+	// above it, like streamed lines. The delay is capped so long lists do
+	// not crawl; panelSeq in the key makes each opening resolve afresh.
+	delay := time.Duration(idx) * 45 * time.Millisecond
 	if idx > 10 {
-		delay = 10 * 28 * time.Millisecond
+		delay = 10 * 45 * time.Millisecond
 	}
 	row := ui.Column(c).Key(fmt.Sprintf("pres:%d:%d:%s", a.panelSeq, idx, r.URL)).
-		Transition(ui.ElementTransition{
-			Animation: &ui.Animation{Duration: 320 * time.Millisecond, Ease: ui.EaseOut, Delay: delay},
-			Enter:     &ui.Motion{Y: 12, Opacity: 0, Scale: 0.985},
-			Position:  true,
-		}).
 		FillWidth().Padding(11, 12, 10, 12).Radius(12).
 		Gap(6).Cursor(ui.CursorPointer).Label(T("打开：") + r.Title).OnClick(func() {
 		if u := safeExternalURL(r.URL); u != "" {
 			c.OpenURL(u)
 		}
 	})
+	a.revealLineDelayed(c, row, fmt.Sprintf("pres:%d:%d:%s", a.panelSeq, idx, r.URL), delay, true)
 	hovered := row.Hovered()
 	bgTarget := ui.Transparent
 	if focused {
@@ -939,14 +934,3 @@ func (a *App) panelRow(c *ui.Context, p palette, idx int, r model.SearchResult) 
 	})
 }
 
-// siteInitials is a tiny helper kept for monogram fallbacks of empty names.
-func siteInitials(name string) string {
-	for _, r := range strings.TrimSpace(name) {
-		if unicode.IsLetter(r) || unicode.IsDigit(r) {
-			return strings.ToUpper(string(r))
-		}
-	}
-	return T("网")
-}
-
-var _ = url.Parse

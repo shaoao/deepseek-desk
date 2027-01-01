@@ -590,6 +590,7 @@ func (st *viewState) alert(c *ui.Context, i int, a parser.Alert, base spanStyle)
 	q := ui.Column(c).BorderStartWidth(th.QuoteBarWidth).BorderColor(color).PaddingStart(th.em(0.85))
 	return q.Children(func() {
 		title := ui.Row(c).AlignItems(ui.Center).Gap(th.em(0.5)).TextColor(color).Margin(0, 0, th.em(th.ItemSpacing*2), 0)
+		st.revealAt(st.doc.Block(i).Start).apply(title)
 		title.Children(func() {
 			if icon := alertIcon(a); icon != nil {
 				ui.Icon(c, icon)
@@ -600,20 +601,32 @@ func (st *viewState) alert(c *ui.Context, i int, a parser.Alert, base spanStyle)
 	})
 }
 
-// fadeIn fades in a block revealed a moment ago: text fades by its
-// spans, and the rest of blocks, as a code block's box or a table's
-// lines, by their opacity.
+// fadeIn reveals a block a moment after it arrives. Text blocks reveal
+// by their spans, line by line; code blocks reveal by their code lines
+// (see CodeBlockView.Body) and tables by their rows, so applying a second
+// whole-element blur here would double the effect. Quotes reveal through
+// the blocks inside them. Everything else — math, HTML, a thematic break
+// and other non-text blocks — takes the same opacity and Gaussian blur a
+// text line has at the same point of the frontier.
 func (st *viewState) fadeIn(el ui.Element, b *parser.Block) {
 	if st.look == nil {
 		return
 	}
 	switch b.Kind {
-	case parser.Paragraph, parser.Heading, parser.List:
+	case parser.Paragraph, parser.Heading, parser.List, parser.Quote,
+		parser.CodeBlock, parser.Table:
 		return
 	}
-	if look := st.look(b.Start); look.alpha < 1 {
-		el.Opacity(look.blockAlpha())
+	st.look(b.Start).apply(el)
+}
+
+// revealAt returns how the content at source offset src paints on the
+// current frontier, or a crisp look when nothing is revealing.
+func (st *viewState) revealAt(src int) revealLook {
+	if st.look == nil {
+		return revealLook{alpha: 1, e: 1}
 	}
+	return st.look(src)
 }
 
 // para returns the paragraph of block i in style base, built anew only
@@ -921,12 +934,9 @@ func (st *viewState) countChildren(i int) int {
 func (st *viewState) marker(c *ui.Context, list *parser.Block, j, n, depth int, width float32) {
 	th := &st.th
 	item := st.doc.Block(j)
+	// The marker stays sharp while its item's text resolves, as in the
+	// reference line reveal: it is the one crisp anchor of a soft line.
 	box := ui.Row(c).Width(width).Shrink(0).Unselectable()
-	if st.look != nil {
-		if look := st.look(item.Start); look.alpha < 1 {
-			box.Opacity(look.blockAlpha())
-		}
-	}
 	box.Children(func() {
 		switch {
 		case item.Task != parser.NoTask:

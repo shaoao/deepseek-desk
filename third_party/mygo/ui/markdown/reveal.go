@@ -17,10 +17,11 @@ import (
 // replies.
 //
 // When Blur is positive, text instead enters through a moving blur frontier:
-// tokens are paced one at a time (Stagger, 20 ms by default), and each token
-// starts blurred and faint and resolves in place over Fade (550 ms by default).
-// A token past that moving frontier is drawn as a blurred shadow of its glyphs
-// under its faint fill, so it costs no element or layer per word and leaves
+// tokens are paced one at a time (Stagger, 24 ms by default), and each token
+// starts blurred and faint and resolves in place over Fade (700 ms by default
+// in blur mode; the plain fade defaults to 300 ms). A token past that moving
+// frontier is drawn blurred under its faint fill, so it costs no element or
+// layer per word and leaves
 // layout, shaping, bidi, selection and copying untouched.
 type Reveal struct {
 	// Unit is what shows at a time: a word by default.
@@ -28,20 +29,19 @@ type Reveal struct {
 	// CatchUp is how long text that came waits at most before it shows:
 	// 250 ms when zero. Text comes in faster the more there is waiting.
 	CatchUp time.Duration
-	// Fade is how long text takes to fade in: 300 ms when zero, none when
-	// negative, nor when the desktop asks for less motion.
+	// Fade is how long text takes to fade in: when zero, 300 ms for the
+	// plain fade and 700 ms in blur mode; none when negative, nor when the
+	// desktop asks for less motion.
 	Fade time.Duration
 
 	// Blur is the largest blur of a token entering, as a standard deviation
 	// in DIPs: zero keeps the plain fade. A positive value selects the blur
 	// frontier and paces tokens one at a time.
 	Blur float32
-	// Stagger is the interval between tokens in blur mode: 20 ms when zero.
+	// Stagger is the interval between tokens in blur mode: 24 ms when zero.
 	Stagger time.Duration
-	// Shadow is how opaque the blurred shadow is at entry: 0.55 when zero.
-	Shadow float32
 	// BlurLevels quantizes the blur radius: 10 when zero. Quantizing keeps the
-	// glyph shadow raster cache small and reuses masks across frames.
+	// glyph raster cache small and reuses masks across frames.
 	BlurLevels int
 	// MaxBacklog is the most tokens blur mode lets wait unpaced before it
 	// folds the middle of the backlog into clear text: 90 when zero.
@@ -83,12 +83,10 @@ const (
 var DefaultReveal = Reveal{}
 
 // revealLook is how one run of revealed text paints: alpha is its fill's
-// opacity, blur its Gaussian sigma in DIPs (zero for crisp text), and shadow
-// the opacity of the blurred shadow standing in for it while it resolves.
+// opacity and blur its Gaussian sigma in DIPs (zero for crisp text).
 type revealLook struct {
-	alpha  float32
-	blur   float32
-	shadow float32
+	alpha float32
+	blur  float32
 	// Blur mode keeps the eased line-reveal progress too, so the painter can
 	// group spans by visual line and give the whole line one clock.
 	blurMode bool
@@ -96,14 +94,25 @@ type revealLook struct {
 	blurMax  float32
 }
 
-func (l revealLook) clear() bool { return l.alpha >= 1 && l.blur == 0 && l.shadow == 0 }
+func (l revealLook) clear() bool { return l.alpha >= 1 && l.blur == 0 }
 
 // blockAlpha is the opacity for non-text blocks (code blocks, tables, math
-// and list markers) that cannot carry the per-glyph blur shadow. Keeping a
-// readable floor makes them settle in place instead of nearly vanishing while
-// the newest line resolves.
+// and images) that cannot carry the per-glyph blur. It uses the same
+// entry opacity as a text line so blocks and lines settle together.
 func (l revealLook) blockAlpha() float32 {
 	return l.alpha
+}
+
+// apply paints a non-text element with this look: the same opacity and
+// Gaussian blur a visual text line has at the same point of the frontier.
+// Text itself should use its spans instead, so it is not blurred twice.
+func (l revealLook) apply(el ui.Element) {
+	if l.alpha < 1 {
+		el.Opacity(l.blockAlpha())
+	}
+	if l.blurMode && l.e < 1 && l.blur > 0 {
+		el.Blur(l.blur)
+	}
 }
 
 // RevealState is the reveal frontier of one stream: how much of the source
@@ -376,7 +385,7 @@ func (rs *RevealState) step(c *ui.Context, src string, streaming bool, r *Reveal
 }
 
 // stepBlur is step's moving blur frontier. It reveals one complete token per
-// Stagger (20 ms), speeding up when a burst is waiting but never leaving the
+// Stagger (24 ms), speeding up when a burst is waiting but never leaving the
 // frontier more than MaxBacklog tokens behind: an excessive middle folds into
 // clear text at once and only the last BacklogTail tokens animate. Once the
 // stream ends, what is left drains within Drain. Hidden windows keep their
@@ -597,13 +606,6 @@ func unitEnd(src string, i, limit int, u RevealUnit) int {
 	return -1
 }
 
-// fader returns the opacity of text at a source offset as it fades in,
-// or nil when nothing fades. It is kept for callers that only want opacity;
-// blur frontiers use lookAt.
-func (rs *RevealState) fader(c *ui.Context, r *Reveal) func(src int) float32 {
-	return rs.fadeAt(c.Now(), c.Preferences().ReduceMotion, r)
-}
-
 func (rs *RevealState) fadeAt(now time.Time, reduceMotion bool, r *Reveal) func(src int) float32 {
 	if r == nil {
 		r = &DefaultReveal
@@ -648,7 +650,7 @@ func (rs *RevealState) fadeAt(now time.Time, reduceMotion bool, r *Reveal) func(
 
 // lookAt returns the paint of text at a source offset for the frontier:
 // plain fade when r.Blur is zero (alpha only), or the blur frontier where
-// each token's age drives its fill alpha, shadow opacity and blur radius.
+// each token's age drives its fill alpha and blur radius.
 // A nil result means everything is crisp.
 func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(src int) revealLook {
 	if r == nil {
@@ -663,7 +665,7 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 	}
 	fade := r.Fade
 	if fade == 0 {
-		fade = 620 * time.Millisecond
+		fade = 700 * time.Millisecond
 	}
 	// Marks done resolving are gone.
 	k := 0
@@ -684,7 +686,6 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 	if levels <= 0 {
 		levels = 10
 	}
-	_ = r.Shadow
 	crisp := revealLook{alpha: 1, blurMode: true, e: 1, blurMax: maxBlur}
 	return func(src int) revealLook {
 		if src < marks[0].at {
@@ -707,10 +708,11 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 			age = 0
 		}
 		p := float32(age) / float32(fade)
-		// The reference curve: opacity .15 and blur(2px) at 0%, opacity 1
-		// and blur 0 at 100%, over .9s with cubic-bezier(.22,1,.36,1).
-		// The strong ease-out resolves the blur within the first fifth of
-		// the duration, leaving only a gentle fade at the end.
+		// The reference curve: a nearly invisible blurred line at 0%,
+		// opacity 1 and blur 0 at 100%, over about .7s with
+		// cubic-bezier(.22,.61,.36,1). Unlike a very front-loaded ease,
+		// this keeps the newest line visibly soft while the two lines
+		// before it are already separating into readable text.
 		e := blurEase(p)
 		// Quantize the eased progress so spans revealed together merge, and
 		// let the painter derive opacity and blur from it.
@@ -726,7 +728,7 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 		if sigma < maxBlur/float32(levels)*0.5 {
 			sigma = 0
 		}
-		alpha := 0.15 + 0.85*e
+		alpha := 0.06 + 0.94*e
 		if e >= 1 {
 			return crisp
 		}
@@ -734,7 +736,7 @@ func (rs *RevealState) lookAt(now time.Time, reduceMotion bool, r *Reveal) func(
 	}
 }
 
-// blurEase is cubic-bezier(.22,1,.36,1), the reference's ease for a
+// blurEase is cubic-bezier(.22,.61,.36,1), the reference's ease for a
 // streaming line's blur and opacity, solved for its parameter.
 func blurEase(x float32) float32 {
 	x = min(max(x, 0), 1)
@@ -754,7 +756,7 @@ func blurEase(x float32) float32 {
 	}
 	t := (lo + hi) / 2
 	u := 1 - t
-	return 1 - u*u*u
+	return 3*u*u*t*0.61 + 3*u*t*t + t*t*t
 }
 
 func easeOut(t float32) float32 {

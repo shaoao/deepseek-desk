@@ -74,6 +74,8 @@ func (a *App) renderAnswerIssue(c *ui.Context, p palette, snap service.Snapshot,
 	canContinue := hasBody && m.IssueKind != "cannot_continue"
 	row := ui.Row(c).Key("issue:"+m.ID).FillWidth().Padding(10, 12, 10, 12).Radius(12).
 		Gap(9).AlignItems(ui.Center).Background(accent.Alpha(0.10))
+	// Blur in once when the turn just ended this way; history is crisp.
+	a.revealLine(c, row, "issue:"+m.ID+":"+text, recentStreamEnd(snap, m))
 	if p.paper {
 		handOutline(row, p, 12, handSeed("issue:"+m.ID), handLineAccent)
 	} else {

@@ -11,19 +11,35 @@ import (
 //
 //	hover / press        background cross-fade, press scales to 0.97   120ms ease-out
 //	send bubble          rises from the composer and fades in          spring response .35 damping .85
-//	waiting for token    breathing dots, cross-fade on first token     1.2s loop
-//	streaming text       new words fade in, caret follows              120–180ms
+//	output appearance    one language everywhere: content resolves in
+//	                     place from soft blur + low opacity to sharp —
+//	                     streamed lines, thinking, code, tables, tool
+//	                     steps, status, stats, follow-ups, sources
+//	                     (≈700ms per line, ≈160ms stagger, blurEase)
+//	waiting for token    static dot + status line blur-in, then rest
 //	thinking expand      height + opacity, chevron rotates             280ms ease-in-out
 //	collapse sidebar     width spring, content reflows                 spring response .4 damping .9
-//	switch session       fade + 8pt rise                               200ms ease-out
+//	switch session       opacity + blur resolve in place, no rise
+//	page appearance      login ↔ shell, welcome ↔ transcript, settings
+//	                     pages, mini morph: opacity (+ blur where the
+//	                     surface allows), never slide/rise/scale
 //	modal                scale .96→1 + fade, exit faster               in 220ms / out 140ms
 //	list insert / delete remaining rows close the gap                 250ms
 //	send / stop button   icon morph                                   180ms
+//
+// Interaction feedback (hover, press, sidebar width, modal, drawer,
+// send bubble) keeps its own physical motion; only content appearance
+// speaks the blur language.
 //
 // Animations use mygo's implicit AnimateTo / Keyframes, which keep the
 // current value (and velocity for springs) when a target changes mid-flight,
 // run only while something is moving, and fall back to simple fades when the
 // system asks for reduced motion.
+// blurEase is the shared resolve curve of the output language,
+// cubic-bezier(.22,.61,.36,1): a quick lift out of the blur, then a long
+// gentle settle into sharpness. Page/content appearance uses it too.
+var blurEase = ui.CubicBezier(0.22, 0.61, 0.36, 1)
+
 var (
 	motionHover = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
 	// Sidebar multi-select: header/brand cross-fade, rows grow their check
@@ -31,11 +47,6 @@ var (
 	motionSelect = ui.Animation{Duration: 240 * time.Millisecond, Ease: ui.EaseOut}
 	motionPress  = ui.Animation{Duration: 120 * time.Millisecond, Ease: ui.EaseOut}
 	motionSend   = ui.Animation{Spring: ui.SpringOptions{Duration: 340 * time.Millisecond, Bounce: 0.12}} // response .34, damping .88
-	// Apple Messages-style send: the new user bubble grows out of the
-	// composer's lower-right corner with a soft spring overshoot, then its
-	// quiet copy/edit actions settle in just after it lands.
-	motionSendBubble  = ui.Animation{Spring: ui.SpringOptions{Duration: 420 * time.Millisecond, Bounce: 0.20}}
-	motionSendActions = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut, Delay: 150 * time.Millisecond}
 	// Sidebar slide: one clean ease-out over ~330 ms. No spring overshoot or
 	// long tail, so the last frame lands exactly on the target and the content
 	// pane never snaps or settles twice.
@@ -45,55 +56,37 @@ var (
 	motionInputFocus = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.16}}
 	motionInputKick  = ui.Animation{Spring: ui.SpringOptions{Duration: 300 * time.Millisecond, Bounce: 0.36}}
 	motionThink      = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseInOut}
-	// Session switch: the 0.6.48 spring fade/rise, restored because its short
-	// damped tail feels snappier on long transcripts than a long ease curve.
-	motionSession = ui.Animation{Spring: ui.SpringOptions{Duration: 320 * time.Millisecond, Bounce: 0.05}}
+	// Session switch: the transcript resolves in place — opacity (and blur
+	// where applied) on the shared blurEase, no rise, no spring tail.
+	motionSession = ui.Animation{Duration: 380 * time.Millisecond, Ease: blurEase, NonMotion: true}
 	// Sliding selection pill in the sidebar and settings lists: restored to
 	// the 0.6.48 spring (380 ms, bounce 0.10) that users found lag-free.
 	motionIndicator = ui.Animation{Spring: ui.SpringOptions{Duration: 380 * time.Millisecond, Bounce: 0.10}}
 	// Mini reader morph: gentle fade for the compact reader content while the
 	// window frame itself eases down/up.
-	motionMini = ui.Animation{Duration: 260 * time.Millisecond, Ease: ui.EaseOut}
-	// Search/find jump: the transcript dips out, lands on the target message
-	// and springs home, so jumping across a long answer reads as one motion.
-	motionJump     = ui.Animation{Spring: ui.SpringOptions{Duration: 360 * time.Millisecond, Bounce: 0.04}}
+	motionMini = ui.Animation{Duration: 360 * time.Millisecond, Ease: blurEase, NonMotion: true}
+	// Search/find jump: the transcript fades out, lands on the target
+	// message and resolves back in place — no dip, no spring.
+	motionJump     = ui.Animation{Duration: 360 * time.Millisecond, Ease: blurEase, NonMotion: true}
 	motionModalIn  = ui.Animation{Duration: 220 * time.Millisecond, Ease: ui.EaseOut}
 	motionModalOut = ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseOut}
-	// Whole-page transitions (login pane ↔ native shell, welcome ↔ transcript).
-	motionPage    = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseOut}
-	motionPageOut = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}
-	// Answer version switch: a sequential fade — the current page fades out
-	// in place first, then the incoming page fades in. Nothing slides or
-	// bounces, and the two answers never overlap on screen.
-	motionCrossfade    = ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseInOut}
-	motionCrossfadeIn  = ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}
-	motionCrossfadeOut = ui.Animation{Duration: 140 * time.Millisecond, Ease: ui.EaseInOut}
-	motionList         = ui.Animation{Duration: 250 * time.Millisecond, Ease: ui.EaseOut}
+	// Whole-page transitions (login pane ↔ native shell, welcome ↔
+	// transcript): resolve in place on blurEase, no slide/rise/scale.
+	motionPage    = ui.Animation{Duration: 420 * time.Millisecond, Ease: blurEase, NonMotion: true}
+	motionPageOut = ui.Animation{Duration: 200 * time.Millisecond, Ease: blurEase, NonMotion: true}
+	// Answer version switch: a sequential blur crossfade — the current page
+	// softens out in place first, then the incoming page resolves sharp.
+	// Nothing slides or bounces, and the two answers never overlap.
+	motionCrossfadeIn  = ui.Animation{Duration: 340 * time.Millisecond, Ease: blurEase, NonMotion: true}
+	motionCrossfadeOut = ui.Animation{Duration: 180 * time.Millisecond, Ease: blurEase, NonMotion: true}
 	motionMorph        = ui.Animation{Duration: 180 * time.Millisecond, Ease: ui.EaseOut}
-	motionFade         = ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
-	motionStream       = ui.Animation{Duration: 150 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
-	motionReveal       = 160 * time.Millisecond
-
-	motionFollow = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseOut}
-	// Scroll-to-bottom is deliberately quick: a short glide that lands in
-	// one brisk motion rather than a long, sluggish travel.
-	motionScrollDown = ui.Animation{Duration: 320 * time.Millisecond, Ease: ui.EaseOut}
+	motionFade         = ui.Animation{Duration: 220 * time.Millisecond, Ease: blurEase, NonMotion: true}
+	motionStream       = ui.Animation{Duration: 300 * time.Millisecond, Ease: blurEase, NonMotion: true}
 	motionPanelIn    = ui.Animation{Duration: 260 * time.Millisecond, Ease: ui.EaseOut}
 	motionPanelOut   = ui.Animation{Duration: 160 * time.Millisecond, Ease: ui.EaseOut}
-	motionSpin       = ui.Animation{Duration: 900 * time.Millisecond, Ease: ui.EaseOut, NonMotion: true}
 	motionToast      = ui.Animation{Duration: 200 * time.Millisecond, Ease: ui.EaseOut}
 
-	// Equalizer frames for the read-aloud button: bars swell and settle in a
-	// 760 ms loop.
-	eqFrames = []ui.Keyframe{
-		{At: 0, Value: 0.35},
-		{At: 190 * time.Millisecond, Value: 1, Ease: ui.EaseInOut},
-		{At: 380 * time.Millisecond, Value: 0.5, Ease: ui.EaseInOut},
-		{At: 570 * time.Millisecond, Value: 0.85, Ease: ui.EaseInOut},
-		{At: 760 * time.Millisecond, Value: 0.35, Ease: ui.EaseInOut},
-	}
-
-	// breathingFrame is the pulse used by waiting dots and the live caret:
+	// breathingFrames is the pulse used by waiting dots and the live caret:
 	// 0% → 1 over half of motionBreath, then back.
 	breathingFrames = []ui.Keyframe{
 		{At: 0, Value: 0.35},

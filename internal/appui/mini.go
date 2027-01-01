@@ -401,7 +401,7 @@ func (a *App) miniView(c *ui.Context) {
 	if !a.bootPaint {
 		root.Transition(ui.ElementTransition{
 			Animation:    &motionMini,
-			Enter:        &ui.Motion{Opacity: 0},
+			Enter:        &ui.Motion{Opacity: 0.06, Blur: blurSigma},
 			ExitDuration: -1,
 		})
 	}
@@ -459,12 +459,10 @@ func (a *App) miniView(c *ui.Context) {
 			// Only a live generation indicator belongs under the title; the
 			// session name is already shown above and must not repeat.
 			if snap.Streaming {
-				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(0, 2).Children(func() {
-					if p.paper {
-						handThinkingDoodle(c, p, 20, rendererReduceMotion(c))
-					} else {
-						ui.Box(c).Size(5, 5).Radius(2.5).Background(p.accent)
-					}
+				genRow := ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Padding(0, 2)
+				a.revealLine(c, genRow, fmt.Sprintf("mini-gen:%s:%d", snap.CurrentID, snap.StreamStartedAt.UnixNano()), true)
+				genRow.Children(func() {
+					staticDot(c, 5, p.accent)
 					ui.Text(c, T("正在生成…")).FontSize(10.5).FontWeight(520).TextColor(p.accent)
 				})
 			}
@@ -592,7 +590,7 @@ func (a *App) miniView(c *ui.Context) {
 								// search/open-page steps, memory status and copy
 								// action, without any heavy card background.
 								if hasTr {
-									a.renderTrace(c, p, snap, *view, live && latest, hasAns, rowIdx)
+									a.renderTrace(c, p, snap, *view, live && latest, hasAns, rowIdx, "mini")
 								}
 								if hasAns {
 									ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
@@ -606,9 +604,40 @@ func (a *App) miniView(c *ui.Context) {
 									a.mdCtx = c
 									ls := float32(snap.Settings.LetterSpacing)
 									if a.isSpeaking(view.ID) || (a.readDemoMsg == view.ID && !a.readDemoAt.IsZero()) {
+										a.md.RevealState = nil
 										a.renderReadingAnswerSized(c, p, *view, ls, 300)
+									} else if live && latest {
+										// Same streaming frontier as the main window, on the
+										// mini window's own session so neither window advances
+										// or replays the other's queue.
+										src := trimPartialRef(streamingSafeSource(raw))
+										full := a.refSource(view.ID, src)
+										cfg := outputReveal(snap.Settings)
+										a.md.Reveal = cfg
+										if outputAnimEnabled(snap.Settings) {
+											a.md.RevealState = a.revealSessionFor(miniRevealKey(snap, rowIdx), full)
+										} else {
+											a.revealDrop(miniRevealKey(snap, rowIdx))
+											a.md.RevealState = nil
+										}
+										md := markdown.Stream(c, full, &a.md)
+										a.md.RevealState = nil
+										if ls != 0 {
+											md.LetterSpacing(ls)
+										}
 									} else {
-										md := markdown.View(c, a.refSource(view.ID, raw), &a.md)
+										full := a.refSource(view.ID, raw)
+										if latest {
+											a.md.Reveal = outputReveal(snap.Settings)
+											a.md.RevealState = a.revealResume(miniRevealKey(snap, rowIdx), full, view.Status, snap.Settings)
+										} else {
+											a.md.RevealState = nil
+										}
+										md := markdown.View(c, full, &a.md)
+										if a.md.RevealState != nil && markdown.Revealed(md) {
+											a.revealDrop(miniRevealKey(snap, rowIdx))
+										}
+										a.md.RevealState = nil
 										if ls != 0 {
 											md.LetterSpacing(ls)
 										}

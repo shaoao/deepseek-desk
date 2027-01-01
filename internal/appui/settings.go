@@ -1339,9 +1339,7 @@ func dataPillButton(c *ui.Context, p palette, key, label string, icon *iconDef, 
 
 func settingsBusyDots(c *ui.Context, p palette) {
 	ui.Row(c).Width(36).Height(22).Center().Gap(3).Children(func() {
-		for i := 0; i < 3; i++ {
-			breathingDot(c, p, 4, 4, time.Duration(i)*140*time.Millisecond, p.faint)
-		}
+		staticDot(c, 4, p.faint)
 	})
 }
 
@@ -1754,17 +1752,21 @@ func (a *App) deleteSharedLink(id string) {
 func (a *App) sharedLinksPage(c *ui.Context, p palette) {
 	page := ui.Column(c).Key("shares-page").Absolute().Left(0).Top(0).Right(0).Bottom(0).Clip()
 	target := float32(0)
-	anim := motionModalOut
+	anim := motionPageOut
 	if a.sharesOpen {
 		target = 1
-		anim = motionModalIn
+		anim = motionPage
 	}
 	t := page.AnimateTo("shares-open", target, anim)
 	page.IgnoreInput(!a.sharesOpen || t < 0.5)
 	if t <= 0.002 {
 		return
 	}
-	page.Background(p.surface).Opacity(t).Translate((1-t)*18, 0)
+	// Resolve in place from soft blur, like every other page appearance.
+	page.Background(p.surface).Opacity(0.06 + 0.94*t)
+	if t < 0.999 {
+		page.Blur(blurSigma * (1 - t))
+	}
 	page.OnClick(func() {})
 	page.Children(func() {
 		ui.Row(c).FillWidth().Padding(14, 16, 12, 16).AlignItems(ui.Center).Gap(10).Children(func() {

@@ -83,9 +83,11 @@ type Span struct {
 	// does while a streaming line resolves.
 	ShadowOnly bool
 	// Reveal marks a span taking part in a streaming line's blur-in. The
-	// painter groups glyphs by visual line, takes the furthest-along RevealE
-	// on that line (the first word to arrive fixes the line's clock), and
+	// painter groups glyphs by visual line, takes the least-along RevealE
+	// on that line (the newest word to arrive fixes the line's clock), and
 	// paints the whole line through one blurred silhouette until it settles.
+	// That keeps a line uniformly soft while it is still being written,
+	// instead of letting its first words turn crisp ahead of its tail.
 	// RevealE is the eased progress, 0 at entry and 1 crisp; RevealBlur is
 	// the entry blur's standard deviation in DIPs.
 	Reveal     bool
@@ -528,27 +530,30 @@ func (sp *spanPaint) shadow(i int, sh TextShadow) TextShadow {
 	return sh
 }
 
-// revealLine returns the line's blur-in progress: the furthest-along span
-// on the line, so every word on a visual line shares the line's clock as
-// openui's line reveal does. ok is false once the line is crisp.
+// revealLine returns the line's blur-in progress: the least-along span
+// on the line, so every word on a visual line shares the newest word's
+// clock as openui's line reveal does. A line therefore stays one uniform
+// blurred silhouette while it grows, and only starts clearing in earnest
+// once the frontier has moved to later lines. ok is false once the line
+// is crisp.
 func (sp *spanPaint) revealLine(line *text.Line) (e, blur float32, ok bool) {
 	if sp == nil {
 		return 0, 0, false
 	}
-	maxE := float32(-1)
+	minE := float32(2)
 	for _, g := range line.Glyphs {
 		if g.Object {
 			continue
 		}
 		s := &sp.spans[sp.at(g.Cluster)]
-		if s.Reveal && s.RevealE > maxE {
-			maxE, blur = s.RevealE, s.RevealBlur
+		if s.Reveal && s.RevealE < minE {
+			minE, blur = s.RevealE, s.RevealBlur
 		}
 	}
-	if maxE < 0 || maxE >= 1 {
+	if minE >= 1 {
 		return 0, 0, false
 	}
-	return maxE, blur, true
+	return minE, blur, true
 }
 
 // shadows reports whether a span casts a shadow.
